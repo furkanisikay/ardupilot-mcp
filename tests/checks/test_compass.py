@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.compass import CompassCheck
 from ardupilot_mcp.model import CheckStatus, Severity
-from tests.helpers import build_series, make_flight_log
+from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
 def _log(mag_records, *, params=None):
@@ -135,3 +135,34 @@ def test_throttle_interference_is_a_whole_flight_finding_without_a_time():
     f = [x for x in CompassCheck().run(log) if x.title.startswith("Compass interference")]
     assert f and f[0].severity == Severity.WARN
     assert f[0].evidence.time_start_s is None and f[0].evidence.time_end_s is None
+
+
+def _two_compasses(msgs):
+    """Compass 1 steady; compass 2 swinging 200 <-> 1000 mGauss (very unstable)."""
+    n = 50
+    good = build_series(0.0, 10.0, MagX=[500.0] * n, MagY=[0.0] * n, MagZ=[0.0] * n)
+    bad = build_series(
+        0.0, 10.0, MagX=[200.0 if i % 2 == 0 else 1000.0 for i in range(n)], MagY=[0.0] * n, MagZ=[0.0] * n
+    )
+    msg = [{"TimeUS": 1_000_000, "Message": m} for m in msgs]
+    return make_flight_log({"MAG": interleave_instances("I", {0: good, 1: bad}), "MSG": msg})
+
+
+def test_an_unstable_backup_compass_the_ekf_never_used_is_a_warning():
+    log = _two_compasses(["EKF3 IMU0 MAG0 in-flight yaw alignment complete"])
+    f = [x for x in CompassCheck().run(log) if "compass 2" in x.title]
+    assert [x.severity for x in f] == [Severity.WARN]
+    assert "never used this compass" in f[0].explanation
+
+
+def test_an_unstable_compass_the_ekf_switched_to_stays_critical():
+    log = _two_compasses(
+        ["EKF3 IMU0 MAG0 in-flight yaw alignment complete", "EKF3 IMU0 switching to compass 1"]
+    )
+    f = [x for x in CompassCheck().run(log) if "compass 2" in x.title]
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def test_without_ekf_compass_messages_an_unstable_compass_stays_critical():
+    f = [x for x in CompassCheck().run(_two_compasses([])) if "compass 2" in x.title]
+    assert [x.severity for x in f] == [Severity.CRITICAL]

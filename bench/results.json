@@ -4,24 +4,23 @@
   "scored": 40,
   "top1_hits": 22,
   "top3_hits": 30,
-  "logs_with_false_critical": 21,
-  "false_criticals_total": 26,
+  "logs_with_false_critical": 20,
+  "false_criticals_total": 25,
   "false_criticals_by_check": {
    "attitude": 14,
    "ekf": 5,
    "rcin": 2,
    "power": 2,
-   "compass": 1,
    "events": 1,
    "gps": 1
   },
-  "false_criticals_before_impact": 21,
+  "false_criticals_before_impact": 20,
   "cause_scored": 41,
   "cause_top1": 19,
   "cause_top3": 26,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "e45b35e-dirty"
+   "revision": "6c86018-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -208,14 +207,12 @@
     "gps",
     "sensors"
    ],
-   "top_check": "compass",
+   "top_check": "ekf",
    "hit": false,
    "top3": false,
    "onset_check": "ekf",
-   "false_criticals": [
-    "compass"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "cause_top1": false,
    "cause_top3": false
   },

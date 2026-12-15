@@ -201,6 +201,13 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `compass`: **an unstable backup compass the EKF never used is a warning, not a critical.** EKF3
+  names the compass it fuses ("EKF3 IMU0 MAG0 in-flight yaw alignment complete", "switching to
+  compass N"); when a log has those messages and never names the unstable one, it did not steer the
+  heading in that flight, and the finding says so. One the EKF switched to, or any compass in a log
+  without those messages, stays critical. Benchmark 141345_0 (a GPS glitch, with a bad second
+  compass the EKF never selected) no longer leads with the compass: false criticals 26 -> 25, 20 of
+  them before the impact.
 - `rcin`, `firmware`, `events` (Copter): **an RC loss the mission flew through is a warning, not a
   critical.** In AUTO with FS_OPTIONS set to continue the mission, Copter's radio failsafe takes no
   action and announces "Radio Failsafe - Continuing Auto". When the link came back, the loss, the
