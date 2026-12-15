@@ -140,15 +140,16 @@ def test_never_armed_log_has_no_onset_and_says_so():
     assert not any("could not be determined" in c for c in tl.caveats)
 
 
-def _plane_stop_log(jolt: float, sink: float = 6.0):
+def _plane_stop_log(jolt: float, sink: float | None = 6.0):
     n = 400  # 40 s at 10 Hz; the plane flies at 15 m/s and stops between 30 and 31 s
     spd = [15.0] * 300 + [7.0, 3.0] + [0.0] * 98
     acc_z = [-9.8] * n
     acc_z[305] = -9.8 - jolt
+    gps = {"Spd": spd, "Status": [3] * n} | ({} if sink is None else {"VZ": [sink] * n})
     return make_flight_log(
         {
             "EV": ARMED + [{"TimeUS": 38_000_000, "Id": 11}],
-            "GPS": build_series(0.0, 10.0, Spd=spd, VZ=[sink] * n, Status=[3] * n),
+            "GPS": build_series(0.0, 10.0, **gps),
             "IMU": build_series(0.0, 10.0, AccZ=acc_z),
         },
         vehicle_type="ArduPlane",
@@ -172,5 +173,30 @@ def test_plane_stop_without_a_jolt_is_not_an_impact():
 
 def test_plane_belly_landing_is_not_an_impact():
     log = _plane_stop_log(jolt=60.0, sink=2.0)  # a firm landing, not a descent into the ground
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.impact_basis != "abrupt stop from flying speed"
+
+
+def test_plane_without_gps_vz_has_no_stop_impact():
+    log = _plane_stop_log(jolt=60.0, sink=None)  # older GPS records carry no VZ
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.impact_basis != "abrupt stop from flying speed"
+
+
+def test_second_gps_at_rest_is_not_a_stop():
+    n = 400
+    acc_z = [-9.8] * n
+    acc_z[200] = -80.0  # a jolt in flight (a gust, a hard turn)
+    gps0 = build_series(0.0, 10.0, Spd=[15.0] * n, VZ=[6.0] * n, I=[0] * n)
+    gps1 = build_series(0.05, 10.0, Spd=[0.0] * n, VZ=[6.0] * n, I=[1] * n)
+    log = make_flight_log(
+        {
+            "EV": ARMED + [{"TimeUS": 38_000_000, "Id": 11}],
+            "GPS": sorted(gps0 + gps1, key=lambda r: r["TimeUS"]),
+            "IMU": build_series(0.0, 10.0, AccZ=acc_z),
+        },
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
     tl = build_timeline(log, diagnose(log).findings)
     assert tl.impact_basis != "abrupt stop from flying speed"

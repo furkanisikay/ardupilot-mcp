@@ -11,9 +11,10 @@ All notable changes to this project are documented here. The format is based on
   its own, so a plane log had no impact unless it ended armed or a flare touched down hard. A
   stop from flying speed (8 m/s to under 1 m/s within 2.5 s) with a jolt of 40 m/s^2 or more,
   after sinking at 4 m/s or faster, is now the impact, and what happens on the ground afterwards
-  is listed after it. It marks the four plane crashes among the benchmark and forum logs (jolts
-  71-92 m/s^2, sinking 5.1-13.2 m/s); a pilot's firm belly landing (2.4 m/s, 43 m/s^2) and the
-  normal automatic landings are not marked. Benchmark log 142491_1 now names its cause first.
+  is listed after it. On the 13 benchmark and 4 forum Plane logs it marks 3 of the 8 labelled
+  crashes and forum 128317's dive into the ground (sinking 5.1-13.2 m/s, jolts 71-92 m/s^2), and
+  nothing else: a MANUAL glide-in with the throttle cut (2.4 m/s, 43 m/s^2) is not marked. The
+  other crashes have no such stop in the log. Benchmark log 142491_1 now names its cause first.
 - `motors` (Copter): **yaw imbalance**, a yaw controller output held to one side for 90% of the
   flight (RATE.YOut beyond 0.15 of full authority). The motors were fighting a constant yaw
   torque: twisted or misaligned motor mounts, a motor or prop making more torque, a badly

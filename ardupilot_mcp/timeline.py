@@ -39,12 +39,13 @@ _CONTEXT_EVENTS = {10, 11, 15, 17, 18, 28, 54}
 # "after impact" (the impact sample and its own aftermath share a timestamp).
 IMPACT_SLACK_S = 0.0
 # A plane has no crash check of its own. Design choice: it hit the ground when, armed, its GPS
-# ground speed fell from at least STOP_FROM_MS to at most STOP_TO_MS within STOP_WINDOW_S and
-# the first IMU's vertical acceleration moved at least STOP_JOLT_MS2 away from 1 g in that window
-# (from 1 s before), while in the STOP_SINK_LOOKBACK_S before that jolt GPS VZ showed a descent of
-# at least STOP_SINK_MS. On the benchmark and forum Plane logs the four crashes sank at 5.1-13.2 m/s
-# into jolts of 71-92 m/s^2; a pilot's belly landing (2.4 m/s, 43 m/s^2) and landing.py's normal
-# touchdowns (11 m/s^2 or less) are not counted. Hard touchdowns after a flare are landing.py's.
+# ground speed (first receiver) fell from at least STOP_FROM_MS to at most STOP_TO_MS within
+# STOP_WINDOW_S, the first IMU's vertical acceleration moved at least STOP_JOLT_MS2 away from 1 g
+# in that window (from 1 s before), and in the STOP_SINK_LOOKBACK_S before that jolt GPS VZ showed
+# a descent of at least STOP_SINK_MS. Measured on the 13 benchmark and 4 forum Plane logs: it marks
+# 3 of the 8 labelled crashes and one forum crash (sinking 5.1-13.2 m/s, jolts 71-92 m/s^2) and
+# nothing else; a MANUAL glide-in with the throttle cut (2.4 m/s, 43 m/s^2, disarmed 4 s later)
+# is the one stop the sink gate leaves out. Hard touchdowns after a flare are landing.py's.
 STOP_FROM_MS = 8.0
 STOP_TO_MS = 1.0
 STOP_WINDOW_S = 2.5
@@ -277,10 +278,12 @@ def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> floa
     """When an armed plane hit the ground: the largest jolt of a stop from flying speed, else None."""
     if log.meta.vehicle_kind != "plane" or not log.has("GPS") or not log.has("IMU"):
         return None
-    t, v = log.series("GPS", "Spd")
-    inst = log.instances("IMU")
-    ti, az = log.series("IMU", "AccZ", inst[0] if inst else None)
-    tz, vz = log.series("GPS", "VZ")  # positive down
+    # One receiver only: a second one still at 0 m/s would look like a stop at any moment.
+    gps = log.instances("GPS")
+    t, v = log.series("GPS", "Spd", gps[0] if gps else None)
+    tz, vz = log.series("GPS", "VZ", gps[0] if gps else None)  # positive down
+    imu = log.instances("IMU")
+    ti, az = log.series("IMU", "AccZ", imu[0] if imu else None)
     if t.size < 2 or ti.size < 2 or tz.size < 2:
         return None
     for i in np.flatnonzero(v >= STOP_FROM_MS):
