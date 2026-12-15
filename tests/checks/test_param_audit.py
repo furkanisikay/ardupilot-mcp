@@ -299,3 +299,14 @@ def test_a_copter_with_every_initial_tuning_parameter_at_default():
     assert f.severity == Severity.WARN and f.evidence.samples["initial_params_at_default"] == 17
     assert "harmonic notch" in f.explanation and "battery-voltage" in f.explanation
     assert _parm_log(changed=("ATC_RAT_RLL_P",)) == []
+
+
+def test_a_throttle_notch_with_its_reference_far_above_hover_does_not_track():
+    # Forum 139585_0: INS_HNTCH_MODE 1 with REF left at 1, hover throttle 0.31.
+    notch = {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 1, "INS_HNTCH_FREQ": 96, "MOT_THST_HOVER": 0.31}
+    (f,) = [x for x in _run({**notch, "INS_HNTCH_REF": 1.0}) if "notch" in x.title]
+    assert f.severity == Severity.WARN and f.title == "Throttle notch does not track: INS_HNTCH_REF is 1.00"
+    assert not [x for x in _run({**notch, "INS_HNTCH_REF": 0.33}) if "notch" in x.title]
+    # REF 0 is a static notch by design; an ESC-RPM notch (MODE 3) uses REF 1 as a multiplier.
+    assert not [x for x in _run({**notch, "INS_HNTCH_REF": 0.0}) if "notch" in x.title]
+    assert not [x for x in _run({**notch, "INS_HNTCH_MODE": 3, "INS_HNTCH_REF": 1.0}) if "notch" in x.title]

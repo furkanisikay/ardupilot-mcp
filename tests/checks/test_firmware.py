@@ -168,3 +168,24 @@ def test_a_battery_failsafe_the_pilot_overrode_and_flew_on_is_a_warning():
         for f in FirmwareVerdictsCheck().run(make_flight_log({"EV": ev, "MODE": modes}))
         if "overridden" in f.title
     ]
+
+
+def _ekf_variance_after_disarm(landed: bool):
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 5_000_000, "Id": 28}]
+    if landed:
+        ev.append({"TimeUS": 95_000_000, "Id": 18})
+    ev.append({"TimeUS": 100_000_000, "Id": 11})
+    arm = [{"TimeUS": 0, "ArmState": 1, "Method": 2}, {"TimeUS": 100_000_000, "ArmState": 0, "Method": 2}]
+    msg = _msgs((0, "boot"), (101, "EKF variance"))
+    return make_flight_log({"EV": ev, "ARM": arm, "MSG": msg}, vehicle_kind="copter")
+
+
+def test_ekf_variance_on_the_ground_after_a_landing_disarm_is_not_reported():
+    # Forum 138886_0 and 145352_0: EKF3 stops aiding at disarm and reports variance a second later.
+    assert FirmwareVerdictsCheck().run(_ekf_variance_after_disarm(landed=True)) == []
+
+
+def test_ekf_variance_after_a_disarm_in_flight_is_reported():
+    # Forum 141707_0: disarmed in the air, the vehicle was still falling.
+    (f,) = FirmwareVerdictsCheck().run(_ekf_variance_after_disarm(landed=False))
+    assert f.title == "Firmware reported EKF variance"

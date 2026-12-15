@@ -2,7 +2,7 @@
  "summary": {
   "logs": 74,
   "scored": 66,
-  "top1_hits": 43,
+  "top1_hits": 44,
   "top3_hits": 55,
   "logs_with_false_critical": 26,
   "false_criticals_total": 37,
@@ -19,11 +19,11 @@
   },
   "false_criticals_before_impact": 32,
   "cause_scored": 67,
-  "cause_top1": 41,
-  "cause_top3": 49,
+  "cause_top1": 42,
+  "cause_top3": 50,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "e682aef-dirty"
+   "revision": "4cd259b-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -164,7 +164,7 @@
    "top_check": "param_audit",
    "hit": false,
    "top3": false,
-   "onset_check": "timing",
+   "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": true,
@@ -622,7 +622,7 @@
    ],
    "top_check": "power",
    "hit": false,
-   "top3": true,
+   "top3": false,
    "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
@@ -802,7 +802,7 @@
    "top_check": "rcin",
    "hit": null,
    "top3": null,
-   "onset_check": "timing",
+   "onset_check": "gps",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": null,
@@ -1137,7 +1137,7 @@
    "top_check": "vibration",
    "hit": true,
    "top3": true,
-   "onset_check": "timing",
+   "onset_check": "vibration",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": true,
@@ -1293,14 +1293,14 @@
     "prearm",
     "sensors"
    ],
-   "top_check": null,
-   "hit": false,
-   "top3": false,
+   "top_check": "param_audit",
+   "hit": true,
+   "top3": true,
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "135358_0",

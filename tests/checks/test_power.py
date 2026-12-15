@@ -56,6 +56,23 @@ def test_warn_below_low_volt_only():
     assert not any(f.severity == Severity.CRITICAL for f in findings)
 
 
+def test_sag_compensated_failsafe_judges_the_resting_voltage():
+    # Forum 144337_0: BATT_FS_VOLTSRC 1, raw voltage under BATT_LOW_VOLT for most of the flight at
+    # 200-300 A while the resting voltage, which the failsafe uses, never went below it.
+    volt = [16.0] * 30 + [13.8] * 120
+    params = {"BATT_LOW_VOLT": 14.0, "BATT_CRT_VOLT": 13.2}
+    recs = build_series(0.0, 10.0, Volt=volt, VoltR=[15.2] * 150, Curr=[80.0] * 150)
+    assert [f for f in PowerCheck().run(_log(recs, params=params)) if "low-voltage" in f.title]
+    sag = {**params, "BATT_FS_VOLTSRC": 1}
+    assert not [f for f in PowerCheck().run(_log(recs, params=sag)) if "low-voltage" in f.title]
+    rested = build_series(0.0, 10.0, Volt=volt, VoltR=[16.0] * 30 + [13.9] * 120, Curr=[80.0] * 150)
+    (f,) = [f for f in PowerCheck().run(_log(rested, params=sag)) if "low-voltage" in f.title]
+    assert (
+        f.explanation.startswith("The resting voltage the failsafe judges")
+        and f.evidence.samples["min_volt"] == 13.9
+    )
+
+
 def test_derives_thresholds_from_cells_without_params():
     # No BATT_*_VOLT params: thresholds are derived from the estimated cell count.
     # A 4S pack (peak ~16.6 V) dropping to 12.0 V is below 4*3.3 = 13.2 V critical.

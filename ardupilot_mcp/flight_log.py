@@ -29,6 +29,12 @@ from .model import LogIntegrity, LogSummary
 
 Record = dict[str, float | int | str]
 
+# With LOG_DISARMED=0 the logger also records for 15 s after a disarm or a refused arming
+# (HAL_LOGGER_ARM_PERSIST, AP_Logger.cpp), then pauses until the vehicle arms. Design choice: a
+# pause in the attitude record at least this long, before the first AUTO_ARMED (15) or NOT_LANDED
+# (28) event of a log that opens disarmed, is that wait, and the arming is at its end.
+ARM_PERSIST_GAP_S = 5.0
+
 #: Field that carries the sensor/core instance for multi-instance messages. Modern
 #: firmware logs every instance under ONE message name (e.g. all IMUs as ``VIBE``),
 #: distinguished only by this field (the ``#`` unit in the format's FMTU). Used for
@@ -599,7 +605,9 @@ class FlightLog:
 
         * With ``LOG_DISARMED=0`` logging starts *at* arming, so the arm record is
           often written before the file opens. A log whose first edge is a disarm was
-          therefore armed from its start.
+          therefore armed from its start, unless it opens with the logger's 15 s
+          persistence after a refused arming and a pause before the flight (then from the
+          end of that pause, ``_opening_arm_time``).
         * Such a log may carry no edge at all (the disarm was not reached either). When
           ``LOG_DISARMED`` is 0 the whole log was recorded while armed.
 
@@ -623,17 +631,36 @@ class FlightLog:
         out: list[tuple[float, float]] = []
         # An onboard log whose first record is a disarm was armed from its start; complete
         # records have no such gap.
-        start: float | None = 0.0 if not edges[0][1] and not complete else None
+        start: float | None = (
+            self._opening_arm_time(edges[0][0]) if not edges[0][1] and not complete else None
+        )
         for t, armed in edges:
             if armed and start is None:
                 start = t
             elif not armed and start is not None:
-                out.append((start, t))
+                if t >= start:  # a disarm stamped before the log's clock started is no interval
+                    out.append((start, t))
                 start = None
         if start is not None:
             last = end if end is not None else start
             out.append((start, max(start, last)))
         return out
+
+    def _opening_arm_time(self, first_disarm: float) -> float:
+        """When a log that opens armed-looking actually armed: 0, unless it opens with the
+        logger's after-disarm/refusal persistence and a pause before the flight (ARM_PERSIST_GAP_S)."""
+        flight = [
+            float(r["timestamp"])
+            for r in self.get("EV")
+            if r.get("Id") in (15, 28)
+            and _is_number(r.get("timestamp"))
+            and float(r["timestamp"]) < first_disarm
+        ]
+        if not flight:
+            return 0.0
+        t = self.times("ATT")
+        gaps = np.flatnonzero((np.diff(t) >= ARM_PERSIST_GAP_S) & (t[:-1] < min(flight)))
+        return float(t[gaps[-1] + 1]) if gaps.size else 0.0
 
     def armed_mask(self, times: np.ndarray) -> np.ndarray | None:
         """Boolean mask of ``times`` that fall inside any armed interval (None if never armed)."""

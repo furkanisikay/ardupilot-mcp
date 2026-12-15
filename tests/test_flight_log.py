@@ -123,6 +123,16 @@ def test_log_starting_armed_is_armed_from_its_start():
     assert log.armed_intervals() == [(0.0, 20.0)]
 
 
+def test_log_opening_with_the_refused_arming_persistence_arms_after_the_pause():
+    # Forum 128618_0: 14 s logged after a refused arming (the logger's 15 s persistence), a 17.6 s
+    # pause, then the flight (AUTO_ARMED at 34.1 s) until the disarm.
+    t = [i / 10 for i in range(143)] + [31.8 + i / 10 for i in range(300)]
+    att = [{"TimeUS": int(x * 1e6), "Roll": 0.0} for x in t]
+    ev = [{"TimeUS": 34_100_000, "Id": 15}]
+    log = make_flight_log({"ATT": att, "EV": ev, "ARM": [{"TimeUS": 61_000_000, "ArmState": 0}]})
+    assert log.armed_intervals() == [(pytest.approx(31.8), 61.0)]
+
+
 def test_no_arm_edges_with_log_disarmed_off_means_whole_log_armed():
     att = build_series(0.0, 10.0, Roll=[0.0] * 300)
     log = make_flight_log({"ATT": att}, params={"LOG_DISARMED": 0})

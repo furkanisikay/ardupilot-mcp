@@ -61,6 +61,12 @@ INITIAL_TUNE_PARAMS = (
     "ATC_ACCEL_R_MAX", "ATC_ACCEL_P_MAX", "ATC_ACCEL_Y_MAX", "INS_HNTCH_ENABLE",
 )  # fmt: skip
 UNTUNED_MIN_PRESENT = 12
+# INS_HNTCH_MODE 1: the notch follows the throttle (HarmonicNotchDynamicMode::UpdateThrottle).
+NOTCH_MODE_THROTTLE = 1
+# Design choice: a throttle notch's REF at this many times MOT_THST_HOVER or more does not follow the
+# motors through ordinary flight. On the real copter logs with a throttle notch REF is 0.7-1.4 times
+# the hover throttle, except forum 139585_0 (1.0 against 0.31), whose helper named the reference.
+NOTCH_REF_HOVER_RATIO = 2.0
 # EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
 HEIGHT_SRC_RANGEFINDER = 2
 HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
@@ -87,6 +93,40 @@ YAW_JUMP_WINDOW_S = 1.0
 def _p(params: dict[str, float], name: str) -> float | None:
     v = params.get(name)
     return float(v) if v is not None else None
+
+
+def _throttle_notch_reference(p: dict[str, float]) -> list[Finding]:
+    """A throttle-tracking harmonic notch whose reference throttle is far above the hover throttle.
+
+    AP_Vehicle::update_throttle_notch sets the notch to FREQ * sqrt(throttle / REF), and the
+    filter never goes below FREQ * FM_RAT; the REF documentation asks for the hover throttle.
+    With REF at twice the hover throttle or more (1, its default, is the usual case), the notch
+    sits at its lowest frequency through hover and ordinary flight instead of following the motors.
+    """
+    hover = _p(p, "MOT_THST_HOVER")
+    out: list[Finding] = []
+    for pre in ("INS_HNTCH_", "INS_HNTC2_"):
+        ref = _p(p, pre + "REF")
+        if not _p(p, pre + "ENABLE") or _p(p, pre + "MODE") != NOTCH_MODE_THROTTLE or not ref or not hover:
+            continue
+        if ref < NOTCH_REF_HOVER_RATIO * hover:
+            continue
+        out.append(
+            make_finding(
+                "param_audit",
+                Severity.WARN,
+                f"Throttle notch does not track: {pre}REF is {ref:.2f}",
+                f"{pre}MODE is 1 (throttle), so the notch frequency is {pre}FREQ x sqrt(throttle / {pre}REF), and it "
+                f"never goes below its minimum ({pre}FREQ x {pre}FM_RAT). {pre}REF should be the hover throttle; it "
+                f"is {ref:.2f} against a hover throttle of {hover:.2f} (MOT_THST_HOVER), so at hover and in ordinary "
+                "flight the notch stays at its minimum frequency instead of following the motor noise.",
+                recommendation=f"Set {pre}REF to the hover throttle ({hover:.2f}) and {pre}FREQ to the noise frequency "
+                "measured at hover (see recommend_tuning).",
+                message_types=["PARM"],
+                samples={"reference": round(ref, 3), "hover_throttle": round(hover, 3)},
+            )
+        )
+    return out
 
 
 @register_check
@@ -553,6 +593,7 @@ class ParamAuditCheck(Check):
                     samples={"ins_hntch_freq": 0.0},
                 )
             )
+        out.extend(_throttle_notch_reference(p) if multirotor else [])
         if _p(p, "FENCE_ENABLE"):
             amax = _p(p, "FENCE_ALT_MAX")
             rad = _p(p, "FENCE_RADIUS")

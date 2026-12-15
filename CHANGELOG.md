@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `param_audit` (Copter): **a throttle-based harmonic notch that cannot follow the motors**
+  (WARNING). With INS_HNTCH_MODE 1 the notch centre moves with the square root of throttle over
+  INS_HNTCH_REF; when REF is at least twice the learned hover throttle the notch sits far below
+  the motor noise in hover. Forum log 139585, whose cause was this setting, now has it first
+  (benchmark: top finding 43 to 44 of 74, cause first 41 to 42 and in the top three 49 to 50 of
+  67).
 - `config`: **an arm/disarm switch that disarmed the vehicle as the RC link returned** (CRITICAL).
   When the switch disarms the vehicle in flight within 10 s of the radio failsafe clearing, the
   failsafe had done its job and the switch channel brought the vehicle down; the finding says how
@@ -303,6 +309,17 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `flight_log`: **a log that opens already armed** after a refused arming is no longer read as
+  armed from its first sample. When the log persists past a refused arming and the vehicle is
+  armed later in that recording, the arm record can be missing; the armed span now starts at the
+  end of the last logging pause of 5 s or more before the first flight event. Seven logging-gap
+  warnings over the refused-arming pause disappear from four forum logs; no other finding moved.
+- `firmware`: **"EKF variance" after a landed disarm** is no longer reported. The firmware sends
+  it on the ground once the vehicle is disarmed and the filters settle; it is only kept when the
+  vehicle was still armed or was disarmed in flight. Three forum logs lost a false warning.
+- `power`: **a battery failsafe set to judge the resting voltage** (BATT_FS_VOLTSRC 1) is now
+  checked against the resting voltage (BAT.VoltR) instead of the raw one. Forum log 144337 lost a
+  low-voltage warning that the firmware never acted on.
 - `gps`: the update-rate check no longer calls the GPS unhealthy for the first half minute of a
   log that starts with one slow frame. The firmware's running average of the frame gap has run
   since boot, so it is now seeded with the log's median gap instead of its first frame. Forum log

@@ -42,6 +42,8 @@ DROP_CRIT_V = 4.0  # an even larger fast collapse -> CRITICAL
 DROP_MAX_DT_S = 0.5  # only consider deltas across gaps shorter than this (s)
 # BATT_LOW_TIMER default (AP_BattMonitor_Params.cpp), used when the log sets 0 or none.
 BATT_LOW_TIMER_DEFAULT_S = 10.0
+# BATT_FS_VOLTSRC 1 (Sag_Compensated): the voltage failsafe uses the resting-voltage estimate.
+FS_VOLTSRC_RESTING = 1
 # Design choice: a run below a threshold at the end of an armed period counts only when it
 # lasts at least this long, so the last sample or two of a crash's current spike does not.
 END_RUN_MIN_S = 1.0
@@ -296,6 +298,21 @@ class PowerCheck(Check):
             log.series_many(src, ["VoltR"], inst) if "VoltR" in log.fields(src) else (None, (None,))
         )
 
+        # BATT_FS_VOLTSRC 1: the failsafe judges the sag-compensated resting voltage, not the raw one
+        # (AP_BattMonitor_Backend::update_failsafes).
+        volt_src = log.params.get("BATT_FS_VOLTSRC" if inst == 0 else f"BATT{inst + 1}_FS_VOLTSRC")
+        what = "Pack voltage"
+        if (
+            volt_src is not None
+            and int(volt_src) == FS_VOLTSRC_RESTING
+            and t_rest is not None
+            and v_rest is not None
+        ):
+            times, volts = t_rest, v_rest
+            what = (
+                f"The resting voltage the failsafe judges (BATT_FS_VOLTSRC {FS_VOLTSRC_RESTING}, BAT.VoltR)"
+            )
+
         def rested_below(start: float, end: float, level: float) -> bool:
             """Whether the resting voltage also reached ``level`` in the run (True when not logged)."""
             if t_rest is None or v_rest is None:
@@ -347,7 +364,7 @@ class PowerCheck(Check):
                     self.id,
                     Severity.CRITICAL,
                     "Battery reached critical voltage",
-                    f"Pack voltage fell to {vmin:.2f} V, at or below the critical-voltage level "
+                    f"{what} fell to {vmin:.2f} V, at or below the critical-voltage level "
                     f"({crt:.2f} V, {source}). At this point ArduPilot's critical battery action "
                     "(typically land/RTL) is warranted; flying below it risks an in-air power loss.",
                     recommendation="Land/recover immediately on this threshold; recharge and inspect the pack before flying again.",
@@ -366,7 +383,7 @@ class PowerCheck(Check):
                     self.id,
                     Severity.WARN,
                     "Battery reached low-voltage threshold",
-                    f"Pack voltage fell to {vmin:.2f} V, at or below the low-voltage level "
+                    f"{what} fell to {vmin:.2f} V, at or below the low-voltage level "
                     f"({low:.2f} V, {source}). This is the low-battery warning point; the pack was "
                     "nearing depletion.",
                     recommendation="Shorten flights or land sooner; verify pack capacity/health and the BATT_LOW_VOLT setting.",

@@ -46,6 +46,10 @@ class Verdict:
     # Counted only while armed: Copter also announces it on the bench, disarmed, where it
     # changes nothing (a radio failsafe once RC input was seen; ArduCopter/radio.cpp).
     armed_only: bool = False
+    # While disarmed, counted only after a disarm in flight (the vehicle still falling): Copter's
+    # EKF check also runs on the ground, where EKF3 stops aiding at disarm and about a second later
+    # reports the variance it caused (ArduCopter/ekf_check.cpp has no armed test).
+    disarmed_only_after_air_disarm: bool = False
 
 
 # Matched against the start of each MSG line (case-sensitive, as the firmware writes it).
@@ -161,6 +165,7 @@ VERDICTS: tuple[Verdict, ...] = (
         Severity.WARN,
         "Firmware reported EKF variance",
         "the EKF's innovations exceeded the EKF check thresholds",
+        disarmed_only_after_air_disarm=True,
     ),
     Verdict(
         re.compile(r"GPS Glitch or Compass error"),
@@ -281,6 +286,19 @@ class FirmwareVerdictsCheck(Check):
         return []
 
     def _message_verdicts(self, log: FlightLog) -> list[Finding]:
+        from .events import inflight_disarms  # events imports this module
+
+        disarms = sorted(
+            float(r["timestamp"])
+            for r in log.get("ARM")
+            if r.get("ArmState") == 0 and isinstance(r.get("timestamp"), (int, float))
+        )
+        air = {t for t, _ in inflight_disarms(log)}
+
+        def on_ground_after_disarm(ts: float) -> bool:
+            before = [d for d in disarms if d <= ts]
+            return bool(before) and not log.was_armed_at(ts) and before[-1] not in air
+
         hits: dict[Verdict, list[tuple[float | None, str]]] = {}
         for rec in log.get("MSG"):
             text = rec.get("Message")
@@ -290,6 +308,12 @@ class FirmwareVerdictsCheck(Check):
             if v is not None:
                 ts = rec.get("timestamp")
                 if v.armed_only and isinstance(ts, (int, float)) and not log.was_armed_at(float(ts)):
+                    continue
+                if (
+                    v.disarmed_only_after_air_disarm
+                    and isinstance(ts, (int, float))
+                    and on_ground_after_disarm(float(ts))
+                ):
                     continue
                 hits.setdefault(v, []).append(
                     (float(ts) if isinstance(ts, (int, float)) else None, text.strip())
