@@ -23,7 +23,7 @@
   "cause_top3": 50,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "b5fb43c"
+   "revision": "1d4669d"
   },
   "unavailable": [
    "144203_1",
@@ -866,7 +866,7 @@
    "top_check": "attitude",
    "hit": false,
    "top3": false,
-   "onset_check": "timing",
+   "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": false,
