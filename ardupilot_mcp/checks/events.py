@@ -42,7 +42,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import low_battery_failsafe
-from .rcin import continued_auto
+from .rcin import continued_auto, radio_failsafe_recovered
 from .util import make_finding
 from .vibration import trigger_note
 
@@ -175,6 +175,14 @@ class EventsCheck(Check):
                 subsys == ERR_FAILSAFE_RADIO and ecode != 0 and ts is not None and continued_auto(log, ts, ts)
             ):
                 # Copter flew the mission on (FS_OPTIONS continue in AUTO): the rcin check judges the loss.
+                sev = Severity.WARN
+            elif (
+                subsys == ERR_FAILSAFE_RADIO
+                and ecode != 0
+                and ts is not None
+                and radio_failsafe_recovered(log, ts)
+            ):
+                # The link came back and the vehicle flew on for minutes: not what ended the flight.
                 sev = Severity.WARN
             elif subsys == ERR_FAILSAFE_BATT and ts is not None and low_battery_failsafe(log, [ts]):
                 # The ECode does not say which level fired; the battery's status line does.

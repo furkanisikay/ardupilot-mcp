@@ -30,6 +30,7 @@ from ..ardupilot_meta import mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .rcin import RECOVERED_TXT, radio_failsafe_recovered
 from .util import make_finding
 from .vibration import trigger_note
 
@@ -334,6 +335,13 @@ class FirmwareVerdictsCheck(Check):
             sev = v.severity
             if v.title == "Firmware triggered a battery failsafe" and low_battery_failsafe(log, times):
                 sev = Severity.WARN
+            recovered = (
+                v.title == "Firmware triggered a radio failsafe"
+                and bool(times)
+                and all(radio_failsafe_recovered(log, t) for t in times)
+            )
+            if recovered:
+                sev = Severity.WARN
             out.append(
                 make_finding(
                     self.id,
@@ -342,6 +350,7 @@ class FirmwareVerdictsCheck(Check):
                     f'The autopilot logged "{first_text}"{when}'
                     + (f" ({len(seen)} times)" if len(seen) > 1 else "")
                     + f": {v.meaning}. This is the firmware's own on-board conclusion, not an inference."
+                    + (RECOVERED_TXT if recovered else "")
                     + (
                         trigger_note(log, min(times) if times else None)
                         if v.title.startswith("Firmware switched on vibration")

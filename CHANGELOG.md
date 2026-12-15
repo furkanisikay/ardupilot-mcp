@@ -312,6 +312,12 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `rcin`, `firmware`, `events`: **an RC loss the vehicle flew on from** is a warning, not a
+  critical finding. When the link came back (and the radio failsafe cleared) and the vehicle was
+  still flying a minute later, the loss did not end the flight. Forum log 142836, whose flight
+  controller lost power 18 minutes after a 2.6 s loss, now leads with the recording that stopped
+  in the air (benchmark: top finding 44 to 45, cause first 42 to 43 of 67, false criticals 37 to
+  35); RC losses that ended in a crash stopped 8.5-17 s before their logs did and stay critical.
 - `attitude`: **"Heading not held" at 45 degrees** no longer reads as the full error. The
   firmware never lets its heading target lead the actual heading by more than 45 degrees and
   drags the target along past that, so a logged error at the cap means the heading ran further
@@ -322,7 +328,9 @@ All notable changes to this project are documented here. The format is based on
   end of the last logging pause of 5 s or more before the first flight event, and never before an
   "Arm:" refusal logged ahead of the flight. Seven logging-gap warnings over the refused-arming
   pause disappear from four forum logs, and forum log 146609's refused arming in LAND mode is now
-  a note: the vehicle armed after it.
+  a note: the vehicle armed after it. That warning had put a configuration finding in that log's
+  first three by accident (its cause, default tuning, is not there), so the benchmark's
+  category-in-top-three count falls from 55 to 54.
 - `firmware`: **"EKF variance" after a landed disarm** is no longer reported. The firmware sends
   it on the ground once the vehicle is disarmed and the filters settle; it is only kept when the
   vehicle was still armed or was disarmed in flight. Three forum logs lost a false warning.

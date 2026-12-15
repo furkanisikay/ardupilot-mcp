@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ardupilot_mcp.checks.events import EventsCheck
+from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
 from ardupilot_mcp.checks.rcin import RCInputCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
@@ -179,3 +181,38 @@ def test_a_loss_the_mission_flew_through_is_a_warning():
 def test_a_3_s_loss_with_a_failsafe_action_stays_critical():
     f = RCInputCheck().run(_flag_loss([(10.0, "Radio Failsafe - Returning to Launch")]))
     assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def _recovered_loss(flown_s):
+    """The _flag_loss loss (10-13 s, radio failsafe raised and cleared), then ``flown_s`` of flight."""
+    n = int((13.0 + flown_s) * 10)
+    flags = [1.0 if not 100 <= i < 130 else 2.0 for i in range(n)]
+    err = [{"TimeUS": 10_000_000, "Subsys": 5, "ECode": 1}, {"TimeUS": 13_000_000, "Subsys": 5, "ECode": 0}]
+    msg = [{"TimeUS": 10_000_000, "Message": "Radio Failsafe - Returning to Launch"}]
+    return make_flight_log(
+        {
+            "RCI2": build_series(0.0, 10.0, Flags=flags),
+            "ATT": build_series(0.0, 10.0, Roll=[0.0] * n),
+            "ERR": err,
+            "MSG": msg,
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        },
+        vehicle_kind="copter",
+    )
+
+
+def test_a_loss_the_vehicle_flew_on_from_for_minutes_is_a_warning():
+    # Forum 142836_0: a 2.6 s loss with a failsafe, then 1065 s more of flight before an unrelated end.
+    long_after = _recovered_loss(90.0)
+    f = RCInputCheck().run(long_after)
+    assert [x.severity for x in f] == [Severity.WARN]
+    assert "kept flying for at least 60 s" in f[0].explanation
+    (fw,) = [x for x in FirmwareVerdictsCheck().run(long_after) if "radio failsafe" in x.title]
+    assert fw.severity == Severity.WARN
+    (ev,) = [x for x in EventsCheck().run(long_after) if "FAILSAFE_RADIO (ECode 1)" in x.title]
+    assert ev.severity == Severity.WARN
+    # A log that ends 20 s after the loss: the loss may have ended the flight.
+    short_after = _recovered_loss(20.0)
+    assert [x.severity for x in RCInputCheck().run(short_after)] == [Severity.CRITICAL]
+    (fw,) = [x for x in FirmwareVerdictsCheck().run(short_after) if "radio failsafe" in x.title]
+    assert fw.severity == Severity.CRITICAL

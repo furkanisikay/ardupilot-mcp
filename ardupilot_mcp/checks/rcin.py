@@ -49,6 +49,15 @@ CONTINUE_AUTO_MSG = "Radio Failsafe - Continuing Auto"
 # Design choice: the announcement belongs to a loss window when it is logged this close to it
 # (RC_FS_TIMEOUT defaults to 1 s; benchmark 145382_0 logs it 0.0 s after the loss began).
 CONTINUE_AUTO_SLACK_S = 1.5
+# Design choice: a loss after whose last window the vehicle kept flying this long did not end the
+# flight. Real logs: the RC losses that ended in a crash stopped 8.5-17 s before the log did; the
+# recovered ones flew on for 217-1065 s.
+FLEW_ON_S = 60.0
+FLEW_ON_FRACTION = 0.9
+RECOVERED_TXT = (
+    f" The link came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after the last loss, "
+    "so the loss did not end the flight."
+)
 
 
 @register_check
@@ -111,7 +120,8 @@ class RCInputCheck(Check):
         failsafe = bool(np.any((flags[win] & FLAG_IN_RC_FAILSAFE) != 0))
         sev = Severity.CRITICAL if (lost_to_end or worst.duration_s >= 2.0) else Severity.WARN
         flown_on = not lost_to_end and continued_auto(log, worst.start_s, worst.end_s)
-        if flown_on:
+        recovered = not lost_to_end and not flown_on and flew_on(log, intervals)
+        if flown_on or recovered:
             sev = Severity.WARN
         fs_txt = (
             " The firmware entered RC failsafe during the loss."
@@ -119,6 +129,8 @@ class RCInputCheck(Check):
             else " The firmware did NOT report RC failsafe during the loss — check the failsafe configuration."
         )
         tail = " The link did not recover before the log ended." if lost_to_end else ""
+        if recovered:
+            tail += RECOVERED_TXT
         if flown_on:
             tail += (
                 ' The firmware announced "Radio Failsafe - Continuing Auto": FS_OPTIONS told it to fly the '
@@ -197,7 +209,8 @@ class RCInputCheck(Check):
         fs_off = log.params.get("FS_THR_ENABLE") == 0 and log.meta.vehicle_kind in ("copter", "heli")
         sev = Severity.CRITICAL if (lost_to_end or worst.duration_s >= 2.0 or fs_off) else Severity.WARN
         flown_on = not lost_to_end and continued_auto(log, worst.start_s, worst.end_s)
-        if flown_on:
+        recovered = not lost_to_end and not flown_on and flew_on(log, intervals)
+        if flown_on or recovered:
             sev = Severity.WARN
         tail = (
             " The link did not recover before the log ended, consistent with an RC-loss-induced crash."
@@ -211,6 +224,8 @@ class RCInputCheck(Check):
             )
         if fs_off:
             tail += " FS_THR_ENABLE is 0, so the radio failsafe could not catch the low throttle."
+        if recovered:
+            tail += RECOVERED_TXT
         if flown_on:
             tail += (
                 ' The firmware announced "Radio Failsafe - Continuing Auto": FS_OPTIONS told it to fly the '
@@ -249,6 +264,33 @@ class RCInputCheck(Check):
                 },
             )
         ]
+
+
+def flew_on(log: FlightLog, intervals: list) -> bool:
+    """Whether the vehicle kept flying FLEW_ON_S after the last loss window ended."""
+    return flew_on_after(log, max(iv.end_s for iv in intervals))
+
+
+def radio_failsafe_recovered(log: FlightLog, ts: float) -> bool:
+    """Whether the radio failsafe raised at ``ts`` cleared (ERR FAILSAFE_RADIO ECode 0) and the
+    vehicle then kept flying FLEW_ON_S."""
+    clears = [
+        float(r["timestamp"])
+        for r in log.get("ERR")
+        if r.get("Subsys") == 5 and r.get("ECode") == 0 and isinstance(r.get("timestamp"), (int, float))
+    ]
+    later = [c for c in clears if c >= ts]
+    return bool(later) and flew_on_after(log, min(later))
+
+
+def flew_on_after(log: FlightLog, end: float) -> bool:
+    """Whether the vehicle kept flying for FLEW_ON_S after ``end``."""
+    t = log.times("ATT")
+    after = t[(t > end) & (t <= end + FLEW_ON_S)]
+    if after.size < 2 or after[-1] - end < FLEW_ON_S - 1.0:
+        return False  # the log (or the attitude record) stopped too soon after
+    flying = log.flying_mask(after)
+    return flying is not None and float(np.mean(flying)) >= FLEW_ON_FRACTION
 
 
 def continued_auto(log: FlightLog, start_s: float, end_s: float) -> bool:
