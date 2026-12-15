@@ -197,3 +197,17 @@ def test_a_thrust_loss_on_an_underpowered_copter_names_it():
     alone = make_finding("thrust_loss", Severity.CRITICAL, "Thrust loss on motor 4", "x.")
     link_thrust_loss_to_underpowered([alone])
     assert alone.explained_by == []
+
+
+def test_an_attitude_loss_during_a_thrust_loss_names_it():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_thrust_loss
+
+    loss = make_finding(
+        "thrust_loss", Severity.CRITICAL, "Thrust loss on motor 1", "x.", time_start_s=645.5, time_end_s=646.5
+    )
+    att = _att(645.8, 650.0)
+    link_attitude_loss_to_thrust_loss([att, loss])
+    assert att.explained_by == [loss.title] and "thrust loss had begun 0.3 s" in att.explanation
+    early = _att(640.0, 650.0)  # lost before the motor did: not its consequence
+    link_attitude_loss_to_thrust_loss([early, loss])
+    assert early.explained_by == []

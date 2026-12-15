@@ -21,7 +21,8 @@ All notable changes to this project are documented here. The format is based on
   critical finding at all and now leads with it; the motor-failure logs 138534 and 146546 now lead
   with the failed motor instead of the attitude loss it caused. Category first 37 to 40, in the
   top three 47 to 50; cause first 39 to 40 and in the top three 43 to 45 of 59. The pattern
-  appears in no flight without a thrust loss.
+  appears in no flight without a thrust loss. An attitude loss that starts while a thrust loss is
+  under way now names it as its explanation.
 - `motors` (Copter): **underpowered** (WARN). A copter that hovers at 62% throttle or more
   (MOT_THST_HOVER, else the in-flight median of CTUN.ThO) has little thrust left for climbing,
   wind and attitude corrections; ArduPilot calls 0.2-0.6 the usual range. A thrust-loss finding

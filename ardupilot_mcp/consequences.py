@@ -184,6 +184,25 @@ def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding
     return findings
 
 
+def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
+    """An attitude CRITICAL that starts during a thrust loss already under way names it."""
+    losses = [f for f in findings if f.check_id == "thrust_loss" and f.severity == Severity.CRITICAL]
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id != "attitude" or f.severity != Severity.CRITICAL or t is None:
+            continue
+        for m in losses:
+            m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
+            if m0 is None or m1 is None or not m0 <= t <= m1 + SLACK_S or m.title in f.explained_by:
+                continue
+            f.explained_by.append(m.title)
+            f.explanation += (
+                f" The thrust loss had begun {t - m0:.1f} s before (see the thrust-loss finding): the attitude "
+                "was lost because that motor stopped producing its share of thrust."
+            )
+    return findings
+
+
 def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
     """A thrust-loss finding on a copter that hovers above the usual throttle range names it.
 

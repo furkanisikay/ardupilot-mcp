@@ -15,6 +15,7 @@ from .checks.base import Check, get_checks
 from .consequences import (
     downgrade_rejections_after_loss_of_control,
     explanations_first,
+    link_attitude_loss_to_thrust_loss,
     link_attitude_loss_to_yaw_imbalance,
     link_position_rejections_to_late_gps,
     link_recording_end_to_loss_of_control,
@@ -79,6 +80,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_yaw_imbalance(findings)
     # A thrust-loss finding on a copter that hovers high in its throttle range names that.
     findings = link_thrust_loss_to_underpowered(findings)
+    # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
+    findings = link_attitude_loss_to_thrust_loss(findings)
     # A recording that ended armed at the end of a loss of control names it.
     findings = link_recording_end_to_loss_of_control(findings)
     # Flags after-impact findings (it must run before sorting).
