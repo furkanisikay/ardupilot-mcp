@@ -75,6 +75,15 @@ VERDICTS: tuple[Verdict, ...] = (
     # ERR and mode-change records say the same in an onboard log (and are merged with it);
     # in a telemetry log this line is the only record of the failsafe.
     Verdict(
+        # FS_OPTIONS bit 0 (RC_CONTINUE_IF_AUTO): the failsafe took no action and the mission flew on.
+        re.compile(r"Radio Failsafe - Continuing Auto"),
+        Severity.WARN,
+        "Radio failsafe: the mission continued",
+        "the autopilot lost valid RC input for longer than the failsafe timeout and, as FS_OPTIONS "
+        "asks (continue in AUTO), took no action and flew the mission on",
+        armed_only=True,
+    ),
+    Verdict(
         re.compile(r"Radio(?: \+ Battery)? Failsafe(?! Cleared)"),
         Severity.CRITICAL,
         "Firmware triggered a radio failsafe",
@@ -302,10 +311,38 @@ class FirmwareVerdictsCheck(Check):
 
 
 def _recommendation(v: Verdict) -> str:
-    if "crash" in v.title.lower():
+    t = v.title.lower()
+    if "crash" in t:
         return "Work backwards from the crash time: what failed first (see the incident timeline)."
-    if "Yaw" in v.title:
+    if "thrust loss" in t:
+        return (
+            "Inspect the motors, ESCs and propellers (the VTOL lift motors on a QuadPlane) and check the power "
+            "margin: a motor held at full output was not producing the thrust asked of it."
+        )
+    if "yaw imbalance" in t:
         return "Check motor mounts are straight and props are on the right motors and the right way up."
-    if "Vibration" in v.title:
+    if "vibration" in t:
         return "Reduce vibration (balance props, soft-mount the flight controller) before flying again."
+    if "radio" in t:
+        return (
+            "Check the RC link (receiver power, antenna placement, range, binding) and that the failsafe action "
+            "(FS_THR_ENABLE, FS_OPTIONS) is the one you want."
+        )
+    if "battery" in t:
+        return (
+            "Check the pack's capacity and health against the flight time, and the battery failsafe levels "
+            "(BATT_LOW_VOLT, BATT_CRT_VOLT, BATT_LOW_MAH) for its cell count."
+        )
+    if "gcs" in t:
+        return "Check the telemetry link and the GCS failsafe settings (FS_GCS_ENABLE, FS_GCS_TIMEOUT)."
+    if "transition" in t:
+        return (
+            "Check why airspeed did not reach AIRSPEED_MIN (ARSPD_FBW_MIN before Plane 4.5) within Q_TRANS_FAIL: "
+            "forward motor thrust, tilt servos, the airspeed sensor."
+        )
+    if "assisted" in t:
+        return (
+            "Find why fixed-wing flight could not hold its attitude or height (tuning, airspeed, centre of "
+            "gravity); Q_ASSIST_ANGLE and Q_ASSIST_ALT set when the VTOL motors step in."
+        )
     return "Check the sensors behind the estimate (GPS, compass, vibration) around that time."

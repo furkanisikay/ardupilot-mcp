@@ -131,6 +131,7 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 | Check | Category | Vehicles | Logs | Needs | What it reports |
 |---|---|---|---|---|---|
 | `integrity` | integrity | all | `.bin` | — | Reports whether the log parsed cleanly, was truncated/partial, or stopped while armed. |
+| `rcin` | rc | all | `.bin`, `.tlog` | `RCIN` | Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels dropping to a low/no-pulse value together. |
 | `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE. |
 | `events` | events | all | `.bin`, `.tlog` | — | Errors, failsafes and the flight mode/event timeline from ERR/MODE/EV. |
 | `firmware` | events | all | `.bin`, `.tlog` | — | In-flight conclusions the autopilot logged itself: crash disarm, EKF failsafe, yaw imbalance, vibration compensation, and failsafe-driven mode changes (MODE.Rsn). |
@@ -144,7 +145,6 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 | `motors` | motors | copter | `.bin`, `.tlog` | `RCOU` | Per-motor PWM output balance and saturation from RCOU (multirotor only). |
 | `thrust_loss` | motors | copter, heli | `.bin`, `.tlog` | — | Firmware thrust-loss detection (message, ERR, MOTB thrust boost) and the same signature in the motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle. |
 | `esc` | motors | copter, plane | `.bin`, `.tlog` | — | Motors losing power while still commanded (battery current collapses, voltage holds, the log continues) and ESC temperatures against the ESC firmware's thermal-protection range. |
-| `rcin` | rc | all | `.bin`, `.tlog` | `RCIN` | Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels dropping to a low/no-pulse value together. |
 | `timing` | performance | all | `.bin` | — | Logging gaps / main-loop stalls (IMU/ATT/VIBE timing) and PM scheduler long-loop overruns. |
 | `health` | integrity | all | `.bin`, `.tlog` | — | The autopilot's own record of a watchdog reset (WDOG / WDG:), a stalled main loop (MON) and internal errors (PM.InE, 'Internal errors 0x..'). |
 | `config` | config | all | `.bin`, `.tlog` | — | Risky safety configuration in parameters (ARMING_CHECK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm switch on a stick channel). |

@@ -113,3 +113,25 @@ def test_vtol_thrust_loss_is_reported_by_the_firmware_check():
     f = [x for x in FirmwareVerdictsCheck().run(log) if "thrust loss" in x.title]
     assert [(x.title, x.severity) for x in f] == [("Firmware detected VTOL thrust loss", Severity.CRITICAL)]
     assert f[0].evidence.samples["motor"] == 1  # the suspect motor (index + 1)
+
+
+def test_radio_failsafe_that_continued_the_mission_is_a_warning_with_an_rc_recommendation():
+    log = make_flight_log(
+        {
+            "MSG": [{"TimeUS": 5_000_000, "Message": "Radio Failsafe - Continuing Auto"}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+    )
+    f = [x for x in FirmwareVerdictsCheck().run(log) if "Radio" in x.title]
+    assert [(x.severity, x.title) for x in f] == [(Severity.WARN, "Radio failsafe: the mission continued")]
+    assert f[0].recommendation.startswith("Check the RC link")
+
+
+def test_every_firmware_verdict_gets_a_recommendation_for_its_own_subject():
+    from ardupilot_mcp.checks.firmware import VERDICTS, _recommendation
+
+    for v in VERDICTS:
+        rec = _recommendation(v)
+        if rec.startswith("Check the sensors"):
+            # Only estimator verdicts point at the sensors behind the estimate.
+            assert any(k in v.title for k in ("EKF", "GPS", "dead reckoning")), v.title

@@ -43,6 +43,13 @@ _PRIMARY = ("C1", "C2", "C3", "C4")  # roll, pitch, throttle, yaw
 FLAG_HAS_VALID_INPUT = 1
 FLAG_IN_RC_FAILSAFE = 2
 
+# Copter's radio failsafe in AUTO with FS_OPTIONS bit 0 (RC_CONTINUE_IF_AUTO) takes no action and
+# announces "Radio Failsafe - Continuing Auto" (announce_failsafe, ArduCopter/events.cpp, Copter-4.6.3).
+CONTINUE_AUTO_MSG = "Radio Failsafe - Continuing Auto"
+# Design choice: the announcement belongs to a loss window when it is logged this close to it
+# (RC_FS_TIMEOUT defaults to 1 s; benchmark 145382_0 logs it 0.0 s after the loss began).
+CONTINUE_AUTO_SLACK_S = 1.5
+
 
 @register_check
 class RCInputCheck(Check):
@@ -103,12 +110,20 @@ class RCInputCheck(Check):
         win = (times >= worst.start_s) & (times <= worst.end_s)
         failsafe = bool(np.any((flags[win] & FLAG_IN_RC_FAILSAFE) != 0))
         sev = Severity.CRITICAL if (lost_to_end or worst.duration_s >= 2.0) else Severity.WARN
+        flown_on = not lost_to_end and continued_auto(log, worst.start_s, worst.end_s)
+        if flown_on:
+            sev = Severity.WARN
         fs_txt = (
             " The firmware entered RC failsafe during the loss."
             if failsafe
             else " The firmware did NOT report RC failsafe during the loss — check the failsafe configuration."
         )
         tail = " The link did not recover before the log ended." if lost_to_end else ""
+        if flown_on:
+            tail += (
+                ' The firmware announced "Radio Failsafe - Continuing Auto": FS_OPTIONS told it to fly the '
+                "mission on without the pilot, and the link came back, so the loss did not change the flight."
+            )
         return [
             make_finding(
                 self.id,
@@ -181,6 +196,9 @@ class RCInputCheck(Check):
         # With FS_THR_ENABLE 0 nothing catches a throttle that low: it goes to the motors.
         fs_off = log.params.get("FS_THR_ENABLE") == 0 and log.meta.vehicle_kind in ("copter", "heli")
         sev = Severity.CRITICAL if (lost_to_end or worst.duration_s >= 2.0 or fs_off) else Severity.WARN
+        flown_on = not lost_to_end and continued_auto(log, worst.start_s, worst.end_s)
+        if flown_on:
+            sev = Severity.WARN
         tail = (
             " The link did not recover before the log ended, consistent with an RC-loss-induced crash."
             if lost_to_end
@@ -193,6 +211,11 @@ class RCInputCheck(Check):
             )
         if fs_off:
             tail += " FS_THR_ENABLE is 0, so the radio failsafe could not catch the low throttle."
+        if flown_on:
+            tail += (
+                ' The firmware announced "Radio Failsafe - Continuing Auto": FS_OPTIONS told it to fly the '
+                "mission on without the pilot, and the link came back, so the loss did not change the flight."
+            )
         modes = [
             float(r["timestamp"])
             for r in log.get("MODE")
@@ -226,3 +249,15 @@ class RCInputCheck(Check):
                 },
             )
         ]
+
+
+def continued_auto(log: FlightLog, start_s: float, end_s: float) -> bool:
+    """Copter announced it flew the mission on through this loss (FS_OPTIONS bit 0, events.cpp)."""
+    if log.meta.vehicle_kind not in ("copter", "heli"):
+        return False
+    for rec in log.get("MSG"):
+        text, ts = rec.get("Message"), rec.get("timestamp")
+        if isinstance(text, str) and ts is not None and text.strip() == CONTINUE_AUTO_MSG:
+            if start_s - CONTINUE_AUTO_SLACK_S <= float(ts) <= end_s + CONTINUE_AUTO_SLACK_S:
+                return True
+    return False

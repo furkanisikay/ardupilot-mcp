@@ -154,3 +154,28 @@ def test_rc_failsafe_tested_on_the_ground_is_not_an_in_flight_loss():
         {"RCIN": rcin, "RCI2": rci2, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind="plane"
     )
     assert RCInputCheck().run(log) == []
+
+
+def _flag_loss(msgs, vehicle_kind="copter"):
+    """Valid RC input, lost (failsafe flag set) from 10 s to 13 s, back until 20 s."""
+    n = 200
+    flags = [1.0 if not 100 <= i < 130 else 2.0 for i in range(n)]
+    rci2 = build_series(0.0, 10.0, Flags=flags)
+    msg = [{"TimeUS": int(t * 1e6), "Message": m} for t, m in msgs]
+    return make_flight_log(
+        {"RCI2": rci2, "MSG": msg, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind=vehicle_kind
+    )
+
+
+def test_a_loss_the_mission_flew_through_is_a_warning():
+    # Copter in AUTO with FS_OPTIONS continue-in-AUTO: no action, the link came back.
+    f = RCInputCheck().run(
+        _flag_loss([(10.0, "Radio Failsafe - Continuing Auto"), (13.0, "Radio Failsafe Cleared")])
+    )
+    assert [x.severity for x in f] == [Severity.WARN]
+    assert "Continuing Auto" in f[0].explanation
+
+
+def test_a_3_s_loss_with_a_failsafe_action_stays_critical():
+    f = RCInputCheck().run(_flag_loss([(10.0, "Radio Failsafe - Returning to Launch")]))
+    assert [x.severity for x in f] == [Severity.CRITICAL]

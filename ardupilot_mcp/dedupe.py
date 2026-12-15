@@ -88,6 +88,7 @@ VERDICT_TOPICS: dict[str, str] = {
     "Firmware reported a GPS glitch or compass error": "gps",
     "Firmware fell back to dead reckoning": "ekf",
     "Firmware triggered a radio failsafe": "radio",
+    "Radio failsafe: the mission continued": "radio",
     "Firmware triggered a battery failsafe": "battery",
     "Firmware triggered a GCS failsafe": "gcs",
     "Firmware detected VTOL thrust loss": "thrust_loss",

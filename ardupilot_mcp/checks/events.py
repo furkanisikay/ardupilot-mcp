@@ -41,11 +41,13 @@ from ..ardupilot_meta import (
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .rcin import continued_auto
 from .util import make_finding
 from .vibration import trigger_note
 
 # LogErrorSubsystem::FAILSAFE_VIBE (AP_Logger.h): the vibration compensation switching on.
 ERR_FAILSAFE_VIBE = 29
+ERR_FAILSAFE_RADIO = 5
 
 # EV names that mark the key lifecycle of a flight (decoded via ev_name).
 # Verified against ArduPilot's LogEvent enum (AP_Logger.h, Copter-4.5.7): there is
@@ -193,6 +195,11 @@ class EventsCheck(Check):
             )
             if disarmed:
                 sev = Severity.INFO
+            elif (
+                subsys == ERR_FAILSAFE_RADIO and ecode != 0 and ts is not None and continued_auto(log, ts, ts)
+            ):
+                # Copter flew the mission on (FS_OPTIONS continue in AUTO): the rcin check judges the loss.
+                sev = Severity.WARN
             kind = "failsafe/critical fault" if critical else "subsystem error"
             detail = (
                 f" The vehicle could not switch to {mode_name(ecode, log.meta.vehicle_kind)}."

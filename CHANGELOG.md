@@ -187,6 +187,18 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `rcin`, `firmware`, `events` (Copter): **an RC loss the mission flew through is a warning, not a
+  critical.** In AUTO with FS_OPTIONS set to continue the mission, Copter's radio failsafe takes no
+  action and announces "Radio Failsafe - Continuing Auto". When the link came back, the loss, the
+  firmware's announcement and its ERR record are now a warning that says so; a loss to the end of
+  the log, or one where the failsafe acted, stays critical. Benchmark 145382_0 (pitch oscillation in
+  AUTO turns, a 3 s loss that changed nothing) no longer leads with it: false criticals 27 -> 26,
+  21 of them before the impact.
+- `firmware`: **each firmware verdict recommends a fix for its own subject.** Radio, battery and GCS
+  failsafes, thrust loss, yaw imbalance, vibration compensation and the QuadPlane transition and
+  assist verdicts all told the reader to "check the sensors behind the estimate"; the title match
+  was case-sensitive and covered only three verdicts. Only the EKF, GPS and dead-reckoning verdicts
+  keep that advice now.
 - `attitude` (Plane): a turn reversal in AUTO was a critical tracking failure. Plane's roll and
   pitch controllers follow their demand with a time constant (RLL2SRV_TCONST, PTCH2SRV_TCONST),
   so when the demand jumps from +45 to -45 deg the aircraft lags it for about a second. A
