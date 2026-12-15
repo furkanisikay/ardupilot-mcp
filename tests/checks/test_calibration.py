@@ -257,3 +257,105 @@ def test_an_unused_compass_is_not_judged():
         }
     )
     assert findings == []
+
+
+def _sticks(roll, yaw, params, kind="copter"):
+    from tests.helpers import build_series
+
+    n = len(roll)
+    rcin = build_series(0.0, 10.0, C1=roll, C2=[1500.0] * n, C3=[1300.0] * n, C4=yaw)
+    return make_flight_log(
+        {"RCIN": rcin, "EV": [{"TimeUS": 0, "Id": 10}]},
+        params=params,
+        vehicle_type="ArduCopter",
+        vehicle_kind=kind,
+    )
+
+
+_TRIMS = {"RC1_TRIM": 1500.0, "RC2_TRIM": 1500.0, "RC4_TRIM": 1500.0}
+
+
+def test_a_stick_resting_outside_its_trim_deadzone_is_a_warning():
+    roll = [1470.0] * 80 + [1300.0] * 20  # rests 30 us below the trim, beyond RC1_DZ 20
+    f = [x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, _TRIMS)) if "Stick" in x.title]
+    assert [x.title for x in f] == ["Stick rests outside its trim deadzone (roll)"]
+    assert f[0].severity == Severity.WARN
+    assert f[0].evidence.samples["roll_rest_us"] == 1470.0
+    assert f[0].evidence.samples["roll_rest_outside_share"] == 0.8
+
+
+def test_a_short_rest_off_the_trim_counts_from_two_percent():
+    # The pilot flew around the centre most of the time; the released stick sat 112 us off the
+    # trim for 3% of the samples (143210_0's roll stick: 4.6%).
+    flown = [1450.0 + i for i in range(97)]  # each value seen once
+    f = [
+        x
+        for x in CalibrationCheck().run(_sticks([1388.0] * 3 + flown, [1500.0] * 100, _TRIMS))
+        if "Stick" in x.title
+    ]
+    assert f and f[0].evidence.samples["roll_rest_outside_share"] == 0.03
+    once = [1388.0] + flown + [1600.0, 1601.0]  # a single sample is not a rest
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(once, [1500.0] * 100, _TRIMS)) if "Stick" in x.title
+    ]
+
+
+def test_a_stick_resting_inside_its_deadzone_is_clean():
+    roll = [1485.0] * 100  # 15 us off, inside RC1_DZ 20
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, _TRIMS)) if "Stick" in x.title
+    ]
+
+
+def test_a_set_deadzone_param_is_used():
+    roll = [1470.0] * 100
+    params = {**_TRIMS, "RC1_DZ": 40.0}
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, params)) if "Stick" in x.title
+    ]
+
+
+def test_a_held_full_deflection_is_not_a_centre():
+    roll = [1900.0] * 100  # 400 us from the trim: a held stick, not a centre
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, _TRIMS)) if "Stick" in x.title
+    ]
+
+
+def test_planes_are_not_judged_for_stick_centres():
+    roll = [1470.0] * 100
+    log = _sticks(roll, [1500.0] * 100, _TRIMS, kind="plane")
+    assert not [x for x in CalibrationCheck().run(log) if "Stick" in x.title]
+
+
+def _turning_plane(mirrored):
+    # Forum log 33501: a plane whose attitude banked away from every GPS turn and pitched against
+    # the flight path (AHRS_ORIENTATION not matching the board).
+    import math
+
+    from tests.helpers import build_series
+
+    n = 300  # 60 s at 5 Hz, turning right at 10 deg/s, climbing and descending
+    crs = [(i * 2.0) % 360 for i in range(n)]
+    vz = [-3.0 * math.sin(i / 15.0) for i in range(n)]
+    path = [math.degrees(math.atan2(-v, 20.0)) for v in vz]
+    sign = -1.0 if mirrored else 1.0
+    gps = build_series(0.0, 5.0, Status=[3] * n, Spd=[20.0] * n, GCrs=crs, VZ=vz)
+    att = build_series(0.0, 5.0, Roll=[sign * 30.0] * n, Pitch=[sign * p for p in path])
+    stat = build_series(0.0, 5.0, isFlying=[1] * n)
+    log = make_flight_log(
+        {"GPS": gps, "ATT": att, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]},
+        params={"AHRS_ORIENTATION": 4},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    return [f for f in CalibrationCheck().run(log) if "mirrored" in f.title]
+
+
+def test_a_plane_attitude_mirrored_against_gps_turns_is_critical():
+    (f,) = _turning_plane(mirrored=True)
+    assert f.severity == Severity.CRITICAL
+    assert f.evidence.samples["bank_against_turn_share"] == 1.0
+    assert f.evidence.samples["pitch_path_correlation"] < -0.9
+    assert "AHRS_ORIENTATION 4" in f.explanation
+    assert _turning_plane(mirrored=False) == []

@@ -131,12 +131,64 @@ def test_saturated_throttle_output_counts_like_the_firmware_upper_limit():
     assert f.severity == Severity.WARN
 
 
-def test_large_requested_lean_is_excluded():
-    assert ThrustLossCheck().run(_flight(des_roll=25.0)) == []
+def test_large_requested_lean_is_not_the_firmware_pattern():
+    # Outside the firmware's 15 deg lean gate; the motor pattern still ends in a 30 deg error.
+    (f,) = ThrustLossCheck().run(_flight(des_roll=25.0))
+    assert f.title == "Thrust loss on motor 2"
+    assert f.evidence.samples["peak_err_deg"] > 30
 
 
-def test_lost_attitude_control_is_excluded():
-    assert ThrustLossCheck().run(_flight(roll=-35.0)) == []
+def test_a_pinned_motor_that_ends_in_lost_attitude_is_a_critical_thrust_loss():
+    (f,) = ThrustLossCheck().run(_flight(roll=-35.0))
+    assert f.severity == Severity.CRITICAL
+    assert f.title == "Thrust loss on motor 2"
+    assert "tilting toward that motor's side" in f.explanation
+    assert f.evidence.time_start_s == 10.0  # when the motor first reached maximum
+
+
+def test_a_tilt_away_from_the_pinned_motor_is_not_its_thrust_loss():
+    # Motor 2 (left on a plus frame) pinned, but the vehicle rolls right: not that motor failing.
+    assert ThrustLossCheck().run(_flight(roll=40.0)) == []
+
+
+def test_attitude_lost_before_the_motor_pinned_is_not_its_thrust_loss():
+    # A tumble (collision, earlier fault) pins motors as the controller fights it; the motor
+    # was not what failed when the attitude was already gone before it reached maximum.
+    n_hover, n_tumble, n_fault = 160, 40, 60
+    att = build_series(
+        0.0,
+        20.0,
+        DesRoll=[0.2] * (n_hover + n_tumble + n_fault),
+        Roll=[0.2] * n_hover + [-60.0] * (n_tumble + n_fault),
+        DesPitch=[0.1] * (n_hover + n_tumble + n_fault),
+        Pitch=[0.1] * (n_hover + n_tumble + n_fault),
+    )
+    assert ThrustLossCheck().run(_flight(thr_in=0.4, thr_out=0.4, climb=0.0, extra={"ATT": att})) == []
+
+
+def test_a_copter_spinning_before_the_motor_pinned_is_not_under_control():
+    # Rolling over at 360 deg/s it passes level each turn: one level sample is not control.
+    n_hover, n_spin, n_fault = 160, 40, 60
+    spin = [((-18.0 * i + 180) % 360) - 180 for i in range(n_spin + n_fault)]
+    att = build_series(
+        0.0,
+        20.0,
+        DesRoll=[0.2] * (n_hover + n_spin + n_fault),
+        Roll=[0.2] * n_hover + spin,
+        DesPitch=[0.1] * (n_hover + n_spin + n_fault),
+        Pitch=[0.1] * (n_hover + n_spin + n_fault),
+    )
+    assert ThrustLossCheck().run(_flight(thr_in=0.4, thr_out=0.4, climb=0.0, extra={"ATT": att})) == []
+
+
+def test_a_pinned_motor_at_low_throttle_under_control_is_not_reported():
+    # A copter with power to spare holds one motor high in a manoeuvre: not a loss on its own.
+    assert ThrustLossCheck().run(_flight(thr_in=0.5, thr_out=0.4)) == []
+
+
+def test_a_pinned_motor_at_low_throttle_that_loses_attitude_is_reported():
+    (f,) = ThrustLossCheck().run(_flight(thr_in=0.5, thr_out=0.4, roll=-35.0))
+    assert f.severity == Severity.CRITICAL and f.evidence.samples["motor"] == 2
 
 
 def test_opposite_not_lowest_is_not_the_signature():

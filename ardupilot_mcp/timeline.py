@@ -9,10 +9,12 @@ by ordering events in time. It never claims causation; it only says what came
 first and what came after.
 
 * **Impact**: the earliest of an ERR CRASH_CHECK onset (Subsys 12), the firmware's
-  "Crash: Disarming" message, or the log ending while still armed.
+  "Crash: Disarming" message, or the log ending while still armed; on a plane also a hard
+  touchdown after the flare, an abrupt stop from flying speed, or a log that ends mid-dive.
 * **Onset**: the earliest anomaly while armed and before the impact: a firmware
   verdict message, a failsafe-driven mode change (MODE.Rsn), an ERR onset, or the
-  start of a WARN/CRITICAL finding.
+  start of a WARN/CRITICAL finding. With an impact, only the armed period that ends
+  in it counts: an anomaly from an earlier flight (before a disarm) is listed, not the onset.
 * Findings that start at or after the impact are flagged ``after_impact``.
 
 Sources: ArduCopter/crash_check.cpp, libraries/AP_Vehicle/ModeReason.h,
@@ -21,8 +23,11 @@ libraries/AP_Logger/AP_Logger.h (LogErrorSubsystem CRASH_CHECK = 12), Copter-4.6
 
 from __future__ import annotations
 
+import numpy as np
+
 from .ardupilot_meta import ERR_EKF_PRIMARY, err_subsystem_name, ev_name, mode_name
 from .checks.firmware import FAILSAFE_REASONS, verdict_for
+from .checks.gps import FIX_3D
 from .flight_log import FlightLog
 from .model import Finding, IncidentTimeline, Severity, TimelineEvent
 
@@ -36,13 +41,67 @@ _CONTEXT_EVENTS = {10, 11, 15, 17, 18, 28, 54}
 # Design choice: findings starting this close after the impact time are still
 # "after impact" (the impact sample and its own aftermath share a timestamp).
 IMPACT_SLACK_S = 0.0
+# A plane has no crash check of its own. Design choice: it hit the ground when, armed, its GPS
+# ground speed (first receiver) fell from at least STOP_FROM_MS to at most STOP_TO_MS within
+# STOP_WINDOW_S, the first IMU's vertical acceleration moved at least STOP_JOLT_MS2 away from 1 g
+# in that window (from 1 s before), and in the STOP_SINK_LOOKBACK_S before that jolt GPS VZ showed
+# a descent of at least STOP_SINK_MS. Measured on the 13 benchmark and 4 forum Plane logs: it marks
+# 3 of the 8 labelled crashes and one forum crash (sinking 5.1-13.2 m/s, jolts 71-92 m/s^2) and
+# nothing else; a MANUAL glide-in with the throttle cut (2.4 m/s, 43 m/s^2, disarmed 4 s later)
+# is the one stop the sink gate leaves out. Hard touchdowns after a flare are landing.py's.
+STOP_FROM_MS = 8.0
+STOP_TO_MS = 1.0
+STOP_WINDOW_S = 2.5
+STOP_JOLT_MS2 = 40.0
+STOP_SINK_MS = 4.0
+STOP_SINK_LOOKBACK_S = 3.0
+# Design choice: a plane log that stops while the plane is still flying and sinking stopped within
+# a fraction of a second of the impact (before or after it), so the end of the recording is the
+# impact: in its last END_DIVE_WINDOW_S the first GPS receiver, holding a 3D fix, read a ground
+# speed of STOP_FROM_MS or more and a descent of STOP_SINK_MS or more. Measured on the same Plane logs: 4 of the 5 labelled
+# crashes the stop rule misses end so (18.9-39.5 m/s, sinking 6.5-67.2 m/s); every other log ends
+# at rest (0.9 m/s at most), so no log that ends in normal flight was there to test against.
+END_DIVE_WINDOW_S = 1.0
+END_DIVE_LABEL = "log ended in a dive at flying speed"
+# A log that ends armed is the impact only when the last armed stretch shows flight: Copter's
+# NOT_LANDED event, or a barometric altitude range or GPS ground speed of at least these. Design
+# choice: forum log 145787_1 (armed on the bench for 4 s, never took off) reads 0.2 m and 0.1 m/s;
+# the 11 other logs that end armed, on the benchmark and 4 forum pools, read 2.1 m or more.
+LEFT_GROUND_ALT_M = 1.0
+# A log that stops within END_FALL_AFTER_DISARM_S of a disarm while the first GPS receiver, holding
+# a 3D fix, reads a descent of STOP_SINK_MS or more in its last END_DIVE_WINDOW_S fell after the
+# disarm, and the end of the log is the impact. Design choice: forum log 144992 (a quadplane
+# disarmed at 20 m by a stick-mapped switch) ends 3.2 s after the disarm sinking 15.7 m/s; of the
+# other logs that end disarmed on the benchmark and 4 forum pools, the one that still reads a
+# descent (145382_0, 7.4 m/s from a GPS on the ground) ends 14 s after its disarm.
+END_FALL_AFTER_DISARM_S = 5.0
+END_FALL_LABEL = "log ended falling after a disarm"
+LEFT_GROUND_SPEED_MS = 1.0
+GRAVITY = 9.80665
+# A log that ends armed after the vehicle lay still for REST_END_S or more did not stop at the
+# impact. Still: the first IMU's rotation under REST_GYRO_RADS and its acceleration within
+# REST_ACC_MS2 of 1 g, and the first GPS under LEFT_GROUND_SPEED_MS. The impact is the largest
+# jolt of STOP_JOLT_MS2 or more in the REST_JOLT_LOOKBACK_S before the stillness; without one the
+# vehicle landed and the log has no impact. Design choice: of the 12 logs that end armed on the
+# benchmark and 4 forum pools, three end still for 6.8-79 s: forum 142142_0 (a VTOL that lost
+# motor power, 93 m/s^2 then 65 s still) and two landings (21 and 22 m/s^2); the rest move until
+# the last 0.2 s.
+REST_END_S = 5.0
+REST_GYRO_RADS = 0.2
+REST_ACC_MS2 = 2.0
+REST_JOLT_LOOKBACK_S = 3.0
+REST_LABEL = "jolt before the vehicle lay still, armed, to the end of the log"
 
 
 def _num(v: object) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def _in_armed(t: float, armed: list[tuple[float, float]]) -> bool:
+def _in_armed(t: float, armed: list[tuple[float, float]], never_armed: bool = False) -> bool:
+    """Whether ``t`` falls in an armed interval. Unknown arming counts as armed; a log that
+    records arming and never armed (a .tlog of the vehicle on the bench) has no armed time."""
+    if never_armed:
+        return False
     return not armed or any(a <= t <= b for a, b in armed)
 
 
@@ -78,11 +137,21 @@ def log_ended_armed(log: FlightLog, armed: list[tuple[float, float]] | None = No
     start = armed[-1][0]
     disarms = [_num(r.get("timestamp")) for r in log.get("EV") if r.get("Id") == 11]
     disarms += [_num(r.get("timestamp")) for r in log.get("ARM") if r.get("ArmState") == 0]
+    # 4.x writes each arm twice (EV ARMED and ARM), so count the larger of the two.
+    arms = max(
+        sum(1 for r in log.get("EV") if r.get("Id") == 10),
+        sum(1 for r in log.get("ARM") if r.get("ArmState") == 1),
+    )
+    # Re-armed with no disarm in between: this log's disarm records did not reach the file
+    # (a Copter 3.2 log re-armed four times with none), so a missing last one proves nothing.
+    if arms >= 2 and not disarms:
+        return False
     return not any(t is not None and t >= start for t in disarms)
 
 
 def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     armed = log.armed_intervals()
+    never_armed = log.never_armed
     events: list[TimelineEvent] = []
     anomalies: list[tuple[float, str, str]] = []  # (time, source, label)
     impacts: list[tuple[float, str]] = []
@@ -98,7 +167,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         events.append(TimelineEvent(time_s=t, source="firmware", label=label, severity=v.severity, phase=""))
         if label.startswith("Crash: Disarming"):
             impacts.append((t, f'firmware "{label}"'))
-        elif _in_armed(t, armed):
+        elif _in_armed(t, armed, never_armed):
             anomalies.append((t, "firmware", label))
 
     for rec in log.get("ERR"):
@@ -117,7 +186,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         events.append(TimelineEvent(time_s=t, source="err", label=label, severity=Severity.WARN, phase=""))
         if int(sub) == ERR_CRASH_CHECK and int(code) == ERR_CRASH_CODE_CRASH:
             impacts.append((t, label))
-        elif _in_armed(t, armed):
+        elif _in_armed(t, armed, never_armed):
             anomalies.append((t, "err", label))
 
     for rec in log.get("MODE"):
@@ -139,7 +208,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
                 time_s=t, source="mode", label=label, severity=Severity.WARN if reason else None, phase=""
             )
         )
-        if reason and _in_armed(t, armed):
+        if reason and _in_armed(t, armed, never_armed):
             anomalies.append((t, "mode", label))
 
     for rec in log.get("EV"):
@@ -151,9 +220,26 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     # A telemetry log that stops while armed is the radio link or the ground station
     # stopping, so it is not taken as the impact (a caveat says so below).
     telemetry_cut = ended_armed and log.is_telemetry
-    if ended_armed and not telemetry_cut and log.meta.duration_s is not None:
+    on_ground = ended_armed and not telemetry_cut and not _left_ground(log, armed[-1][0])
+    rest = _final_rest(log) if ended_armed and not telemetry_cut and not on_ground else None
+    if rest is not None:
+        if rest[1] is not None:
+            impacts.append((rest[1], REST_LABEL))
+    elif ended_armed and not telemetry_cut and not on_ground and log.meta.duration_s is not None:
         impacts.append((float(log.meta.duration_s), "log ended while armed"))
+    elif (dive := _plane_ended_in_dive(log, armed, never_armed)) is not None:
+        impacts.append((dive, END_DIVE_LABEL))
+    elif (fall := _ended_falling_after_disarm(log)) is not None:
+        impacts.append((fall, END_FALL_LABEL))
 
+    for f in findings:
+        # A hard touchdown at the end of the log's last automatic landing (checks/landing.py).
+        touchdown = f.evidence.samples.get("final_touchdown_s") if f.check_id == "landing" else None
+        if touchdown is not None:
+            impacts.append((float(touchdown), "hard touchdown after the flare"))
+    stop = _plane_abrupt_stop(log, armed)
+    if stop is not None:
+        impacts.append((stop, "abrupt stop from flying speed"))
     impact = min(impacts) if impacts else None
     impact_s = impact[0] if impact else None
 
@@ -173,10 +259,21 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
                 time_s=t, source=f"finding:{f.check_id}", label=f.title, severity=f.severity, phase=""
             )
         )
-        if not f.after_impact and _in_armed(t, armed) and f.check_id not in ("integrity", "firmware"):
+        if (
+            not f.after_impact
+            and _in_armed(t, armed, never_armed)
+            and f.check_id not in ("integrity", "firmware")
+        ):
             anomalies.append((t, f.check_id, f.title))
 
     pre = [a for a in anomalies if impact_s is None or a[0] < impact_s]
+    # Design choice (docs/SOURCES.md): a disarm ends a flight, so an anomaly from an
+    # earlier armed period is not the onset of a crash in a later one.
+    crash_flight = max((a for a, _ in armed if a <= impact_s), default=None) if impact_s is not None else None
+    earlier: list[tuple[float, str, str]] = []
+    if crash_flight is not None:
+        earlier = sorted(a for a in pre if a[0] < crash_flight)
+        pre = [a for a in pre if a[0] >= crash_flight]
     onset = min(pre) if pre else None
     onset_s = onset[0] if onset else None
 
@@ -195,7 +292,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             e.phase = "onset"
         else:
             e.phase = "after_onset"
-    if impact_label == "log ended while armed":
+    if impact_label in ("log ended while armed", END_DIVE_LABEL, END_FALL_LABEL, REST_LABEL):
         events.append(TimelineEvent(time_s=impact_s, source="log", label=impact_label, phase="impact"))
     order = {"before_onset": 0, "onset": 1, "after_onset": 2, "impact": 3, "after_impact": 4, "unknown": 5}
     events.sort(key=lambda e: (e.time_s if e.time_s is not None else float("inf"), order[e.phase]))
@@ -203,12 +300,45 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     caveats = [
         "Order in time is not proof of cause: an event listed first preceded the others, nothing more."
     ]
-    if not armed:
+    if never_armed:
+        caveats.append("The vehicle never armed in this log, so nothing in it happened in flight.")
+    elif not armed:
         caveats.append(
             "Arming could not be determined from this log, so the whole log was treated as flight."
         )
+    if earlier:
+        caveats.append(
+            f"{len(earlier)} anomaly event(s) from an earlier flight, before a disarm, are listed but not "
+            f"taken as the onset of this crash; the first was {earlier[0][2]} @ {earlier[0][0]:.0f}s."
+        )
     if impact is not None and impact[1] == "log ended while armed":
         caveats.append("The impact time is the end of the recording; the real event may be slightly earlier.")
+    if impact is not None and impact[1] == END_FALL_LABEL:
+        caveats.append(
+            "The vehicle disarmed and the recording stopped seconds later while it was still descending "
+            "fast, so the impact time is the end of the recording."
+        )
+    if impact is not None and impact[1] == END_DIVE_LABEL:
+        caveats.append(
+            "The recording stopped while the plane was still flying fast and descending, so the impact "
+            "time is the end of the recording; the plane hit the ground within a fraction of a second "
+            "of it, before or after."
+        )
+    if rest is not None:
+        caveats.append(
+            f"The vehicle lay still from {rest[0]:.1f} s until the recording stopped while armed, so the end "
+            "of the log is not the impact; "
+            + (
+                "the impact is the jolt just before it came to rest."
+                if rest[1] is not None
+                else "no jolt came before it, so it landed and the log shows no impact."
+            )
+        )
+    if on_ground:
+        caveats.append(
+            "The recording stopped while the vehicle was armed, but in its last armed stretch it never left "
+            "the ground (no altitude change or ground speed), so the end of the log is not taken as an impact."
+        )
     if telemetry_cut:
         caveats.append(
             "The telemetry stopped while the vehicle was armed; that is the radio link or the ground "
@@ -227,3 +357,106 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         events=events,
         caveats=caveats,
     )
+
+
+def _plane_ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never_armed: bool) -> float | None:
+    """The end of the log when an armed plane's recording stopped at flying speed while sinking."""
+    end = log.meta.duration_s
+    if log.meta.vehicle_kind != "plane" or log.is_telemetry or end is None or not log.has("GPS"):
+        return None
+    gps = log.instances("GPS")
+    t, (spd, vz, fix) = log.series_many("GPS", ["Spd", "VZ", "Status"], gps[0] if gps else None)
+    last = (t >= end - END_DIVE_WINDOW_S) & (fix >= FIX_3D)
+    # The armed check is on the log's end: the last GPS stamp can fall a little after it.
+    if not last.any() or not _in_armed(float(end), armed, never_armed):
+        return None
+    if float(np.max(spd[last])) >= STOP_FROM_MS and float(np.max(vz[last])) >= STOP_SINK_MS:
+        return float(end)
+    return None
+
+
+def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> float | None:
+    """When an armed plane hit the ground: the largest jolt of a stop from flying speed, else None."""
+    if log.meta.vehicle_kind != "plane" or not log.has("GPS") or not log.has("IMU"):
+        return None
+    # One receiver only: a second one still at 0 m/s would look like a stop at any moment.
+    gps = log.instances("GPS")
+    t, v = log.series("GPS", "Spd", gps[0] if gps else None)
+    tz, vz = log.series("GPS", "VZ", gps[0] if gps else None)  # positive down
+    imu = log.instances("IMU")
+    ti, az = log.series("IMU", "AccZ", imu[0] if imu else None)
+    if t.size < 2 or ti.size < 2 or tz.size < 2:
+        return None
+    for i in np.flatnonzero(v >= STOP_FROM_MS):
+        t0 = float(t[i])
+        if not _in_armed(t0, armed):
+            continue
+        win = (t > t0) & (t <= t0 + STOP_WINDOW_S)
+        if not np.any(v[win] <= STOP_TO_MS):
+            continue
+        near = (ti >= t0 - 1.0) & (ti <= t0 + STOP_WINDOW_S) & np.isfinite(az)
+        if not near.any():
+            continue
+        jolt = np.abs(az[near] + GRAVITY)
+        if float(np.max(jolt)) < STOP_JOLT_MS2:
+            continue
+        hit = float(ti[near][int(np.argmax(jolt))])  # the impact is the jolt itself
+        before = (tz >= hit - STOP_SINK_LOOKBACK_S) & (tz < hit) & np.isfinite(vz)
+        if before.any() and float(np.max(vz[before])) >= STOP_SINK_MS:
+            return hit
+    return None
+
+
+def _left_ground(log: FlightLog, start_s: float) -> bool:
+    """Whether the vehicle shows flight after ``start_s``: NOT_LANDED, altitude change or ground speed."""
+    if any(r.get("Id") == 28 and (_num(r.get("timestamp")) or -1.0) >= start_s for r in log.get("EV")):
+        return True
+    t, alt = log.series("BARO", "Alt")
+    alt = alt[t >= start_s]
+    if alt.size and float(np.nanmax(alt) - np.nanmin(alt)) >= LEFT_GROUND_ALT_M:
+        return True
+    t, spd = log.series("GPS", "Spd")
+    spd = spd[t >= start_s]
+    if spd.size and float(np.nanmax(spd)) >= LEFT_GROUND_SPEED_MS:
+        return True
+    # Neither sensor logged: no evidence either way, so keep the end of the log as the impact.
+    return not alt.size and not spd.size
+
+
+def _ended_falling_after_disarm(log: FlightLog) -> float | None:
+    """The end of the log when it stopped shortly after a disarm, still descending fast."""
+    end = log.meta.duration_s
+    if log.is_telemetry or end is None or not log.has("GPS"):
+        return None
+    disarms = [d for r in log.get("EV") if r.get("Id") == 11 and (d := _num(r.get("timestamp"))) is not None]
+    if not disarms or not 0 <= end - max(disarms) <= END_FALL_AFTER_DISARM_S:
+        return None
+    gps = log.instances("GPS")
+    t, (vz, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
+    last = (t >= end - END_DIVE_WINDOW_S) & (fix >= FIX_3D)
+    if last.any() and float(np.max(vz[last])) >= STOP_SINK_MS:
+        return float(end)
+    return None
+
+
+def _final_rest(log: FlightLog) -> tuple[float, float | None] | None:
+    """(start of the stillness, impact jolt or None) when the log ended still for REST_END_S, else None."""
+    end = log.meta.duration_s
+    imu = log.instances("IMU")
+    t, (gx, gy, gz, ax, ay, az) = log.series_many(
+        "IMU", ["GyrX", "GyrY", "GyrZ", "AccX", "AccY", "AccZ"], imu[0] if imu else None
+    )
+    if end is None or t.size < 2:
+        return None
+    acc_dev = np.abs(np.sqrt(ax**2 + ay**2 + az**2) - GRAVITY)
+    moving = t[(np.sqrt(gx**2 + gy**2 + gz**2) >= REST_GYRO_RADS) | (acc_dev >= REST_ACC_MS2)]
+    gps = log.instances("GPS")
+    tg, spd = log.series("GPS", "Spd", gps[0] if gps else None)
+    moving = np.concatenate([moving, tg[spd >= LEFT_GROUND_SPEED_MS]])
+    still_from = float(moving.max()) if moving.size else float(t[0])
+    if end - still_from < REST_END_S:
+        return None
+    near = (t >= still_from - REST_JOLT_LOOKBACK_S) & (t <= still_from)
+    if near.any() and float(np.max(acc_dev[near])) >= STOP_JOLT_MS2:
+        return still_from, float(t[near][int(np.argmax(acc_dev[near]))])
+    return still_from, None

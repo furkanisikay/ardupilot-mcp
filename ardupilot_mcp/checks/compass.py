@@ -16,6 +16,8 @@ hard-iron offsets from COMPASS_OFS_X/Y/Z when those params are present.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
@@ -33,6 +35,11 @@ CRIT_CV = 0.60
 # flights among the 55 was a compass fault (bench/real_crashes.json).
 # Need a meaningful number of samples before the statistics mean anything.
 MIN_SAMPLES = 10
+
+# The compass the EKF fuses: EKF3 announces it as "EKF3 IMU%u MAG%u initial/in-flight yaw alignment
+# complete" and "EKF3 IMU%u switching to compass %u" (magSelectIndex, the compass instance; Copter-4.6.3
+# libraries/AP_NavEKF3/AP_NavEKF3_MagFusion.cpp, AP_NavEKF3_Measurements.cpp).
+EKF_MAG_RE = re.compile(r"EKF3 IMU\d+ (?:MAG(\d+) \S+ yaw alignment complete|switching to compass (\d+))")
 # CompassMot interference bands (% field change at full throttle): <30 acceptable,
 # 30-60 grey zone, >60 unacceptable.
 # https://ardupilot.org/copter/docs/common-compass-setup-advanced.html
@@ -62,6 +69,7 @@ class CompassCheck(Check):
         # wiring reads differently to the internal one), so interleaving them would
         # turn two perfectly stable compasses into a fake "unstable field".
         insts = log.instances("MAG")
+        used = _ekf_compasses(log) if len(insts) > 1 else None
         findings: list[Finding] = []
         for inst in insts:
             for f in self._stability_findings(log, inst) + self._throttle_findings(log, inst):
@@ -69,6 +77,14 @@ class CompassCheck(Check):
                     f.title += f" (compass {inst + 1})"
                     f.explanation = f"Compass {inst + 1}: " + f.explanation
                     f.evidence.samples["compass_instance"] = inst
+                if used and inst not in used and f.severity == Severity.CRITICAL:
+                    # A backup the EKF never selected did not steer the heading in this flight.
+                    f.severity = Severity.WARN
+                    in_use = ", ".join(str(i + 1) for i in sorted(used))
+                    f.explanation += (
+                        f" The EKF never used this compass in this log: its messages name only compass {in_use}. "
+                        "It is a backup that would corrupt the heading if the EKF switched to it."
+                    )
                 findings.append(f)
         return findings
 
@@ -119,8 +135,7 @@ class CompassCheck(Check):
                     "Move the compass away from power wiring/ESCs (an external GPS/compass mast helps) and run "
                     "CompassMot calibration with a current sensor."
                 ),
-                time_start_s=float(tm[0]),
-                time_end_s=float(tm[-1]),
+                # A whole-log statistic, not an event: no time, so it does not lead the report.
                 message_types=["MAG", "CTUN"],
                 samples={
                     "interference_pct": round(pct, 1),
@@ -204,3 +219,14 @@ class CompassCheck(Check):
                 },
             )
         ]
+
+
+def _ekf_compasses(log: FlightLog) -> set[int]:
+    """Compass instances (0-based) the EKF announced it fused; empty when it announced none."""
+    used: set[int] = set()
+    for rec in log.get("MSG"):
+        text = rec.get("Message")
+        m = EKF_MAG_RE.search(text) if isinstance(text, str) else None
+        if m:
+            used.add(int(m.group(1) or m.group(2)))
+    return used

@@ -101,7 +101,7 @@ def test_critical_saturation_all_pinned():
     # One saturation finding per active motor.
     assert len(sat) == 4
     c1 = next(f for f in sat if "C1" in f.title)
-    assert c1.evidence.samples["frac_above_1950_C1"] == 1.0
+    assert c1.evidence.samples["frac_saturated_C1"] == 1.0
     # No imbalance finding since all means are equal.
     assert not any("imbalance" in f.title.lower() for f in findings)
 
@@ -122,7 +122,7 @@ def test_warn_saturation_partial():
     sat = [f for f in findings if "saturation" in f.title.lower()]
     assert sat, "expected a saturation finding"
     assert sat[0].severity == Severity.WARN
-    assert abs(sat[0].evidence.samples["frac_above_1950_C1"] - 0.36) < 1e-6
+    assert abs(sat[0].evidence.samples["frac_saturated_C1"] - 0.36) < 1e-6
 
 
 def test_no_saturation_below_threshold():
@@ -170,3 +170,130 @@ def test_a_motor_held_exactly_at_the_saturation_pwm_counts():
         _log(build_series(0.0, 10.0, C1=[1950.0] * n, C2=[1500.0] * n, C3=[1500.0] * n, C4=[1500.0] * n))
     )
     assert any(f.title == "Motor saturation (C1)" for f in findings)
+
+
+def test_tri_tail_servo_is_not_a_motor():
+    # Tri: motors 1, 2 and 4; the yaw servo sits on the Motor7 function (AP_MotorsTri.cpp).
+    n = 50
+    rcou = build_series(0.0, 10.0, C1=[1600] * n, C2=[1600] * n, C4=[1600] * n, C7=[1350] * n)
+    params = {
+        "FRAME_CLASS": 7,
+        "SERVO1_FUNCTION": 33,
+        "SERVO2_FUNCTION": 34,
+        "SERVO4_FUNCTION": 36,
+        "SERVO7_FUNCTION": 39,
+    }
+    log = make_flight_log({"RCOU": rcou}, params=params, vehicle_kind="copter")
+    assert MotorsCheck().run(log) == []
+
+
+def test_saturation_follows_mot_pwm_max():
+    # MOT_PWM_MAX 1900: a motor held at 1900 is at its maximum, though below 1950.
+    n = 50
+    rcou = build_series(0.0, 10.0, C1=[1900] * n, C2=[1700] * n, C3=[1700] * n, C4=[1700] * n)
+    params = {"FRAME_CLASS": 1, "MOT_PWM_MIN": 1000, "MOT_PWM_MAX": 1900}
+    log = make_flight_log({"RCOU": rcou}, params=params, vehicle_kind="copter")
+    sat = [f for f in MotorsCheck().run(log) if f.title.startswith("Motor saturation")]
+    assert [f.title for f in sat] == ["Motor saturation (C1)"]
+    assert sat[0].evidence.samples["saturation_pwm"] == 1855.0
+
+
+def _yaw_log(yaw_out):
+    from tests.helpers import build_series
+
+    n = len(yaw_out)
+    rcou = build_series(0.0, 10.0, C1=[1500.0] * n, C2=[1500.0] * n, C3=[1500.0] * n, C4=[1500.0] * n)
+    rate = build_series(0.0, 10.0, YOut=yaw_out)
+    return make_flight_log({"RCOU": rcou, "RATE": rate}, params={"FRAME_CLASS": 1})
+
+
+def test_a_yaw_output_held_to_one_side_is_a_yaw_imbalance():
+    f = [x for x in MotorsCheck().run(_yaw_log([0.3] * 90 + [0.0] * 10)) if "Yaw imbalance" in x.title]
+    assert len(f) == 1 and f[0].severity == Severity.WARN
+    assert f[0].evidence.samples["yaw_out_median"] == 0.3
+    assert "clockwise" in f[0].explanation
+
+
+def test_a_yaw_output_that_crosses_zero_is_balanced():
+    out = [0.3, -0.3] * 50  # corrects both ways: disturbances, not a constant torque
+    assert not [x for x in MotorsCheck().run(_yaw_log(out)) if "Yaw imbalance" in x.title]
+
+
+def test_a_small_constant_yaw_output_is_balanced():
+    assert not [x for x in MotorsCheck().run(_yaw_log([0.1] * 100)) if "Yaw imbalance" in x.title]
+
+
+def _spin_log(spin_at_s, flights=((0.0, 10.0),)):
+    # Benchmark log 144952_0: a props-out quad on FRAME_TYPE 1; 1.1 s after each takeoff the yaw
+    # demand and output went positive while the copter yawed negative, up to 193 deg/s.
+    t = [i * 0.02 for i in range(int(max(end for _, end in flights) / 0.02))]
+    y, yd, yo = [], [], []
+    for s in t:
+        spinning = any(
+            a <= s - start < a + 1.0 for start, a in zip((f[0] for f in flights), spin_at_s, strict=True)
+        )
+        y.append(-150.0 if spinning else 0.0)
+        yd.append(60.0 if spinning else 0.0)
+        yo.append(0.4 if spinning else 0.0)
+    rate = build_series(0.0, 50.0, Y=y, YDes=yd, YOut=yo)
+    rcou = build_series(0.0, 50.0, **{f"C{n}": [1500.0] * len(t) for n in range(1, 5)})
+    ev = []
+    for start, end in flights:
+        ev += [{"TimeUS": int(start * 1e6), "Id": 10}, {"TimeUS": int(end * 1e6) - 20_000, "Id": 11}]
+    return make_flight_log({"RCOU": rcou, "RATE": rate, "EV": ev}, params={"FRAME_CLASS": 1, "FRAME_TYPE": 1})
+
+
+def _spin(log):
+    return [
+        f for f in MotorsCheck().run(log) if f.title == "Yaw spin against the controller right after takeoff"
+    ]
+
+
+def test_a_yaw_spin_against_the_controller_at_takeoff_is_critical():
+    (f,) = _spin(_spin_log([1.0]))
+    assert f.severity == Severity.CRITICAL
+    assert f.evidence.time_start_s is not None and 0.9 <= f.evidence.time_start_s <= 1.2
+    assert f.evidence.samples["peak_yaw_rate_dps"] == 150
+    assert "FRAME_TYPE 1" in f.explanation
+
+
+def test_a_yaw_spin_later_in_flight_is_not_a_reversed_frame():
+    assert _spin(_spin_log([6.0])) == []
+
+
+def test_a_reversed_frame_spins_in_every_flight():
+    two = ((0.0, 5.0), (10.0, 15.0))
+    assert len(_spin(_spin_log([1.0, 1.0], two))) == 1
+    assert _spin(_spin_log([1.0, 3.5], two)) == []  # the second flight took off cleanly
+
+
+def _hover_log(hover, **params):
+    recs = build_series(0.0, 10.0, C1=[1500.0] * 50, C2=[1500.0] * 50, C3=[1500.0] * 50, C4=[1500.0] * 50)
+    return make_flight_log({"RCOU": recs}, params={"MOT_THST_HOVER": hover, **params})
+
+
+def test_a_copter_that_hovers_above_the_usual_throttle_range_is_underpowered():
+    (f,) = [f for f in MotorsCheck().run(_hover_log(0.69)) if f.title.startswith("Underpowered")]
+    assert f.severity == Severity.WARN
+    assert f.title == "Underpowered: hovers at 69% throttle"
+    assert f.evidence.samples["hover_throttle"] == 0.69
+    assert "at least 69%" in f.explanation  # 0.69 is above the learned value's ceiling (0.6875)
+
+
+def test_an_underpowered_hover_below_the_learning_ceiling_is_exact():
+    (f,) = [f for f in MotorsCheck().run(_hover_log(0.64)) if f.title.startswith("Underpowered")]
+    assert "needs 64%" in f.explanation and "at least" not in f.explanation
+
+
+def test_a_hand_set_hover_throttle_is_not_called_capped():
+    # MOT_HOVER_LEARN 0: the firmware never clamps the value, so 75% means 75%.
+    (f,) = [
+        f
+        for f in MotorsCheck().run(_hover_log(0.75, MOT_HOVER_LEARN=0))
+        if f.title.startswith("Underpowered")
+    ]
+    assert "needs 75%" in f.explanation and "at least" not in f.explanation
+
+
+def test_a_hover_inside_the_usual_range_is_not_underpowered():
+    assert not [f for f in MotorsCheck().run(_hover_log(0.49)) if f.title.startswith("Underpowered")]

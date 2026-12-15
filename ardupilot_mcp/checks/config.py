@@ -21,9 +21,25 @@ Watched parameters:
 
 from __future__ import annotations
 
+import re
+
+import numpy as np
+
+from ..ardupilot_meta import (
+    ARM_METHOD_AUXSWITCH,
+    AUX_SWITCH_PWM_HIGH,
+    AUX_SWITCH_PWM_LOW,
+    DISARMING_AUX,
+    RC_OPTIONS_ALLOW_SWITCH_REV,
+    RC_PWM_INVALID_HIGH,
+    RC_PWM_INVALID_LOW,
+    RC_PWM_INVALID_LOW_BEFORE_4_3,
+    stick_arm_switch,
+)
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .events import ERR_FAILSAFE_RADIO, inflight_disarms
 from .util import make_finding
 
 # Exact "disabled" sentinels we flag. Any other value (incl. negative bitmasks)
@@ -37,6 +53,50 @@ FS_THR_DISABLED = 0.0
 # https://autotest.ardupilot.org/Parameters/versioned/Copter/stable-4.5.7/apm.pdef.xml
 FS_THR_VEHICLES = {"copter", "heli"}
 
+# RCx_OPTION 208 is the flap input (RC_Channel::AUX_FUNC::FLAP). Design choice: a reversed flap
+# input shows when the logged flap output (AETR.Flap) is at FLAP_OUT_PCT or more while that input
+# sits in the lowest FLAP_LOW_SHARE of its range for FLAP_LOW_MIN_S armed. Benchmark log 141676_0
+# (RC7 reversed, full flap at 999 us for 34 s armed) is the one of 5 logs with a flap input that
+# shows it; the other 4 do not reverse the input.
+FLAP_OPTION = 208
+FLAP_OUT_PCT = 90.0
+FLAP_LOW_SHARE = 0.1
+FLAP_LOW_MIN_S = 2.0
+
+# Design choice: an arm/disarm switch disarm in flight within this long after the radio failsafe
+# cleared (ERR FAILSAFE_RADIO, ECode 0) came with the returning link. Real logs: the two such
+# crashes disarmed 0.2 s and 4.4 s after the clear; of 24 other switch disarms in flight none
+# came within 30 s of one.
+RC_RETURN_DISARM_S = 10.0
+# Design choice: RCIN is read for the switch position from just before a disarm to this long
+# after it (RCIN is logged at its own rate, so the sample that shows the move can trail ARM).
+SWITCH_READ_S = 0.5
+RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
+
+
+def _pwm_invalid_low(log: FlightLog) -> float:
+    """The lowest pulse the firmware still reads as a switch position: 900 us before 4.3."""
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    return RC_PWM_INVALID_LOW_BEFORE_4_3 if m and (int(m[1]), int(m[2])) < (4, 3) else RC_PWM_INVALID_LOW
+
+
+def _switch_at_disarm(
+    log: FlightLog, switches: list[tuple[int, str, str]], t: float
+) -> tuple[int, float] | None:
+    """(channel, PWM) of the first disarming switch RCIN shows in its disarm position at ``t``."""
+    for ch, _, pos in switches:
+        ts, pwm = log.series("RCIN", f"C{ch}")
+        near = pwm[(ts >= t - SWITCH_READ_S) & (ts <= t + SWITCH_READ_S)]
+        near = near[(near > _pwm_invalid_low(log)) & (near < RC_PWM_INVALID_HIGH)]
+        if int(log.params.get(f"RC{ch}_REVERSED", 0) or 0) and (
+            int(log.params.get("RC_OPTIONS", 0) or 0) & RC_OPTIONS_ALLOW_SWITCH_REV
+        ):
+            pos = "low" if pos == "high" else "high"
+        hit = near[near < AUX_SWITCH_PWM_LOW] if pos == "low" else near[near > AUX_SWITCH_PWM_HIGH]
+        if hit.size:
+            return ch, float(hit[0])
+    return None
+
 
 @register_check
 class ConfigSafetyCheck(Check):
@@ -44,14 +104,130 @@ class ConfigSafetyCheck(Check):
     title = "Configuration safety"
     category = "config"
     requires: set[str] = set()  # reads params; always runs, guards each param inside run()
-    description = "Risky safety configuration in parameters (ARMING_CHECK, BATT_MONITOR, FS_THR_ENABLE)."
+    description = (
+        "Risky safety configuration in parameters (ARMING_CHECK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
+        "switch on a stick channel or one that disarmed in flight as the RC link returned, a reversed flap input)."
+    )
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
         findings.extend(self._arming_check(log))
         findings.extend(self._batt_monitor(log))
         findings.extend(self._fs_thr_enable(log))
+        findings.extend(self._stick_arm_switch(log))
+        findings.extend(self._disarm_as_rc_returned(log))
+        findings.extend(self._reversed_flap_input(log))
         return findings
+
+    def _reversed_flap_input(self, log: FlightLog) -> list[Finding]:
+        """A reversed RC flap input that put the flaps fully out with its switch at the low end."""
+        if not log.has("AETR") or not log.has("RCIN"):
+            return []
+        out: list[Finding] = []
+        tf, flap = log.series("AETR", "Flap")
+        for ch in range(1, 17):
+            if log.params.get(f"RC{ch}_OPTION") != FLAP_OPTION or log.params.get(f"RC{ch}_REVERSED") != 1:
+                continue
+            lo, hi = log.params.get(f"RC{ch}_MIN"), log.params.get(f"RC{ch}_MAX")
+            ti, pwm = log.series("RCIN", f"C{ch}")
+            if lo is None or hi is None or hi <= lo or ti.size < 2 or tf.size < 2:
+                continue
+            armed = log.armed_mask(tf)
+            low = np.interp(tf, ti, pwm) <= lo + FLAP_LOW_SHARE * (hi - lo)
+            full = (flap >= FLAP_OUT_PCT) & low & (armed if armed is not None else True)
+            dt = np.minimum(np.diff(tf, append=tf[-1]), 1.0)
+            held = float(dt[full].sum())
+            if held < FLAP_LOW_MIN_S:
+                continue
+            out.append(
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    f"Flap input RC{ch} is reversed: full flap at the switch's low end",
+                    f"RC{ch} is the flap input (RC{ch}_OPTION {FLAP_OPTION}) and RC{ch}_REVERSED is 1. With the "
+                    f"switch at the low end of its range the flaps were commanded fully out (AETR.Flap "
+                    f"{FLAP_OUT_PCT:.0f}% or more) for {held:.1f} s while armed, so the flap direction was "
+                    "turned around on the input. Anything that drops the input to its low end or ignores it "
+                    "(an RC failsafe) then moves the flaps the opposite way to what the pilot expects.",
+                    recommendation=(
+                        f"Set RC{ch}_REVERSED to 0 and reverse the flap servo instead (SERVOn_REVERSED on the "
+                        "flap output), then check the flap direction on the bench."
+                    ),
+                    time_start_s=float(tf[full][0]),
+                    time_end_s=float(tf[full][-1]),
+                    message_types=["AETR", "RCIN", "PARM"],
+                    samples={"channel": ch, "full_flap_low_s": round(held, 1)},
+                )
+            )
+        return out
+
+    def _disarm_as_rc_returned(self, log: FlightLog) -> list[Finding]:
+        """The arm/disarm switch disarmed the vehicle in flight just after the RC link came back."""
+        switches = [
+            (ch, *DISARMING_AUX[int(o)])
+            for ch in range(1, 17)
+            if (o := log.params.get(f"RC{ch}_OPTION")) is not None and int(o) in DISARMING_AUX
+        ]
+        if not switches:
+            return []
+        cleared = sorted(
+            float(r["timestamp"])
+            for r in log.get("ERR")
+            if r.get("Subsys") == ERR_FAILSAFE_RADIO and r.get("ECode") == 0 and "timestamp" in r
+        )
+        for t, method in inflight_disarms(log):
+            back = [c for c in cleared if t - RC_RETURN_DISARM_S <= c <= t]
+            if method != ARM_METHOD_AUXSWITCH or not back:
+                continue
+            moved = _switch_at_disarm(log, switches, t)
+            ch = moved[0] if moved else switches[0][0]
+            named = ", ".join(f"RC{c}_OPTION {f}" for c, f, _ in switches if not moved or c == ch)
+            pwm = f" RCIN shows RC{ch} at {moved[1]:.0f} us at that moment." if moved else ""
+            return [
+                make_finding(
+                    self.id,
+                    Severity.CRITICAL,
+                    RC_RETURN_DISARM_TITLE,
+                    f"The radio failsafe cleared at t={back[-1]:.1f}s and {t - back[-1]:.1f} s later the arm/disarm "
+                    f"switch ({named}) disarmed the vehicle while it was still flying (ARM.Method AUXSWITCH), so the "
+                    "motors stopped in the air. The failsafe had already ended; what brought the vehicle down was "
+                    f"that switch channel reaching its disarm position right after the link came back.{pwm} Once "
+                    "the link is back the autopilot acts on whatever the transmitter and receiver send on that "
+                    "channel, so their behaviour across a dropout decides it.",
+                    recommendation=(
+                        f"With the vehicle disarmed and props off, switch the transmitter off and on and watch RC{ch} "
+                        "(and every switch channel) as the link drops and returns. Set the receiver's failsafe to "
+                        "send no pulses rather than preset channel values, or move the arm/disarm function off a "
+                        "channel that can change on reconnection."
+                    ),
+                    time_start_s=back[-1],
+                    time_end_s=t,
+                    message_types=["ERR", "ARM", "PARM"] + (["RCIN"] if moved else []),
+                    samples={"channel": ch, "after_clear_s": round(t - back[-1], 1)},
+                )
+            ]
+        return []
+
+    def _stick_arm_switch(self, log: FlightLog) -> list[Finding]:
+        found = stick_arm_switch(log.params)
+        if found is None:
+            return []
+        ch, stick, func = found
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                "Arm/disarm switch on a stick channel",
+                f"RC{ch}_OPTION is {func}, and RC{ch} is the {stick} stick (RCMAP_{stick.upper()}). A stick "
+                "movement past the switch threshold then arms or disarms the vehicle, in flight included.",
+                recommendation=(
+                    f"Move the arm/disarm function to a spare switch channel and set RC{ch}_OPTION to 0; to arm with "
+                    "the sticks, use rudder arming (ARMING_RUDDER) instead."
+                ),
+                message_types=["PARM"],
+                samples={"channel": ch},
+            )
+        ]
 
     def _arming_check(self, log: FlightLog) -> list[Finding]:
         val = log.params.get("ARMING_CHECK")

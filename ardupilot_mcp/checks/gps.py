@@ -15,7 +15,15 @@ degrade position-hold / RTL reliability:
   and ArduPilot's default ``GPS_HDOP_GOOD`` arming gate is 1.4; rising HDOP
   means the satellite geometry is poor and the horizontal position is loose.
 
-Emits at most one finding per concern (fix, sats, hdop) per receiver, each
+It also reports, per receiver, an update rate too slow for AP_GPS's health test (GPA.Delta),
+a reported accuracy (GPA.HAcc) outside EKF3's limit, and a vertical velocity (VZ) that lags
+the receiver's own altitude.
+
+Judged in flight (``FlightLog.flying_mask``): armed, and airborne where the log says so, so a
+plane with ARMING_REQUIRE=0, armed from boot, is not judged while its GPS still acquires on
+the ground. A fix loss, satellite drop or HDOP excursion
+is critical when it lasts 1 s; a shorter one is a dropout (warning). Emits at most
+one finding per concern (fix, sats, hdop) per receiver, each
 citing the concrete min/max value, threshold and time window.
 
 Multiple receivers: modern firmware logs every GPS under the one ``GPS`` message,
@@ -30,12 +38,15 @@ to fix, not a loss of navigation. This only applies when GPS_AUTO_SWITCH != 0
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import intervals_above, make_finding, safe_max, safe_min
+from .ekf import FALLBACK_MSG, PREFERRED_MSG, WARN_RATIO
+from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
 
 # Fix-type thresholds (ArduPilot GPS Status enum).
 FIX_3D = 3  # Status >= 3 is a usable 3D fix.
@@ -54,6 +65,171 @@ HDOP_CRIT = 5.0  # above 5 the horizontal position is effectively unusable.
 # Without a fix the receiver reports a sentinel HDOP (~99.99); that is "no signal",
 # not real dilution, and is already covered by the fix/sats findings.
 HDOP_SENTINEL = 50.0
+# Design choice: a fix loss, satellite drop or HDOP excursion is critical when it lasts this
+# long. A shorter one is a dropout of a sample or two (GPS logs at 5-10 Hz), which the EKF
+# rides through on its inertial prediction. On the 48 benchmark crash logs every such run
+# in flight lasted either 0.2 s (one sample) or 4.4 s and more.
+LOSS_MIN_DURATION_S = 1.0
+
+# A pilot can switch the GPS off in flight with an aux switch (RCx_OPTION 65, GPS Disable).
+# The firmware announces every move as "RC%i: %s %s" (RC_Channel::read_aux), and while the
+# switch is HIGH AP_GPS::status() reports NO_FIX, which is what GPS.Status logs (Write_GPS).
+# Source: Copter-4.6.3 libraries/RC_Channel/RC_Channel.cpp, libraries/AP_GPS/AP_GPS.h.
+GPS_DISABLE_RE = re.compile(r"RC\d+: GPSDisable (HIGH|MIDDLE|LOW)$")
+
+# The EKF announces the source it starts navigating on: "EKF3 IMU%u is using GPS", "... fusing
+# optical flow", "... is using external nav data", "... is using range beacons". When it named
+# another source and never the GPS (indoors, on flow), the GPS was not what the flight flew on.
+# Source: Copter-4.6.3 libraries/AP_NavEKF3/AP_NavEKF3_Control.cpp (setAidingMode) and
+# AP_NavEKF3_OptFlowFusion.cpp (FuseOptFlow).
+OTHER_AIDING_RE = re.compile(
+    r"EKF3 IMU\d+ (fusing optical flow|is using external nav data|is using range beacons|started relative aiding)"
+)
+USING_GPS_RE = re.compile(r"EKF3 IMU\d+ is using GPS")
+# The same fact in the EKF's own status word, for a log that missed those lines (they go out
+# when aiding starts, often before logging does). XKF4.SS is nav_filter_status, set in
+# NavEKF3_core::updateFilterStatus (Copter-4.6.3 AP_NavEKF3_Control.cpp). A relative position
+# also comes from GPS or airspeed navigation, so flow is proven by takeoff_detected, which only
+# the optical-flow measurement path sets (detectOptFlowTakeoff), and GPS ruled out by
+# horiz_pos_abs and using_gps never set.
+SS_HORIZ_POS_REL_BIT = 3
+SS_HORIZ_POS_ABS_BIT = 4
+SS_FLOW_TAKEOFF_BIT = 10
+SS_USING_GPS_BIT = 13
+RELATIVE = "a relative position (optical flow or odometry)"
+
+
+# AP_GPS update-rate health (libraries/AP_GPS/AP_GPS.cpp, Copter-4.6.3): a frame more than
+# 245 ms after the last ("200 ms (5Hz) + 45 ms buffer") is delayed; the receiver is unhealthy
+# with two delayed frames in a row, or when the running average delta (0.98 old + 0.02 new,
+# frames under 2 s) reaches 215 ms (333 ms for an RTK moving-baseline rover, not judged).
+GPS_MAX_DELTA_MS = 245.0
+GPS_DELAY_THRESHOLD = 2
+GPS_AVG_DELTA_MAX_MS = 215.0
+# Design choice: report the rate when the firmware's rule holds the receiver unhealthy for at
+# least this share of the armed time (benchmark: one log at 100%, a 1 Hz NMEA pair; the next
+# highest any log reaches is 7%).
+GPS_SLOW_SHARE = 0.10
+# Below that share, a receiver is still reported when the same rule failed at any moment of
+# armed time (the firmware then flags it "Unhealthy GPS"), or when its late frames (above
+# GPS_MAX_DELTA_MS) were followed, at least LATE_EKF_MIN times and for at least half of the
+# EKF's position-rejection onsets (XKF4/NKF4.SP rising above ekf.WARN_RATIO), within
+# LATE_EKF_FOLLOW_S. Design choices: on the benchmark and 4 forum pools only 142202's two logs
+# (an Emlid receiver at 202 ms, the one in use) fail the rule in short bursts, and only
+# 142202_1 has late frames followed by rejections (4 of 4); the next log has 1 of 5.
+LATE_EKF_FOLLOW_S = 0.5
+LATE_EKF_MIN = 2
+
+
+# EKF3 starts using a GPS only once its reported horizontal accuracy is within 5 m, scaled by
+# EK3_CHECK_SCALE (percent, default 100) ("GPS horiz error", AP_NavEKF3_VehicleStatus.cpp
+# calcGpsGoodToAlign, Copter-4.6.3). GPA.HAcc 655.35 m is the "not reported" value.
+EKF_HACC_LIMIT_M = 5.0
+# Once a GPS has passed, the thresholds are raised by this factor for hysteresis (same
+# function), so in flight the limit is 6.5 m at the default scale.
+EKF_ALIGNED_HYSTERESIS = 1.3
+HACC_NOT_REPORTED_M = 655.0
+# Design choice: in flight, a receiver whose reported accuracy stays outside that limit this
+# long is degraded.
+HACC_MIN_DURATION_S = 10.0
+
+
+# EKF3 stamps a GPS sample's position and velocity with one time: arrival minus the receiver
+# lag (AP_GPS::get_lag: GPSn_DELAY_MS when set, else the driver's figure, 0.12-0.22 s for
+# u-blox; AP_NavEKF3_Measurements.cpp readGpsData, Copter-4.6.3). A vertical velocity (GPS.VZ)
+# that trails the same receiver's altitude (GPS.Alt) is therefore fused late by that
+# difference, and no GPSn_DELAY_MS value can correct it.
+# Design choices, measured on the 47 benchmark and 7 forum logs (docs/SOURCES.md): the climb
+# rate of GPS.Alt is compared with -GPS.VZ in 10 s windows of flight with vertical motion.
+VZ_LAG_GRID_HZ = 20.0
+VZ_LAG_WINDOW_S = 10.0
+VZ_LAG_SMOOTH_S = 0.25  # moving average on the altitude before differentiating it
+VZ_LAG_SCAN_S = (-0.5, 1.5)  # positive = VZ later than the altitude
+VZ_LAG_MAX_SPACING_S = 0.25  # the receiver must log at 4 Hz or faster to resolve the lag
+VZ_LAG_MAX_GAP_S = 0.5  # a window may not span a gap in the receiver's samples
+VZ_LAG_MIN_CLIMB_SD = 0.2  # m/s; a window without vertical motion has nothing to align
+VZ_LAG_MIN_CORR = 0.8  # the best shift must explain the climb rate well
+VZ_LAG_MIN_WINDOWS = 3
+VZ_LAG_WARN_S = 0.3  # every qualifying window shows at least this lag
+
+
+def _vz_lag_windows(log: FlightLog, inst: int) -> list[tuple[float, float, float, float]]:
+    """(start, end, lag s, correlation) of each flight window where GPS.VZ aligns with GPS.Alt.
+
+    The lag is the shift of -VZ that best matches the climb rate of the receiver's own
+    altitude; windows whose best shift is at the edge of the scan are left out.
+    """
+    t, (status, alt, vz) = log.series_many("GPS", ["Status", "Alt", "VZ"], inst)
+    fix = status >= FIX_3D
+    t, alt, vz = t[fix], alt[fix], vz[fix]
+    if t.size < 50 or float(np.median(np.diff(t))) > VZ_LAG_MAX_SPACING_S:
+        return []
+    dt = 1.0 / VZ_LAG_GRID_HZ
+    grid = np.arange(t[0], t[-1], dt)
+    half = round(VZ_LAG_SMOOTH_S / dt) // 2
+    # Centred moving average; edge padding keeps the ends from sagging towards zero.
+    padded = np.pad(np.interp(grid, t, alt), half, mode="edge")
+    smooth_alt = np.convolve(padded, np.ones(2 * half + 1) / (2 * half + 1), mode="valid")
+    climb = np.gradient(smooth_alt, dt)
+    # Grid points in flight that lie between two receiver samples no more than MAX_GAP apart.
+    j = np.clip(np.searchsorted(t, grid), 1, t.size - 1)
+    ok = (t[j] - t[j - 1]) <= VZ_LAG_MAX_GAP_S
+    flying = log.flying_mask(grid)
+    if flying is not None:
+        ok &= flying
+    lags = np.arange(VZ_LAG_SCAN_S[0], VZ_LAG_SCAN_S[1] + dt / 2, dt)
+    size = round(VZ_LAG_WINDOW_S * VZ_LAG_GRID_HZ)
+    idx = np.flatnonzero(ok)
+    runs = np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1) if idx.size else []
+    out: list[tuple[float, float, float, float]] = []
+    for run in runs:
+        for k in range(run.size // size):
+            w = grid[run[k * size : (k + 1) * size]]
+            a = climb[run[k * size : (k + 1) * size]]
+            a = a - a.mean()
+            if a.std() < VZ_LAG_MIN_CLIMB_SD:
+                continue
+            b = -np.interp(w[None, :] + lags[:, None], t, vz)
+            b = b - b.mean(axis=1, keepdims=True)
+            den = np.sqrt((a * a).sum() * (b * b).sum(axis=1))
+            r = np.where(den > 0, (b @ a) / np.where(den > 0, den, 1.0), -1.0)
+            best = int(np.argmax(r))
+            if 0 < best < lags.size - 1 and r[best] >= VZ_LAG_MIN_CORR:
+                out.append((float(w[0]), float(w[-1]), float(lags[best]), float(r[best])))
+    return out
+
+
+def _timing_unhealthy(delta_ms: np.ndarray) -> np.ndarray:
+    """Per GPA sample, whether AP_GPS::is_healthy's timing test fails after that frame.
+
+    The firmware's running average starts at boot, not where the log starts (a log opened at
+    arming begins long after), so it is seeded with the log's median gap: seeding it with the
+    first logged frame would carry one slow frame at the log's start through ~150 frames.
+    """
+    bad = np.zeros(delta_ms.shape, dtype=bool)
+    steady = delta_ms[np.isfinite(delta_ms) & (delta_ms < 2000) & (delta_ms > 0)]
+    avg: float | None = float(np.median(steady)) if steady.size else None
+    delayed = 0
+    for i, d in enumerate(delta_ms):
+        if not np.isfinite(d):
+            continue
+        delayed = delayed + 1 if d > GPS_MAX_DELTA_MS else 0
+        if d < 2000:
+            avg = float(d) if avg is None or avg <= 0 else 0.98 * avg + 0.02 * float(d)
+        bad[i] = delayed >= GPS_DELAY_THRESHOLD or (avg is not None and avg >= GPS_AVG_DELTA_MAX_MS)
+    return bad
+
+
+def _in_flight(log: FlightLog, times: np.ndarray, *arrays: np.ndarray) -> tuple[np.ndarray, ...]:
+    """``times`` and ``arrays`` restricted to flight (``FlightLog.flying_mask``).
+
+    Each flight on its own: a log with several flights would otherwise count the time on
+    the ground between them. Unknown arming keeps every sample.
+    """
+    mask = log.flying_mask(times)
+    if mask is None:
+        return (times, *arrays)
+    return (times[mask], *(a[mask] for a in arrays))
 
 
 @register_check
@@ -62,30 +238,222 @@ class GpsCheck(Check):
     title = "GPS quality"
     category = "gps"
     requires = {"GPS"}
-    description = "GPS fix quality, satellite count and HDOP from the GPS message."
+    description = (
+        "GPS fix quality, satellite count and HDOP; update rate, reported accuracy and a vertical "
+        "velocity lagging the altitude."
+    )
 
     def run(self, log: FlightLog) -> list[Finding]:
-        # Evaluate GPS over the armed-flight window so the pre-arm acquisition
+        # Evaluate GPS over the flight window so the pre-arm acquisition
         # phase (sats climbing from 0, no fix yet) and post-land idling don't
         # look like in-flight GPS failures.
         if log.never_armed:
             return []  # fix and satellite quality are judged in flight; this log never armed
-        window = log.armed_window()
         insts = log.instances("GPS")
         receivers = [i for i in insts if i < BLENDED_INSTANCE] or insts
         multi = len(receivers) > 1
         findings: list[Finding] = []
+        other = _other_aiding(log)
         for inst in receivers:
             label = f"GPS{inst + 1}" if multi else "GPS"
             for sub in (self._fix_finding, self._sats_finding, self._hdop_finding):
-                f = sub(log, window, inst, label)
+                f = sub(log, inst, label)
                 if f is None:
                     continue
                 if multi:
                     f.evidence.samples["gps_instance"] = inst
                     self._downgrade_if_covered(log, f, inst, receivers)
+                if other:
+                    f.severity = Severity.INFO
+                    f.explanation += (
+                        f" The EKF navigated on {other} and never reported using the GPS, so the "
+                        "GPS was not the position source this flight relied on."
+                    )
                 findings.append(f)
+            for extra in (
+                self._rate_finding(log, inst, label),
+                self._accuracy_finding(log, inst, label),
+                self._vz_lag_finding(log, inst, label),
+            ):
+                if extra is not None:
+                    findings.append(extra)
         return findings
+
+    def _rate_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
+        """The receiver updating too slowly for AP_GPS's health test (GPA.Delta, 4.x)."""
+        if not log.has("GPA") or inst not in (log.instances("GPA") or [0]):
+            return None
+        t, delta = log.series("GPA", "Delta", inst if log.instances("GPA") else None)
+        if t.size < 20:
+            return None
+        bad = _timing_unhealthy(delta)
+        armed = log.armed_mask(t)
+        if armed is not None:
+            t, delta, bad = t[armed], delta[armed], bad[armed]
+        if t.size < 20:
+            return None
+        share = float(np.mean(bad))
+        med = float(np.nanmedian(delta))
+        if share < GPS_SLOW_SHARE:
+            return self._late_frames_finding(log, label, t, delta, bad, med)
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"{label} updates too slowly for the autopilot",
+            f"{label} delivered a position every {med:.0f} ms ({1000.0 / med:.1f} Hz, median GPA.Delta) while armed. "
+            f"ArduPilot treats a receiver as unhealthy when frames arrive more than {GPS_MAX_DELTA_MS:.0f} ms apart "
+            f"twice in a row or average {GPS_AVG_DELTA_MAX_MS:.0f} ms or more (it expects 5 Hz); by that rule it was "
+            f"unhealthy for {share * 100:.0f}% of the armed time.",
+            recommendation=(
+                "Set the receiver to 5 Hz or faster. ArduPilot configures u-blox receivers itself (GPS_RATE_MS, "
+                "GPS_AUTO_CONFIG) but not NMEA ones, which must be set up with the maker's tool; enabling fewer "
+                "constellations (GPS_GNSS_MODE) can also restore the rate."
+            ),
+            # A share of the whole armed time, not an event: no time, so it does not lead the report.
+            message_types=["GPA"],
+            samples={"median_delta_ms": round(med), "unhealthy_share": round(share, 2)},
+        )
+
+    def _late_frames_finding(
+        self, log: FlightLog, label: str, t: np.ndarray, delta: np.ndarray, bad: np.ndarray, med: float
+    ) -> Finding | None:
+        """Short bursts of the same timing failure, or late frames the EKF rejected position after."""
+        late = t[delta > GPS_MAX_DELTA_MS]
+        onsets = _ekf_position_onsets(log)
+        followed = [float(g) for g in late if np.any((onsets >= g) & (onsets <= g + LATE_EKF_FOLLOW_S))]
+        ekf_linked = len(followed) >= LATE_EKF_MIN and 2 * len(followed) >= onsets.size
+        if not bad.any() and not ekf_linked:
+            return None
+        starts = ([float(t[bad][0])] if bad.any() else []) + (followed[:1] if ekf_linked else [])
+        text = (
+            f"{label} delivered a position every {med:.0f} ms ({1000.0 / med:.2f} Hz, median GPA.Delta) while armed, "
+            f"at the edge of the 5 Hz ArduPilot expects, and {late.size} frames came more than "
+            f"{GPS_MAX_DELTA_MS:.0f} ms after the last."
+        )
+        if bad.any():
+            text += (
+                f" Each late frame raises the firmware's running average of the gap; it reached "
+                f"{GPS_AVG_DELTA_MAX_MS:.0f} ms or two late frames came in a row, so the autopilot marked {label} "
+                f'unhealthy ("Unhealthy GPS"), first at t={t[bad][0]:.1f}s.'
+            )
+        if ekf_linked:
+            when = ", ".join(f"{g:.1f}" for g in followed[:6])
+            text += (
+                f" Within {LATE_EKF_FOLLOW_S:.1f} s of {len(followed)} late frames (t={when}s) the EKF's position "
+                f"test ratio rose above {WARN_RATIO:.1f}: the position jumps it rejected came from those frames."
+            )
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"{label} update rate dropped below the autopilot's health limit",
+            text,
+            recommendation=(
+                "Make the receiver deliver 5 Hz with margin: enable fewer constellations (GPS_GNSS_MODE, or the "
+                "maker's tool for a receiver ArduPilot does not configure) so its processor keeps up, or set a "
+                "higher rate where it supports one."
+            ),
+            message_types=["GPA", "XKF4"] if ekf_linked else ["GPA"],
+            time_start_s=min(starts),
+            time_end_s=float(t[bad][-1]) if bad.any() else followed[-1],
+            samples={
+                "median_delta_ms": round(med),
+                "late_frames": int(late.size),
+                "unhealthy_frames": int(bad.sum()),
+                "late_frames_before_ekf_rejection": len(followed),
+                "ekf_rejections_linked": int(ekf_linked),
+            },
+        )
+
+    def _accuracy_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
+        """The receiver's own horizontal accuracy (GPA.HAcc) outside EKF3's start limit in flight."""
+        if not log.has("GPA") or inst not in (log.instances("GPA") or [0]):
+            return None
+        t, hacc = log.series("GPA", "HAcc", inst if log.instances("GPA") else None)
+        if t.size < 20:
+            return None
+        t, hacc = _in_flight(log, t, hacc)
+        reported = hacc < HACC_NOT_REPORTED_M
+        if not reported.any():
+            return None
+        scale = float(log.params.get("EK3_CHECK_SCALE", 100.0) or 100.0) / 100.0
+        limit = EKF_HACC_LIMIT_M * EKF_ALIGNED_HYSTERESIS * scale
+        run = longest_run_above(t, np.where(reported, hacc, 0.0), limit)
+        if run < HACC_MIN_DURATION_S:
+            return None
+        bad = reported & (hacc > limit)
+        worst = float(np.nanmax(hacc[reported]))
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"{label} reported poor accuracy in flight",
+            f"In flight {label} rated its own horizontal accuracy (GPA.HAcc) worse than {limit:.1f} m for up to "
+            f"{run:.0f} s at a time, peaking at {worst:.0f} m. EKF3 starts using a GPS only within 5 m and holds "
+            "it to 1.3 times that once in use (EK3_CHECK_SCALE scales both); a position this loose pulls the "
+            "EKF's position and, when GPS is the height source, its height.",
+            recommendation=(
+                "Look for interference near the GPS (power wiring, ESCs, video transmitters, a USB3 or SD-card "
+                "source), the antenna's view of the sky and its ground plane; compare GPA.HAcc with NSats."
+            ),
+            time_start_s=float(t[bad][0]) if bad.any() else None,
+            time_end_s=float(t[bad][-1]) if bad.any() else None,
+            message_types=["GPA"],
+            samples={"longest_s": round(run, 1), "peak_hacc_m": round(worst, 1), "limit_m": round(limit, 2)},
+        )
+
+    def _vz_lag_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
+        """The receiver's vertical velocity trailing its own altitude (GPS.VZ against GPS.Alt)."""
+        wins = _vz_lag_windows(log, inst)
+        if len(wins) < VZ_LAG_MIN_WINDOWS:
+            return None
+        lags = np.array([w[2] for w in wins])
+        low = float(lags.min())
+        if low < VZ_LAG_WARN_S:
+            return None
+        med = float(np.median(lags))
+        fused = (
+            " EK3_SRC1_VELZ is 3 (GPS), so EKF3 fuses that vertical velocity."
+            if log.params.get("EK3_SRC1_VELZ") == 3
+            else ""
+        )
+        # GPS.U: whether this receiver is the one in use (primary_sensor, AP_GPS.cpp Write_GPS).
+        in_use = ""
+        samples: dict[str, float] = {}
+        tu, used = log.series("GPS", "U", inst)
+        if len(log.instances("GPS")) > 1 and used.size:
+            _, used = _in_flight(log, tu, used)
+            if used.size:
+                share = float(np.mean(used > 0))
+                samples["in_use_share"] = round(share, 2)
+                in_use = f" {label} was the receiver in use (GPS.U) for {share * 100:.0f}% of the flight."
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"{label} vertical velocity lags its altitude by {med:.1f} s",
+            f"In {len(wins)} windows of flight with vertical motion, {label}'s vertical velocity (GPS.VZ) "
+            f"matched the climb rate of its own altitude (GPS.Alt) best when shifted {low:.2f}-"
+            f"{float(lags.max()):.2f} s later (median {med:.2f} s, correlation {VZ_LAG_MIN_CORR} or better). "
+            "A receiver's velocity normally lines up with its altitude within a sample. ArduPilot's EKF "
+            "gives a GPS sample's position and velocity one delay (the receiver's DELAY_MS parameter, "
+            "else the driver's own), so while it uses this receiver it takes the vertical velocity about "
+            f"{med:.1f} s late and no delay setting can correct it; a late vertical velocity pulls the "
+            f"height estimate behind the real climb and can make altitude hold oscillate.{fused}{in_use} "
+            "This compares the receiver with itself: a device that delayed its altitude and velocity "
+            "alike would not show here.",
+            recommendation=(
+                "Check what sits between the receiver and the autopilot (a RemoteID or other module that "
+                "relays GPS data, a protocol converter) and connect the receiver directly or replace it. "
+                "Until then, EK3_SRC1_VELZ = 0 stops EKF3 using GPS vertical velocity."
+            ),
+            # A property of the receiver over the whole flight, not an event: no time.
+            message_types=["GPS"],
+            samples={
+                "median_lag_s": round(med, 2),
+                "min_lag_s": round(low, 2),
+                "windows": len(wins),
+                "threshold_s": VZ_LAG_WARN_S,
+                **samples,
+            },
+        )
 
     @staticmethod
     def _downgrade_if_covered(log: FlightLog, f: Finding, inst: int, receivers: list[int]) -> None:
@@ -114,8 +482,8 @@ class GpsCheck(Check):
                 )
                 return
 
-    def _fix_finding(self, log: FlightLog, window, inst: int = 0, label: str = "GPS") -> Finding | None:
-        times, status = log.clip_to_window(*log.series("GPS", "Status", inst), window)
+    def _fix_finding(self, log: FlightLog, inst: int = 0, label: str = "GPS") -> Finding | None:
+        times, status = _in_flight(log, *log.series("GPS", "Status", inst))
         if status.size == 0:
             return None
 
@@ -147,22 +515,53 @@ class GpsCheck(Check):
         first_fix_t = float(times[first_fix_i]) if first_fix_i < times.size else None
         post_times = times[first_fix_i:]
         post_status = status[first_fix_i:]
+        switched_off = _pilot_disabled(log, post_times)
+        post_status = np.where(switched_off, float(FIX_3D), post_status)
         # intervals_above on the *negated* status finds windows where Status < FIX_3D.
         loss_intervals = intervals_above(post_times, -post_status, float(-FIX_3D))
+        off_note = (
+            f" The pilot's GPS Disable switch had the receiver off for {_seconds(post_times, switched_off):.0f} s; "
+            "those windows are not counted."
+            if switched_off.any()
+            else ""
+        )
         if not loss_intervals:
-            return None
+            if not switched_off.any():
+                return None
+            off_times = post_times[switched_off]
+            return make_finding(
+                self.id,
+                Severity.INFO,
+                f"{label} switched off by the pilot in flight",
+                f"{label} reported no fix only while the pilot's GPS Disable switch (RCx_OPTION 65) was on, "
+                f"{_seconds(post_times, switched_off):.0f} s in all between t={off_times[0]:.1f}s and "
+                f"t={off_times[-1]:.1f}s. The firmware logs NO_FIX while that switch is high, whatever the "
+                "receiver sees, so this is a commanded GPS outage, not a receiver fault.",
+                time_start_s=float(off_times[0]),
+                time_end_s=float(off_times[-1]),
+                message_types=["GPS", "MSG"],
+                samples={"switched_off_s": round(_seconds(post_times, switched_off), 1)},
+            )
 
         min_after = safe_min(post_status) or 0.0
         t0 = loss_intervals[0].start_s
         t1 = loss_intervals[-1].end_s
+        longest = longest_run_above(post_times, -post_status, float(-FIX_3D))
+        lasting = longest >= LOSS_MIN_DURATION_S
         return make_finding(
             self.id,
-            Severity.CRITICAL,
-            f"{label} lost 3D fix during the flight",
+            Severity.CRITICAL if lasting else Severity.WARN,
+            f"{label} lost 3D fix during the flight" if lasting else f"{label} 3D fix dropped out briefly",
             f"{label} first reached a 3D fix at t={first_fix_t:.1f}s but then dropped below 3D "
             f"(Status fell to {int(min_after)}) in {len(loss_intervals)} window(s) between "
-            f"t={t0:.1f}s and t={t1:.1f}s. A mid-flight fix loss removes GPS position aiding "
-            "and can trigger EKF failsafes or position drift.",
+            f"t={t0:.1f}s and t={t1:.1f}s, the longest {longest:.1f} s. "
+            + (
+                "A mid-flight fix loss removes GPS position aiding and can trigger EKF failsafes or position drift."
+                if lasting
+                else f"No dropout lasted {LOSS_MIN_DURATION_S:.0f} s; the EKF rides through a missing sample or "
+                "two on its inertial prediction."
+            )
+            + off_note,
             recommendation="Investigate GPS dropout cause (interference, antenna, power) before relying on GPS modes again.",
             time_start_s=t0,
             time_end_s=t1,
@@ -171,13 +570,19 @@ class GpsCheck(Check):
                 "first_fix_time_s": round(first_fix_t, 1) if first_fix_t is not None else 0.0,
                 "min_Status_after_fix": int(min_after),
                 "loss_windows": len(loss_intervals),
+                "longest_loss_s": round(longest, 1),
                 "fix_3d_threshold": FIX_3D,
             },
         )
 
-    def _sats_finding(self, log: FlightLog, window, inst: int = 0, label: str = "GPS") -> Finding | None:
-        times, nsats = log.clip_to_window(*log.series("GPS", "NSats", inst), window)
+    def _sats_finding(self, log: FlightLog, inst: int = 0, label: str = "GPS") -> Finding | None:
+        times, (nsats, status) = log.series_many("GPS", ["NSats", "Status"], inst)
+        times, nsats, status = _in_flight(log, times, nsats, status)
         if nsats.size == 0:
+            return None
+        if np.isfinite(status).any() and not np.any(status >= FIX_3D):
+            # Never a 3D fix in flight (indoors, no sky view, no GPS in use): the fix finding
+            # already says so, and a satellite count of 0 adds nothing to it.
             return None
         nmin = safe_min(nsats)
         if nmin is None or nmin >= SATS_WARN:
@@ -188,7 +593,8 @@ class GpsCheck(Check):
         t0 = low_intervals[0].start_s if low_intervals else None
         t1 = low_intervals[-1].end_s if low_intervals else None
 
-        if nmin < SATS_CRIT:
+        longest_crit = longest_run_above(times, -nsats, float(-SATS_CRIT))
+        if nmin < SATS_CRIT and longest_crit >= LOSS_MIN_DURATION_S:
             sev = Severity.CRITICAL
             msg = (
                 f"{label} satellite count dropped to {int(nmin)} (below {SATS_CRIT}); with this few "
@@ -196,6 +602,13 @@ class GpsCheck(Check):
                 f"was {int(nmin)}."
             )
             rec = "Treat GPS position as unreliable; check antenna/sky view and interference before GPS-dependent flight."
+        elif nmin < SATS_CRIT:
+            sev = Severity.WARN
+            msg = (
+                f"{label} satellite count dipped to {int(nmin)} (below {SATS_CRIT}) for at most "
+                f"{longest_crit:.1f} s, a dropout rather than a loss (none lasted {LOSS_MIN_DURATION_S:.0f} s)."
+            )
+            rec = "Check the GPS antenna, cable and interference sources if dropouts recur."
         else:
             sev = Severity.WARN
             msg = (
@@ -220,18 +633,17 @@ class GpsCheck(Check):
             },
         )
 
-    def _hdop_finding(self, log: FlightLog, window, inst: int = 0, label: str = "GPS") -> Finding | None:
+    def _hdop_finding(self, log: FlightLog, inst: int = 0, label: str = "GPS") -> Finding | None:
         # HDOP only means something when there's a fix. Drop no-fix sentinel
         # readings (~99.99) so we don't mislabel "no signal" as "poor geometry"
         # (the fix/sats findings already cover the no-fix case). Status comes from the
         # same records; without it, only the sentinel is dropped.
         times, (hdop, status) = log.series_many("GPS", ["HDop", "Status"], inst)
         if hdop.size:
-            _, status = log.clip_to_window(times, status, window)
-            times, hdop = log.clip_to_window(times, hdop, window)
+            times, hdop, status = _in_flight(log, times, hdop, status)
             valid = (status >= FIX_3D) & (hdop < HDOP_SENTINEL)
         else:
-            times, hdop = log.clip_to_window(*log.series("GPS", "HDop", inst), window)
+            times, hdop = _in_flight(log, *log.series("GPS", "HDop", inst))
             valid = hdop < HDOP_SENTINEL
         if hdop.size == 0:
             return None
@@ -242,7 +654,8 @@ class GpsCheck(Check):
         if hmax is None or hmax <= HDOP_WARN:
             return None
 
-        if hmax > HDOP_CRIT:
+        longest_crit = longest_run_above(times, hdop, HDOP_CRIT)
+        if hmax > HDOP_CRIT and longest_crit >= LOSS_MIN_DURATION_S:
             sev = Severity.CRITICAL
             threshold = HDOP_CRIT
             msg = (
@@ -253,9 +666,15 @@ class GpsCheck(Check):
         else:
             sev = Severity.WARN
             threshold = HDOP_WARN
+            brief = (
+                f" It was above {HDOP_CRIT:.0f} for at most {longest_crit:.1f} s, a dropout rather than lasting "
+                "poor geometry."
+                if hmax > HDOP_CRIT
+                else ""
+            )
             msg = (
                 f"{label} HDOP peaked at {hmax:.1f} (above {HDOP_WARN:.1f}); satellite geometry is "
-                "poor and the horizontal position is loose. Good HDOP is under ~1.5."
+                f"poor and the horizontal position is loose. Good HDOP is under ~1.5.{brief}"
             )
             rec = "Aim for HDOP under ~1.5 before arming in GPS modes; improve antenna placement/sky view."
 
@@ -277,3 +696,69 @@ class GpsCheck(Check):
                 "crit_threshold": HDOP_CRIT,
             },
         )
+
+
+def _pilot_disabled(log: FlightLog, times: np.ndarray) -> np.ndarray:
+    """Samples logged while a GPS Disable aux switch was HIGH, from the firmware's announcements."""
+    off = np.zeros(times.shape, dtype=bool)
+    since: float | None = None
+    for rec in log.get("MSG"):
+        text, ts = rec.get("Message"), rec.get("timestamp")
+        m = GPS_DISABLE_RE.match(text.strip()) if isinstance(text, str) else None
+        if m is None or ts is None:
+            continue
+        if m.group(1) == "HIGH":
+            since = float(ts) if since is None else since
+        elif since is not None:
+            off |= (times >= since) & (times < float(ts))
+            since = None
+    if since is not None:
+        off |= times >= since
+    return off
+
+
+def _other_aiding(log: FlightLog) -> str | None:
+    """The non-GPS source the EKF navigated on, unless it also used the GPS.
+
+    From its announcements first, else from XKF4.SS: in flight a relative position with the
+    optical-flow takeoff flag in the same sample, never an absolute position, and never the using-GPS flag.
+    """
+    texts = [t for t in (rec.get("Message") for rec in log.get("MSG")) if isinstance(t, str)]
+    if any(USING_GPS_RE.search(t) for t in texts):
+        return None
+    ss_flow = False
+    if log.has("XKF4") and "SS" in log.fields("XKF4"):
+        times, ss = log.series("XKF4", "SS")
+        ok = np.isfinite(ss)
+        times, bits = times[ok], ss[ok].astype(np.int64)
+        if np.any((bits >> SS_USING_GPS_BIT) & 1):
+            return None
+        flying = log.flying_mask(times)
+        if flying is not None:
+            bits = bits[flying]
+        rel_flow = ((bits >> SS_HORIZ_POS_REL_BIT) & 1) & ((bits >> SS_FLOW_TAKEOFF_BIT) & 1)
+        ss_flow = bool(rel_flow.any()) and not bool(np.any((bits >> SS_HORIZ_POS_ABS_BIT) & 1))
+    for t in texts:
+        m = OTHER_AIDING_RE.search(t)
+        if m:
+            name = m.group(1).removeprefix("fusing ").removeprefix("is using ")
+            return RELATIVE if name == "started relative aiding" else name
+    return "optical flow" if ss_flow else None
+
+
+def _seconds(times: np.ndarray, mask: np.ndarray) -> float:
+    """Total duration of the masked runs (sample spacing summed)."""
+    return sum(iv.duration_s for iv in intervals_above(times, mask.astype(float), 0.5))
+
+
+def _ekf_position_onsets(log: FlightLog) -> np.ndarray:
+    """Times any EKF core's position test ratio (SP) rose above ekf.WARN_RATIO."""
+    msg = PREFERRED_MSG if log.has(PREFERRED_MSG) else FALLBACK_MSG if log.has(FALLBACK_MSG) else None
+    if msg is None:
+        return np.array([])
+    onsets: list[float] = []
+    for core in log.instances(msg):
+        t, sp = log.series(msg, "SP", core)
+        high = (sp > WARN_RATIO).astype(int)
+        onsets += list(t[1:][np.diff(high) == 1])
+    return np.array(sorted(onsets))

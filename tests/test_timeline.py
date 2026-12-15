@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ardupilot_mcp.orchestrator import diagnose
-from ardupilot_mcp.timeline import build_timeline
+from ardupilot_mcp.timeline import END_DIVE_LABEL, build_timeline
 from tests.helpers import build_series, make_flight_log
 
 ARMED = [{"TimeUS": 5_000_000, "Id": 10}]
@@ -77,6 +77,25 @@ def test_log_ending_armed_is_the_impact():
     assert tl.impact_s is not None and abs(tl.impact_s - 29.9) < 1e-6
 
 
+def test_log_ending_armed_on_the_ground_is_not_an_impact():
+    # Forum log 145787_1: armed for 4 s on the bench, altitude within 0.2 m, no ground speed.
+    n = 300
+    baro = build_series(0.0, 10.0, Alt=[0.1 * (i % 3) for i in range(n)])
+    gps = build_series(0.0, 5.0, Status=[3] * 150, NSats=[12] * 150, HDop=[0.8] * 150, Spd=[0.05] * 150)
+    log = make_flight_log(
+        {"EV": ARMED, "BARO": baro, "GPS": gps, "ATT": build_series(0.0, 10.0, Roll=[0.0] * n)}
+    )
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.log_ended_armed and tl.impact_s is None
+    assert any("never left the ground" in c for c in tl.caveats)
+    # The same log with a climb is a flight that stopped recording.
+    climb = build_series(0.0, 10.0, Alt=[i * 0.05 for i in range(n)])
+    log = make_flight_log(
+        {"EV": ARMED, "BARO": climb, "GPS": gps, "ATT": build_series(0.0, 10.0, Roll=[0.0] * n)}
+    )
+    assert build_timeline(log, diagnose(log).findings).impact_basis == "log ended while armed"
+
+
 def test_flight_long_conditions_are_not_the_onset():
     from ardupilot_mcp.checks.util import make_finding
     from ardupilot_mcp.model import Finding, Severity
@@ -119,3 +138,202 @@ def test_ekf_primary_lane_switch_is_context_not_onset():
     tl = build_timeline(log, [])
     assert tl.onset_s is None
     assert [e.label for e in tl.events if e.source == "err"] == ["EKF primary core changed to 1"]
+
+
+def test_never_armed_log_has_no_onset_and_says_so():
+    # A .tlog of a vehicle on the bench: arming is recorded (heartbeats) and never set.
+    log = make_flight_log({"ATT": build_series(0.0, 10.0, Roll=[0.0] * 50)})
+    log.meta.arming_recorded = True
+    from ardupilot_mcp.model import Evidence, Finding, Severity
+
+    f = Finding(
+        check_id="ekf",
+        severity=Severity.WARN,
+        title="x",
+        explanation="y",
+        evidence=Evidence(time_start_s=2.0),
+    )
+    tl = build_timeline(log, [f])
+    assert tl.onset_s is None
+    assert any("never armed" in c for c in tl.caveats)
+    assert not any("could not be determined" in c for c in tl.caveats)
+
+
+def _plane_stop_log(jolt: float, sink: float | None = 6.0):
+    n = 400  # 40 s at 10 Hz; the plane flies at 15 m/s and stops between 30 and 31 s
+    spd = [15.0] * 300 + [7.0, 3.0] + [0.0] * 98
+    acc_z = [-9.8] * n
+    acc_z[305] = -9.8 - jolt
+    gps = {"Spd": spd, "Status": [3] * n} | ({} if sink is None else {"VZ": [sink] * n})
+    return make_flight_log(
+        {
+            "EV": ARMED + [{"TimeUS": 38_000_000, "Id": 11}],
+            "GPS": build_series(0.0, 10.0, **gps),
+            "IMU": build_series(0.0, 10.0, AccZ=acc_z),
+        },
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+        firmware_version="ArduPlane V4.5.7",
+    )
+
+
+def test_plane_stop_with_a_jolt_is_the_impact():
+    log = _plane_stop_log(jolt=60.0)
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.impact_basis == "abrupt stop from flying speed"
+    assert tl.impact_s is not None and abs(tl.impact_s - 30.5) < 1e-6  # the jolt, not the start of the stop
+
+
+def test_plane_stop_without_a_jolt_is_not_an_impact():
+    log = _plane_stop_log(jolt=10.0)  # a gentle stop, e.g. a belly landing in grass
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.impact_basis != "abrupt stop from flying speed"
+
+
+def test_plane_belly_landing_is_not_an_impact():
+    log = _plane_stop_log(jolt=60.0, sink=2.0)  # a firm landing, not a descent into the ground
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.impact_basis != "abrupt stop from flying speed"
+
+
+def test_plane_without_gps_vz_has_no_stop_impact():
+    log = _plane_stop_log(jolt=60.0, sink=None)  # older GPS records carry no VZ
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.impact_basis != "abrupt stop from flying speed"
+
+
+def test_second_gps_at_rest_is_not_a_stop():
+    n = 400
+    acc_z = [-9.8] * n
+    acc_z[200] = -80.0  # a jolt in flight (a gust, a hard turn)
+    gps0 = build_series(0.0, 10.0, Spd=[15.0] * n, VZ=[6.0] * n, I=[0] * n)
+    gps1 = build_series(0.05, 10.0, Spd=[0.0] * n, VZ=[6.0] * n, I=[1] * n)
+    log = make_flight_log(
+        {
+            "EV": ARMED + [{"TimeUS": 38_000_000, "Id": 11}],
+            "GPS": sorted(gps0 + gps1, key=lambda r: r["TimeUS"]),
+            "IMU": build_series(0.0, 10.0, AccZ=acc_z),
+        },
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.impact_basis != "abrupt stop from flying speed"
+
+
+def _plane_dive_log(
+    spd_end: float = 25.0, sink_end: float = 7.0, fix: int = 3, gps_n: int = 300, ev: list[dict] | None = None
+):
+    # LOG_DISARMED=0 and no arm records, like the real crash logs: armed for the whole log.
+    n = 300  # 30 s at 10 Hz; the IMU runs to the end, the GPS for its first gps_n samples
+    spd = [15.0] * (gps_n - 10) + [spd_end] * 10
+    vz = [0.0] * (gps_n - 10) + [sink_end] * 10
+    return make_flight_log(
+        {
+            "GPS": build_series(0.0, 10.0, Spd=spd, VZ=vz, Status=[fix] * gps_n),
+            "IMU": build_series(0.0, 10.0, AccZ=[-9.8] * n),
+        }
+        | ({"EV": ev} if ev else {}),
+        params={"LOG_DISARMED": 0},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+        firmware_version="ArduPlane V4.5.7",
+    )
+
+
+def test_plane_log_ending_in_a_dive_is_the_impact():
+    tl = build_timeline(_plane_dive_log(), [])
+    assert tl.impact_basis == END_DIVE_LABEL
+    assert tl.impact_s is not None and abs(tl.impact_s - 29.9) < 1e-6
+    assert not tl.log_ended_armed  # no arm records: arming at the end is not known
+    assert any(e.label == END_DIVE_LABEL and e.phase == "impact" for e in tl.events)
+    assert any("still flying fast and descending" in c for c in tl.caveats)
+
+
+def test_plane_log_ending_at_rest_or_level_has_no_dive_impact():
+    assert build_timeline(_plane_dive_log(spd_end=0.2, sink_end=0.0), []).impact_s is None  # landed
+    assert build_timeline(_plane_dive_log(sink_end=0.5), []).impact_s is None  # level flight
+
+
+def test_plane_dive_needs_a_3d_fix_and_a_gps_to_the_end():
+    assert build_timeline(_plane_dive_log(fix=1), []).impact_s is None  # speeds without a fix
+    assert build_timeline(_plane_dive_log(gps_n=200), []).impact_s is None  # the receiver stopped at 20 s
+
+
+def test_telemetry_ending_in_a_dive_is_not_the_impact():
+    log = _plane_dive_log()
+    log.meta.source = "tlog"  # the radio link stopping, not the vehicle
+    assert build_timeline(log, []).impact_s is None
+
+
+def test_plane_dive_after_a_disarm_is_the_fall_not_the_armed_dive():
+    log = _plane_dive_log(ev=ARMED + [{"TimeUS": 28_000_000, "Id": 11}])  # disarmed at 28 s, end at 29.9 s
+    # Still diving 1.9 s after the disarm: it hit the ground disarmed, not under power.
+    assert build_timeline(log, []).impact_basis == "log ended falling after a disarm"
+
+
+def test_a_log_ending_seconds_after_a_disarm_while_falling_is_the_impact():
+    # Forum log 144992: disarmed at 20 m by a stick-mapped switch, the log ends 3.2 s later at 15.7 m/s.
+    n = 100  # 20 s of GPS at 5 Hz, falling over the last 3 s
+    vz = [0.0] * 85 + [15.0] * 15
+    gps = build_series(0.0, 5.0, Status=[3] * n, NSats=[12] * n, HDop=[0.8] * n, Spd=[10.0] * n, VZ=vz)
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 17_000_000, "Id": 11}]
+    log = make_flight_log({"EV": ev, "GPS": gps, "ATT": build_series(0.0, 10.0, Roll=[0.0] * 200)})
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.impact_basis == "log ended falling after a disarm"
+    # A disarm long before the end (a landed vehicle whose GPS wanders) is not a fall.
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 5_000_000, "Id": 11}]
+    log = make_flight_log({"EV": ev, "GPS": gps, "ATT": build_series(0.0, 10.0, Roll=[0.0] * 200)})
+    assert build_timeline(log, diagnose(log).findings).impact_basis != "log ended falling after a disarm"
+
+
+def _still_at_end_log(jolt: float):
+    # Flies (GPS 10 m/s, rotating) until 20 s, a jolt at 19.5 s, then lies still and armed to 30 s.
+    n = 300  # 30 s of IMU at 10 Hz
+    moving = [0.5] * 200 + [0.0] * 100
+    acc_z = [-9.8] * n
+    acc_z[195] = -9.8 - jolt
+    imu = build_series(
+        0.0, 10.0, GyrX=moving, GyrY=[0.0] * n, GyrZ=[0.0] * n, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=acc_z
+    )
+    gps = build_series(0.0, 5.0, Spd=[10.0] * 100 + [0.0] * 50, VZ=[0.0] * 150, Status=[3] * 150)
+    return make_flight_log({"EV": [{"TimeUS": 0, "Id": 10}], "IMU": imu, "GPS": gps})
+
+
+def test_a_log_ending_still_after_a_jolt_puts_the_impact_at_the_jolt():
+    # Forum log 142142: motors lost power at 487 s, a 93 m/s^2 jolt, then 65 s still and armed.
+    tl = build_timeline(_still_at_end_log(jolt=60.0), [])
+    assert tl.impact_basis == "jolt before the vehicle lay still, armed, to the end of the log"
+    assert tl.impact_s is not None and abs(tl.impact_s - 19.5) < 0.05
+
+
+def test_a_log_ending_still_after_a_soft_landing_has_no_impact():
+    tl = build_timeline(_still_at_end_log(jolt=15.0), [])
+    assert tl.impact_s is None
+    assert any("landed" in c for c in tl.caveats)
+
+
+def _two_flights(errs, landed=False):
+    # Flight 1 armed 0-30 s, flight 2 armed from 40 s (disarmed at 80 s when it landed).
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 30_000_000, "Id": 11}, {"TimeUS": 40_000_000, "Id": 10}]
+    ev += [{"TimeUS": 80_000_000, "Id": 11}] if landed else []
+    return make_flight_log({"EV": ev, "ERR": errs}, vehicle_kind="copter")
+
+
+def test_anomaly_from_an_earlier_flight_is_not_the_onset():
+    gps = {"TimeUS": 20_000_000, "Subsys": 11, "ECode": 2}  # flight 1
+    batt = {"TimeUS": 60_000_000, "Subsys": 6, "ECode": 1}  # flight 2
+    crash = {"TimeUS": 70_000_000, "Subsys": 12, "ECode": 1}
+    tl = build_timeline(_two_flights([gps, batt, crash]), [])
+    assert tl.impact_s == 70.0 and tl.onset_s == 60.0 and "FAILSAFE_BATT" in (tl.onset_basis or "")
+    assert any("earlier flight" in c and "@ 20s" in c for c in tl.caveats)
+    assert [e.phase for e in tl.events if e.time_s == 20.0] == ["before_onset"]
+    # Without an impact there is no crash flight: the earliest anomaly stays the onset.
+    assert build_timeline(_two_flights([gps, batt], landed=True), []).onset_s == 20.0
+
+
+def test_crash_flight_without_anomalies_has_no_onset():
+    gps = {"TimeUS": 20_000_000, "Subsys": 11, "ECode": 2}
+    tl = build_timeline(_two_flights([gps, {"TimeUS": 70_000_000, "Subsys": 12, "ECode": 1}]), [])
+    assert tl.impact_s == 70.0 and tl.onset_s is None
+    assert any("earlier flight" in c for c in tl.caveats)

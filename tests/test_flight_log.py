@@ -123,11 +123,63 @@ def test_log_starting_armed_is_armed_from_its_start():
     assert log.armed_intervals() == [(0.0, 20.0)]
 
 
+def test_log_opening_with_the_refused_arming_persistence_arms_after_the_pause():
+    # Forum 128618_0: 14 s logged after a refused arming (the logger's 15 s persistence), a 17.6 s
+    # pause, then the flight (AUTO_ARMED at 34.1 s) until the disarm.
+    t = [i / 10 for i in range(143)] + [31.8 + i / 10 for i in range(300)]
+    att = [{"TimeUS": int(x * 1e6), "Roll": 0.0} for x in t]
+    ev = [{"TimeUS": 34_100_000, "Id": 15}]
+    log = make_flight_log({"ATT": att, "EV": ev, "ARM": [{"TimeUS": 61_000_000, "ArmState": 0}]})
+    assert log.armed_intervals() == [(pytest.approx(31.8), 61.0)]
+
+
+def test_an_arm_refusal_before_the_flight_shows_the_log_did_not_open_armed():
+    # Forum 146609_0: "Arm: LAND mode not armable" at 1.3 s, no arm record, the flight from 19.3 s.
+    att = build_series(0.0, 10.0, Roll=[0.0] * 300)
+    msg = [{"TimeUS": 1_300_000, "Message": "Arm: LAND mode not armable"}]
+    ev = [{"TimeUS": 19_300_000, "Id": 15}]
+    log = make_flight_log({"ATT": att, "MSG": msg, "EV": ev, "ARM": [{"TimeUS": 25_000_000, "ArmState": 0}]})
+    assert log.armed_intervals() == [(pytest.approx(1.3), 25.0)]
+
+
+def test_a_copter_arms_at_the_mode_record_that_ends_the_logging_pause():
+    # Forum 146609_0: the logger pauses 15 s after the refusal (16.2 s) and resumes at 17.3 s with
+    # the MODE record Copter writes on arming; a pause with no MODE record at its end is no arm.
+    att = build_series(0.0, 10.0, Roll=[0.0] * 163) + build_series(17.3, 10.0, Roll=[0.0] * 130)
+    msg = [{"TimeUS": 1_300_000, "Message": "Arm: LAND mode not armable"}]
+    ev = [{"TimeUS": 19_300_000, "Id": 15}]
+    msgs = {"ATT": att, "MSG": msg, "EV": ev, "ARM": [{"TimeUS": 25_000_000, "ArmState": 0}]}
+    mode = [{"TimeUS": 17_300_000, "Mode": 5}]
+    log = make_flight_log({**msgs, "MODE": mode}, vehicle_kind="copter")
+    assert log.armed_intervals() == [(pytest.approx(17.3), 25.0)]
+    log = make_flight_log({**msgs, "MODE": [{"TimeUS": 5_000_000, "Mode": 5}]}, vehicle_kind="copter")
+    assert log.armed_intervals() == [(pytest.approx(1.3), 25.0)]
+
+
 def test_no_arm_edges_with_log_disarmed_off_means_whole_log_armed():
     att = build_series(0.0, 10.0, Roll=[0.0] * 300)
     log = make_flight_log({"ATT": att}, params={"LOG_DISARMED": 0})
     assert log.armed_intervals() == [(0.0, pytest.approx(29.9))]
     assert make_flight_log({"ATT": att}, params={"LOG_DISARMED": 1}).armed_intervals() == []
+
+
+@pytest.mark.parametrize(
+    ("log_disarmed", "firmware", "never_armed"),
+    [
+        (1, "ArduCopter V4.5.5", True),  # logs from boot: an arm would have left EV/ARM
+        (3, "ArduCopter V4.6.3", True),
+        (2, "ArduCopter V4.6.3", False),  # not logging while disarmed on USB
+        (0, "ArduCopter V4.6.3", False),
+        (1, "ArduCopter V3.6.12", False),  # no claim about pre-4 arm records
+        (1, None, False),
+    ],
+)
+def test_logging_from_boot_without_arm_records_means_never_armed(log_disarmed, firmware, never_armed):
+    att = build_series(0.0, 10.0, Roll=[0.0] * 30)
+    log = make_flight_log({"ATT": att}, params={"LOG_DISARMED": log_disarmed}, firmware_version=firmware)
+    assert log.never_armed is never_armed
+    mask = log.armed_mask(np.array([1.0]))
+    assert (mask is not None and not mask.any()) if never_armed else (mask is None or bool(mask.all()))
 
 
 def test_flying_mask_uses_plane_is_flying():

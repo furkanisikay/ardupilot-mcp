@@ -78,3 +78,114 @@ def test_announced_failsafes_are_verdicts_and_cleared_lines_are_not():
     assert set(found) == {"Firmware triggered a radio failsafe", "Firmware triggered a battery failsafe"}
     radio = found["Firmware triggered a radio failsafe"]
     assert radio.severity == Severity.CRITICAL and radio.evidence.samples["occurrences"] == 1
+
+
+def test_quadplane_transition_failure_and_assists():
+    # Messages as ArduPlane writes them (quadplane.cpp, VTOL_Assist.cpp); the texts are as
+    # forum logs 140907_0, 142096_0 and 143882_0 carry them.
+    log = make_flight_log(
+        {
+            "MSG": _msgs(
+                (0, "ArduPlane V4.6.3"),
+                (40, "Transition failed, exceeded time limit"),
+                (55, "Alt assist 4.2m"),
+                (60, "Angle assist r=45 p=-10"),
+            ),
+            "MODE": [{"TimeUS": 40_100_000, "Mode": 20, "ModeNum": 20, "Rsn": 23}],
+        },
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    titles = {f.title: f.severity for f in FirmwareVerdictsCheck().run(log)}
+    assert titles["QuadPlane transition to forward flight failed"] == Severity.CRITICAL
+    assert titles["VTOL motors assisted: altitude too low"] == Severity.WARN
+    assert titles["VTOL motors assisted: attitude error"] == Severity.WARN
+    assert "Mode changed by failed VTOL transition" in titles
+
+
+def test_vtol_thrust_loss_is_reported_by_the_firmware_check():
+    # Plane 4.7 (quadplane.cpp thrust_loss_check), as forum logs 144992_0 and 145010_1 carry it.
+    log = make_flight_log(
+        {"MSG": _msgs((0, "ArduPlane V4.7.0"), (173, "Potential VTOL Thrust Loss (1)"))},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    f = [x for x in FirmwareVerdictsCheck().run(log) if "thrust loss" in x.title]
+    assert [(x.title, x.severity) for x in f] == [("Firmware detected VTOL thrust loss", Severity.CRITICAL)]
+    assert f[0].evidence.samples["motor"] == 1  # the suspect motor (index + 1)
+
+
+def test_radio_failsafe_that_continued_the_mission_is_a_warning_with_an_rc_recommendation():
+    log = make_flight_log(
+        {
+            "MSG": [{"TimeUS": 5_000_000, "Message": "Radio Failsafe - Continuing Auto"}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+    )
+    f = [x for x in FirmwareVerdictsCheck().run(log) if "Radio" in x.title]
+    assert [(x.severity, x.title) for x in f] == [(Severity.WARN, "Radio failsafe: the mission continued")]
+    assert f[0].recommendation.startswith("Check the RC link")
+
+
+def test_every_firmware_verdict_gets_a_recommendation_for_its_own_subject():
+    from ardupilot_mcp.checks.firmware import VERDICTS, _recommendation
+
+    for v in VERDICTS:
+        rec = _recommendation(v)
+        if rec.startswith("Check the sensors"):
+            # Only estimator verdicts point at the sensors behind the estimate.
+            assert any(k in v.title for k in ("EKF", "GPS", "dead reckoning")), v.title
+
+
+def test_a_battery_failsafe_at_the_low_level_is_a_warning():
+    # Benchmark logs 143837 and 145352: "Battery 1 is low" then the failsafe; the pack ran down.
+    low = _msgs((59.9, "Battery 1 is low 21.34V used 1682 mAh"), (60, "Battery Failsafe"))
+    f = [x for x in FirmwareVerdictsCheck().run(make_flight_log({"MSG": low})) if "battery" in x.title]
+    assert [x.severity for x in f] == [Severity.WARN]
+    # Benchmark log 140954: the low failsafe, then the critical one; the finding stays critical.
+    both = low + _msgs((119.9, "Battery 1 is critical 22.66V used 5982 mAh"), (120, "Battery Failsafe"))
+    f = [x for x in FirmwareVerdictsCheck().run(make_flight_log({"MSG": both})) if "battery" in x.title]
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def test_a_battery_failsafe_the_pilot_overrode_and_flew_on_is_a_warning():
+    # Benchmark log 140954_0: RTL by the battery failsafe, Loiter by the pilot 4.7 s later, then 599 s more.
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 700_000_000, "Id": 11}]
+    modes = [
+        {"TimeUS": 566_000_000, "Mode": 6, "ModeNum": 6, "Rsn": 4},
+        {"TimeUS": 571_000_000, "Mode": 5, "ModeNum": 5, "Rsn": 1},
+    ]
+    found = [
+        f
+        for f in FirmwareVerdictsCheck().run(make_flight_log({"EV": ev, "MODE": modes}))
+        if "overridden" in f.title
+    ]
+    assert [f.evidence.samples["flew_on_s"] for f in found] == [129.0]
+    # Disarmed soon after the switch (landed): not an override that flew on.
+    ev[1]["TimeUS"] = 580_000_000
+    assert not [
+        f
+        for f in FirmwareVerdictsCheck().run(make_flight_log({"EV": ev, "MODE": modes}))
+        if "overridden" in f.title
+    ]
+
+
+def _ekf_variance_after_disarm(landed: bool):
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 5_000_000, "Id": 28}]
+    if landed:
+        ev.append({"TimeUS": 95_000_000, "Id": 18})
+    ev.append({"TimeUS": 100_000_000, "Id": 11})
+    arm = [{"TimeUS": 0, "ArmState": 1, "Method": 2}, {"TimeUS": 100_000_000, "ArmState": 0, "Method": 2}]
+    msg = _msgs((0, "boot"), (101, "EKF variance"))
+    return make_flight_log({"EV": ev, "ARM": arm, "MSG": msg}, vehicle_kind="copter")
+
+
+def test_ekf_variance_on_the_ground_after_a_landing_disarm_is_not_reported():
+    # Forum 138886_0 and 145352_0: EKF3 stops aiding at disarm and reports variance a second later.
+    assert FirmwareVerdictsCheck().run(_ekf_variance_after_disarm(landed=True)) == []
+
+
+def test_ekf_variance_after_a_disarm_in_flight_is_reported():
+    # Forum 141707_0: disarmed in the air, the vehicle was still falling.
+    (f,) = FirmwareVerdictsCheck().run(_ekf_variance_after_disarm(landed=False))
+    assert f.title == "Firmware reported EKF variance"

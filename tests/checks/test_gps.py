@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from ardupilot_mcp.checks.gps import GpsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -238,3 +240,309 @@ def test_primary_loss_stays_critical_when_auto_switch_disabled():
     log = make_flight_log({"GPS": recs}, params={"GPS_AUTO_SWITCH": 0})
     loss = [f for f in GpsCheck().run(log) if "lost 3D fix" in f.title]
     assert loss and loss[0].severity == Severity.CRITICAL
+
+
+def test_single_sample_dropout_is_a_warning():
+    # One 0.2 s sample with no fix and 3 satellites: a dropout the EKF rides through, not a loss.
+    status = [3] * 25 + [1] + [3] * 24
+    nsats = [12] * 25 + [3] + [12] * 24
+    recs = build_series(0.0, 5.0, Status=status, NSats=nsats, HDop=[0.8] * 50)
+    findings = GpsCheck().run(_log(recs))
+    assert findings and all(f.severity == Severity.WARN for f in findings)
+    assert any("dropped out briefly" in f.title for f in findings)
+
+
+def test_no_fix_ever_reports_the_fix_not_the_satellite_count():
+    # Indoors: 0 satellites and no fix for the whole flight. "Never achieved a 3D fix" says
+    # it; a separate critical "0 satellites" finding would only repeat it louder.
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    findings = GpsCheck().run(_log(recs))
+    assert [f.title for f in findings] == ["GPS never achieved a 3D fix"]
+    assert findings[0].severity == Severity.WARN
+
+
+def test_ground_time_between_two_flights_is_not_judged():
+    # Two flights; the GPS loses its fix only while disarmed between them.
+    status = [3] * 20 + [1] * 20 + [3] * 20
+    nsats = [12] * 20 + [2] * 20 + [12] * 20
+    recs = build_series(0.0, 5.0, Status=status, NSats=nsats, HDop=[0.8] * 60)
+    ev = [
+        {"TimeUS": 0, "Id": 10},
+        {"TimeUS": 3_800_000, "Id": 11},
+        {"TimeUS": 8_200_000, "Id": 10},
+        {"TimeUS": 11_800_000, "Id": 11},
+    ]
+    log = make_flight_log({"GPS": recs, "EV": ev})
+    assert GpsCheck().run(log) == []
+
+
+def _rate_log(deltas):
+    from tests.helpers import build_series, make_flight_log
+
+    n = len(deltas)
+    gps = build_series(0.0, 5.0, Status=[3] * n, NSats=[12] * n, HDop=[0.8] * n)
+    gpa = build_series(0.0, 5.0, Delta=deltas)
+    return make_flight_log({"GPS": gps, "GPA": gpa, "EV": [{"TimeUS": 0, "Id": 10}]})
+
+
+def test_a_1hz_receiver_is_unhealthy_by_the_firmware_rule():
+    # Benchmark log 138886_0: two NMEA receivers at 1 Hz (GPA.Delta 1000 ms).
+    from ardupilot_mcp.checks.gps import GpsCheck
+
+    findings = GpsCheck().run(_rate_log([1000.0] * 60))
+    assert [(f.title, f.severity) for f in findings] == [
+        ("GPS updates too slowly for the autopilot", Severity.WARN)
+    ]
+    assert findings[0].evidence.samples == {"median_delta_ms": 1000, "unhealthy_share": 1.0}
+    assert findings[0].evidence.time_start_s is None  # a share of the armed time, not an event
+
+
+def test_a_5hz_receiver_with_an_odd_late_frame_is_healthy():
+    from ardupilot_mcp.checks.gps import GpsCheck
+
+    deltas = [200.0] * 30 + [260.0] + [200.0] * 29
+    assert GpsCheck().run(_rate_log(deltas)) == []
+
+
+def test_late_frames_on_a_receiver_at_the_edge_of_5hz_fail_the_firmware_rule():
+    # Forum log 142202_0: an Emlid receiver at 202 ms; two 610 ms gaps lift the firmware's
+    # running average past 215 ms, so it flags the GPS unhealthy for a moment.
+    findings = GpsCheck().run(_rate_log([202.0] * 30 + [610.0] + [202.0] * 5 + [610.0] + [202.0] * 300))
+    assert [(f.title, f.severity) for f in findings] == [
+        ("GPS update rate dropped below the autopilot's health limit", Severity.WARN)
+    ]
+    f = findings[0]
+    assert f.evidence.time_start_s is not None and abs(f.evidence.time_start_s - 7.2) < 1e-6
+    assert f.evidence.samples["late_frames"] == 2
+    assert f.evidence.samples["late_frames_before_ekf_rejection"] == 0
+
+
+def test_late_frames_each_followed_by_an_ekf_position_rejection():
+    # Forum log 142202_1: every rise of XKF4.SP came 0.1 s after a late frame of the GPS in use.
+    deltas = [200.0] * 100
+    late_at = (20, 50, 80)
+    for i in late_at:
+        deltas[i] = 400.0
+    log = _rate_log(deltas)
+    sp = [0.1] * 200
+    for i in late_at:
+        sp[2 * i + 1] = sp[2 * i + 2] = 1.5  # GPA every 0.2 s, XKF4 every 0.1 s
+    log = make_flight_log(
+        {
+            "GPS": log.get("GPS"),
+            "GPA": log.get("GPA"),
+            "XKF4": build_series(0.0, 10.0, SP=sp),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+    )
+    (f,) = GpsCheck().run(log)
+    assert f.title == "GPS update rate dropped below the autopilot's health limit"
+    assert f.evidence.samples["late_frames_before_ekf_rejection"] == 3
+    assert abs(f.evidence.time_start_s - 4.0) < 1e-6
+    # A single coincidence is not enough.
+    sp = [0.1] * 200
+    sp[41] = 1.5
+    log = make_flight_log(
+        {
+            "GPS": log.get("GPS"),
+            "GPA": log.get("GPA"),
+            "XKF4": build_series(0.0, 10.0, SP=sp),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+    )
+    assert GpsCheck().run(log) == []
+
+
+def test_plane_armed_from_boot_is_not_judged_while_on_the_ground():
+    # Forum log 145430_0: ARMING_REQUIRE=0, so the plane is armed from boot; the GPS has no
+    # satellites for the first 30 s on the ground (STAT.isFlying 0), then a good fix.
+    gps = build_series(
+        0.0, 2.0, Status=[1] * 60 + [3] * 40, NSats=[0] * 60 + [14] * 40, HDop=[99.0] * 60 + [0.7] * 40
+    )
+    stat = [{"TimeUS": 0, "isFlying": 0}, {"TimeUS": 32_000_000, "isFlying": 1}]
+    log = make_flight_log({"GPS": gps, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind="plane")
+    assert GpsCheck().run(log) == []
+
+
+def _hacc_log(hacc, params=None):
+    n = len(hacc)
+    gps = build_series(0.0, 5.0, Status=[3] * n, NSats=[12] * n, HDop=[0.8] * n)
+    gpa = build_series(0.0, 5.0, Delta=[200.0] * n, HAcc=hacc)
+    return make_flight_log({"GPS": gps, "GPA": gpa, "EV": [{"TimeUS": 0, "Id": 10}]}, params=params)
+
+
+def test_accuracy_outside_the_ekf_limit_for_long_is_a_warning():
+    # Benchmark log 141345_0: HAcc beyond 6.5 m for 30 s around the GPS glitch.
+    findings = GpsCheck().run(_hacc_log([1.0] * 50 + [40.0] * 100 + [1.0] * 50))
+    assert [(f.title, f.severity) for f in findings] == [
+        ("GPS reported poor accuracy in flight", Severity.WARN)
+    ]
+    assert findings[0].evidence.samples["limit_m"] == 6.5
+
+
+def test_accuracy_limit_follows_ek3_check_scale_and_ignores_brief_or_unreported():
+    hacc = [1.0] * 50 + [8.0] * 100 + [1.0] * 50
+    assert GpsCheck().run(_hacc_log(hacc, {"EK3_CHECK_SCALE": 150})) == []  # limit 9.75 m
+    assert GpsCheck().run(_hacc_log([1.0] * 50 + [40.0] * 30 + [1.0] * 120)) == []  # 6 s
+    assert GpsCheck().run(_hacc_log([655.35] * 200)) == []  # receiver does not report it
+
+
+def _vz_log(lag_s=0.0, rate_hz=10.0, duration_s=60.0, amplitude_m=2.0, params=None, in_step_after_s=None):
+    """A receiver climbing and sinking on a 6 s cycle, its VZ lagging its altitude by ``lag_s``."""
+    n = int(duration_s * rate_hz)
+    t = np.arange(n) / rate_hz
+    w = 2 * np.pi / 6.0
+    alt = 100.0 + amplitude_m * np.sin(w * t)
+    lag = np.where(t < in_step_after_s, lag_s, 0.0) if in_step_after_s is not None else lag_s
+    vz = -amplitude_m * w * np.cos(w * (t - lag))  # NED: positive down
+    gps = build_series(
+        0.0, rate_hz, Status=[3] * n, NSats=[14] * n, HDop=[0.7] * n, Alt=alt.tolist(), VZ=vz.tolist()
+    )
+    return make_flight_log({"GPS": gps}, params=params)
+
+
+def _lag_findings(log):
+    return [f for f in GpsCheck().run(log) if "lags" in f.title]
+
+
+def test_vertical_velocity_lagging_the_altitude_is_a_warning():
+    # Benchmark log 145422_0: GPS2 behind a RemoteID module, VZ 0.40 s behind its altitude.
+    [f] = _lag_findings(_vz_log(lag_s=0.5, params={"EK3_SRC1_VELZ": 3}))
+    assert f.severity == Severity.WARN
+    assert f.title == "GPS vertical velocity lags its altitude by 0.5 s"
+    assert f.evidence.samples["median_lag_s"] == 0.5
+    assert f.evidence.samples["windows"] == 5
+    assert f.evidence.time_start_s is None  # a property of the receiver, not an event
+    assert "EK3_SRC1_VELZ is 3" in f.explanation
+
+
+def test_vertical_velocity_in_step_with_the_altitude_is_clean():
+    assert _lag_findings(_vz_log(lag_s=0.0)) == []
+    assert _lag_findings(_vz_log(lag_s=0.2)) == []  # below the 0.3 s threshold
+
+
+def test_vertical_velocity_lag_needs_motion_windows_and_rate():
+    assert _lag_findings(_vz_log(lag_s=0.5, amplitude_m=0.05)) == []  # hover: nothing to align
+    assert _lag_findings(_vz_log(lag_s=0.5, duration_s=25.0)) == []  # two windows only
+    assert _lag_findings(_vz_log(lag_s=0.5, rate_hz=2.0)) == []  # too slow to resolve 0.5 s
+
+
+def test_vertical_velocity_lag_must_show_in_every_window():
+    # Four windows lag 0.5 s, the fifth is in step: a constant device lag would show in all.
+    assert len(_lag_findings(_vz_log(lag_s=0.5))) == 1
+    assert _lag_findings(_vz_log(lag_s=0.5, in_step_after_s=40.0)) == []
+
+
+def test_vertical_velocity_lag_is_judged_per_receiver():
+    good, late = _vz_log(lag_s=0.0), _vz_log(lag_s=0.6)
+    gps = interleave_instances("I", {0: good.get("GPS"), 1: late.get("GPS")})
+    # GPS.U: GPS1 is the receiver in use, so the late GPS2 is not what the EKF fused.
+    gps = [{**{k: v for k, v in r.items() if k != "timestamp"}, "U": int(r["I"] == 0)} for r in gps]
+    [f] = _lag_findings(make_flight_log({"GPS": gps}))
+    assert f.title == "GPS2 vertical velocity lags its altitude by 0.6 s"
+    assert f.evidence.samples["in_use_share"] == 0.0
+    assert "GPS2 was the receiver in use (GPS.U) for 0% of the flight" in f.explanation
+
+
+def _switched_log(msgs, status):
+    n = len(status)
+    recs = build_series(0.0, 5.0, Status=status, NSats=[12] * n, HDop=[0.8] * n)
+    return make_flight_log({"GPS": recs, "MSG": [{"TimeUS": int(t * 1e6), "Message": m} for t, m in msgs]})
+
+
+def test_gps_switched_off_by_the_pilot_is_not_a_fix_loss():
+    # GPS Disable aux switch HIGH at 4.0 s, LOW at 6.0 s; the firmware logs NO_FIX meanwhile.
+    log = _switched_log(
+        [(4.0, "RC14: GPSDisable HIGH"), (6.0, "RC14: GPSDisable LOW")], [3] * 20 + [1] * 10 + [3] * 20
+    )
+    findings = GpsCheck().run(log)
+    assert [f.severity for f in findings] == [Severity.INFO]
+    assert "switched off by the pilot" in findings[0].title
+    assert findings[0].evidence.time_start_s == 4.0
+    assert findings[0].evidence.samples["switched_off_s"] == 1.8  # samples 4.0 .. 5.8 s
+
+
+def test_a_fix_loss_outside_the_switch_window_stays_critical():
+    # Switched off 4-6 s, then a real loss 8-10 s with the switch LOW.
+    log = _switched_log(
+        [(4.0, "RC14: GPSDisable HIGH"), (6.0, "RC14: GPSDisable LOW")],
+        [3] * 20 + [1] * 10 + [3] * 10 + [1] * 10 + [3] * 10,
+    )
+    fix = [f for f in GpsCheck().run(log) if "lost 3D fix" in f.title]
+    assert fix and fix[0].severity == Severity.CRITICAL
+    assert fix[0].evidence.time_start_s == 8.0
+    assert "GPS Disable switch" in fix[0].explanation
+
+
+def test_no_fix_on_a_vehicle_navigating_on_optical_flow_is_info():
+    # Indoors on optical flow: the EKF said it fused flow, so the absent GPS fix was not the
+    # position source the flight relied on.
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    msg = [{"TimeUS": 1_000_000, "Message": "EKF3 IMU0 fusing optical flow"}]
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
+    assert [f.title for f in findings] == ["GPS never achieved a 3D fix"]
+    assert findings[0].severity == Severity.INFO
+    assert "optical flow" in findings[0].explanation
+
+
+def test_satellite_loss_on_a_vehicle_navigating_on_optical_flow_is_info():
+    # The EKF fused flow and never announced the GPS: a satellite drop is not a navigation fault.
+    recs = build_series(0.0, 5.0, Status=[3] * 25 + [1] * 25, NSats=[10] * 25 + [0] * 25, HDop=[1.0] * 50)
+    msg = [{"TimeUS": 1_000_000, "Message": "EKF3 IMU0 fusing optical flow"}]
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
+    assert findings and all(f.severity == Severity.INFO for f in findings)
+    # Once the EKF also said it used the GPS, the same loss is judged as before.
+    msg.append({"TimeUS": 2_000_000, "Message": "EKF3 IMU0 is using GPS"})
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
+    assert any(f.severity == Severity.CRITICAL for f in findings)
+
+
+FLOW_NAV = (1 << 3) | (1 << 10) | (1 << 16)  # relative position, optical-flow takeoff, initialised
+
+
+def test_no_fix_while_the_ekf_status_shows_optical_flow_navigation_is_info():
+    # No aiding lines in MSG (aiding began before logging); XKF4.SS has a relative position (bit
+    # 3) with the optical-flow takeoff flag (10), never an absolute one (4) or the GPS (13).
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    flow = build_series(0.0, 5.0, C=[0] * 50, SS=[FLOW_NAV] * 50)
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": flow}))
+    assert [f.severity for f in findings] == [Severity.INFO]
+    assert "optical flow" in findings[0].explanation
+    # One status word with the using-GPS bit and the absent fix counts again.
+    gps = build_series(0.0, 5.0, C=[0] * 50, SS=[FLOW_NAV] * 49 + [FLOW_NAV | (1 << 13)])
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": gps}))
+    assert [f.severity for f in findings] == [Severity.WARN]
+
+
+def test_a_relative_position_without_the_flow_flag_keeps_the_gps_finding():
+    # Airspeed (wind-relative) navigation also sets the relative-position bit; without the
+    # optical-flow takeoff flag nothing shows the vehicle navigated on flow.
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    wind = build_series(0.0, 5.0, C=[0] * 50, SS=[(1 << 3) | (1 << 16)] * 50)
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": wind}))
+    assert [f.severity for f in findings] == [Severity.WARN]
+    # Nor do the two flags in different status words: they must hold together.
+    apart = build_series(0.0, 5.0, C=[0] * 50, SS=[(1 << 3) | (1 << 16)] * 25 + [(1 << 10) | (1 << 16)] * 25)
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": apart}))
+    assert [f.severity for f in findings] == [Severity.WARN]
+    # Nor does flow next to an absolute position.
+    both = build_series(0.0, 5.0, C=[0] * 50, SS=[FLOW_NAV | (1 << 4)] * 50)
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": both}))
+    assert [f.severity for f in findings] == [Severity.WARN]
+
+
+def test_started_relative_aiding_names_a_non_gps_source():
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    msg = [{"TimeUS": 1_000_000, "Message": "EKF3 IMU0 started relative aiding"}]
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
+    assert [f.severity for f in findings] == [Severity.INFO]
+    assert "optical flow or odometry" in findings[0].explanation
+
+
+def test_one_slow_frame_where_the_log_starts_does_not_make_the_gps_unhealthy():
+    from ardupilot_mcp.checks.gps import _timing_unhealthy
+
+    # A log opened at arming: the firmware's average had settled at 200 ms long before.
+    assert not _timing_unhealthy(np.array([600.0] + [200.0] * 300)).any()
+    # A receiver that really slowed down still fails the average test.
+    assert _timing_unhealthy(np.array([200.0] * 50 + [230.0] * 200)).any()

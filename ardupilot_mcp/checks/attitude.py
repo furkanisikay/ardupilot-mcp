@@ -12,15 +12,30 @@ failure (broken/slipping motor, control surface), wrong tuning, or an
 underpowered/overweight craft. A brief spike is far less alarming (a gust or a
 single aggressive stick input) than a multi-second divergence.
 
+Copter and heli are judged the way the firmware judges them. Their crash and parachute
+checks look at the thrust-vector ("lean") error, the angle between the demanded and the
+achieved thrust direction, and call 30 deg of it held for 1 s a loss of control; heading
+is not part of it (ArduCopter/crash_check.cpp, AC_AttitudeControl get_att_error_angle_deg).
+So roll and pitch are judged together as that lean error, named after the axis that
+carried most of it, and a yaw divergence is at most a warning: the motor mixer fits yaw
+into whatever room roll and pitch leave (AP_MotorsMatrix output_armed_stabilizing), so
+heading is the first thing a saturated or failing motor gives up.
+
 Enrichment: if ``RCOU`` motor outputs were saturated (any of C1..C4 averaging
 above ~1950 us) during the worst divergence window, the craft was likely simply
-underpowered for the demand, and we say so. This is deterministic and additive.
+underpowered for the demand, and we say so. On a plane, an aileron output (``AETR.Ail``)
+held near neutral while roll was off target is named, with the speed scaler (``AETR.SS``)
+when it sat at its floor at a ground speed above AIRSPEED_MIN. This is deterministic and
+additive.
 """
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
+from ..ardupilot_meta import mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -40,6 +55,172 @@ MOTOR_SATURATION_US = 1950.0
 # Design choice: the saturation window extends this far either side of the worst
 # divergence, so a brief one still holds RCOU samples (RCOU logs at ~10 Hz and up).
 SATURATION_PAD_S = 0.5
+
+# Copter's own loss-of-control rule: a thrust-vector error over 30 deg ("30 degrees off from
+# target indicates a loss of control") held for 1 s (PARACHUTE_CHECK_ANGLE_DEVIATION_DEG,
+# PARACHUTE_CHECK_TRIGGER_SEC; the crash check uses the same 30 deg). ArduCopter/crash_check.cpp.
+LEAN_CRIT_DEG = 30.0
+LEAN_CRIT_S = 1.0
+# Above this lean error the attitude controller scales its yaw correction down, and above twice
+# it stops correcting heading (AC_ATTITUDE_THRUST_ERROR_ANGLE, AC_AttitudeControl.h/.cpp).
+THRUST_ERROR_YAW_LIMIT_DEG = 30.0
+# The heading target never leads the actual heading by more than this (less with a high yaw rate
+# P; see docs/SOURCES.md for why the constant is used): past it the controller
+# drags the target along (AC_ATTITUDE_YAW_MAX_ERROR_ANGLE_RAD, thrust_heading_rotation_angles).
+# Logged errors reach 45-48 deg at the cap (Euler angles of a leaning target), so from 44 deg on
+# the real heading was further off than the log shows.
+YAW_ERROR_CAP_DEG = 45.0
+# Before 4.5 the cap was AC_ATTITUDE_ACCEL_Y_CONTROLLER_MAX_RADSS / ATC_ANG_YAW_P, i.e. 120 deg / P.
+YAW_CAP_BEFORE_4_5_DEG = 120.0
+
+
+def yaw_error_cap(log: FlightLog) -> float:
+    """The largest lead (deg) the firmware lets the heading target keep over the actual heading."""
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    p = float(log.params.get("ATC_ANG_YAW_P", 0) or 0)
+    if m and (int(m[1]), int(m[2])) < (4, 5) and p > 0:
+        return YAW_CAP_BEFORE_4_5_DEG / p
+    return YAW_ERROR_CAP_DEG
+
+
+# Vehicles judged by that rule (Copter's crash_check runs for multirotors and helis alike).
+LEAN_KINDS = {"copter", "heli"}
+# Design choice: the airspeed note uses the last CTUN sample at most this old at the onset.
+SPEED_NOTE_MAX_AGE_S = 1.0
+
+# ArduPlane modes in which ATT.DesRoll/DesPitch (nav_roll_cd/nav_pitch_cd) is not the
+# attitude the pilot or autopilot asked for: MANUAL writes the current attitude, STABILIZE
+# writes 0 while the pilot banks with stick mixing, TRAINING writes 0 inside its limits, and
+# ACRO writes a locked error or the current attitude (ArduPlane/mode_manual.cpp,
+# mode_stabilize.cpp, mode_training.cpp, mode_acro.cpp, Plane-4.6). Mode numbers: PLANE_MODES.
+PLANE_NO_TARGET_MODES = {0, 2, 3, 4}  # MANUAL, STABILIZE, TRAINING, ACRO
+# Plane's roll and pitch controllers follow their demand with a first-order time constant
+# (RLL2SRV_TCONST / PTCH2SRV_TCONST, "time constant in seconds from demanded to achieved" angle,
+# default 0.5 s; AP_RollController.cpp, AP_PitchController.cpp), so a demand that jumps
+# (a turn reversal in AUTO, a waypoint change) is followed by an error that closes over a few
+# time constants. Design choice: a Plane divergence that starts within STEP_LOOKBACK_S of the
+# demand moving more than CRIT_DEG, and is over within STEP_LAG_MAX_S, is that lag. Validation:
+# in completed flights of the forum landing logs all five such criticals were turn reversals in
+# AUTO (demand steps of 26-59 deg, 1.0-1.4 s); in the crash pools it changes no labelled loss.
+STEP_LOOKBACK_S = 1.0
+STEP_LAG_MAX_S = 1.5
+# A demand that keeps moving after the divergence starts (a 90 deg turn reversal in RTL) is the
+# same lag seen later. Design choice: a Plane divergence is also that lag when the demand moved
+# more than CRIT_DEG from STEP_LOOKBACK_S before it to its end, the aircraft was rotating toward
+# the demand in at least TOWARD_MIN_FRACTION of the samples where it rotated faster than
+# MOVING_RATE_DEG_S, and it was over within the time the controller itself needs. That time
+# follows the firmware: the demanded rate is the angle error over the time constant, capped at
+# RLL2SRV_RMAX (PTCH2SRV_RMAX_UP / _DN), so a step of S deg is rate-limited until the error is
+# down to RMAX x TCONST and then closes like a first-order lag; LAG_TCONSTS time constants
+# (98% closed) plus (S - RMAX x TCONST) / RMAX. A loss of control rotates away from the demand.
+# Validation on the 100 Plane attitude criticals in the 215 real logs: in the crash logs no
+# fixed-wing critical rotated toward the demand more than 79% of the time, so none of them
+# changes; every critical it turns into a warning is in a flight that ended normally (turn
+# reversals in FBWA, AUTO, RTL and TAKEOFF, AUTOTUNE's full-deflection roll steps). The windy
+# FBWA upset in forum 99954 rotated toward the demand 51% of the time, with the aileron and
+# elevator at their limits, and stays critical.
+TOWARD_MIN_FRACTION = 0.90
+MOVING_RATE_DEG_S = 5.0
+LAG_TCONSTS = 4.0
+TCONST_DEFAULT_S = 0.5  # RLL2SRV_TCONST / PTCH2SRV_TCONST default
+# RLL2SRV_RMAX, PTCH2SRV_RMAX_UP and _DN default to 0, which disables the rate limit.
+# ArduPlane VTOL modes run the multicopter attitude controller, not the fixed-wing one.
+PLANE_Q_MODES = {17, 18, 19, 20, 21, 22, 23, 25}  # QSTABILIZE..QACRO, LOITER_ALT_QLAND
+# Plane's roll and pitch rate controllers command the surface as the sum of their P, I, D, FF
+# and DFF terms, in degrees of deflection (AP_RollController / AP_PitchController
+# _get_rate_out), and log each term in PIDR / PIDP. When the integrator points the surface
+# against the demanded rotation and is larger than the other terms together, the surface stays
+# on the wrong side however the demand moves. Design choice: that is reported when it held for
+# INTEGRATOR_HELD_FRACTION of the first INTEGRATOR_WINDOW_S of a Plane critical (counting
+# samples whose demanded rate is above MOVING_RATE_DEG_S). Validation on the 100 Plane attitude
+# criticals in the 215 real logs: it holds in three, all crashes (forum 128317's dive that did
+# not pull out, and the benchmark's 117787_0 and 137589_1), and in no flight that ended normally.
+INTEGRATOR_WINDOW_S = 1.5
+INTEGRATOR_HELD_FRACTION = 0.75
+# AETR.Ail is the aileron output in centidegrees, constrained to +-4500 before the flaperon
+# and elevon mixers (ArduPlane/servos.cpp flaperon_update, Plane-4.7.0). Design choice: an
+# aileron within AILERON_FLAT_FRACTION of full travel for SURFACES_FLAT_MIN_S, while roll is
+# more than WARN_DEG off target in a mode where the fixed-wing controller tracks it, is a
+# roll surface that is not correcting. Validation on all 29 plane logs of the benchmark and
+# pools: the longest such run on a working aircraft was 0.3 s; on forum 146120 (a tilt-rotor
+# whose flaperons stayed at trim in FBWA until it rolled in) 7.5 s.
+AILERON_FULL_SCALE = 4500.0
+AILERON_FLAT_FRACTION = 0.05
+SURFACES_FLAT_MIN_S = 3.0
+# Plane::calc_speed_scaler (ArduPlane/Attitude.cpp, same in Plane-4.6.3 and 4.7.0) drops the
+# speed scaler towards 0.001 at zero airspeed in VTOL modes and VTOL-assisted flight when the
+# airspeed estimate is below AIRSPEED_MIN / 2, which holds the surfaces near neutral. A logged
+# AETR.SS at or below SPEED_SCALER_FLOOR is that floor. Design choice: it is named only when
+# the GPS ground speed was above AIRSPEED_MIN, where a near-zero airspeed estimate is wrong;
+# at hover speed the floor is the firmware working as designed, and nothing is said.
+SPEED_SCALER_FLOOR = 0.01
+# A copter lean finding that starts as roll or pitch rate swinging back and forth while the attitude
+# target stays put was not a demand the aircraft failed to follow: the controller was overcorrecting
+# (too much gain or too little filtering for the airframe, or a flexible frame feeding back into the
+# loop), and each swing grew until tracking was lost. A swing through zero also resets the lean error,
+# which is why such a divergence can miss the 30 deg / 1 s rule. Design choice: RATE is averaged into
+# OSC_BIN_S blocks (10 Hz, the slowest RATE logging in the benchmark) so a fast log's sensor noise is
+# not read as swings; a swing is a stretch of one sign at least OSC_MIN_BLOCKS blocks long peaking
+# above OSC_RATE_DPS; OSC_MIN_SWINGS consecutive swings (two full cycles) running into the finding,
+# within OSC_LOOKBACK_S, with the attitude target moving less than WARN_DEG over them, make the note.
+# Benchmark, the seven Copter logs with a lean finding: the 50 kg copter of 145571_0 (6 swings of
+# 58-228 deg/s with the roll target within 2.7 deg) and 141734_0, labelled with large oscillations
+# (11 pitch swings, target within 12.2 deg); the others had at most 3 swings with the target that
+# still, or a pilot moving the target 39-48 deg (128873_2). Held at 20 and 50 deg/s as well. Not judged
+# without a lean finding: a normal flight (145480_1) swung 4 times at 40-103 deg/s and recovered.
+OSC_BIN_S = 0.1
+OSC_MIN_BLOCKS = 2
+OSC_RATE_DPS = 30.0
+OSC_MIN_SWINGS = 4
+OSC_LOOKBACK_S = 10.0
+# A corner that lost its thrust: the mixer drives that motor (group) to full output and the opposite
+# one to minimum, which is all the authority the frame has, and the body still rotates toward that
+# corner, against the rate the controller asks for. Copter's own thrust-loss check never sees it,
+# because it stops judging once the attitude error passes 30 deg, which a sudden loss reaches in under
+# a second. Design choices, fitted on forum logs 146546 (motor 1) and 138534 (motor 2), each with an
+# expert naming that motor: the pattern counts only before the lean error first passes
+# LEAN_CRIT_DEG (and CORNER_AFTER_S past it), where both show 0.4 s of it on one motor and every other
+# copter lean finding in the benchmark and forum pools shows 0.2 s or less; at 10 Hz RCOU that is 4
+# samples against 2. Full output is within 0.03 of MOT_SPIN_MAX, minimum within 0.08 of MOT_SPIN_MIN,
+# and demand and rotation are both at least CORNER_RATE_DPS. The vehicle must have been flying for
+# CORNER_FLYING_S before, so a tip-over at take-off (142533_0, 0.4 s) is not read as one.
+CORNER_LOOKBACK_S = 2.0
+CORNER_AFTER_S = 0.3
+CORNER_MIN_S = 0.3
+CORNER_RATE_DPS = 60.0
+CORNER_FLYING_S = 3.0
+CORNER_FULL_MARGIN = 0.03
+CORNER_MIN_MARGIN = 0.08
+# A copter whose lean target swings because its horizontal velocity loop does, while the attitude
+# follows that target. AC_PosControl builds the acceleration target as the velocity PID output plus
+# the path's feed-forward acceleration (update_xy_controller in Copter-4.6.3, NE_update_controller in
+# 4.7.1: _accel_target = _pid_vel(_vel_target, vel) + _accel_desired + _accel_offset) and turns it into
+# the roll/pitch target; PSCN/PSCE log it as TAN/TAE and the feed-forward as DAN/DAE
+# (AC_PosControl::write_log, at 10 Hz from Copter::ten_hz_logging_loop, only while the NE controller
+# runs). So TA - DA is what the velocity loop adds to the lean target. Design choices: it is resampled
+# to VEL_FS_HZ, cut into VEL_WIN_S windows every VEL_STEP_S inside one flight mode, and each window
+# loses its VEL_HP_S running mean (the steady drag and wind lean the loop must hold). A window "swings"
+# when that remainder is at least VEL_SWING_MSS RMS (about 4.1 deg of lean) and the ATT roll/pitch
+# error RMS is at most VEL_TRACK_RATIO of that swing in degrees. A flight is flagged when at least
+# VEL_MIN_WINDOWS windows, and VEL_MIN_FRACTION of all, swing. Fitted on one positive, forum 145382
+# (an expert named the velocity loop): 27 of 36 windows, median 0.88 m/s^2 with 1.8 deg of attitude
+# error. Of the other 24 copter logs with a 30 s PSCN window in the benchmark and forum pools none
+# passes; each threshold alone keeps that split from 0.6-0.8 m/s^2, 0.45-0.7, 1-27 windows and
+# 0.05-0.75. The closest: 144361 (GPS switched off, 0.97 m/s^2 but 5 deg of attitude error) and
+# 145555 (an unstable airframe, 5 of 14 windows).
+VEL_FS_HZ = 10.0
+VEL_WIN_S = 30.0
+VEL_STEP_S = 10.0
+VEL_HP_S = 10.0
+VEL_SWING_MSS = 0.7
+VEL_TRACK_RATIO = 0.55
+VEL_MIN_WINDOWS = 6
+VEL_MIN_FRACTION = 0.5
+# Design choices: a PSCN gap longer than this means the NE controller stopped; a window starts this
+# long after a mode change, past the hand-over transient.
+VEL_GAP_S = 0.5
+VEL_SETTLE_S = 2.0
+GRAVITY_MSS = 9.80665
 
 # (desired field, actual field, axis label, is-yaw-circular).
 _AXES = (
@@ -62,6 +243,8 @@ class AttitudeTrackingCheck(Check):
     description = "Compares demanded vs achieved roll/pitch/yaw from ATT to catch loss of control."
 
     def run(self, log: FlightLog) -> list[Finding]:
+        if log.meta.vehicle_kind in LEAN_KINDS:
+            return self._multirotor_findings(log)
         findings: list[Finding] = []
         for des_field, act_field, axis, is_yaw in _AXES:
             # ArduPlane logs DesYaw as a constant 0 placeholder ("Plane does not have
@@ -74,6 +257,19 @@ class AttitudeTrackingCheck(Check):
                 findings.append(finding)
         return findings
 
+    def _multirotor_findings(self, log: FlightLog) -> list[Finding]:
+        """Copter/heli: one lean (thrust-vector) finding and one heading finding."""
+        errors = self._lean_heading_error(log)
+        if errors is None:
+            return []
+        times, lean_err, heading_err, axis_errs = errors
+        findings = [
+            self._judge(log, "lean", times, lean_err, rule="lean", axis_errs=axis_errs),
+            self._judge(log, "yaw", times, heading_err, rule="heading"),
+            _velocity_loop_finding(log, self.id),
+        ]
+        return [f for f in findings if f is not None]
+
     def _axis_finding(
         self,
         log: FlightLog,
@@ -82,6 +278,18 @@ class AttitudeTrackingCheck(Check):
         axis: str,
         is_yaw: bool,
     ) -> Finding | None:
+        err = self._axis_error(log, des_field, act_field, is_yaw=is_yaw)
+        if err is None:
+            return None
+        demand = None
+        if log.meta.vehicle_kind == "plane" and not is_yaw:
+            td, (dv, av) = log.series_many("ATT", [des_field, act_field])
+            demand = (td, dv, av)
+        return self._judge(log, axis, *err, rule="axis", demand=demand)
+
+    def _axis_error(
+        self, log: FlightLog, des_field: str, act_field: str, *, is_yaw: bool
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         # Both fields from the same ATT records, so demand and actual stay paired.
         times, (des_v, act_v) = log.series_many("ATT", [des_field, act_field])
         if times.size == 0:
@@ -90,14 +298,80 @@ class AttitudeTrackingCheck(Check):
         if is_yaw:
             # Yaw is circular: wrap error into [-180, 180].
             err = ((err + 180.0) % 360.0) - 180.0
-        abs_err = np.abs(err)
+        return times, self._in_flight(log, times, np.abs(err))
+
+    def _lean_heading_error(
+        self, log: FlightLog
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray]] | None:
+        """Thrust-direction and heading error per ATT record, as AC_AttitudeControl splits them.
+
+        The lean error is the angle between the demanded and the achieved thrust direction
+        (the body z axes in the earth frame). The heading error is what remains once the
+        achieved frame is turned the shortest way onto the demanded thrust direction: the
+        angle between the two x axes about it (thrust_heading_rotation_angles). Both stay
+        exact near 90 deg of pitch, where Euler roll and yaw differences stop meaning anything.
+        The heading is not judged while the lean error is over AC_ATTITUDE_THRUST_ERROR_ANGLE,
+        where the firmware scales its yaw correction down (and drops it above twice that).
+        """
+        fields = ["DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"]
+        times, (dr, r, dp, p, dy, y) = log.series_many("ATT", fields)
+        if times.size == 0:
+            return None
+        x_d, z_d = _body_axes(dr, dp, dy)
+        x_a, z_a = _body_axes(r, p, y)
+        cos_t = np.clip(np.sum(z_a * z_d, axis=0), -1.0, 1.0)
+        lean = np.degrees(np.arccos(cos_t))
+        # Rodrigues: turn x_a about k = z_a x z_d by the lean angle.
+        k = np.cross(z_a, z_d, axis=0)
+        sin_t = np.linalg.norm(k, axis=0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            k_hat = np.where(sin_t > 1e-9, k / sin_t, 0.0)
+        x_rot = (
+            x_a * cos_t
+            + np.cross(k_hat, x_a, axis=0) * sin_t
+            + k_hat * np.sum(k_hat * x_a, axis=0) * (1.0 - cos_t)
+        )
+        heading = np.degrees(
+            np.abs(
+                np.arctan2(np.sum(np.cross(x_rot, x_d, axis=0) * z_d, axis=0), np.sum(x_rot * x_d, axis=0))
+            )
+        )
+        heading = np.where(lean > THRUST_ERROR_YAW_LIMIT_DEG, 0.0, heading)
+        axis_errs = {
+            "roll": self._in_flight(log, times, np.abs(r - dr)),
+            "pitch": self._in_flight(log, times, np.abs(p - dp)),
+        }
+        return times, self._in_flight(log, times, lean), self._in_flight(log, times, heading), axis_errs
+
+    def _in_flight(self, log: FlightLog, times: np.ndarray, abs_err: np.ndarray) -> np.ndarray:
         # Judge flight only: on the ground (before take-off, after landing, a crashed
         # airframe lying on its side, disarmed) the targets are relaxed or frozen.
         # Zero the error there instead of dropping samples, so no interval spans a gap.
         flying = log.flying_mask(times)
         if flying is not None:
             abs_err = np.where(flying, abs_err, 0.0)
+        if log.meta.vehicle_kind == "plane":
+            # No attitude target in these modes, so there is nothing to track.
+            abs_err = np.where(log.mode_mask(times, PLANE_NO_TARGET_MODES), 0.0, abs_err)
+        return abs_err
 
+    def _judge(
+        self,
+        log: FlightLog,
+        axis: str,
+        times: np.ndarray,
+        abs_err: np.ndarray,
+        *,
+        rule: str,
+        axis_errs: dict[str, np.ndarray] | None = None,
+        demand: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
+    ) -> Finding | None:
+        """Severity and text for one error series.
+
+        rule "axis": a sustained error over CRIT_DEG is critical (Plane, unknown vehicles).
+        rule "lean": Copter's own loss-of-control rule, LEAN_CRIT_DEG held for LEAN_CRIT_S.
+        rule "heading": a multirotor's heading, at most a warning.
+        """
         peak_err = safe_max(abs_err) or 0.0
         if peak_err <= WARN_DEG:
             return None
@@ -105,26 +379,98 @@ class AttitudeTrackingCheck(Check):
         # Sustained excursions above the WARN floor; their durations/peaks drive
         # the severity decision.
         sustained = intervals_above(times, abs_err, WARN_DEG, min_duration_s=SUSTAINED_S)
-        sustained_crit = [iv for iv in sustained if iv.peak > CRIT_DEG]
+        if rule == "lean":
+            # Counted like the firmware's check: each sample above holds for one period.
+            dt = float(np.median(np.diff(times))) if times.size > 1 else 0.0
+            over = intervals_above(times, abs_err, LEAN_CRIT_DEG)
+            sustained_crit = [iv for iv in over if round(iv.duration_s + dt, 6) >= LEAN_CRIT_S]
+            crit_deg, crit_s = LEAN_CRIT_DEG, LEAN_CRIT_S
+        else:
+            sustained_crit = [iv for iv in sustained if iv.peak > CRIT_DEG]
+            crit_deg, crit_s = CRIT_DEG, SUSTAINED_S
+        lagged: list[tuple[Interval, tuple[float, float | None]]] = []
+        if demand is not None:
+            for iv in sustained_crit:
+                lag = _demand_step(log, demand, iv, axis)
+                if lag is not None:
+                    lagged.append((iv, lag))
+            sustained_crit = [iv for iv in sustained_crit if all(iv is not lg for lg, _ in lagged)]
 
         worst: Interval | None
-        if sustained_crit:
+        if sustained_crit and rule == "heading":
+            worst = max(sustained_crit, key=lambda iv: (iv.peak, iv.duration_s))
+            sev = Severity.WARN
+            title = "Heading not held (yaw)"
+            cap = yaw_error_cap(log)
+            msg = (
+                f"Yaw failed to track the demand for {worst.duration_s:.1f} s, error up to "
+                f"{worst.peak:.0f} deg"
+                + (
+                    f", the most the firmware lets its heading target lead the actual heading ({cap:.0f} "
+                    "deg): past it the target is dragged along, so the heading ran further off than this"
+                    if worst.peak >= cap - 1.0
+                    else ""
+                )
+                + ". A multirotor gives heading the lowest priority: the motor "
+                "mixer fits yaw into whatever room roll and pitch leave, so heading is the first "
+                "thing given up when the motors saturate or one of them fails, and the firmware's "
+                "crash check does not count it. On its own this is not a loss of control."
+            )
+            rec = (
+                "Look at the motor outputs over the same window: one motor pinned high or low while "
+                "the heading drifts points at a failing motor or ESC, a damaged prop or a twisted arm; "
+                "all of them high points at an underpowered or overweight craft."
+            )
+        elif sustained_crit:
             worst = max(sustained_crit, key=lambda iv: (iv.peak, iv.duration_s))
             sev = Severity.CRITICAL
+            if rule == "lean" and axis_errs is not None:
+                axis = _dominant_axis(times, axis_errs, worst)
+                what = (
+                    f"The thrust direction was {worst.peak:.0f} deg off the demand, mostly in {axis}, "
+                    f"for {worst.duration_s:.1f} s (over {crit_deg:.0f} deg for {crit_s:.0f} s is the "
+                    "firmware's own loss-of-control line)."
+                )
+            else:
+                what = (
+                    f"{axis.capitalize()} failed to track the demand for {worst.duration_s:.1f} s, "
+                    f"error up to {worst.peak:.0f} deg (sustained >{crit_deg:.0f} deg)."
+                )
             title = f"Attitude tracking failure ({axis})"
             msg = (
-                f"{axis.capitalize()} failed to track the demand for {worst.duration_s:.1f} s, "
-                f"error up to {worst.peak:.0f} deg (sustained >{CRIT_DEG:.0f} deg). The aircraft "
-                "could not achieve the commanded attitude — consistent with loss of control, a "
-                "mechanical failure, or an underpowered/overweight craft."
+                f"{what} The aircraft could not achieve the commanded attitude — consistent with "
+                "loss of control, a mechanical failure, or an underpowered/overweight craft."
             )
             rec = (
                 "Inspect the airframe for mechanical failure (motor/ESC/prop, control linkage) and "
                 "review whether the craft is overweight or under-powered for the demanded maneuvers."
             )
+        elif lagged:
+            worst, (step, toward) = max(lagged, key=lambda x: (x[0].peak, x[0].duration_s))
+            sev = Severity.WARN
+            title = f"Attitude lagged a step in the demand ({axis})"
+            when = (
+                f"right after the demand itself moved {step:.0f} deg within {STEP_LOOKBACK_S:.0f} s, and the error "
+                "then closed."
+                if toward is None
+                else f"while the demand itself moved {step:.0f} deg, and the aircraft kept rotating toward it "
+                f"({toward * 100:.0f}% of the time it was rotating), so the error closed."
+            )
+            msg = (
+                f"{axis.capitalize()} fell up to {worst.peak:.0f} deg behind the demand for {worst.duration_s:.1f} s, "
+                f"{when} Plane's attitude controller follows a demand with a time constant "
+                f"({'RLL2SRV_TCONST' if axis == 'roll' else 'PTCH2SRV_TCONST'}), so a sudden change such as a turn "
+                "reversal is followed by a lag like this; it is not a loss of control."
+            )
+            rec = (
+                "Nothing to do unless the lag is larger than the airframe should show: then check the time constant "
+                "and the rate limit for this axis, and the tune."
+            )
         elif sustained:
-            # Sustained, in the 15-25 deg band (no sustained interval broke 25).
+            # Sustained above WARN_DEG, short of the critical rule.
             worst = max(sustained, key=lambda iv: (iv.peak, iv.duration_s))
+            if axis_errs is not None:
+                axis = _dominant_axis(times, axis_errs, worst)
             sev = Severity.WARN
             title = f"Sustained attitude tracking error ({axis})"
             msg = (
@@ -137,7 +483,9 @@ class AttitudeTrackingCheck(Check):
             # Large but brief (no interval held >= SUSTAINED_S): a transient.
             brief = intervals_above(times, abs_err, BRIEF_WARN_DEG)
             worst = max(brief, key=lambda iv: iv.peak) if brief else None
-            sev = Severity.WARN
+            if axis_errs is not None and worst is not None:
+                axis = _dominant_axis(times, axis_errs, worst)
+            sev = Severity.INFO
             title = f"Brief attitude tracking spike ({axis})"
             dur = worst.duration_s if worst else 0.0
             msg = (
@@ -165,14 +513,61 @@ class AttitudeTrackingCheck(Check):
                 "so the craft was likely underpowered/overweight for the demand."
             )
 
+        types = ["ATT", "RCOU"] if motors_saturated else ["ATT"]
+        explained_by: list[str] = []
+        key = "lean" if rule == "lean" else axis
         samples: dict[str, float] = {
-            f"peak_err_deg_{axis}": round(peak_err, 1),
-            f"worst_duration_s_{axis}": worst_dur,
+            f"peak_err_deg_{key}": round(peak_err, 1),
+            f"worst_duration_s_{key}": worst_dur,
         }
+        if sev == Severity.CRITICAL and log.meta.vehicle_kind == "plane":
+            note = _plane_speed_note(log, t0)
+            if note is not None:
+                msg += note[0]
+                samples.update(note[1])
+                explained_by.append(note[2])
+            held = _plane_integrator_note(log, axis, t0, t1)
+            if held is not None:
+                msg += held[0]
+                samples.update(held[1])
+                types.append("PIDR" if axis == "roll" else "PIDP")
+            flat = _plane_surfaces_note(log, axis, t0, t1)
+            if flat is not None:
+                msg += flat[0]
+                samples.update(flat[1])
+                rec += flat[2]
+                types += [m for m in flat[3] if m not in types]
+        if axis_errs is not None and worst is not None:
+            win = (times >= worst.start_s) & (times <= worst.end_s)
+            for name, e in axis_errs.items():
+                if win.any():
+                    samples[f"peak_err_deg_{name}"] = round(float(np.max(e[win])), 1)
         if motors_saturated:
             samples["motors_saturated"] = 1.0
+        if rule == "lean" and sev in (Severity.WARN, Severity.CRITICAL):
+            osc = _oscillation_note(log, t0)
+            if osc is not None:
+                msg += osc[0]
+                samples.update(osc[1])
+                title += f" after a {osc[2]} oscillation"
+                rec = (
+                    "Retune before flying again: set the gyro filter and acceleration limits for the propeller "
+                    "size (ArduPilot's tuning set-up), halve the roll and pitch rate P, I and D until it hovers "
+                    "without oscillating (initial tuning flight), and check the frame for flex. " + rec
+                )
+                types.append("RATE")
+            corner = _corner_note(log, t0)
+            if corner is not None:
+                msg += corner[0]
+                samples.update(corner[1])
+                title += f" as motor {corner[2]} lost thrust"
+                rec = (
+                    f"Inspect motor {corner[2]} before flying again: its propeller and adapter, the motor bearings "
+                    "and mount, the ESC and its solder joints and signal wire. " + rec
+                )
+                types += [m for m in ("RCOU", "RATE") if m not in types]
 
-        return make_finding(
+        finding = make_finding(
             self.id,
             sev,
             title,
@@ -180,9 +575,11 @@ class AttitudeTrackingCheck(Check):
             recommendation=rec,
             time_start_s=t0,
             time_end_s=t1,
-            message_types=["ATT", "RCOU"] if motors_saturated else ["ATT"],
+            message_types=types,
             samples=samples,
         )
+        finding.explained_by = explained_by
+        return finding
 
     def _motors_saturated(self, log: FlightLog, t0: float | None, t1: float | None) -> bool:
         """True if any RCOU motor channel (C1..C4) averaged above saturation in [t0, t1]."""
@@ -194,3 +591,455 @@ class AttitudeTrackingCheck(Check):
             if vals.size and float(np.mean(vals)) >= MOTOR_SATURATION_US:
                 return True
         return False
+
+
+def _swings(log: FlightLog, field: str, t0: float) -> list[tuple[float, float, float]]:
+    """(start s, end s, peak deg/s) of the consecutive RATE swings that run into ``t0``, oldest first.
+
+    Only the qualifying swings at the end of the window are returned; any swing that is too
+    small, too short or followed by a gap ends the run.
+    """
+    t, rate = log.series("RATE", field)
+    win = (t >= t0 - OSC_LOOKBACK_S) & (t <= t0)
+    t, rate = t[win], rate[win]
+    if t.size < 2:
+        return []
+    flying = log.flying_mask(t)
+    if flying is not None:
+        rate = np.where(flying, rate, 0.0)  # ground time ends a run
+    step = float(np.median(np.diff(t)))
+    if step < OSC_BIN_S / 2:
+        k = ((t - t[0]) // OSC_BIN_S).astype(int)
+        count = np.bincount(k)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            rate = np.bincount(k, rate) / count  # an empty block (a gap) is NaN
+        t = t[0] + (np.arange(count.size) + 0.5) * OSC_BIN_S
+        step = OSC_BIN_S
+    sign = np.nan_to_num(np.sign(rate))
+    bounds = np.flatnonzero(np.diff(sign)) + 1
+    runs: list[tuple[float, float, float]] = []
+    for idx in np.split(np.arange(t.size), bounds):
+        seg = rate[idx]
+        ok = sign[idx[0]] != 0 and idx.size >= OSC_MIN_BLOCKS and float(np.max(np.abs(seg))) >= OSC_RATE_DPS
+        if ok and runs and t[idx[0]] - runs[-1][1] > 1.5 * step:
+            runs = []
+        runs = [*runs, (float(t[idx[0]]), float(t[idx[-1]]), float(np.max(np.abs(seg))))] if ok else []
+    return runs
+
+
+def _oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
+    """An uncommanded roll or pitch oscillation that ran into a copter lean finding starting at ``t0``."""
+    if t0 is None or not log.has_all("RATE", "ATT"):
+        return None
+    best: tuple[str, list[tuple[float, float, float]], float] | None = None
+    for axis, field, target in (("roll", "R", "DesRoll"), ("pitch", "P", "DesPitch")):
+        swings = _swings(log, field, t0)
+        if len(swings) < OSC_MIN_SWINGS:
+            continue
+        ta, des = log.series("ATT", target)
+        des = des[(ta >= swings[0][0]) & (ta <= t0)]
+        moved = float(np.ptp(des)) if des.size else np.inf
+        if moved < WARN_DEG and (best is None or len(swings) > len(best[1])):
+            best = (axis, swings, moved)
+    if best is None:
+        return None
+    axis, swings, moved = best
+    peaks = [p for _, _, p in swings]
+    span = t0 - swings[0][0]
+    hz = len(swings) / 2.0 / span if span > 0 else 0.0
+    text = (
+        f" It began as an uncommanded {axis} oscillation: {len(swings)} {axis}-rate swings in alternating "
+        f"directions over {span:.1f} s (about {hz:.1f} Hz), from {peaks[0]:.0f} to {peaks[-1]:.0f} deg/s, "
+        f"while the {axis} target moved only {moved:.1f} deg (RATE, ATT). Swings the target does not ask for "
+        "that end in a loss of tracking are the controller overcorrecting: rate gains, filters or acceleration "
+        "limits too aggressive for this airframe, or a flexible frame feeding back into the loop."
+    )
+    samples = {
+        "osc_swings": float(len(swings)),
+        "osc_first_dps": round(peaks[0], 1),
+        "osc_last_dps": round(peaks[-1], 1),
+        "osc_hz": round(hz, 2),
+        "osc_target_moved_deg": round(moved, 1),
+    }
+    return text, samples, axis
+
+
+def _corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], int] | None:
+    """One motor at full output with its opposite at minimum while the body rotated toward it, before a lean."""
+    from .thrust_loss import _hold, frame_geometry, motor_channel, opposite_side, pwm_range, same_side
+
+    geo = frame_geometry(log)
+    if t0 is None or geo is None or not log.has_all("RATE", "RCOU", "ATT"):
+        return None
+    chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+    if not set(chans) <= set(log.fields("RCOU")):
+        return None
+    ta, aa = log.aligned("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    err = np.hypot(aa["Roll"] - aa["DesRoll"], aa["Pitch"] - aa["DesPitch"])
+    past = np.flatnonzero((ta >= t0 - 3.0) & (ta <= t0 + 1.0) & (err > LEAN_CRIT_DEG))
+    onset = float(ta[past[0]]) if past.size else t0
+    t, cols = log.aligned("RCOU", chans)
+    win = (t >= onset - CORNER_LOOKBACK_S) & (t <= onset + CORNER_AFTER_S)
+    if win.sum() < 2:
+        return None
+    t, cols = t[win], {c: v[win] for c, v in cols.items()}
+    pmin, pmax = pwm_range(log)
+    out = np.vstack([(cols[c] - pmin) / (pmax - pmin) for c in chans])
+    spin_max = float(log.params.get("MOT_SPIN_MAX", 0.95))
+    spin_min = float(log.params.get("MOT_SPIN_MIN", 0.15))
+    tr, rr = log.aligned("RATE", ["R", "RDes", "P", "PDes"])
+    r, rd, p, pd = (_hold(tr, rr[k], t) for k in ("R", "RDes", "P", "PDes"))
+    flying = log.flying_mask(t)
+    step = float(np.median(np.diff(t)))
+    hits: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = []
+    for k in range(len(geo)):
+        group = same_side(geo, k)
+        opp = opposite_side(geo, k)
+        if group[0] != k or not opp:
+            continue
+        d = np.array(geo[k], dtype=float) / float(np.hypot(*geo[k]))
+        demand, turn = rd * d[0] + pd * d[1], r * d[0] + p * d[1]
+        with np.errstate(invalid="ignore"):
+            mask = (
+                (out[group].max(axis=0) >= spin_max - CORNER_FULL_MARGIN)
+                & (out[opp].max(axis=0) <= spin_min + CORNER_MIN_MARGIN)
+                & (demand >= CORNER_RATE_DPS)
+                & (turn <= -CORNER_RATE_DPS)
+            )
+        if flying is not None:
+            mask &= flying
+        if mask.sum() * step >= CORNER_MIN_S:
+            hits.append((k, mask, demand, turn))
+    if len(hits) != 1:
+        return None  # none, or the pattern moves between corners (an oscillation, a tumble)
+    k, mask, demand, turn = hits[0]
+    first = float(t[mask][0])
+    tf = log.times("ATT")
+    before = log.flying_mask(tf[(tf >= first - CORNER_FLYING_S) & (tf < first)])
+    if before is None or before.size == 0 or not bool(before.all()):
+        return None
+    opp_txt = "/".join(str(j + 1) for j in opposite_side(geo, k))
+    held = float(mask.sum() * step)
+    text = (
+        f" It began at motor {k + 1}'s corner: from {first:.1f} s motor {k + 1} ({chans[k]}) was at full output and "
+        f"motor {opp_txt} at minimum, all the correction the frame has, yet for {held:.1f} s the body kept turning "
+        f"toward motor {k + 1} at up to {float(-turn[mask].min()):.0f} deg/s against a demand of "
+        f"{float(demand[mask].max()):.0f} deg/s the other way (RCOU, RATE). A corner that falls at full output was "
+        "not producing its thrust: a failed motor, ESC or propeller, or a loose or twisted motor mount. Copter's own "
+        "thrust-loss check stops judging past 30 deg of attitude error, so it does not report a loss this sudden."
+    )
+    samples = {
+        "corner_motor": float(k + 1),
+        "corner_start_s": round(first, 2),
+        "corner_held_s": round(held, 2),
+        "corner_turn_dps": round(float(-turn[mask].min()), 0),
+        "corner_demand_dps": round(float(demand[mask].max()), 0),
+    }
+    return text, samples, k + 1
+
+
+def _body_axes(roll: np.ndarray, pitch: np.ndarray, yaw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Body x and z axes in the earth frame for ZYX Euler angles in degrees (3 x n each)."""
+    r, p, y = np.radians(roll), np.radians(pitch), np.radians(yaw)
+    x = np.stack([np.cos(p) * np.cos(y), np.cos(p) * np.sin(y), -np.sin(p)])
+    z = np.stack(
+        [
+            np.cos(r) * np.sin(p) * np.cos(y) + np.sin(r) * np.sin(y),
+            np.cos(r) * np.sin(p) * np.sin(y) - np.sin(r) * np.cos(y),
+            np.cos(r) * np.cos(p),
+        ]
+    )
+    return x, z
+
+
+def _plane_speed_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
+    """The airspeed a plane's loss of control began at, when the flight ran above AIRSPEED_MAX.
+
+    Only for a flight that spent much of its time above AIRSPEED_MAX (the param_audit finding),
+    so a dive after the loss of control does not count; the note states what was measured and
+    leaves the cause to the reader.
+    """
+    # Imported here so this module does not register param_audit ahead of the checks list order.
+    from .param_audit import flew_above_airspeed_max, speed_scaler
+
+    envelope = flew_above_airspeed_max(log)
+    if envelope is None or t0 is None:
+        return None
+    max_name, vmax, frac, times, aspd = envelope
+    k = int(np.searchsorted(times, t0, side="right")) - 1
+    if k < 0 or times[k] < t0 - SPEED_NOTE_MAX_AGE_S or aspd[k] <= vmax:
+        return None
+    speed = float(aspd[k])
+    text = (
+        f" It began at {speed:.0f} m/s, above {max_name} ({vmax:.0f} m/s), where this flight spent "
+        f"{frac * 100:.0f}% of its time"
+    )
+    samples = {"airspeed_at_onset": round(speed, 1)}
+    scaling = log.params.get("SCALING_SPEED")
+    if scaling and scaling > 0:
+        scaler = float(speed_scaler(log, np.array([speed]))[0])
+        text += f": with SCALING_SPEED {scaling:.0f} m/s the surfaces had {scaler:.2f}x the deflection they were tuned at"
+        samples["speed_scaler_at_onset"] = round(scaler, 2)
+    cited = f"Flew far above {max_name}"  # the param_audit finding's title
+    return text + f" (see '{cited}').", samples, cited
+
+
+def _demand_step(
+    log: FlightLog, demand: tuple[np.ndarray, np.ndarray, np.ndarray], iv: Interval, axis: str
+) -> tuple[float, float | None] | None:
+    """(demand move in deg, share of rotation toward it) when a Plane divergence is the controller's lag.
+
+    The share is None when the move came before the divergence started (the step rule).
+    """
+    if log.mode_mask(np.array([iv.start_s]), PLANE_Q_MODES)[0]:
+        return None
+    td, dv, av = demand
+    before = (td >= iv.start_s - STEP_LOOKBACK_S) & (td <= iv.start_s) & np.isfinite(dv)
+    if iv.duration_s < STEP_LAG_MAX_S and before.any():
+        step = float(np.ptp(dv[before]))
+        if step > CRIT_DEG:
+            return step, None
+    around = (td >= iv.start_s - STEP_LOOKBACK_S) & (td <= iv.end_s) & np.isfinite(dv)
+    inside = (td >= iv.start_s) & (td <= iv.end_s) & np.isfinite(dv) & np.isfinite(av)
+    if not around.any() or np.count_nonzero(inside) < 4:
+        return None
+    step = float(np.ptp(dv[around]))
+    if step <= CRIT_DEG:
+        return None
+    if iv.duration_s >= _lag_time_s(log, axis, step, float(np.median(dv[inside] - av[inside]))):
+        return None
+    rate = np.gradient(av[inside], td[inside])
+    moving = np.abs(rate) > MOVING_RATE_DEG_S
+    if np.count_nonzero(moving) < 3:
+        return None
+    toward = float(np.mean(np.sign(rate[moving]) == np.sign((dv[inside] - av[inside])[moving])))
+    return (step, toward) if toward >= TOWARD_MIN_FRACTION else None
+
+
+def _plane_integrator_note(
+    log: FlightLog, axis: str, t0: float | None, t1: float | None
+) -> tuple[str, dict[str, float]] | None:
+    """Text and samples when the rate integrator held the surface against the demand."""
+    pid = {"roll": "PIDR", "pitch": "PIDP"}.get(axis)
+    if pid is None or t0 is None or t1 is None or not log.has(pid):
+        return None
+    terms = ["Tar", "P", "I", "D", "FF"]
+    has_dff = "DFF" in log.fields(pid)  # Plane 4.5+
+    times, values = log.series_many(pid, terms + (["DFF"] if has_dff else []))
+    win = (times >= t0) & (times <= min(t1, t0 + INTEGRATOR_WINDOW_S))
+    tar, p, i, d, ff = (v[win] for v in values[:5])
+    rest = p + d + ff + (values[5][win] if has_dff else 0.0)
+    demanded = np.isfinite(tar) & np.isfinite(i) & np.isfinite(rest) & (np.abs(tar) > MOVING_RATE_DEG_S)
+    if np.count_nonzero(demanded) < 3:
+        return None
+    sign = np.sign(tar[demanded])
+    against, toward = -i[demanded] * sign, rest[demanded] * sign
+    held = (against > 0) & (against >= toward)
+    frac = float(np.mean(held))
+    if frac < INTEGRATOR_HELD_FRACTION:
+        return None
+    surface, pre = ("aileron", "RLL") if axis == "roll" else ("elevator", "PTCH")
+    i_deg, rest_deg = float(np.median(against)), float(np.median(toward))
+    text = (
+        f" For {frac * 100:.0f}% of its first {INTEGRATOR_WINDOW_S:.1f} s the {axis} rate controller's integrator "
+        f"held the {surface} against the demanded rotation ({pid}.I, median {i_deg:.0f} deg of {surface}), more than "
+        f"the P, D and FF terms pushed toward it (median {rest_deg:.0f} deg), so the {surface} did not move the way "
+        f"the demand asked. Look at the tune of this axis ({pre}_RATE_P, _FF, _I and _IMAX) and at the trim."
+    )
+    return text, {
+        "integrator_against_deg": round(i_deg, 1),
+        "other_terms_toward_deg": round(rest_deg, 1),
+        "integrator_held_fraction": round(frac, 2),
+    }
+
+
+def _plane_surfaces_note(
+    log: FlightLog, axis: str, t0: float | None, t1: float | None
+) -> tuple[str, dict[str, float], str, list[str]] | None:
+    """Text, samples, advice and message types when a plane's aileron stayed flat while roll was off target."""
+    if axis != "roll" or t0 is None or t1 is None or "Ail" not in log.fields("AETR"):
+        return None
+    times, (des, act) = log.series_many("ATT", ["DesRoll", "Roll"])
+    win = (times >= t0) & (times <= t1)
+    times, err = times[win], np.abs(act[win] - des[win])
+    flat = (
+        (err > WARN_DEG)
+        & (np.abs(_held(log, "AETR", "Ail", times)) < AILERON_FLAT_FRACTION * AILERON_FULL_SCALE)
+        & ~log.mode_mask(times, PLANE_NO_TARGET_MODES | PLANE_Q_MODES)
+    )
+    flying = log.flying_mask(times)
+    if flying is not None:
+        flat &= flying
+    runs = intervals_above(times, flat.astype(float), 0.5, min_duration_s=SURFACES_FLAT_MIN_S)
+    if not runs:
+        return None
+    run = max(runs, key=lambda iv: iv.duration_s)
+    text = (
+        f" The aileron output (AETR.Ail) stayed within {AILERON_FLAT_FRACTION * 100:.0f}% of full travel for "
+        f"{run.duration_s:.1f} s while roll was more than {WARN_DEG:.0f} deg off its target: the roll surfaces "
+        "were not correcting."
+    )
+    samples = {"roll_surfaces_flat_s": round(run.duration_s, 1)}
+    rec = " Check on the ground that the ailerons follow the roll stick in FBWA."
+    types = ["AETR"]
+    inside = times[(times >= run.start_s) & (times <= run.end_s)]
+    gps = log.instances("GPS")
+    scaler = _median(_held(log, "AETR", "SS", inside))
+    aspd = _median(_held(log, "CTUN", "As", inside))
+    gspd = _median(_held(log, "GPS", "Spd", inside, gps[0] if gps else None))
+    vmin = log.params.get("AIRSPEED_MIN", log.params.get("ARSPD_FBW_MIN"))  # renamed in Plane 4.5
+    if scaler is None:
+        return None
+    if scaler > SPEED_SCALER_FLOOR:
+        return text, samples, rec, types
+    if aspd is None or gspd is None or vmin is None or gspd <= vmin:
+        return None  # the floor at hover speed is the firmware holding the surfaces by design
+    text += (
+        f" The speed scaler (AETR.SS) sat at its floor ({scaler:.3f}), which the firmware applies in VTOL "
+        "modes and VTOL-assisted flight when the airspeed estimate is below half AIRSPEED_MIN: the estimate "
+        f"(CTUN.As) was {aspd:.1f} m/s while the GPS ground speed was {gspd:.1f} m/s."
+    )
+    samples.update(
+        speed_scaler=round(scaler, 4), airspeed_est_mps=round(aspd, 1), gps_speed_mps=round(gspd, 1)
+    )
+    rec = (
+        " An airspeed estimate far below the ground speed held the surfaces: fit an airspeed sensor or find "
+        "why the synthetic estimate stayed low, then confirm the surfaces move in a VTOL-assisted transition."
+    )
+    return text, samples, rec, types + ["CTUN", "GPS"]
+
+
+def _held(
+    log: FlightLog, mtype: str, field: str, times: np.ndarray, instance: int | None = None
+) -> np.ndarray:
+    """``field`` as last logged at or before each of ``times`` (NaN before its first sample)."""
+    src_t, src_v = log.series(mtype, field, instance)
+    if src_t.size == 0:
+        return np.full(times.shape, np.nan)
+    idx = np.searchsorted(src_t, times, side="right") - 1
+    return np.where(idx >= 0, src_v[np.maximum(idx, 0)], np.nan)
+
+
+def _median(values: np.ndarray) -> float | None:
+    values = values[np.isfinite(values)]
+    return float(np.median(values)) if values.size else None
+
+
+def _lag_time_s(log: FlightLog, axis: str, step: float, gap: float) -> float:
+    """How long Plane's attitude controller takes to close a step of ``step`` deg.
+
+    The demanded rate is the angle error over the time constant, capped at the rate limit
+    (AP_RollController / AP_PitchController); ``gap`` (demand minus actual) picks the pitch
+    direction.
+    """
+    p = log.params
+    if axis == "roll":
+        tconst, rmax = p.get("RLL2SRV_TCONST", TCONST_DEFAULT_S), p.get("RLL2SRV_RMAX", 0.0)
+    else:
+        tconst = p.get("PTCH2SRV_TCONST", TCONST_DEFAULT_S)
+        rmax = p.get("PTCH2SRV_RMAX_UP" if gap > 0 else "PTCH2SRV_RMAX_DN", 0.0)
+    limited = max(0.0, step - rmax * tconst) / rmax if rmax > 0 else 0.0
+    return LAG_TCONSTS * tconst + limited
+
+
+def _dominant_axis(times: np.ndarray, axis_errs: dict[str, np.ndarray], iv: Interval) -> str:
+    """The axis (roll or pitch) with the larger error inside the interval."""
+    win = (times >= iv.start_s) & (times <= iv.end_s)
+    if not win.any():
+        return "roll"
+    return max(axis_errs, key=lambda k: float(np.max(axis_errs[k][win])))
+
+
+def _velocity_loop_finding(log: FlightLog, check_id: str) -> Finding | None:
+    """Copter: the horizontal velocity loop swinging the lean target the attitude follows (VEL_*)."""
+    if log.meta.vehicle_kind != "copter" or not log.has_all("PSCN", "PSCE"):
+        return None
+    t, (dan, tan, tvn, vn) = log.series_many("PSCN", ["DAN", "TAN", "TVN", "VN"])
+    te, (dae, tae, tve, ve) = log.series_many("PSCE", ["DAE", "TAE", "TVE", "VE"])
+    ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    if t.size < 2 or te.size < 2 or ta.size < 2:
+        return None
+    loop = np.vstack([tan - dan, np.interp(t, te, tae - dae)])  # what the velocity PID adds (m/s^2)
+    vel_err = np.vstack([tvn - vn, np.interp(t, te, tve - ve)])
+    flying = log.flying_mask(t)
+    ok = flying if flying is not None else np.ones(t.size, dtype=bool)
+    mode = np.full(t.size, -1)
+    for rec in log.get("MODE"):
+        num = rec.get("ModeNum", rec.get("Mode"))
+        if isinstance(num, (int, float)) and np.isfinite(num):
+            mode[log.mode_mask(t, {int(num)})] = int(num)
+    new_run = np.r_[True, (np.diff(t) > VEL_GAP_S) | (np.diff(mode) != 0) | (ok[1:] != ok[:-1])]
+    starts = np.flatnonzero(new_run)
+    n_hp = int(VEL_HP_S * VEL_FS_HZ)
+
+    def swing_rms(v: np.ndarray, grid: np.ndarray, run: slice) -> float:
+        """RMS over N and E of ``v`` on ``grid`` minus its VEL_HP_S running mean."""
+        x = np.vstack([np.interp(grid, t[run], row[run]) for row in v])
+        pad = n_hp // 2
+        padded = np.pad(x, ((0, 0), (pad, n_hp - 1 - pad)), mode="edge")
+        kernel = np.ones(n_hp) / n_hp
+        hp = x - np.array([np.convolve(row, kernel, mode="valid") for row in padded])
+        return float(np.sqrt(np.mean(np.sum(hp**2, axis=0))))
+
+    windows: list[tuple[float, int, float, float, float]] = []  # start, mode, swing, att err, vel err
+    for s, e in zip(starts, np.r_[starts[1:], t.size], strict=True):
+        if not ok[s]:
+            continue
+        w0 = float(t[s]) + VEL_SETTLE_S
+        while w0 + VEL_WIN_S <= t[e - 1]:
+            grid = np.arange(w0, w0 + VEL_WIN_S, 1.0 / VEL_FS_HZ)
+            swing, verr = swing_rms(loop, grid, slice(s, e)), swing_rms(vel_err, grid, slice(s, e))
+            w = (ta >= w0) & (ta < w0 + VEL_WIN_S)
+            att = float(np.sqrt(np.mean((r[w] - dr[w]) ** 2 + (p[w] - dp[w]) ** 2))) if w.any() else np.inf
+            windows.append((w0, int(mode[s]), swing, att, verr))
+            w0 += VEL_STEP_S
+    hits = [
+        w
+        for w in windows
+        if w[2] >= VEL_SWING_MSS and w[3] <= VEL_TRACK_RATIO * np.degrees(np.arctan(w[2] / GRAVITY_MSS))
+    ]
+    if len(hits) < VEL_MIN_WINDOWS or len(hits) < VEL_MIN_FRACTION * len(windows):
+        return None
+    modes = [w[1] for w in hits]
+    top = max(sorted(set(modes)), key=modes.count)
+    where = mode_name(top, "copter") if top >= 0 else "an unlogged mode"
+    swing = float(np.median([w[2] for w in hits]))
+    lean = float(np.degrees(np.arctan(swing / GRAVITY_MSS)))
+    att = float(np.median([w[3] for w in hits]))
+    verr = float(np.median([w[4] for w in hits]))
+    prm = log.params
+    names = (
+        ("PSC_NE_VEL_P", "PSC_NE_VEL_I", "PSC_NE_VEL_D", "WP_ACC", "WP_JERK")
+        if "PSC_NE_VEL_P" in prm
+        else ("PSC_VELXY_P", "PSC_VELXY_I", "PSC_VELXY_D", "WPNAV_ACCEL", "WPNAV_JERK")
+    )
+    shown = [f"{n} {prm[n]:g}" if n in prm else n for n in names]
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        f"Velocity loop swinging the lean target ({where})",
+        f"In {len(hits)} of {len(windows)} {VEL_WIN_S:.0f}-s windows of position-controlled flight "
+        f"(mostly {where}) the horizontal velocity controller moved the acceleration target by "
+        f"{swing:.2f} m/s^2 RMS beyond what the path asked for (PSCN/PSCE TA minus DA, steady part "
+        f"removed), about {lean:.1f} deg of lean, and the attitude followed that target within "
+        f"{att:.1f} deg RMS (ATT roll/pitch). The roll/pitch target was swinging because the velocity "
+        f"loop was (velocity error {verr:.2f} m/s RMS); the attitude controller tracked it. "
+        f"Threshold: {VEL_SWING_MSS} m/s^2 in at least {VEL_MIN_WINDOWS} windows and "
+        f"{VEL_MIN_FRACTION:.0%} of them.",
+        recommendation=(
+            "Leave the attitude tune alone and soften the horizontal velocity loop: lower "
+            f"{', '.join(shown[:3])} in small steps, and for missions lower {shown[3]} and {shown[4]} "
+            "so the path asks for gentler speed changes. Check the result in PSCN/PSCE (TV vs V)."
+        ),
+        time_start_s=hits[0][0],
+        time_end_s=hits[-1][0] + VEL_WIN_S,
+        message_types=["PSCN", "PSCE", "ATT"],
+        samples={
+            "velocity_loop_accel_rms_mss": round(swing, 2),
+            "velocity_loop_lean_rms_deg": round(lean, 1),
+            "attitude_err_rms_deg": round(att, 1),
+            "velocity_err_rms_ms": round(verr, 2),
+            "windows_swinging": float(len(hits)),
+            "windows_total": float(len(windows)),
+        },
+    )

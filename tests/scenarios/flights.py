@@ -91,6 +91,16 @@ BASE_PARAMS: dict[str, float] = {
 }
 
 
+def _alt(t: float, wave: float = 0.0) -> float:
+    """Height above home: climb at 2 m/s to 20 m, hover, descend; ``wave`` m of 8 s bob in the hover."""
+    if not ARM_S + 3 <= t < DISARM_S - 3:
+        return 0.0
+    alt = min(20.0, (t - ARM_S - 3) * 2.0, (DISARM_S - 3 - t) * 2.0)
+    if ARM_S + 13 <= t < DISARM_S - 13:  # the 64 s hover: 8 whole cycles, no step at either end
+        alt += wave * math.sin(2 * math.pi * (t - ARM_S - 13) / 8.0)
+    return alt
+
+
 def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, seed: int = 1) -> None:
     """Write one ~2-minute LOITER flight with ``inject`` applied."""
     rng = random.Random(seed)
@@ -121,7 +131,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
             w.write("EV", TimeUS=_us(t), Id=18)  # LAND_COMPLETE
             w.write("EV", TimeUS=_us(t), Id=11)  # DISARMED
             disarmed_logged = True
-        alt = min(20.0, (t - ARM_S - 3) * 2.0, (DISARM_S - 3 - t) * 2.0) if flying else 0.0
+        alt = _alt(t, inject.get("alt_wave", 0.0))
         thr = 0.0 if not armed else (0.38 if flying else 0.12)
         if flying:
             thr += 0.04 * math.sin(t * 0.7)
@@ -274,6 +284,10 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                 for gi in inject.get("gps", []):
                     if inst == gi["inst"] and gi["t0"] <= t <= gi["t1"]:
                         status, sats, hdop = gi["status"], gi["sats"], gi["hdop"]
+                # Vertical velocity (NED, down positive), late by vz_lag[inst] s against the altitude.
+                tv = t - inject.get("vz_lag", {}).get(inst, 0.0)
+                wave = inject.get("alt_wave", 0.0)
+                vz = -(_alt(tv + 0.05, wave) - _alt(tv - 0.05, wave)) / 0.1
                 w.write(
                     "GPS",
                     TimeUS=_us(t),
@@ -287,6 +301,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                     Lng=LNG0,
                     Alt=AMSL0 + alt,
                     Spd=0.3,
+                    VZ=vz,
                     U=1,
                 )
         if i % 100 == 0:  # 1 Hz PM: a few long loops per window is normal on a busy H7
@@ -336,6 +351,14 @@ SCENARIOS: tuple[Scenario, ...] = (
         "fault_both_gps_lost",
         {"gps": [{"inst": 0, "t0": 50, "t1": 60, **_NO_FIX}, {"inst": 1, "t0": 50, "t1": 60, **_NO_FIX}]},
         (Expect("gps", "critical", "GPS1"), Expect("gps", "critical", "GPS2")),
+    ),
+    # 1 m of altitude bob in the hover: the receiver's VZ follows its altitude, nothing to report.
+    Scenario("clean_altitude_bob", {"alt_wave": 1.0}),
+    # Benchmark 145422_0: GPS2 relayed by a RemoteID module, its VZ about 0.4 s behind its altitude.
+    Scenario(
+        "fault_gps2_vz_lag",
+        {"alt_wave": 1.0, "vz_lag": {1: 0.6}},
+        (Expect("gps", "warn", "GPS2 vertical velocity lags", max_severity="warn"),),
     ),
     Scenario(
         "fault_compass_interference",

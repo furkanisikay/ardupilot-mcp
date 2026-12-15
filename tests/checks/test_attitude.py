@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from ardupilot_mcp.checks.attitude import AttitudeTrackingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
@@ -82,8 +84,8 @@ def test_critical_sustained_roll_divergence():
     assert f.evidence.time_start_s >= 1.0
 
 
-def test_warn_brief_spike():
-    # 35 deg error but for only 0.3 s (3 samples @ 10 Hz) -> WARN, not CRITICAL.
+def test_brief_spike_is_a_note():
+    # 35 deg error but for only 0.3 s (3 samples @ 10 Hz): a transient it recovered from, INFO.
     n = 50
     des = [0.0] * n
     roll = [0.0] * 20 + [35.0] * 3 + [0.0] * 27
@@ -100,7 +102,7 @@ def test_warn_brief_spike():
     findings = AttitudeTrackingCheck().run(_log(recs))
     roll_findings = [f for f in findings if "roll" in f.title.lower()]
     assert roll_findings, "expected a roll finding"
-    assert roll_findings[0].severity == Severity.WARN
+    assert roll_findings[0].severity == Severity.INFO
     assert not any(f.severity == Severity.CRITICAL for f in findings)
     assert roll_findings[0].evidence.samples["peak_err_deg_roll"] >= 30
 
@@ -356,3 +358,549 @@ def test_a_one_sample_spike_still_sees_the_motor_outputs_around_it():
     rcou = build_series(0.03, 10.0, C1=c1, C2=c1, C3=c1, C4=c1)
     (finding,) = AttitudeTrackingCheck().run(_log(att, rcou_records=rcou))
     assert finding.evidence.samples.get("motors_saturated") == 1.0
+
+
+def _plane_banked_turn(mode_num: int):
+    # 5 s banked at 40 deg while ATT.DesRoll stays 0.
+    recs = build_series(
+        0.0,
+        10.0,
+        DesRoll=[0.0] * 100,
+        Roll=[0.0] * 30 + [40.0] * 50 + [0.0] * 20,
+        DesPitch=[0.0] * 100,
+        Pitch=[0.0] * 100,
+        DesYaw=[0.0] * 100,
+        Yaw=[0.0] * 100,
+    )
+    mode = [{"TimeUS": 0, "Mode": mode_num, "ModeNum": mode_num, "Rsn": 1}]
+    return make_flight_log({"ATT": recs, "MODE": mode}, vehicle_type="ArduPlane", vehicle_kind="plane")
+
+
+def test_plane_stabilize_banked_turn_is_not_a_tracking_failure():
+    # ArduPlane STABILIZE writes nav_roll_cd = 0 while the pilot banks with stick mixing
+    # (mode_stabilize.cpp): DesRoll is no target, so the bank is no error.
+    for mode in (0, 2, 3, 4):  # MANUAL, STABILIZE, TRAINING, ACRO
+        assert AttitudeTrackingCheck().run(_plane_banked_turn(mode)) == [], mode
+
+
+def test_plane_fbwa_banked_against_zero_target_is_a_failure():
+    # FBWA does command the bank angle, so the same divergence is a tracking failure.
+    findings = AttitudeTrackingCheck().run(_plane_banked_turn(5))
+    assert [f.severity for f in findings] == [Severity.CRITICAL]
+
+
+def _copter(n, **series):
+    fields = {"DesRoll": 0.0, "Roll": 0.0, "DesPitch": 0.0, "Pitch": 0.0, "DesYaw": 0.0, "Yaw": 0.0}
+    cols = {k: series.get(k, [v] * n) for k, v in fields.items()}
+    return make_flight_log({"ATT": build_series(0.0, 10.0, **cols)}, vehicle_kind="copter")
+
+
+def test_copter_lean_error_over_30_deg_for_1_s_is_critical_and_named_by_axis():
+    # Copter's parachute check: 30 deg off the target for 1 s is a loss of control.
+    n = 50
+    f = AttitudeTrackingCheck().run(_copter(n, Roll=[0.0] * 10 + [35.0] * 10 + [0.0] * 30))
+    assert [(x.severity, x.title) for x in f] == [(Severity.CRITICAL, "Attitude tracking failure (roll)")]
+    assert f[0].evidence.samples["peak_err_deg_lean"] == 35.0
+    assert f[0].evidence.samples["peak_err_deg_roll"] == 35.0
+    assert "loss-of-control" in f[0].explanation
+
+
+def test_copter_lean_error_under_30_deg_is_a_warning():
+    # 28 deg for 3 s is over the old 25 deg line but under the firmware's 30 deg.
+    n = 60
+    f = AttitudeTrackingCheck().run(_copter(n, Pitch=[0.0] * 10 + [28.0] * 30 + [0.0] * 20))
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.WARN, "Sustained attitude tracking error (pitch)")
+    ]
+
+
+def test_copter_roll_and_pitch_give_one_lean_finding():
+    n = 50
+    f = AttitudeTrackingCheck().run(
+        _copter(n, Roll=[0.0] * 10 + [40.0] * 20 + [0.0] * 20, Pitch=[0.0] * 10 + [35.0] * 20 + [0.0] * 20)
+    )
+    assert len(f) == 1 and f[0].severity == Severity.CRITICAL
+    assert f[0].evidence.samples["peak_err_deg_lean"] > 40.0
+
+
+def test_copter_heading_divergence_is_at_most_a_warning():
+    # The motor mixer gives yaw whatever room roll and pitch leave, and the crash check
+    # ignores heading: a held lean with a lost heading is not a loss of control.
+    n = 50
+    f = AttitudeTrackingCheck().run(_copter(n, Yaw=[0.0] * 10 + [60.0] * 30 + [0.0] * 10))
+    assert [(x.severity, x.title) for x in f] == [(Severity.WARN, "Heading not held (yaw)")]
+    assert f[0].evidence.samples["peak_err_deg_yaw"] == 60.0
+    assert "heading ran further off than this" in f[0].explanation  # at or past the 45 deg cap
+
+
+def test_a_heading_error_under_the_firmware_cap_is_quoted_as_it_is():
+    f = AttitudeTrackingCheck().run(_copter(50, Yaw=[0.0] * 10 + [38.0] * 30 + [0.0] * 10))
+    assert "error up to 38 deg." in f[0].explanation
+
+
+def test_before_4_5_the_heading_cap_is_120_deg_over_the_yaw_angle_p():
+    # Copter-4.4.4 thrust_heading_rotation_angles: the cap is radians(120) / ATC_ANG_YAW_P.
+    yaw = [0.0] * 10 + [27.0] * 30 + [0.0] * 10
+    log = _copter(50, Yaw=yaw)
+    log.meta.firmware_version, log.params["ATC_ANG_YAW_P"] = "ArduCopter V4.4.4", 4.5
+    f = AttitudeTrackingCheck().run(log)
+    assert "lead the actual heading (27 deg)" in f[0].explanation
+    assert "error up to 27 deg." not in f[0].explanation
+
+
+def test_copter_near_90_deg_pitch_euler_differences_are_not_errors():
+    # At -85 deg pitch, roll 30 / yaw -30 is within 3 deg of roll 0 / yaw 0: Euler roll and
+    # yaw turn about nearly the same axis there, so their differences mean nothing.
+    n = 50
+    log = _copter(
+        n,
+        DesPitch=[-85.0] * n,
+        Pitch=[-85.0] * n,
+        Roll=[0.0] * 10 + [30.0] * 30 + [0.0] * 10,
+        Yaw=[0.0] * 10 + [-30.0] * 30 + [0.0] * 10,
+    )
+    assert AttitudeTrackingCheck().run(log) == []
+
+
+def test_copter_heading_is_not_judged_while_the_lean_error_is_over_30_deg():
+    # The controller scales its yaw correction down above AC_ATTITUDE_THRUST_ERROR_ANGLE.
+    n = 50
+    f = AttitudeTrackingCheck().run(
+        _copter(n, Roll=[0.0] * 10 + [90.0] * 30 + [0.0] * 10, Yaw=[0.0] * 10 + [90.0] * 30 + [0.0] * 10)
+    )
+    assert [x.title for x in f] == ["Attitude tracking failure (roll)"]
+
+
+def _plane_with_airspeed(airspeed):
+    n = 100
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=[0.0] * n,
+        Roll=[0.0] * 50 + [40.0] * 20 + [0.0] * 30,
+        DesPitch=[0.0] * n,
+        Pitch=[0.0] * n,
+        DesYaw=[0.0] * n,
+        Yaw=[0.0] * n,
+    )
+    ctun = build_series(0.0, 10.0, As=airspeed)
+    return make_flight_log(
+        {"ATT": att, "CTUN": ctun},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+        params={"AIRSPEED_MAX": 22.0, "AIRSPEED_MIN": 12.0, "SCALING_SPEED": 15.0},
+    )
+
+
+def test_plane_loss_of_control_above_airspeed_max_names_the_speed_and_surface_scaling():
+    # Flown at 30 m/s on AIRSPEED_MAX 22 and SCALING_SPEED 15: the surfaces get 15/30 = 0.5x.
+    f = [
+        x
+        for x in AttitudeTrackingCheck().run(_plane_with_airspeed([30.0] * 100))
+        if x.severity == Severity.CRITICAL
+    ]
+    assert f and f[0].evidence.samples["airspeed_at_onset"] == 30.0
+    assert f[0].evidence.samples["speed_scaler_at_onset"] == 0.5
+    assert "above AIRSPEED_MAX (22 m/s)" in f[0].explanation
+    assert f[0].explained_by == ["Flew far above AIRSPEED_MAX"]
+
+
+def test_plane_speed_note_needs_a_flight_spent_above_airspeed_max():
+    # Above AIRSPEED_MAX only in the dive that followed the loss of control: no note.
+    speeds = [15.0] * 50 + [30.0] * 10 + [15.0] * 40
+    f = [
+        x
+        for x in AttitudeTrackingCheck().run(_plane_with_airspeed(speeds))
+        if x.severity == Severity.CRITICAL
+    ]
+    assert f and "airspeed_at_onset" not in f[0].evidence.samples
+
+
+def _plane_roll(des, roll, modes=None, params=None, extra=None):
+    n = len(des)
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=des,
+        Roll=roll,
+        DesPitch=[0.0] * n,
+        Pitch=[0.0] * n,
+        DesYaw=[0.0] * n,
+        Yaw=[0.0] * n,
+    )
+    msgs = {"ATT": att, **(extra or {})}
+    if modes:
+        msgs["MODE"] = [{"TimeUS": 0, "ModeNum": m, "Mode": m} for m in modes]
+    return make_flight_log(msgs, vehicle_type="ArduPlane", vehicle_kind="plane", params=params)
+
+
+def _full_deflection_step(params):
+    # AUTOTUNE-style roll step from -55 to +55 deg; the roll follows at 30 deg/s for about 3.4 s.
+    des = [-55.0] * 20 + [55.0] * 60
+    roll = [-55.0] * 22 + [min(55.0, -55.0 + 3.0 * i) for i in range(58)]
+    return _plane_roll(des, roll, modes=[8], params=params)
+
+
+def test_plane_lag_held_back_by_the_rate_limit_is_a_warning():
+    # RLL2SRV_RMAX 40 deg/s: the controller needs (110 - 40 x 0.8) / 40 + 4 x 0.8 = 5.2 s.
+    f = AttitudeTrackingCheck().run(_full_deflection_step({"RLL2SRV_TCONST": 0.8, "RLL2SRV_RMAX": 40.0}))
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.WARN, "Attitude lagged a step in the demand (roll)")
+    ]
+
+
+def test_plane_lag_longer_than_the_controller_needs_stays_critical():
+    # No rate limit: four time constants (3.2 s) is all a first-order lag takes.
+    f = AttitudeTrackingCheck().run(_full_deflection_step({"RLL2SRV_TCONST": 0.8, "RLL2SRV_RMAX": 0.0}))
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def _roll_pid(i_term):
+    # 10 Hz PIDR: the demanded roll rate is +40 deg/s while P and FF push +8 deg of aileron.
+    n = 60
+    return {
+        "PIDR": build_series(
+            0.0, 10.0, Tar=[40.0] * n, P=[2.0] * n, I=[i_term] * n, D=[0.0] * n, FF=[6.0] * n
+        )
+    }
+
+
+def test_plane_critical_names_an_integrator_holding_the_surface_back():
+    des = [0.0] * 20 + [40.0] * 40
+    roll = [0.0] * 60  # never follows
+    f = AttitudeTrackingCheck().run(_plane_roll(des, roll, modes=[5], extra=_roll_pid(-12.0)))
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+    s = f[0].evidence.samples
+    assert s["integrator_against_deg"] == 12.0 and s["other_terms_toward_deg"] == 8.0
+    assert s["integrator_held_fraction"] == 1.0
+    assert "PIDR.I, median 12 deg of aileron" in f[0].explanation
+    assert "PIDR" in f[0].evidence.message_types
+
+
+def test_plane_integrator_note_needs_the_integrator_to_outweigh_the_rest():
+    des = [0.0] * 20 + [40.0] * 40
+    f = AttitudeTrackingCheck().run(_plane_roll(des, [0.0] * 60, modes=[5], extra=_roll_pid(-5.0)))
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+    assert "integrator_held_fraction" not in f[0].evidence.samples
+
+
+def test_plane_lag_after_a_demand_step_is_a_warning():
+    # A turn reversal: the demand jumps from +45 to -45 deg and the roll follows over 1.6 s.
+    des = [45.0] * 20 + [-45.0] * 40
+    roll = [45.0] * 20 + [45.0 - 90.0 * min(1.0, i / 16) for i in range(40)]
+    f = AttitudeTrackingCheck().run(_plane_roll(des, roll, modes=[10]))
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.WARN, "Attitude lagged a step in the demand (roll)")
+    ]
+    assert "RLL2SRV_TCONST" in f[0].explanation
+
+
+def _reversal(roll_after):
+    # The demand swings from +45 to -45 deg over 1.6 s (a turn reversal in RTL), so most of its
+    # move comes after the error grows past the warning floor.
+    des = [45.0] * 20 + [45.0 - 5.625 * i for i in range(16)] + [-45.0] * 40
+    return _plane_roll(des, [45.0] * 24 + roll_after, modes=[11])
+
+
+def test_plane_lag_behind_a_moving_demand_is_a_warning():
+    # The roll keeps turning toward the demand the whole time, only slower than it moved.
+    f = AttitudeTrackingCheck().run(_reversal([45.0 - 4.5 * min(i, 20) for i in range(52)]))
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.WARN, "Attitude lagged a step in the demand (roll)")
+    ]
+    assert "kept rotating toward it (100% of the time" in f[0].explanation
+
+
+def test_plane_rotating_away_from_a_moving_demand_stays_critical():
+    # The aircraft rolls further right while the demand goes left, then recovers: an upset.
+    # Over within 1.2 s, so only the direction of the rotation decides.
+    roll = [45.0 + 3.0 * i for i in range(6)] + [60.0 - 15.0 * min(i, 7) for i in range(46)]
+    f = AttitudeTrackingCheck().run(_reversal(roll))
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+    assert f[0].evidence.samples["worst_duration_s_roll"] < 2.0
+
+
+def test_plane_lag_longer_than_four_time_constants_stays_critical():
+    # Turning toward the demand, but far slower than RLL2SRV_TCONST allows.
+    f = AttitudeTrackingCheck().run(_reversal([45.0 - 2.0 * min(i, 45) for i in range(52)]))
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def test_plane_divergence_without_a_demand_step_stays_critical():
+    des = [0.0] * 60
+    roll = [0.0] * 20 + [40.0] * 12 + [0.0] * 28
+    f = AttitudeTrackingCheck().run(_plane_roll(des, roll, modes=[10]))
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def test_plane_long_divergence_after_a_step_stays_critical():
+    des = [45.0] * 20 + [-45.0] * 60
+    roll = [45.0] * 80  # never follows the reversal
+    f = AttitudeTrackingCheck().run(_plane_roll(des, roll, modes=[10]))
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def test_plane_vtol_mode_step_is_not_excused():
+    des = [45.0] * 20 + [-45.0] * 40
+    roll = [45.0] * 20 + [45.0 - 90.0 * min(1.0, i / 16) for i in range(40)]
+    f = AttitudeTrackingCheck().run(_plane_roll(des, roll, modes=[19]))  # QLOITER
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def _oscillating_copter(*, rate_hz=10.0, cycles=3.0, amp=60.0, des_roll_amp=0.0, noise=0.0, lean_deg=35.0):
+    """Roll rate swinging at 1 Hz from t=2 s, then the roll error held at ``lean_deg`` from t=5 s."""
+    n_att = 80  # 8 s at 10 Hz
+    roll = [0.0] * 50 + [lean_deg] * 15 + [0.0] * 15
+    des_roll = [des_roll_amp * math.sin(2 * math.pi * i / 10) for i in range(n_att)]
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=des_roll,
+        Roll=roll,
+        DesPitch=[0.0] * n_att,
+        Pitch=[0.0] * n_att,
+        DesYaw=[0.0] * n_att,
+        Yaw=[0.0] * n_att,
+    )
+    n_rate = int(8 * rate_hz)
+    r = []
+    for i in range(n_rate):
+        t = i / rate_hz
+        swing = amp * math.sin(2 * math.pi * (t - 2.0)) if 5.0 - cycles <= t <= 5.0 else 0.0
+        r.append(swing + (noise if i % 2 else -noise))
+    rate = build_series(0.0, rate_hz, R=r, P=[0.0] * n_rate, Y=[0.0] * n_rate)
+    return make_flight_log({"ATT": att, "RATE": rate}, vehicle_kind="copter")
+
+
+def test_copter_lean_finding_after_an_uncommanded_oscillation_names_it():
+    f = AttitudeTrackingCheck().run(_oscillating_copter())
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.CRITICAL, "Attitude tracking failure (roll) after a roll oscillation")
+    ]
+    s = f[0].evidence.samples
+    assert s["osc_swings"] >= 4 and s["osc_target_moved_deg"] == 0.0
+    assert "uncommanded roll oscillation" in f[0].explanation
+    assert "RATE" in f[0].evidence.message_types
+
+
+def test_copter_oscillation_note_keeps_a_warning_a_warning():
+    # Under 30 deg the lean finding stays a warning; the note never raises the severity.
+    f = AttitudeTrackingCheck().run(_oscillating_copter(lean_deg=25.0))
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.WARN, "Sustained attitude tracking error (roll) after a roll oscillation")
+    ]
+
+
+def test_copter_swings_the_target_asked_for_are_not_an_oscillation():
+    f = AttitudeTrackingCheck().run(_oscillating_copter(des_roll_amp=10.0))  # target moves 20 deg
+    assert f and not any("oscillation" in x.title or "osc_swings" in x.evidence.samples for x in f)
+
+
+def test_copter_one_and_a_half_cycles_are_not_an_oscillation():
+    f = AttitudeTrackingCheck().run(_oscillating_copter(cycles=1.4))
+    assert [x.title for x in f] == ["Attitude tracking failure (roll)"]
+
+
+def test_copter_fast_rate_log_is_averaged_before_counting_swings():
+    # At 400 Hz, sample-to-sample noise flips the sign every sample; averaged into 0.1 s blocks
+    # it is gone, and the 1 Hz swings under it are still seen.
+    f = AttitudeTrackingCheck().run(_oscillating_copter(rate_hz=400.0, noise=40.0))
+    assert f[0].title == "Attitude tracking failure (roll) after a roll oscillation"
+    noise_only = AttitudeTrackingCheck().run(_oscillating_copter(rate_hz=400.0, amp=0.0, noise=40.0))
+    assert [x.title for x in noise_only] == ["Attitude tracking failure (roll)"]
+
+
+def test_copter_oscillation_without_a_lean_finding_is_not_judged():
+    assert AttitudeTrackingCheck().run(_oscillating_copter(lean_deg=0.0)) == []
+
+
+def _corner_copter(arm_s=0.0):
+    """Quad X hovering; from 5.0 s motor 1 at full output, motor 2 at minimum, the body rolling toward
+    motor 1 against the demand; the roll error passes 30 deg at 5.5 s and holds."""
+    n = 80  # 8 s at 10 Hz
+    ts = [i / 10 for i in range(n)]
+    fail = [5.0 <= t < 5.6 for t in ts]
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=[0.0] * n,
+        Roll=[40.0 if t >= 5.5 else 0.0 for t in ts],
+        DesPitch=[0.0] * n,
+        Pitch=[0.0] * n,
+        DesYaw=[0.0] * n,
+        Yaw=[0.0] * n,
+    )
+    rate = build_series(
+        0.0,
+        10.0,
+        R=[150.0 if f else 0.0 for f in fail],
+        RDes=[-200.0 if f else 0.0 for f in fail],
+        P=[0.0] * n,
+        PDes=[0.0] * n,
+    )
+    rcou = build_series(
+        0.0,
+        10.0,
+        C1=[1960.0 if f else 1500.0 for f in fail],
+        C2=[1180.0 if f else 1500.0 for f in fail],
+        C3=[1500.0] * n,
+        C4=[1500.0] * n,
+    )
+    params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+    ev = [{"TimeUS": int(arm_s * 1e6), "Id": 10}]
+    return make_flight_log(
+        {"ATT": att, "RATE": rate, "RCOU": rcou, "EV": ev}, params=params, vehicle_kind="copter"
+    )
+
+
+def test_copter_lean_after_a_corner_falls_at_full_output_names_the_motor():
+    f = AttitudeTrackingCheck().run(_corner_copter())
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.CRITICAL, "Attitude tracking failure (roll) as motor 1 lost thrust")
+    ]
+    s = f[0].evidence.samples
+    assert s["corner_motor"] == 1.0 and s["corner_start_s"] == 5.0 and s["corner_held_s"] == 0.6
+    assert "motor 2 at minimum" in f[0].explanation
+    assert f[0].recommendation.startswith("Inspect motor 1")
+
+
+def test_copter_corner_pattern_right_after_take_off_is_not_a_thrust_loss():
+    # Armed 4 s in: under 3 s of flight before the pattern, as when a copter tips over on take-off.
+    f = AttitudeTrackingCheck().run(_corner_copter(arm_s=4.0))
+    assert f and "corner_motor" not in f[0].evidence.samples
+    assert "lost thrust" not in f[0].title
+
+
+def _plane_log(*, flat_s=6.0, ail=0.0, mode=5, ss=0.001, gps_spd=18.0, params=None):
+    # 2 s level, then roll diverges 40 deg from DesRoll for flat_s, then 2 s level again.
+    n_div = int(flat_s * 10)
+    roll = [0.0] * 20 + [40.0] * n_div + [0.0] * 20
+    n = len(roll)
+    zeros = [0.0] * n
+    att = build_series(
+        0.0, 10.0, DesRoll=zeros, Roll=roll, DesPitch=zeros, Pitch=zeros, DesYaw=zeros, Yaw=zeros
+    )
+    aetr = build_series(0.0, 10.0, Ail=[0.0] * 20 + [ail] * n_div + [0.0] * 20, SS=[ss] * n)
+    messages = {
+        "ATT": att,
+        "AETR": aetr,
+        "CTUN": build_series(0.0, 10.0, As=zeros),
+        "GPS": build_series(0.0, 5.0, Spd=[gps_spd] * (n // 2)),
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+    }
+    return make_flight_log(
+        messages,
+        params={"AIRSPEED_MIN": 9.0} if params is None else params,
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+
+
+def _roll(log):
+    return next(f for f in AttitudeTrackingCheck().run(log) if "(roll)" in f.title)
+
+
+def test_plane_flat_ailerons_with_speed_scaler_floor_are_named():
+    # 146120_0: FBWA, AETR.Ail ~0 and AETR.SS = 0.001 while the GPS speed was 18 m/s.
+    f = _roll(_plane_log())
+    assert f.severity == Severity.CRITICAL
+    assert f.evidence.samples["roll_surfaces_flat_s"] >= 5.0
+    assert f.evidence.samples["speed_scaler"] == 0.001
+    assert f.evidence.samples["gps_speed_mps"] == 18.0
+    assert "AETR" in f.evidence.message_types
+    assert "speed scaler" in f.explanation
+
+
+def test_plane_flat_ailerons_without_scaler_floor_are_reported_alone():
+    f = _roll(_plane_log(ss=1.0))
+    assert f.evidence.samples["roll_surfaces_flat_s"] >= 5.0
+    assert "speed_scaler" not in f.evidence.samples
+
+
+def test_plane_scaler_floor_at_low_ground_speed_is_not_named():
+    # A low-speed VTOL-assisted hover: the floor is the firmware working as designed.
+    f = _roll(_plane_log(gps_spd=3.0))
+    assert "roll_surfaces_flat_s" not in f.evidence.samples
+
+
+def test_plane_moving_ailerons_are_not_flagged():
+    f = _roll(_plane_log(ail=-4500.0))
+    assert "roll_surfaces_flat_s" not in f.evidence.samples
+
+
+def test_plane_flat_ailerons_in_vtol_modes_are_not_flagged():
+    # QSTABILIZE flies on the VTOL motors and holds the surfaces at low airspeed by design.
+    f = _roll(_plane_log(mode=17))
+    assert "roll_surfaces_flat_s" not in f.evidence.samples
+
+
+def test_plane_brief_flat_ailerons_are_not_flagged():
+    f = _roll(_plane_log(flat_s=2.0))
+    assert "roll_surfaces_flat_s" not in f.evidence.samples
+
+
+_PSC_47 = {"PSC_NE_VEL_P": 1.8, "PSC_NE_VEL_I": 1.0, "PSC_NE_VEL_D": 0.15, "WP_ACC": 1.5, "WP_JERK": 0.5}
+
+
+def _velocity_copter(swing_mss, att_err_deg=0.5, *, seconds=200.0, steady_mss=0.0, params=None):
+    # AUTO at 10 Hz: the velocity loop adds TAN - DAN = steady + swing * sin(2 pi t / 3.5 s) to the
+    # path's acceleration (DAN = 0); the pitch target follows it and the pitch misses it by att_err.
+    n = int(seconds * 10)
+    t = [i / 10.0 for i in range(n)]
+    loop = [steady_mss + swing_mss * math.sin(2 * math.pi * x / 3.5) for x in t]
+    des = [-math.degrees(math.atan(a / 9.80665)) for a in loop]
+    miss = [att_err_deg * math.sqrt(2) * math.sin(2 * math.pi * x / 2.3) for x in t]
+    zeros = [0.0] * n
+    verr = [0.3 * math.sin(2 * math.pi * x / 3.5 - 1.0) for x in t]
+    msgs = {
+        "PSCN": build_series(0.0, 10.0, DAN=zeros, TAN=loop, TVN=verr, VN=zeros),
+        "PSCE": build_series(0.0, 10.0, DAE=zeros, TAE=zeros, TVE=zeros, VE=zeros),
+        "ATT": build_series(
+            0.0,
+            10.0,
+            DesRoll=zeros,
+            Roll=zeros,
+            DesPitch=des,
+            Pitch=[d + m for d, m in zip(des, miss, strict=True)],
+            DesYaw=zeros,
+            Yaw=zeros,
+        ),
+        "MODE": [{"TimeUS": 0, "Mode": 3, "ModeNum": 3, "Rsn": 1}],
+    }
+    return make_flight_log(msgs, params=params if params is not None else _PSC_47, vehicle_kind="copter")
+
+
+def test_copter_velocity_loop_swinging_a_followed_lean_target_is_a_warning():
+    f = AttitudeTrackingCheck().run(_velocity_copter(1.4))
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.WARN, "Velocity loop swinging the lean target (AUTO)")
+    ]
+    s = f[0].evidence.samples
+    assert s["velocity_loop_accel_rms_mss"] > 0.9 and s["attitude_err_rms_deg"] < 1.0
+    assert s["windows_swinging"] == s["windows_total"] >= 6
+    assert f[0].evidence.time_start_s == 2.0
+    assert "PSC_NE_VEL_P 1.8" in f[0].recommendation and "WP_JERK 0.5" in f[0].recommendation
+
+
+def test_copter_velocity_loop_names_the_4_6_parameters_on_a_4_6_log():
+    params = {"PSC_VELXY_P": 2.0, "PSC_VELXY_I": 1.0, "PSC_VELXY_D": 0.5, "WPNAV_ACCEL": 250.0}
+    f = AttitudeTrackingCheck().run(_velocity_copter(1.4, params=params))
+    rec = f[0].recommendation
+    assert "PSC_VELXY_P 2" in rec and "WPNAV_ACCEL 250" in rec and "WPNAV_JERK" in rec
+    assert "PSC_NE_VEL" not in rec
+
+
+def test_copter_velocity_loop_is_not_blamed_when_the_attitude_misses_its_target():
+    # Same swing, but the attitude misses the target by 4 deg RMS: that is not the velocity loop.
+    assert AttitudeTrackingCheck().run(_velocity_copter(1.4, att_err_deg=4.0)) == []
+
+
+def test_copter_small_velocity_corrections_and_a_steady_wind_lean_are_normal():
+    assert AttitudeTrackingCheck().run(_velocity_copter(0.6)) == []
+    # A steady 2.5 m/s^2 the loop holds against drag or wind is removed with the running mean.
+    assert AttitudeTrackingCheck().run(_velocity_copter(0.3, steady_mss=2.5)) == []
+
+
+def test_copter_velocity_loop_needs_enough_windows():
+    # 80 s of flight gives five 30 s windows, under the six the finding needs.
+    assert AttitudeTrackingCheck().run(_velocity_copter(1.4, seconds=80.0)) == []

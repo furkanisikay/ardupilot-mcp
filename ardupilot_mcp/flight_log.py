@@ -17,6 +17,7 @@ the small, event-like message types checks iterate over (ERR/EV/MODE/MSG/...).
 from __future__ import annotations
 
 import math
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -27,6 +28,13 @@ import numpy as np
 from .model import LogIntegrity, LogSummary
 
 Record = dict[str, float | int | str]
+
+# With LOG_DISARMED=0 the logger also records for 15 s after a disarm or a refused arming
+# (HAL_LOGGER_ARM_PERSIST, AP_Logger.cpp), then pauses until the vehicle arms. Design choice: a
+# pause in the attitude record at least this long, before the first AUTO_ARMED (15) or NOT_LANDED
+# (28) event of a log that opens disarmed, is that wait, and the arming is at its end.
+ARM_PERSIST_GAP_S = 5.0
+ARM_RESUME_GAP_S, ARM_MODE_TOL_S = 0.5, 0.3  # Copter: a pause that ends at the MODE record written on arming
 
 #: Field that carries the sensor/core instance for multi-instance messages. Modern
 #: firmware logs every instance under ONE message name (e.g. all IMUs as ``VIBE``),
@@ -48,6 +56,7 @@ DEFAULT_INSTANCE_FIELDS: dict[str, str] = {
     "XKF4": "C",
     "XKF5": "C",
     "RFND": "Instance",
+    "ESC": "Instance",  # AP_ESC_Telem/LogStructure.h: "TimeUS,Instance,RPM,..."
 }
 
 #: Before 4.1 a second (third, ...) sensor or EKF core was logged under its own message
@@ -549,15 +558,32 @@ class FlightLog:
         return self.meta.source == "tlog"
 
     @property
+    def arming_complete(self) -> bool:
+        """True when every arm of the vehicle in this log must have left a record.
+
+        A telemetry log's heartbeats carry the arm state throughout. An onboard log with
+        ``LOG_DISARMED`` 1 (log while disarmed) or 3 (the same, discarding never-armed logs)
+        opens at boot, before any arm, and 4.x firmware writes EV ARMED and ARM for every
+        arm (AP_Arming::arm), so a log without them was never armed. 0 and 2 (no logging
+        while disarmed on USB) start a log at arming, after its record may have gone out.
+        """
+        if self.meta.arming_recorded:
+            return True
+        if self.params.get("LOG_DISARMED") not in (1, 3):
+            return False
+        m = re.search(r"V(\d+)\.", self.meta.firmware_version or "")
+        return m is not None and int(m.group(1)) >= 4
+
+    @property
     def never_armed(self) -> bool:
         """True when the log records the arm state throughout and the vehicle never armed."""
-        return self.meta.arming_recorded and not self.armed_intervals()
+        return self.arming_complete and not self.armed_intervals()
 
     def was_armed_at(self, t: float) -> bool:
         """Whether the vehicle was armed at ``t`` (True when arming is unknown)."""
         ivs = self.armed_intervals()
         if not ivs:
-            return not self.meta.arming_recorded
+            return not self.arming_complete
         return any(a <= t <= b for a, b in ivs)
 
     def armed_window(self) -> tuple[float | None, float | None]:
@@ -580,7 +606,9 @@ class FlightLog:
 
         * With ``LOG_DISARMED=0`` logging starts *at* arming, so the arm record is
           often written before the file opens. A log whose first edge is a disarm was
-          therefore armed from its start.
+          therefore armed from its start, unless it opens with the logger's 15 s
+          persistence after a refused arming and a pause before the flight (then from the
+          end of that pause, ``_opening_arm_time``).
         * Such a log may carry no edge at all (the disarm was not reached either). When
           ``LOG_DISARMED`` is 0 the whole log was recorded while armed.
 
@@ -604,28 +632,73 @@ class FlightLog:
         out: list[tuple[float, float]] = []
         # An onboard log whose first record is a disarm was armed from its start; complete
         # records have no such gap.
-        start: float | None = 0.0 if not edges[0][1] and not complete else None
+        start: float | None = (
+            self._opening_arm_time(edges[0][0]) if not edges[0][1] and not complete else None
+        )
         for t, armed in edges:
             if armed and start is None:
                 start = t
             elif not armed and start is not None:
-                out.append((start, t))
+                if t >= start:  # a disarm stamped before the log's clock started is no interval
+                    out.append((start, t))
                 start = None
         if start is not None:
             last = end if end is not None else start
             out.append((start, max(start, last)))
         return out
 
+    def _opening_arm_time(self, first_disarm: float) -> float:
+        """When a log that opens armed-looking actually armed: 0, unless it opens with the
+        logger's after-disarm/refusal persistence and a pause before the flight (ARM_PERSIST_GAP_S)."""
+        flight = [
+            float(r["timestamp"])
+            for r in self.get("EV")
+            if r.get("Id") in (15, 28)
+            and _is_number(r.get("timestamp"))
+            and float(r["timestamp"]) < first_disarm
+        ]
+        if not flight:
+            return 0.0
+        t = self.times("ATT")
+        modes = self.times("MODE")
+        if self.meta.vehicle_kind == "copter" and modes.size:
+            # Copter writes a MODE record on every arm (AP_Arming_Copter::arm), so a pause in the
+            # record that ends at one is the arm, however short; a pause without one is not.
+            cand = np.flatnonzero((np.diff(t) >= ARM_RESUME_GAP_S) & (t[:-1] < min(flight)))
+            ends_at_mode = [bool(np.any(np.abs(modes - t[int(i) + 1]) <= ARM_MODE_TOL_S)) for i in cand]
+            gaps = cand[np.array(ends_at_mode, dtype=bool)]
+        else:
+            gaps = np.flatnonzero((np.diff(t) >= ARM_PERSIST_GAP_S) & (t[:-1] < min(flight)))
+        # An "Arm:" refusal proves the vehicle was disarmed then (AP_Arming::arm returns at once
+        # when armed), so the arm came after the last one before the flight.
+        refused = [
+            float(r["timestamp"])
+            for r in self.get("MSG")
+            if str(r.get("Message", "")).startswith("Arm: ")
+            and _is_number(r.get("timestamp"))
+            and float(r["timestamp"]) < min(flight)
+        ]
+        return max([float(t[gaps[-1] + 1]) if gaps.size else 0.0, *refused])
+
     def armed_mask(self, times: np.ndarray) -> np.ndarray | None:
         """Boolean mask of ``times`` that fall inside any armed interval (None if never armed)."""
         ivs = self.armed_intervals()
         if not ivs:
             # Known never armed: no sample is armed. Otherwise arming is unknown.
-            return np.zeros(times.shape, dtype=bool) if self.meta.arming_recorded else None
+            return np.zeros(times.shape, dtype=bool) if self.arming_complete else None
         mask = np.zeros(times.shape, dtype=bool)
         for t0, t1 in ivs:
             mask |= (times >= t0) & (times <= t1)
         return mask
+
+    @property
+    def flight_state_logged(self) -> bool:
+        """Whether the log records being airborne, not only being armed: Plane's
+        ``STAT.isFlying`` or Copter's land-detector events (EV LAND_COMPLETE 18 /
+        NOT_LANDED 28). Without them ``flying_mask`` is the armed mask."""
+        if self.series("STAT", "isFlying")[1].size:
+            return True
+        return any(r.get("Id") in (18, 28) for r in self.get("EV"))
 
     def flying_mask(self, times: np.ndarray) -> np.ndarray | None:
         """``times`` that are armed AND not on the ground (None if arming is unknown).
@@ -663,6 +736,29 @@ class FlightLog:
                 flying |= (times >= last) & (times < t)
             state, last = airborne, t
         return armed & flying
+
+    def mode_mask(self, times: np.ndarray, modes: set[int]) -> np.ndarray:
+        """``times`` at which the flight mode (last MODE record at or before) is in ``modes``.
+
+        ``MODE.ModeNum`` is the vehicle's mode number (``Mode`` on older logs). Samples
+        before the first MODE record are in no mode.
+        """
+        changes: list[tuple[float, int]] = []
+        for r in self.get("MODE"):
+            num = r.get("ModeNum", r.get("Mode"))
+            ts = r.get("timestamp")
+            if isinstance(num, (int, float)) and isinstance(ts, (int, float)) and np.isfinite(num):
+                changes.append((float(ts), int(num)))
+        changes.sort()
+        out = np.zeros(times.shape, dtype=bool)
+        if not changes:
+            return out
+        t_change = np.array([t for t, _ in changes])
+        in_set = np.array([m in modes for _, m in changes])
+        idx = np.searchsorted(t_change, times, side="right") - 1
+        known = idx >= 0
+        out[known] = in_set[idx[known]]
+        return out
 
     def clip_to_window(
         self, times: np.ndarray, values: np.ndarray, window: tuple[float | None, float | None]

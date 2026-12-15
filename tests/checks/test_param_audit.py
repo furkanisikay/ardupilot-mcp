@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.param_audit import ParamAuditCheck
 from ardupilot_mcp.model import Severity
-from tests.helpers import make_flight_log
+from tests.helpers import build_series, make_flight_log
 
 
 def _run(params, kind="copter"):
@@ -96,3 +96,230 @@ def test_registered():
     from ardupilot_mcp.checks import get_check
 
     assert get_check("param_audit") is not None
+
+
+def test_helicopter_default_rate_gain_is_not_flagged():
+    # Heli's default ATC_RAT_RLL_P is 0.024 (AC_AttitudeControl_Heli.h); it flies on FF.
+    log = make_flight_log(params={"ATC_RAT_RLL_P": 0.024, "ATC_RAT_PIT_P": 0.024}, vehicle_kind="heli")
+    assert not [f for f in ParamAuditCheck().run(log) if "rate gain" in f.title]
+
+
+def _bat_log(volts, params):
+    from tests.helpers import build_series
+
+    bat = build_series(0.0, 10.0, Volt=volts, VoltR=volts, Curr=[10.0] * len(volts))
+    return make_flight_log(
+        {"BAT": bat, "EV": [{"TimeUS": 0, "Id": 10}]}, params=params, vehicle_kind="copter"
+    )
+
+
+def test_voltage_compensation_set_for_a_smaller_pack_never_acts():
+    # A 12S pack (~47 -> 39 V) with MOT_BAT_VOLT_MAX left at 6S (25.2 V): the firmware clamps
+    # the voltage to 25.2 V (Thrust_Linearization), so compensation never acts.
+    volts = [47.0 - i * 0.02 for i in range(400)]
+    log = _bat_log(volts, {"MOT_BAT_VOLT_MAX": 25.2, "MOT_BAT_VOLT_MIN": 22.2})
+    f = [x for x in ParamAuditCheck().run(log) if "Voltage compensation" in x.title]
+    assert [x.severity for x in f] == [Severity.WARN] and "never active" in f[0].title
+
+
+def test_voltage_compensation_set_for_a_bigger_pack_is_pinned():
+    # A 6S pack with MOT_BAT_VOLT_* for 12S: clamped at the floor, gains raised all flight.
+    volts = [25.0 - i * 0.01 for i in range(400)]
+    log = _bat_log(volts, {"MOT_BAT_VOLT_MAX": 50.4, "MOT_BAT_VOLT_MIN": 39.6})
+    f = [x for x in ParamAuditCheck().run(log) if "Voltage compensation" in x.title]
+    assert len(f) == 1 and "pinned" in f[0].title
+
+
+def test_voltage_compensation_matching_the_pack_is_fine():
+    volts = [25.0 - i * 0.01 for i in range(400)]
+    log = _bat_log(volts, {"MOT_BAT_VOLT_MAX": 25.2, "MOT_BAT_VOLT_MIN": 19.8})
+    assert not [x for x in ParamAuditCheck().run(log) if "Voltage compensation" in x.title]
+
+
+def _plane_log(aspd, params):
+    from tests.helpers import build_series
+
+    ctun = build_series(0.0, 10.0, As=aspd)
+    stat = build_series(0.0, 10.0, isFlying=[1] * len(aspd))
+    return make_flight_log(
+        {"CTUN": ctun, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]},
+        params=params,
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+
+
+def test_plane_flying_far_above_airspeed_max():
+    # A wing at ~40 m/s with AIRSPEED_MAX 28 and SCALING_SPEED 15 (a real forum crash):
+    # the surfaces get SCALING_SPEED / airspeed of their deflection (calc_speed_scaler).
+    params = {"AIRSPEED_MAX": 28.0, "AIRSPEED_MIN": 12.0, "SCALING_SPEED": 15.0}
+    log = _plane_log([20.0] * 100 + [40.0] * 200, params)
+    f = [x for x in ParamAuditCheck().run(log) if x.title.startswith("Flew far above")]
+    assert [x.severity for x in f] == [Severity.WARN]
+    assert f[0].evidence.samples["median_speed_scaler"] == 0.38  # 15 / 40, above the 0.27 floor
+
+
+def test_plane_inside_its_airspeed_range_is_fine():
+    params = {"AIRSPEED_MAX": 32.0, "AIRSPEED_MIN": 12.0, "SCALING_SPEED": 24.0}
+    log = _plane_log([24.0] * 290 + [33.0] * 10, params)
+    assert not [x for x in ParamAuditCheck().run(log) if x.title.startswith("Flew far above")]
+
+
+def test_plane_airspeed_max_below_min():
+    log = _plane_log([0.0] * 50, {"AIRSPEED_MAX": 8.0, "AIRSPEED_MIN": 9.0})
+    f = [x for x in ParamAuditCheck().run(log) if x.title == "Airspeed maximum not above the minimum"]
+    assert [x.severity for x in f] == [Severity.WARN]
+
+
+def test_pre_4_5_airspeed_parameter_names():
+    params = {"ARSPD_FBW_MAX": 22.0, "ARSPD_FBW_MIN": 9.0, "SCALING_SPEED": 13.0}
+    log = _plane_log([28.0] * 300, params)
+    f = [x for x in ParamAuditCheck().run(log) if x.title.startswith("Flew far above")]
+    assert f and f[0].title == "Flew far above ARSPD_FBW_MAX"
+
+
+def test_gps_and_rangefinder_height_sources_are_noted():
+    for src in (2, 3):
+        log = make_flight_log(params={"EK3_SRC1_POSZ": src, "AHRS_EKF_TYPE": 3}, vehicle_kind="copter")
+        f = [x for x in ParamAuditCheck().run(log) if x.title == "EKF height source is not the barometer"]
+        assert [x.severity for x in f] == [Severity.INFO], src
+    baro = make_flight_log(params={"EK3_SRC1_POSZ": 1}, vehicle_kind="copter")
+    assert not [x for x in ParamAuditCheck().run(baro) if "height source" in x.title]
+
+
+def test_pinned_compensation_gain_follows_the_firmware_formula():
+    # 4S pack with 6S settings: r = 19.8 / 25.2, expo 0.65 -> gain 1 / (r*0.35 + 0.65*r^2) = 1.48.
+    volts = [16.4 - i * 0.005 for i in range(400)]
+    log = _bat_log(volts, {"MOT_BAT_VOLT_MAX": 25.2, "MOT_BAT_VOLT_MIN": 19.8})
+    f = [x for x in ParamAuditCheck().run(log) if "pinned" in x.title]
+    assert f and "1.48x" in f[0].explanation
+
+
+def _yaw_log(**params):
+    base = {"AHRS_EKF_TYPE": 3, "COMPASS_ENABLE": 1, "COMPASS_USE": 0, "COMPASS_USE2": 0, "COMPASS_USE3": 0}
+    return make_flight_log({}, params={**base, **params}, vehicle_kind="copter")
+
+
+def test_compassless_copter_without_a_yaw_source_is_a_warning():
+    f = [
+        x
+        for x in ParamAuditCheck().run(_yaw_log(EK3_SRC1_YAW=0))
+        if x.title == "No EKF yaw source for compass-less flight"
+    ]
+    assert f and f[0].severity == Severity.WARN and "EK3_SRC1_YAW=0 (None)" in f[0].explanation
+
+
+def test_compassless_copter_with_gsf_or_gps_yaw_is_clean():
+    for yaw in (2, 3, 6, 8):
+        titles = [x.title for x in ParamAuditCheck().run(_yaw_log(EK3_SRC1_YAW=yaw))]
+        assert "No EKF yaw source for compass-less flight" not in titles
+
+
+def test_a_copter_with_a_compass_in_use_is_not_flagged():
+    titles = [x.title for x in ParamAuditCheck().run(_yaw_log(EK3_SRC1_YAW=1, COMPASS_USE=1))]
+    assert "No EKF yaw source for compass-less flight" not in titles
+
+
+def test_a_compassless_plane_is_not_flagged():
+    log = make_flight_log(
+        {}, params={"COMPASS_ENABLE": 0, "EK3_SRC1_YAW": 1}, vehicle_type="ArduPlane", vehicle_kind="plane"
+    )
+    assert "No EKF yaw source for compass-less flight" not in [x.title for x in ParamAuditCheck().run(log)]
+
+
+def _yaw_reset_log(reset_s: float):
+    yaw = [10.0] * 50 + [180.0] * 50  # 10 s at 10 Hz; the heading jumps 170 deg at 5 s
+    events = [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 2_000_000, "Id": 28}]
+    events.append({"TimeUS": int(reset_s * 1e6), "Id": 62})
+    base = {"AHRS_EKF_TYPE": 3, "COMPASS_ENABLE": 0, "EK3_SRC1_YAW": 0}
+    return make_flight_log(
+        {"EV": sorted(events, key=lambda e: e["TimeUS"]), "ATT": build_series(0.0, 10.0, Yaw=yaw)},
+        params=base,
+        vehicle_kind="copter",
+    )
+
+
+def test_compassless_yaw_reset_in_flight_is_critical_at_the_reset():
+    f = [x for x in ParamAuditCheck().run(_yaw_reset_log(4.95)) if "compass-less" in x.title]
+    assert f and f[0].severity == Severity.CRITICAL
+    assert f[0].evidence.time_start_s == 4.95
+    assert f[0].evidence.samples["yaw_jump_deg"] == 170.0
+
+
+def test_compassless_yaw_reset_on_the_ground_stays_a_warning():
+    f = [x for x in ParamAuditCheck().run(_yaw_reset_log(1.5)) if "compass-less" in x.title]
+    assert f and f[0].severity == Severity.WARN and f[0].evidence.time_start_s is None
+
+
+def _slow_plane(slow_s, params):
+    # Forum log 143696: airspeed sensor at ~16 m/s, AIRSPEED_MIN 22, throttle at 100% for 46 s.
+    n = 400
+    slow = int(slow_s * 10)
+    aspd = [24.0] * 50 + [15.0] * slow + [24.0] * (n - 50 - slow)
+    thr = [60.0] * 50 + [100.0] * slow + [60.0] * (n - 50 - slow)
+    log = make_flight_log(
+        {
+            "CTUN": build_series(0.0, 10.0, As=aspd, ThO=thr),
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        },
+        params=params,
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    return [f for f in ParamAuditCheck().run(log) if "at full throttle" in f.title]
+
+
+def test_a_plane_below_airspeed_min_at_full_throttle():
+    params = {"AIRSPEED_MIN": 22.0, "AIRSPEED_MAX": 30.0, "ARSPD_TYPE": 8, "ARSPD_USE": 1}
+    (f,) = _slow_plane(20.0, params)
+    assert f.title == "Flew below AIRSPEED_MIN at full throttle" and f.severity == Severity.WARN
+    assert f.evidence.time_start_s is not None and abs(f.evidence.time_start_s - 5.0) < 1e-6
+    assert f.evidence.samples["median_airspeed_mps"] == 15.0
+    assert _slow_plane(5.0, params) == []  # a launch at full power is short
+    assert _slow_plane(20.0, {**params, "ARSPD_TYPE": 0}) == []  # no sensor: synthetic airspeed
+
+
+def _parm_log(changed=()):
+    from ardupilot_mcp.checks.param_audit import INITIAL_TUNE_PARAMS
+
+    parm = []
+    for i, name in enumerate(INITIAL_TUNE_PARAMS):
+        default = 0.0 if name in ("MOT_BAT_VOLT_MAX", "MOT_BAT_VOLT_MIN", "INS_HNTCH_ENABLE") else 0.1 + i
+        value = default + 1.0 if name in changed else default
+        parm.append({"TimeUS": 1000 + i, "Name": name, "Value": value, "Default": default})
+    params = {r["Name"]: r["Value"] for r in parm}
+    log = make_flight_log({"PARM": parm}, params=params, vehicle_kind="copter")
+    return [f for f in ParamAuditCheck().run(log) if f.title == "Initial tuning parameters never set"]
+
+
+def test_a_copter_with_every_initial_tuning_parameter_at_default():
+    # Forum logs 146609 and 144361: all 17 initial tuning parameters at their PARM.Default.
+    (f,) = _parm_log()
+    assert f.severity == Severity.WARN and f.evidence.samples["initial_params_at_default"] == 17
+    assert "harmonic notch" in f.explanation and "battery-voltage" in f.explanation
+    assert _parm_log(changed=("ATC_RAT_RLL_P",)) == []
+
+
+def test_a_throttle_notch_with_its_reference_far_above_hover_does_not_track():
+    # Forum 139585_0: INS_HNTCH_MODE 1 with REF left at 1, hover throttle 0.31.
+    notch = {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 1, "INS_HNTCH_FREQ": 96, "MOT_THST_HOVER": 0.31}
+    (f,) = [x for x in _run({**notch, "INS_HNTCH_REF": 1.0}) if "notch" in x.title]
+    assert f.severity == Severity.WARN and f.title == "Throttle notch does not track: INS_HNTCH_REF is 1.00"
+    assert not [x for x in _run({**notch, "INS_HNTCH_REF": 0.33}) if "notch" in x.title]
+    # REF 0 is a static notch by design; an ESC-RPM notch (MODE 3) uses REF 1 as a multiplier.
+    assert not [x for x in _run({**notch, "INS_HNTCH_REF": 0.0}) if "notch" in x.title]
+    assert not [x for x in _run({**notch, "INS_HNTCH_MODE": 3, "INS_HNTCH_REF": 1.0}) if "notch" in x.title]
+
+
+def test_a_stale_hover_throttle_does_not_make_a_good_notch_reference_look_wrong():
+    # MOT_HOVER_LEARN 0 leaves MOT_THST_HOVER as set; the copter flew at 0.45 throttle, REF 0.45.
+    params = {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 1, "INS_HNTCH_FREQ": 96, "INS_HNTCH_REF": 0.45}
+    params |= {"MOT_THST_HOVER": 0.20, "MOT_HOVER_LEARN": 0}
+    ctun = build_series(0.0, 10.0, ThO=[0.45] * 100)
+    log = make_flight_log({"CTUN": ctun}, params=params, vehicle_kind="copter")
+    assert not [x for x in ParamAuditCheck().run(log) if "notch" in x.title]
+    log = make_flight_log(
+        {"CTUN": build_series(0.0, 10.0, ThO=[0.2] * 100)}, params=params, vehicle_kind="copter"
+    )
+    assert [x for x in ParamAuditCheck().run(log) if "notch" in x.title]

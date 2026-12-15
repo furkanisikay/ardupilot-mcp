@@ -25,6 +25,14 @@ milligauss) is a direct quality signal:
 A compass instance ``n`` is only considered when at least one of its OFS params
 is present in the log and neither ``COMPASS_USE{n}`` nor ``COMPASS_ENABLE`` is 0.
 
+Radio stick centres (Copter, heli)
+----------------------------------
+A stick the pilot is not touching rests at its centre. ArduPilot reads no input while the stick
+is within RCn_TRIM +/- RCn_DZ (``RC_Channel::pwm_to_angle_dz_trim``); outside it, the stick
+commands roll, pitch or yaw. A centre outside that band (a radio calibrated with its trims
+elsewhere, or trims moved on the transmitter later) is a constant input: Loiter drifts, the
+nose turns away during Auto legs. Flagged WARN, see :data:`STICK_REST_SHARE`.
+
 Accelerometer (INFO only)
 -------------------------
 If INS_ACCSCAL_X/Y/Z are all exactly 1.0 and INS_ACCOFFS_X/Y/Z are all exactly
@@ -35,6 +43,8 @@ Informational, because the vehicle can still fly; just worth noting.
 from __future__ import annotations
 
 import math
+
+import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
@@ -48,6 +58,38 @@ LARGE_OFFSET_MGAUSS = 600.0
 # Accelerometer factory-default sentinels: scale exactly 1.0, offset exactly 0.0.
 ACC_DEFAULT_SCALE = 1.0
 ACC_DEFAULT_OFFSET = 0.0
+
+# Copter's default RCn_DZ for the roll, pitch and yaw channels (Copter::default_dead_zones,
+# ArduCopter/radio.cpp, Copter-4.6.3); a helicopter's yaw default is 15.
+STICK_DZ_DEFAULT = {"roll": 20, "pitch": 20, "yaw": 20}
+HELI_YAW_DZ_DEFAULT = 15
+# Design choice: the stick is "at rest" within this many microseconds of its most common armed
+# value (receiver jitter); a rest more than STICK_REST_MAX_OFFSET_US from the trim is a held
+# deflection, not a centre.
+STICK_REST_JITTER_US = 5
+STICK_REST_MAX_OFFSET_US = 150
+# Design choice: the stick rested outside TRIM +/- DZ for at least this share of the armed time.
+# On the 84 benchmark and pool logs every non-zero share is a rest off its trim: the four logs
+# labelled with a trim/centre mismatch (143210_0, 145232_0, 145429_0, 145429_1) score 0.046-0.86
+# on the labelled channel (143210_0's roll stick is the lowest), forum log 143010_0 0.53; every
+# other log 0.
+STICK_REST_SHARE = 0.02
+# Plane attitude against GPS motion. In a coordinated turn a plane banks into the turn, so the
+# sign of ATT.Roll matches the sign of the GPS course's rate of change; and its pitch follows the
+# flight path angle atan(-GPS.VZ / GPS.Spd). An attitude estimate that contradicts both, all
+# flight, comes from a board whose AHRS_ORIENTATION does not match how it is mounted. Design
+# choices: GPS 3D fix, ground speed above ORIENT_MIN_SPEED_MS, bank beyond ORIENT_MIN_BANK_DEG,
+# course turning faster than ORIENT_MIN_TURN_DPS; at least ORIENT_MIN_SAMPLES such samples, of
+# which ORIENT_WRONG_SHARE bank against the turn, and a negative pitch/flight-path correlation.
+# Benchmark and 4 forum pools (29 plane logs): forum 33501 (an expert named the orientation)
+# banks against the turn in 1596 of 1596 samples, correlation -0.90; of the 12 other logs with
+# 100 samples or more, the highest share is 0.64 (correlation +0.72), the rest 0.10 or less.
+ORIENT_MIN_SPEED_MS = 12.0
+ORIENT_MIN_BANK_DEG = 20.0
+ORIENT_MIN_TURN_DPS = 5.0
+ORIENT_MIN_SAMPLES = 100
+ORIENT_WRONG_SHARE = 0.9
+_STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
 # (instance number, OFS prefix, USE param, DEV_ID param)
@@ -64,12 +106,18 @@ class CalibrationCheck(Check):
     title = "Sensor calibration"
     category = "calibration"
     requires: set[str] = set()  # always runs; reads params, guarded internally
-    description = "Compass offset magnitudes and accelerometer calibration from parameters."
+    description = (
+        "Compass offset magnitudes and accelerometer calibration from parameters; radio stick centres; a plane "
+        "attitude mirrored against the GPS motion (board orientation)."
+    )
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
         findings.extend(self._compass_findings(log))
         findings.extend(self._accel_findings(log))
+        for extra in (_stick_rest_finding(log), _plane_orientation_finding(log)):
+            if extra is not None:
+                findings.append(extra)
         return findings
 
     # -- compass offsets -----------------------------------------------------
@@ -198,3 +246,115 @@ class CalibrationCheck(Check):
                 samples={"acc_scale_x": 1.0, "acc_offset_x": 0.0},
             )
         ]
+
+
+def _stick_rest_finding(log: FlightLog) -> Finding | None:
+    """A Copter or heli whose roll, pitch or yaw stick rested outside RCn_TRIM +/- RCn_DZ."""
+    kind = log.meta.vehicle_kind
+    if kind not in ("copter", "heli") or not log.has("RCIN"):
+        return None
+    p = log.params
+    off: list[str] = []
+    samples: dict[str, float] = {}
+    first: float | None = None
+    for axis, rcmap, default_ch in _STICKS:
+        ch = int(p.get(rcmap, default_ch))
+        trim = p.get(f"RC{ch}_TRIM")
+        t, v = log.series("RCIN", f"C{ch}")
+        armed = log.armed_mask(t) if t.size else None
+        if trim is None or armed is None or not armed.any():
+            continue
+        t, v = t[armed], v[armed]
+        default_dz = HELI_YAW_DZ_DEFAULT if kind == "heli" and axis == "yaw" else STICK_DZ_DEFAULT[axis]
+        dz = p.get(f"RC{ch}_DZ", default_dz)
+        values, counts = np.unique(np.round(v), return_counts=True)
+        rest = float(values[np.argmax(counts)])
+        if abs(rest - trim) > STICK_REST_MAX_OFFSET_US:
+            continue
+        outside = (np.abs(v - rest) <= STICK_REST_JITTER_US) & ((v < trim - dz) | (v > trim + dz))
+        share = float(np.mean(outside))
+        if share < STICK_REST_SHARE:
+            continue
+        off.append(
+            f"{axis} (RC{ch}: rests at {rest:.0f} us, RC{ch}_TRIM {trim:.0f} +/- RC{ch}_DZ {dz:.0f}, "
+            f"{share * 100:.0f}% of the armed time)"
+        )
+        samples[f"{axis}_rest_us"] = rest
+        samples[f"{axis}_trim_us"] = float(trim)
+        samples[f"{axis}_rest_outside_share"] = round(share, 2)
+        t0 = float(t[np.argmax(outside)])
+        first = t0 if first is None else min(first, t0)
+    if not off:
+        return None
+    axes = ", ".join(o.split(" ")[0] for o in off)
+    return make_finding(
+        "calibration",
+        Severity.WARN,
+        f"Stick rests outside its trim deadzone ({axes})",
+        "With the stick released, ArduPilot reads no input only within RCn_TRIM +/- RCn_DZ. "
+        + "; ".join(o[0].upper() + o[1:] for o in off)
+        + ". Outside that band the resting stick is a constant input: the vehicle drifts or turns "
+        "in modes that take stick input, and Auto takes yaw from it.",
+        recommendation="Recalibrate the radio (with the transmitter trims centred) so RCn_TRIM matches where "
+        "each stick rests, or centre the transmitter trims.",
+        time_start_s=first,
+        message_types=["RCIN", "PARM"],
+        samples=samples,
+    )
+
+
+def _plane_orientation_finding(log: FlightLog) -> Finding | None:
+    """Plane: an attitude that banks against every GPS turn and pitches against the flight path."""
+    if log.meta.vehicle_kind != "plane" or not log.has("GPS") or not log.has("ATT"):
+        return None
+    insts = log.instances("GPS")
+    tg, (status, speed, course, vz) = log.series_many(
+        "GPS", ["Status", "Spd", "GCrs", "VZ"], insts[0] if len(insts) > 1 else None
+    )
+    ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    if tg.size < ORIENT_MIN_SAMPLES or ta.size < 2:
+        return None
+    turn = np.degrees(np.gradient(np.unwrap(np.radians(course)), tg))
+    bank = np.interp(tg, ta, roll)
+    nose = np.interp(tg, ta, pitch)
+    flying = log.flying_mask(tg)
+    moving = (status >= 3) & (speed > ORIENT_MIN_SPEED_MS)
+    if flying is not None:
+        moving &= flying
+    turning = moving & (np.abs(bank) > ORIENT_MIN_BANK_DEG) & (np.abs(turn) > ORIENT_MIN_TURN_DPS)
+    if int(turning.sum()) < ORIENT_MIN_SAMPLES:
+        return None
+    against = np.sign(bank[turning]) != np.sign(turn[turning])
+    share = float(np.mean(against))
+    path = np.degrees(np.arctan2(-vz[moving], speed[moving]))
+    if share < ORIENT_WRONG_SHARE or np.std(path) == 0 or np.std(nose[moving]) == 0:
+        return None
+    corr = float(np.corrcoef(nose[moving], path)[0, 1])
+    if not corr < 0:
+        return None
+    orient = log.params.get("AHRS_ORIENTATION")
+    orient_txt = f" (AHRS_ORIENTATION {orient:.0f})" if orient is not None else ""
+    return make_finding(
+        "calibration",
+        Severity.CRITICAL,
+        "Attitude estimate mirrored against the GPS motion",
+        f"In {share * 100:.0f}% of {int(turning.sum())} samples of banked, turning flight the attitude "
+        "(ATT.Roll) banked away from the turn the GPS course showed, and the pitch moved against the "
+        f"climb and descent of the GPS flight path (correlation {corr:.2f}). A plane banks into its turns "
+        "and pitches with its flight path, so the autopilot's attitude was mirrored: the board is "
+        f"mounted differently from its orientation setting{orient_txt}, and every stabilized mode "
+        "corrects the wrong way.",
+        recommendation=(
+            "Before flying again, check AHRS_ORIENTATION against how the board is mounted: tilt the plane "
+            "on the ground and confirm the artificial horizon moves the same way, then redo the "
+            "accelerometer calibration in that orientation."
+        ),
+        time_start_s=float(tg[turning][0]),
+        time_end_s=float(tg[turning][-1]),
+        message_types=["ATT", "GPS"],
+        samples={
+            "bank_against_turn_share": round(share, 2),
+            "turn_samples": float(int(turning.sum())),
+            "pitch_path_correlation": round(corr, 2),
+        },
+    )

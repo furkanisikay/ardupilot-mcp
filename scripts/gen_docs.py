@@ -168,7 +168,7 @@ def render_example() -> str:
 
 def render_bench() -> str:
     s = json.loads(BENCH_RESULTS.read_text(encoding="utf-8"))["summary"]
-    entries = len(json.loads(BENCH_MANIFEST.read_text(encoding="utf-8"))["entries"])
+    entries = _bench_available()
     if s["logs"] != entries:
         raise ValueError(
             f"bench/results.json covers {s['logs']} of the {entries} logs in the manifest; "
@@ -187,6 +187,13 @@ def render_bench() -> str:
         f"False criticals by check: {by_check}. {s['false_criticals_before_impact']} of the "
         f"{total} start before the impact, so they reach the top of the report rather than "
         "the after-impact tail.\n"
+        + (
+            f"\nStrict score: the finding that states the labelled cause itself is first on "
+            f"{s['cause_top1']} of the {s['cause_scored']} logs with a cause pattern and in the first "
+            f"three on {s['cause_top3']}.\n"
+            if "cause_scored" in s
+            else ""
+        )
     )
 
 
@@ -220,12 +227,21 @@ def _server(data: dict[str, Any]) -> None:
         package["version"] = __version__
 
 
+def _bench_available() -> int:
+    """Manifest entries whose log can still be fetched (an entry marked ``unavailable`` lost its source)."""
+    return sum(
+        1
+        for e in json.loads(BENCH_MANIFEST.read_text(encoding="utf-8"))["entries"]
+        if not e.get("unavailable")
+    )
+
+
 def expected() -> dict[Path, str]:
     """Every generated file and the content it should have."""
     readme = {
         "example": render_example(),
         "checks": str(len(get_checks())),
-        "bench-logs": str(len(json.loads(BENCH_MANIFEST.read_text(encoding="utf-8"))["entries"])),
+        "bench-logs": str(_bench_available()),
     }
     return {
         REFERENCE: render_reference(),

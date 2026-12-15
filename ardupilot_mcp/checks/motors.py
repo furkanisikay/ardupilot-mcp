@@ -29,8 +29,9 @@ import numpy as np
 from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
+from ..profile import HOVER_UNDERPOWERED, _hover_throttle
 from .base import Check, register_check
-from .util import fraction_at_or_above, make_finding
+from .util import fraction_at_or_above, intervals_above, make_finding
 
 # Channels RCOU may carry; we only inspect the ones present and active.
 MOTOR_CHANNELS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8")
@@ -48,8 +49,41 @@ ACTIVE_MIN_PWM = 1100.0
 IMBALANCE_WARN_PWM = 150.0
 IMBALANCE_CRIT_PWM = 300.0
 
-# Saturation: a sample at/above this PWM is "near maximum" (typical max ~2000).
+# Saturation: a sample at/above this PWM is "near maximum" on the default 1000-2000 range.
 SATURATION_PWM = 1950.0
+# The same level as a fraction of the vehicle's own output range (MOT_PWM_MIN..MOT_PWM_MAX):
+# a craft limited to 1900 us is saturated at 1855, not at an unreachable 1950.
+SATURATION_FRACTION_OF_RANGE = 0.95
+# Tri: motors 1, 2 and 4 spin props; the yaw servo is driven through the Motor7 output
+# function (AP_MotorsTri.cpp: add_motor_num(AP_MOTORS_MOT_1/2/4), tail servo k_motor7).
+FRAME_TRI = 7
+TRI_SERVO_FUNCTION = 39  # k_motor7
+TRI_MOTOR_CHANNELS = ("C1", "C2", "C4")
+# Yaw bias: the yaw rate controller's output (RATE.YOut, -1..1 of full yaw authority) held to one
+# side in flight means the motors are fighting a constant yaw torque: twisted or misaligned motor
+# mounts, a motor or prop that makes more torque, a badly calibrated ESC. Copter warns itself
+# ("Yaw Imbalance") only when the yaw I term passes 75% of its IMAX (Copter::yaw_imbalance_check,
+# ArduCopter/crash_check.cpp, Copter-4.6.3). Design choice: flagged here when 90% of the flying
+# samples sit beyond YAW_BIAS_OUT on the same side. Benchmark: the two logs labelled with a
+# mechanical yaw bias (128873_2, 141734_0) hold 0.24 and 0.22; on the other 31 Copter logs the
+# same percentile stays within 0.07 of zero.
+YAW_BIAS_OUT = 0.15
+YAW_BIAS_SHARE = 0.90
+# Reversed yaw: with the props or motors turning the other way from what FRAME_TYPE says (a
+# props-out build on a props-in frame type, swapped motor directions), the yaw controller's
+# torque turns the copter the wrong way, so its correction feeds the error and the copter spins
+# up right after leaving the ground. Design choices: over YAW_REV_SMOOTH_S means of RATE, the
+# yaw rate and its demand point opposite ways, both beyond YAW_REV_MIN_DPS, with YOut on the
+# demand's side, for YAW_REV_MIN_S, starting within YAW_REV_TAKEOFF_S of takeoff, peaking at
+# YAW_REV_PEAK_DPS, in every flight of the log. Benchmark and 4 forum pools: 9 copter logs have
+# such stretches; only 144952_0 (props-out frame on FRAME_TYPE 1, both flights 1.1 s after
+# takeoff) has one within 2 s of takeoff, the next is 5.8 s after it and in one flight of two.
+YAW_REV_SMOOTH_S = 0.3
+YAW_REV_MIN_DPS = 30.0
+YAW_REV_MIN_S = 0.3
+YAW_REV_TAKEOFF_S = 2.0
+YAW_REV_PEAK_DPS = 90.0
+
 # Fraction of the flight a motor may spend saturated before it is a concern.
 SATURATION_WARN_FRACTION = 0.20
 SATURATION_CRIT_FRACTION = 0.50
@@ -65,18 +99,25 @@ class MotorsCheck(Check):
     # they are control surfaces, on a rover throttle/steering — "motor balance"
     # is meaningless there and would be a false positive.
     vehicles = {"copter"}
-    description = "Per-motor PWM output balance and saturation from RCOU (multirotor only)."
+    description = (
+        "Per-motor PWM output balance and saturation from RCOU, a constant yaw correction, a yaw loop "
+        "reversed at takeoff, and a hover throttle above the usual range (multirotor only)."
+    )
 
     @staticmethod
     def _motor_channels(log: FlightLog) -> tuple[list[str], bool]:
         """(RCOU channel names that drive motors, identified-from-config?)."""
+        tri = log.params.get("FRAME_CLASS") == FRAME_TRI
+        motor_functions = MOTOR_FUNCTIONS - {TRI_SERVO_FUNCTION} if tri else MOTOR_FUNCTIONS
         by_function = [
             f"C{n}"
             for n in range(1, RCOU_MAX_CHANNEL + 1)
-            if int(log.params.get(f"SERVO{n}_FUNCTION", -1)) in MOTOR_FUNCTIONS
+            if int(log.params.get(f"SERVO{n}_FUNCTION", -1)) in motor_functions
         ]
         if by_function:
             return by_function, True
+        if tri:
+            return list(TRI_MOTOR_CHANNELS), True
         count = meta.motor_count_for_frame(log.params.get("FRAME_CLASS"))
         if count:
             return [f"C{n}" for n in range(1, count + 1)], True
@@ -105,7 +146,10 @@ class MotorsCheck(Check):
         findings: list[Finding] = []
         means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
         findings.extend(self._imbalance_findings(means))
-        findings.extend(self._saturation_findings(active))
+        findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
+        for extra in (_yaw_reversed_finding(log), _yaw_bias_finding(log), _underpowered_finding(log)):
+            if extra is not None:
+                findings.append(extra)
         return findings
 
     def _imbalance_findings(self, means: dict[str, float]) -> list[Finding]:
@@ -148,17 +192,27 @@ class MotorsCheck(Check):
             )
         ]
 
-    def _saturation_findings(self, active: dict[str, tuple[np.ndarray, np.ndarray]]) -> list[Finding]:
+    @staticmethod
+    def _saturation_pwm(log: FlightLog) -> float:
+        """PWM at which a motor is near its maximum, from the vehicle's own output range."""
+        from .thrust_loss import pwm_range
+
+        pmin, pmax = pwm_range(log)
+        return round(pmin + SATURATION_FRACTION_OF_RANGE * (pmax - pmin), 1)
+
+    def _saturation_findings(
+        self, active: dict[str, tuple[np.ndarray, np.ndarray]], sat_pwm: float
+    ) -> list[Finding]:
         out: list[Finding] = []
         for ch in sorted(active):
             times, vals = active[ch]
-            frac = fraction_at_or_above(vals, SATURATION_PWM)
+            frac = fraction_at_or_above(vals, sat_pwm)
             if frac <= SATURATION_WARN_FRACTION:
                 continue
             sev = Severity.CRITICAL if frac > SATURATION_CRIT_FRACTION else Severity.WARN
             msg = (
                 f"motor {ch} spent {frac * 100:.0f}% of the flight near maximum "
-                f"(>={SATURATION_PWM:.0f} PWM, threshold {SATURATION_WARN_FRACTION * 100:.0f}%) "
+                f"(>={sat_pwm:.0f} PWM, 95% of its output range; threshold {SATURATION_WARN_FRACTION * 100:.0f}%) "
                 "— the craft may be underpowered/overweight."
             )
             out.append(
@@ -176,8 +230,154 @@ class MotorsCheck(Check):
                     message_types=["RCOU"],
                     samples={
                         f"mean_{ch}": round(float(np.mean(vals)), 1),
-                        f"frac_above_{int(SATURATION_PWM)}_{ch}": round(frac, 3),
+                        f"frac_saturated_{ch}": round(frac, 3),
+                        "saturation_pwm": sat_pwm,
                     },
                 )
             )
         return out
+
+
+def _yaw_bias_finding(log: FlightLog) -> Finding | None:
+    """A yaw controller output held to one side for most of the flight."""
+    if not log.has("RATE"):
+        return None
+    t, out = log.series("RATE", "YOut")
+    flying = log.flying_mask(t)
+    if flying is not None:
+        t, out = t[flying], out[flying]
+    if out.size < 50:
+        return None
+    low, high = np.percentile(out, [100 * (1 - YAW_BIAS_SHARE), 100 * YAW_BIAS_SHARE])
+    if low < YAW_BIAS_OUT and high > -YAW_BIAS_OUT:
+        return None
+    held = float(low if low >= YAW_BIAS_OUT else high)
+    median = float(np.median(out))
+    side = "clockwise" if median > 0 else "counter-clockwise"
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        "Yaw imbalance: constant yaw correction in flight",
+        f"For {YAW_BIAS_SHARE * 100:.0f}% of the flight the yaw controller's output stayed beyond "
+        f"{abs(held):.2f} {side} (median {median:+.2f} of full yaw authority, RATE.YOut): the motors were "
+        "fighting a constant yaw torque instead of only correcting disturbances. Twisted or misaligned motor "
+        "mounts, a motor or prop making more torque than the others, or a badly calibrated ESC do this, and the "
+        "yaw headroom left for control shrinks by the same amount.",
+        recommendation="Check that every motor is mounted straight (a few degrees of twist is enough), the props "
+        "match, and the ESCs are calibrated; the motor outputs (RCOU) show which pair runs higher.",
+        time_start_s=float(t[0]),
+        time_end_s=float(t[-1]),
+        message_types=["RATE"],
+        samples={"yaw_out_median": round(median, 3), "yaw_out_held": round(held, 3)},
+    )
+
+
+def _window_mean(t: np.ndarray, x: np.ndarray, width_s: float) -> np.ndarray:
+    """Mean of ``x`` over the ``width_s`` window centred on each sample."""
+    csum = np.concatenate(([0.0], np.cumsum(x)))
+    lo = np.searchsorted(t, t - width_s / 2, side="left")
+    hi = np.searchsorted(t, t + width_s / 2, side="right")
+    return (csum[hi] - csum[lo]) / np.maximum(hi - lo, 1)
+
+
+def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
+    """Every flight spinning up against the yaw demand right after takeoff."""
+    if not log.has("RATE"):
+        return None
+    t, rate = log.series("RATE", "Y")
+    _, demand = log.series("RATE", "YDes")
+    _, out = log.series("RATE", "YOut")
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 10:
+        return None
+    flights = intervals_above(t, flying.astype(float), 0.5)
+    rate_s = _window_mean(t, rate, YAW_REV_SMOOTH_S)
+    demand_s = _window_mean(t, demand, YAW_REV_SMOOTH_S)
+    out_s = _window_mean(t, out, YAW_REV_SMOOTH_S)
+    against = (
+        flying
+        & (rate_s * demand_s < 0)
+        & (np.abs(rate_s) >= YAW_REV_MIN_DPS)
+        & (np.abs(demand_s) >= YAW_REV_MIN_DPS)
+        & (np.sign(out_s) == np.sign(demand_s))
+    )
+    spins = []
+    for flight in flights:
+        hit = None
+        for iv in intervals_above(t, against.astype(float), 0.5, YAW_REV_MIN_S):
+            if flight.start_s <= iv.start_s <= flight.start_s + YAW_REV_TAKEOFF_S:
+                window = (t >= iv.start_s) & (t <= iv.end_s)
+                peak = float(np.max(np.abs(rate[window])))
+                if peak >= YAW_REV_PEAK_DPS:
+                    hit = (iv.start_s - flight.start_s, iv, peak)
+                    break
+        if hit is None:
+            return None
+        spins.append(hit)
+    if not spins:
+        return None
+    first = spins[0][1]
+    peak = max(s[2] for s in spins)
+    after = " and ".join(f"{s[0]:.1f} s" for s in spins)
+    frame_type = log.params.get("FRAME_TYPE")
+    frame_note = f" (FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
+    return make_finding(
+        "motors",
+        Severity.CRITICAL,
+        "Yaw spin against the controller right after takeoff",
+        f"{f'In each of the {len(spins)} flights' if len(spins) > 1 else 'In the flight'}, {after} after "
+        "leaving the ground, the copter yawed one way while the yaw demand and the yaw "
+        f"controller's output (RATE.YDes, RATE.YOut) pointed the other, up to {peak:.0f} deg/s. A yaw "
+        "correction that turns the copter the wrong way feeds its own error: the motors or props turn the "
+        f"opposite way from what the frame type{frame_note} assumes, for instance a props-out build on a "
+        "props-in frame type, or a motor spinning the wrong way.",
+        recommendation=(
+            "Before flying again, check each motor's spin direction and prop against the motor diagram for "
+            "FRAME_CLASS/FRAME_TYPE. A props-out build needs the matching reversed frame type (for X, FRAME_TYPE "
+            "18 'BetaFlightXReversed'); a single motor turning the wrong way is fixed by swapping two of its wires "
+            "or its ESC direction setting."
+        ),
+        time_start_s=float(first.start_s),
+        time_end_s=float(first.end_s),
+        message_types=["RATE"],
+        samples={
+            "flights": len(spins),
+            "peak_yaw_rate_dps": round(peak),
+            "after_takeoff_s": round(spins[0][0], 1),
+        },
+    )
+
+
+UNDERPOWERED_TITLE = "Underpowered: hovers at"
+# The learned MOT_THST_HOVER is clamped to at most this (AP_MotorsMulticopter.h AP_MOTORS_THST_HOVER_MAX).
+THST_HOVER_MAX = 0.6875
+
+
+def _underpowered_finding(log: FlightLog) -> Finding | None:
+    """A hover throttle above the range ArduPilot calls usual (0.2-0.6): little thrust headroom."""
+    hover, estimated = _hover_throttle(log)
+    if hover is None or hover < HOVER_UNDERPOWERED:
+        return None
+    source = "the median CTUN.ThO in flight" if estimated else "MOT_THST_HOVER"
+    # The learned value stops at its ceiling, so there it only says "at least".
+    # A hand-set value (MOT_HOVER_LEARN 0) is not clamped, so it means what it says.
+    capped = (
+        not estimated
+        and hover >= THST_HOVER_MAX - 1e-4
+        and int(log.params.get("MOT_HOVER_LEARN", 2) or 0) != 0
+    )
+    at_least, only = ("at least ", "at most ") if capped else ("", "only ")
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        f"{UNDERPOWERED_TITLE} {hover * 100:.0f}% throttle",
+        f"The copter needs {at_least}{hover * 100:.0f}% throttle to hover ({source}"
+        + (", which the firmware stops learning at this ceiling" if capped else "")
+        + f"); ArduPilot gives 0.2-0.6 as the usual range. That leaves {only}{(1 - hover) * 100:.0f}% for "
+        "climbing, wind and attitude corrections, so the motors reach their maximum in ordinary manoeuvres: "
+        "that can trip the firmware's thrust-loss check and leave the copter short of authority to hold attitude.",
+        recommendation="Reduce the weight or fit more thrust (props, motors, battery cell count) until it "
+        "hovers at 0.6 or less.",
+        message_types=["PARM"] if not estimated else ["CTUN"],
+        samples={"hover_throttle": round(hover, 2), "threshold": HOVER_UNDERPOWERED},
+    )

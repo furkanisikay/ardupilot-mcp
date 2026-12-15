@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ardupilot_mcp.checks.events import EventsCheck
+from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
 from ardupilot_mcp.checks.rcin import RCInputCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
@@ -94,3 +96,135 @@ def test_the_loss_reports_the_minimum_inside_the_loss_window():
     )
     findings = RCInputCheck().run(log)
     assert [f.evidence.samples["min_pwm_us"] for f in findings] == [990.0]
+
+
+def test_no_rc_receiver_at_all_is_not_a_link_loss():
+    # ArduSub logs RCIN while a MAVLink joystick drives it: HAS_VALID_INPUT is never set.
+    # No link existed, so none was lost.
+    n = 100
+    rcin = build_series(0.0, 10.0, C1=[0] * n, C2=[0] * n, C3=[0] * n, C4=[0] * n)
+    rci2 = build_series(0.0, 10.0, Flags=[0] * n)
+    ev = [{"TimeUS": 0, "Id": 10}]
+    log = make_flight_log({"RCIN": rcin, "RCI2": rci2, "EV": ev}, vehicle_kind="sub")
+    findings = RCInputCheck().run(log)
+    assert [(f.title, f.severity) for f in findings] == [("No RC input in this log", Severity.INFO)]
+
+
+def test_no_rc_receiver_without_rci2_is_not_a_link_loss():
+    n = 100
+    rcin = build_series(0.0, 10.0, C1=[0] * n, C2=[0] * n, C3=[0] * n, C4=[0] * n)
+    log = make_flight_log({"RCIN": rcin, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind="sub")
+    assert [f.severity for f in RCInputCheck().run(log)] == [Severity.INFO]
+
+
+def _glitch_log(params):
+    # The 145881 forum logs (FrSky Fport): every channel jumps to 875 us for 1 s while
+    # RCI2.Flags keeps reporting valid input; the mode channel falls with it.
+    n = 200
+    c = [1500.0] * 100 + [875.0] * 10 + [1500.0] * 90
+    c3 = [1400.0] * 100 + [875.0] * 10 + [1400.0] * 90
+    rcin = build_series(0.0, 10.0, C1=c, C2=c, C3=c3, C4=c)
+    rci2 = build_series(0.0, 10.0, Flags=[1] * n)
+    msgs = {
+        "RCIN": rcin,
+        "RCI2": rci2,
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "MODE": [{"TimeUS": 10_100_000, "Mode": 0}],
+    }
+    return make_flight_log(msgs, params=params, vehicle_kind="copter")
+
+
+def test_receiver_sending_its_own_failsafe_values_is_caught_despite_valid_flags():
+    findings = RCInputCheck().run(_glitch_log({"FS_THR_ENABLE": 0}))
+    assert [(f.title, f.severity) for f in findings] == [("RC signal loss", Severity.CRITICAL)]
+    text = findings[0].explanation
+    assert "kept reporting valid input" in text and "FS_THR_ENABLE is 0" in text and "mode changed" in text
+
+
+def test_glitch_with_the_failsafe_on_is_a_warning():
+    findings = RCInputCheck().run(_glitch_log({"FS_THR_ENABLE": 1}))
+    assert [(f.title, f.severity) for f in findings] == [("RC signal loss", Severity.WARN)]
+
+
+def test_rc_failsafe_tested_on_the_ground_is_not_an_in_flight_loss():
+    # Benchmark log 141676_0: a plane on the ground (isFlying 0) with the transmitter off.
+    n = 100
+    rcin = build_series(0.0, 10.0, C1=[1500.0] * n, C2=[1500.0] * n, C3=[1000.0] * n, C4=[1500.0] * n)
+    rci2 = build_series(0.0, 10.0, Flags=[1] * 30 + [2] * 40 + [1] * 30)
+    stat = [{"TimeUS": 0, "isFlying": 0}]
+    log = make_flight_log(
+        {"RCIN": rcin, "RCI2": rci2, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind="plane"
+    )
+    assert RCInputCheck().run(log) == []
+
+
+def _flag_loss(msgs, vehicle_kind="copter"):
+    """Valid RC input, lost (failsafe flag set) from 10 s to 13 s, back until 20 s."""
+    n = 200
+    flags = [1.0 if not 100 <= i < 130 else 2.0 for i in range(n)]
+    rci2 = build_series(0.0, 10.0, Flags=flags)
+    msg = [{"TimeUS": int(t * 1e6), "Message": m} for t, m in msgs]
+    return make_flight_log(
+        {"RCI2": rci2, "MSG": msg, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind=vehicle_kind
+    )
+
+
+def test_a_loss_the_mission_flew_through_is_a_warning():
+    # Copter in AUTO with FS_OPTIONS continue-in-AUTO: no action, the link came back.
+    f = RCInputCheck().run(
+        _flag_loss([(10.0, "Radio Failsafe - Continuing Auto"), (13.0, "Radio Failsafe Cleared")])
+    )
+    assert [x.severity for x in f] == [Severity.WARN]
+    assert "Continuing Auto" in f[0].explanation
+
+
+def test_a_3_s_loss_with_a_failsafe_action_stays_critical():
+    f = RCInputCheck().run(_flag_loss([(10.0, "Radio Failsafe - Returning to Launch")]))
+    assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def _recovered_loss(flown_s, modes=()):
+    """The _flag_loss loss (10-13 s, radio failsafe raised and cleared), then ``flown_s`` of flight."""
+    n = int((13.0 + flown_s) * 10)
+    flags = [1.0 if not 100 <= i < 130 else 2.0 for i in range(n)]
+    err = [{"TimeUS": 10_000_000, "Subsys": 5, "ECode": 1}, {"TimeUS": 13_000_000, "Subsys": 5, "ECode": 0}]
+    msg = [{"TimeUS": 10_000_000, "Message": "Radio Failsafe - Returning to Launch"}]
+    return make_flight_log(
+        {
+            "RCI2": build_series(0.0, 10.0, Flags=flags),
+            "ATT": build_series(0.0, 10.0, Roll=[0.0] * n),
+            "ERR": err,
+            "MSG": msg,
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "MODE": [{"TimeUS": int(t * 1e6), "Mode": m, "Rsn": r} for t, m, r in modes],
+        },
+        vehicle_kind="copter",
+    )
+
+
+def test_a_loss_the_vehicle_flew_on_from_for_minutes_is_a_warning():
+    # Forum 142836_0: a 2.6 s loss with a failsafe, then 1065 s more of flight before an unrelated end.
+    long_after = _recovered_loss(90.0)
+    f = RCInputCheck().run(long_after)
+    assert [x.severity for x in f] == [Severity.WARN]
+    assert "kept flying for at least 60 s" in f[0].explanation
+    (fw,) = [x for x in FirmwareVerdictsCheck().run(long_after) if "radio failsafe" in x.title]
+    assert fw.severity == Severity.WARN
+    (ev,) = [x for x in EventsCheck().run(long_after) if "FAILSAFE_RADIO (ECode 1)" in x.title]
+    assert ev.severity == Severity.WARN
+    # A log that ends 20 s after the loss: the loss may have ended the flight.
+    short_after = _recovered_loss(20.0)
+    assert [x.severity for x in RCInputCheck().run(short_after)] == [Severity.CRITICAL]
+    (fw,) = [x for x in FirmwareVerdictsCheck().run(short_after) if "radio failsafe" in x.title]
+    assert fw.severity == Severity.CRITICAL
+
+
+def test_a_flight_the_failsafe_mode_carried_to_its_end_still_ended_on_the_loss():
+    # Copter stays in the failsafe's RTL after the link returns until the pilot changes mode.
+    rtl = [(10.0, 6, 3)]
+    stayed = _recovered_loss(90.0, rtl)
+    assert [x.severity for x in RCInputCheck().run(stayed)] == [Severity.CRITICAL]
+    (ev,) = [x for x in EventsCheck().run(stayed) if "FAILSAFE_RADIO (ECode 1)" in x.title]
+    assert ev.severity == Severity.CRITICAL
+    taken_back = _recovered_loss(90.0, [*rtl, (20.0, 5, 1)])
+    assert [x.severity for x in RCInputCheck().run(taken_back)] == [Severity.WARN]

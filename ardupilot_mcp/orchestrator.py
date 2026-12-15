@@ -2,7 +2,8 @@
 """Diagnosis orchestrator: run the check registry over a FlightLog.
 
 This is the reliable backbone. It runs every registered check (with skip/error
-isolation), aggregates findings, ranks them by severity then time, and produces
+isolation), aggregates findings, ranks them by severity then time (a finding another one names
+as its explanation goes in front of it), and produces
 a deterministic ``summary_text`` skeleton. The LLM enriches that summary; it
 never invents findings the engine did not produce.
 """
@@ -11,6 +12,17 @@ from __future__ import annotations
 
 from . import ardupilot_docs as docs
 from .checks.base import Check, get_checks
+from .consequences import (
+    downgrade_rejections_after_loss_of_control,
+    explanations_first,
+    link_attitude_loss_to_thrust_loss,
+    link_attitude_loss_to_yaw_imbalance,
+    link_disarm_to_rc_return,
+    link_position_rejections_to_late_gps,
+    link_recording_end_to_loss_of_control,
+    link_rejections_to_earlier_compass,
+    link_thrust_loss_to_underpowered,
+)
 from .dedupe import merge_duplicates
 from .flight_log import FlightLog
 from .logging_advice import logging_advice
@@ -59,9 +71,27 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
         r.findings = []
     # One event, one finding: ERR/MODE/firmware echoes join the finding that measured it.
     findings = merge_duplicates(findings, log.params)
+    # An EKF rejection that began during a loss of control is its consequence, not a cause.
+    findings = downgrade_rejections_after_loss_of_control(findings)
+    # An EKF position rejection the GPS rate finding traced to late frames names it as its cause.
+    findings = link_position_rejections_to_late_gps(findings)
+    # A velocity/position rejection inside an earlier compass rejection on the same core names it.
+    findings = link_rejections_to_earlier_compass(findings)
+    # An attitude loss during a yaw imbalance that was already running names it.
+    findings = link_attitude_loss_to_yaw_imbalance(findings)
+    # A thrust-loss finding on a copter that hovers high in its throttle range names that.
+    findings = link_thrust_loss_to_underpowered(findings)
+    # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
+    findings = link_attitude_loss_to_thrust_loss(findings)
+    # The in-flight disarm a switch made as the RC link returned names that finding.
+    findings = link_disarm_to_rc_return(findings)
+    # A recording that ended armed at the end of a loss of control names it.
+    findings = link_recording_end_to_loss_of_control(findings)
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings.sort(key=_finding_sort_key)
+    # A finding another one names as its explanation is listed before it.
+    findings = explanations_first(findings)
     incident = None
     if timeline.onset_s is not None or timeline.impact_s is not None or timeline.conditions:
         incident = timeline.model_copy(update={"events": []})

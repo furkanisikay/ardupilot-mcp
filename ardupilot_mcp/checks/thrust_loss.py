@@ -24,6 +24,14 @@ requires holds for at least ``THRUST_LOSS_CHECK_TRIGGER_SEC``:
 * the vehicle is flying (land detector / armed), so spool-up and a crashed airframe
   are not judged.
 
+The firmware's check judges only a level, controlled copter sinking at high throttle, so a
+motor that quits on a copter with power to spare, or one that tips it over at once, brings it
+down before the check can fire. When neither the firmware nor the gated signature saw it, the
+same motor pattern (without the throttle, descent and attitude gates) is reported CRITICAL when
+the attitude was still under control as that motor first reached maximum and the lean error then
+passed ``CRASH_CHECK_ANGLE_DEVIATION_DEG`` tilting toward that motor's side, naming the first
+motor that showed it.
+
 Sources (Copter-4.6.3): ArduCopter/crash_check.cpp (thrust_loss_check and its
 constants), libraries/AP_Motors/AP_MotorsMatrix.cpp (frame geometry,
 check_for_failed_motor), libraries/AP_Motors/AP_MotorsMulticopter.cpp (MOTB
@@ -68,6 +76,13 @@ HEADROOM = 0.08
 # direction points at least this far away (cosine <= OPPOSITE_MAX_COS).
 SAME_SIDE_COS = 0.05
 OPPOSITE_MAX_COS = -0.7
+# Design choice: a motor-pattern episode outside the firmware's gates counts as a thrust loss
+# when the lean error passes CRASH_CHECK_ANGLE_DEVIATION_DEG from its start to this long after it.
+# Its motor's run at maximum starts at the first saturated sample with no gap longer than this
+# before the episode, and the attitude must have been under that error throughout CONTROL_BEFORE_S
+# before the run started (the motor failed first, not a tumble that pinned it).
+LOST_AFTER_S = 1.0
+CONTROL_BEFORE_S = 0.5
 # Design choice: an output-signature episode corroborates the firmware's detection when it
 # overlaps the detection time within this slack (the firmware fires after 1 s of the pattern).
 DETECTION_SLACK_S = 2.0
@@ -172,7 +187,8 @@ class ThrustLossCheck(Check):
     vehicles = {"copter", "heli"}
     description = (
         "Firmware thrust-loss detection (message, ERR, MOTB thrust boost) and the same signature in the "
-        "motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle."
+        "motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle, or "
+        "the same outputs on a controlled vehicle that then tips toward that motor outside the firmware's gates."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -191,9 +207,18 @@ class ThrustLossCheck(Check):
             ]
             sig = max(near, key=lambda e: e["duration"]) if near else None
             return [self._firmware_finding(log, firmware, sig)]
-        if not episodes:
+        if episodes:
+            return [self._signature_finding(max(episodes, key=lambda e: e["duration"]))]
+        # Outside the firmware's gates its check cannot fire; the same output pattern on a
+        # controlled vehicle that then tips toward that motor is the motor failing.
+        lost = [
+            e
+            for e in self._signature_episodes(log, firmware_gate=False)
+            if e["peak_err_deg"] > CRASH_CHECK_ANGLE_DEVIATION_DEG and e["controlled_before"] and e["toward"]
+        ]
+        if not lost:
             return []
-        return [self._signature_finding(max(episodes, key=lambda e: e["duration"]))]
+        return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
 
     # -- the firmware's own detection -----------------------------------------
 
@@ -299,8 +324,16 @@ class ThrustLossCheck(Check):
 
     # -- the signature in the outputs -----------------------------------------
 
-    def _signature_episodes(self, log: FlightLog) -> list[dict]:
-        """Every window where one motor shows the thrust-loss output pattern for at least 1 s."""
+    def _signature_episodes(self, log: FlightLog, firmware_gate: bool = True) -> list[dict]:
+        """Every window where one motor shows the thrust-loss output pattern for at least 1 s.
+
+        With ``firmware_gate`` the firmware's own throttle, descent and attitude conditions must
+        hold too; without it only the outputs and flight are judged. Each episode carries the
+        largest lean error from its start to LOST_AFTER_S after its end, when its motor's run at
+        maximum began (``run_start``), whether the attitude was under control just before that
+        (``controlled_before``) and whether the lean error first passed the crash angle tilting
+        toward that motor's side (``toward``).
+        """
         geo = frame_geometry(log)
         if geo is None or not log.has("RCOU") or not log.has("CTUN") or not log.has("ATT"):
             return []
@@ -328,6 +361,10 @@ class ThrustLossCheck(Check):
                 & (np.hypot(dr, dp) <= THRUST_LOSS_CHECK_ANGLE_DEVIATION_DEG)
                 & (np.hypot(r - dr, p - dp) < CRASH_CHECK_ANGLE_DEVIATION_DEG)
             )
+        roll_err = (r - dr + 180.0) % 360.0 - 180.0
+        lean_err = np.hypot(roll_err, p - dp)
+        if not firmware_gate:
+            gate = np.ones(t.shape, dtype=bool)
         flying = log.flying_mask(t)
         if flying is not None:
             gate &= flying
@@ -351,6 +388,24 @@ class ThrustLossCheck(Check):
                 )
             mask = gate & sat & room & lowest
             for iv in intervals_above(t, mask.astype(float), 0.5, THRUST_LOSS_CHECK_TRIGGER_SEC):
+                near = (t >= iv.start_s) & (t <= iv.end_s + LOST_AFTER_S)
+                with np.errstate(invalid="ignore"):
+                    peak = float(np.nanmax(lean_err[near])) if np.isfinite(lean_err[near]).any() else 0.0
+                    run_start = iv.start_s
+                    for ts in t[sat & (t <= iv.start_s)][::-1]:
+                        if run_start - ts > LOST_AFTER_S:
+                            break
+                        run_start = float(ts)
+                    # Every sample before the run, not just one: a tumbling copter passes level each turn.
+                    before = (t >= run_start - CONTROL_BEFORE_S) & (t < run_start)
+                    controlled = bool(
+                        before.any() and (lean_err[before] < CRASH_CHECK_ANGLE_DEVIATION_DEG).all()
+                    )
+                    past = np.flatnonzero((t >= run_start) & (lean_err > CRASH_CHECK_ANGLE_DEVIATION_DEG))
+                # A motor short of thrust lets its side drop: the error points opposite its factors.
+                toward = bool(
+                    past.size and float(np.dot([roll_err[past[0]], p[past[0]] - dp[past[0]]], geo[k])) < 0
+                )
                 episodes.append(
                     {
                         "motor": k + 1,
@@ -359,9 +414,42 @@ class ThrustLossCheck(Check):
                         "start": iv.start_s,
                         "end": iv.end_s,
                         "duration": iv.duration_s,
+                        "peak_err_deg": peak,
+                        "run_start": run_start,
+                        "controlled_before": controlled,
+                        "toward": toward,
                     }
                 )
         return episodes
+
+    def _lost_control_finding(self, sig: dict) -> Finding:
+        return make_finding(
+            self.id,
+            Severity.CRITICAL,
+            f"Thrust loss on motor {sig['motor']}",
+            (
+                f"From t={sig['run_start']:.1f}s motor {sig['motor']} ({sig['channel']}) was driven to maximum output "
+                f"while the vehicle was still under control, and held there for {sig['duration']:.1f} s while the other "
+                f"motors had headroom and the opposite motor ({sig['opposite_txt']}) was the lowest. The attitude error "
+                f"then passed {CRASH_CHECK_ANGLE_DEVIATION_DEG:.0f} deg tilting toward that motor's side and reached "
+                f"{sig['peak_err_deg']:.0f} deg: the controller asked that motor for everything it had and its side "
+                "still dropped. The motor, its ESC or its propeller stopped producing thrust. The firmware's own "
+                "thrust-loss check only judges a level, controlled copter sinking at high throttle, so it stayed "
+                "silent here."
+            ),
+            recommendation=(
+                f"Inspect motor {sig['motor']}, its ESC (solder joints, signal wire, desync) and propeller before "
+                "flying again; confirm the motor order matches the frame type."
+            ),
+            time_start_s=sig["run_start"],
+            time_end_s=sig["end"],
+            message_types=["RCOU", "ATT"],
+            samples={
+                "motor": sig["motor"],
+                "signature_s": round(sig["duration"], 2),
+                "peak_err_deg": round(sig["peak_err_deg"], 1),
+            },
+        )
 
     def _signature_finding(self, sig: dict) -> Finding:
         return make_finding(

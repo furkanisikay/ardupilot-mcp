@@ -56,6 +56,18 @@ def test_att_gap_inserted_emits_warn():
     assert 1.9 <= f.evidence.samples["gap_start_s"] <= 2.0
 
 
+def test_a_gap_the_logger_counted_as_dropped_writes_is_a_note():
+    # Forum 127472_0: IMU stops for 1.8 s while DSF.Dp rises from 8 to 15288; PM shows one 30 ms loop.
+    recs = build_series(0.0, 50.0, Roll=[0.0] * 100) + build_series(4.0, 50.0, Roll=[0.0] * 100)
+    dsf = [{"TimeUS": 1_000_000, "Dp": 8}, {"TimeUS": 4_500_000, "Dp": 15288}]
+    (f,) = [
+        x for x in TimingCheck().run(make_flight_log({"ATT": recs, "DSF": dsf})) if "gap" in x.title.lower()
+    ]
+    assert f.severity == Severity.INFO
+    assert f.evidence.samples["dropped_messages"] == 15280
+    assert "15280 dropped messages" in f.explanation
+
+
 def test_multiple_gaps_capped_at_three():
     # Build four segments separated by 3 s offsets -> three gaps, all reported.
     recs: list[dict] = []
@@ -169,3 +181,16 @@ def test_gap_starting_in_flight_is_still_flagged():
     ev = [{"TimeUS": 0, "Id": 10}]  # armed throughout
     findings = TimingCheck().run(make_flight_log({"ATT": seg1 + seg2, "EV": ev}))
     assert [f for f in findings if "gap" in f.title.lower()]
+
+
+def test_gap_with_an_arm_inside_is_a_disarmed_pause():
+    # Copter 3.x logged only while armed and wrote no disarm: a gap ending in a re-arm is
+    # the vehicle sitting disarmed, not a stalled loop.
+    from ardupilot_mcp.checks.timing import TimingCheck
+    from tests.helpers import build_series, make_flight_log
+
+    att = build_series(0.0, 10.0, Roll=[0.0] * 100) + build_series(30.0, 10.0, Roll=[0.0] * 100)
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 9_900_000, "Id": 10}]
+    assert TimingCheck().run(make_flight_log({"ATT": att, "EV": ev})) == []
+    stalled = make_flight_log({"ATT": att, "EV": ev[:1]})
+    assert [f.title for f in TimingCheck().run(stalled)] == ["Logging gap / possible main-loop stall"]

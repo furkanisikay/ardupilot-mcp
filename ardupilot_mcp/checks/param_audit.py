@@ -16,21 +16,126 @@ means "disabled" (not a contradiction), so those are not flagged.
 
 from __future__ import annotations
 
+import numpy as np
+
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import make_finding
+from .util import intervals_above, make_finding
 
-# Copter rate-controller P gain reference (firmware default ~0.135).
+# Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
+# AC_AttitudeControl_Multi.h). Not used for a helicopter: its default is 0.024 and its
+# rate loop flies mainly on feed-forward (AC_ATC_HELI_RATE_RP_P 0.024, _FF 0.15,
+# AC_AttitudeControl_Heli.h), so a low or zero P is normal there.
 RATE_P_DEFAULT = 0.135
 RATE_P_LOW = 0.04  # well below default -> unusually low
 RATE_P_HIGH = 0.5  # above the usual valid range -> unusually high
-_MULTIROTOR = {"copter", "heli", None}  # None = unknown kind, still evaluate
+_MULTIROTOR = {"copter", "heli", None}
+# Design choice: a pack is outside MOT_BAT_VOLT_MAX/_MIN only when it is 2% beyond it (the
+# 5th / 95th voltage percentile while armed), so sensor calibration error is not a finding.
+VOLT_COMP_MARGIN = 0.02
+# MOT_THST_EXPO default (AP_MOTORS_THST_EXPO_DEFAULT, AP_MotorsMulticopter.h).
+THST_EXPO_DEFAULT = 0.65
+# Design choice: a plane above AIRSPEED_MAX for this share of its flight flies outside its
+# configured speed range. On the benchmark planes the share was 0.33-0.86 where the thread
+# found the airspeed parameters wrong and at most 0.04 elsewhere.
+AIRSPEED_OVER_MAX_FRACTION = 0.20
+# Design choice: a plane whose airspeed sensor read below AIRSPEED_MIN while the throttle output
+# (CTUN.ThO) sat at THR_MAX, in flight, for this long without a break could not reach the slowest
+# speed it was set to fly. Benchmark and 4 forum pools (29 plane logs): forum 143696 (an expert
+# found it under-powered or too heavy, flying near the stall) holds it for 45.6 s; every other log
+# for 2.3 s at most, during the launch. Synthetic airspeed (no sensor in use) is not judged.
+SLOW_FULL_THROTTLE_S = 10.0
+# The parameters ArduPilot's tuning guide has set before the first tuning flight (Mission
+# Planner's initial parameter setup, https://ardupilot.org/copter/docs/tuning-process-instructions.html):
+# rate PIDs, gyro filter, thrust curve, battery voltage range, acceleration limits, harmonic notch.
+# PARM.Default (4.1 and later) holds the firmware default of each. Design choice: a copter with at
+# least UNTUNED_MIN_PRESENT of them logged and none changed was never set up. Benchmark and 4 forum
+# pools (53 copter logs): 3 logs have none changed (forum 146609 and 144361, where experts said the
+# parameters were at defaults, and benchmark 144427); every other log has changed 4 or more.
+INITIAL_TUNE_PARAMS = (
+    "ATC_RAT_RLL_P", "ATC_RAT_RLL_I", "ATC_RAT_RLL_D",
+    "ATC_RAT_PIT_P", "ATC_RAT_PIT_I", "ATC_RAT_PIT_D",
+    "ATC_RAT_YAW_P", "ATC_RAT_YAW_I", "ATC_RAT_YAW_D",
+    "INS_GYRO_FILTER", "MOT_THST_EXPO", "MOT_BAT_VOLT_MAX", "MOT_BAT_VOLT_MIN",
+    "ATC_ACCEL_R_MAX", "ATC_ACCEL_P_MAX", "ATC_ACCEL_Y_MAX", "INS_HNTCH_ENABLE",
+)  # fmt: skip
+UNTUNED_MIN_PRESENT = 12
+# INS_HNTCH_MODE 1: the notch follows the throttle (HarmonicNotchDynamicMode::UpdateThrottle).
+NOTCH_MODE_THROTTLE = 1
+# Design choice: a throttle notch's REF at this many times MOT_THST_HOVER or more does not follow the
+# motors through ordinary flight. On the real copter logs with a throttle notch REF is 0.7-1.4 times
+# the hover throttle, except forum 139585_0 (1.0 against 0.31), whose helper named the reference.
+NOTCH_REF_HOVER_RATIO = 2.0
+# EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
+HEIGHT_SRC_RANGEFINDER = 2
+HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
+# EK3_SRC1_YAW values (SourceYaw, libraries/AP_NavEKF/AP_NavEKF_Source.h): 0 None, 1 Compass, 2 GPS, 3 GPS with compass fallback,
+# 6 ExternalNav, 8 GSF. Those that work without a compass:
+YAW_SOURCE_NAMES = {
+    0: "None",
+    1: "Compass",
+    2: "GPS",
+    3: "GPS with compass fallback",
+    6: "ExternalNav",
+    8: "GSF",
+}
+COMPASSLESS_YAW_SOURCES = {2, 3, 6, 8}
+_COMPASS_USE = ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3")
+# AP_Logger LogEvent EKF_YAW_RESET. Design choice: when that reset happened in flight on a compass-less
+# copter with no yaw source, the risk the finding names (the heading jumps once the EKF finds it) was
+# observed, so it is critical and placed at the reset. Benchmark 138886_0: 166 deg jump at 267.7 s,
+# then a 49 deg roll against a 20 deg target.
+EKF_YAW_RESET_EV = 62
+YAW_JUMP_WINDOW_S = 1.0
 
 
 def _p(params: dict[str, float], name: str) -> float | None:
     v = params.get(name)
     return float(v) if v is not None else None
+
+
+def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
+    """A throttle-tracking harmonic notch whose reference throttle is far above the hover throttle.
+
+    AP_Vehicle::update_throttle_notch sets the notch to FREQ * sqrt(throttle / REF), and the
+    filter never goes below FREQ * FM_RAT; the REF documentation asks for the hover throttle.
+    With REF at twice the hover throttle or more (1, its default, is the usual case), the notch
+    sits at its lowest frequency through hover and ordinary flight instead of following the motors.
+    """
+    p = log.params
+    hover = _p(p, "MOT_THST_HOVER")
+    # MOT_THST_HOVER is stale when learning is off: the throttle actually flown must agree.
+    times, tho = log.series("CTUN", "ThO")
+    flying = log.flying_mask(times)
+    if flying is not None:
+        tho = tho[flying]
+    tho = tho[np.isfinite(tho)]
+    flown = float(np.median(tho)) if tho.size else None
+    out: list[Finding] = []
+    for pre in ("INS_HNTCH_", "INS_HNTC2_"):
+        ref = _p(p, pre + "REF")
+        if not _p(p, pre + "ENABLE") or _p(p, pre + "MODE") != NOTCH_MODE_THROTTLE or not ref or not hover:
+            continue
+        if ref < NOTCH_REF_HOVER_RATIO * hover or (flown is not None and ref < NOTCH_REF_HOVER_RATIO * flown):
+            continue
+        out.append(
+            make_finding(
+                "param_audit",
+                Severity.WARN,
+                f"Throttle notch does not track: {pre}REF is {ref:.2f}",
+                f"{pre}MODE is 1 (throttle), so the notch frequency is {pre}FREQ x sqrt(throttle / {pre}REF), held "
+                f"at its minimum ({pre}FREQ x {pre}FM_RAT) below that; without the TreatLowAsMin option the filter fades "
+                f"the notch out there instead. {pre}REF should be the hover throttle; it is {ref:.2f} against a hover "
+                f"throttle of {hover:.2f} (MOT_THST_HOVER), so at hover and in ordinary flight the notch sits at or "
+                "below its minimum frequency instead of following the motor noise.",
+                recommendation=f"Set {pre}REF to the hover throttle ({hover:.2f}) and {pre}FREQ to the noise frequency "
+                "measured at hover (see recommend_tuning).",
+                message_types=["PARM"],
+                samples={"reference": round(ref, 3), "hover_throttle": round(hover, 3)},
+            )
+        )
+    return out
 
 
 @register_check
@@ -47,9 +152,335 @@ class ParamAuditCheck(Check):
         out: list[Finding] = []
         if multirotor:
             out.extend(self._accel_limits(p))
-            out.extend(self._rate_gains(p))
+            if log.meta.vehicle_kind != "heli":
+                out.extend(self._rate_gains(p))
         out.extend(self._contradictions(p, multirotor))
+        out.extend(_throttle_notch_reference(log) if multirotor else [])
+        if log.meta.vehicle_kind in ("copter", None):
+            out.extend(self._voltage_compensation(log))
+        if log.meta.vehicle_kind == "copter":
+            out.extend(self._untuned(log))
+        if log.meta.vehicle_kind == "plane":
+            out.extend(self._airspeed_envelope(log))
+            out.extend(self._slow_at_full_throttle(log))
+        out.extend(self._height_source(p))
+        if log.meta.vehicle_kind in ("copter", "heli"):
+            out.extend(self._compassless_yaw_source(p, log))
         return out
+
+    def _compassless_yaw_source(self, p: dict[str, float], log: FlightLog) -> list[Finding]:
+        """Copter with no compass in use and no other EKF3 yaw source selected.
+
+        The EKF sources wiki: GSF (EK3_SRC1_YAW=8) "Plane will automatically use ... in
+        compass-less configurations, even if not selected. Copter requires this to be set
+        explicitly". The other sources that need no compass are GPS yaw (2, 3) and
+        ExternalNav (6).
+        """
+        if p.get("AHRS_EKF_TYPE", 3) != 3 or p.get("EK3_ENABLE", 1) == 0:
+            return []
+        no_compass = p.get("COMPASS_ENABLE") == 0 or all(p.get(k, 0) == 0 for k in _COMPASS_USE)
+        yaw = p.get("EK3_SRC1_YAW")
+        if not no_compass or yaw is None or int(yaw) in COMPASSLESS_YAW_SOURCES:
+            return []
+        name = YAW_SOURCE_NAMES.get(int(yaw), str(int(yaw)))
+        why = (
+            "COMPASS_ENABLE=0"
+            if p.get("COMPASS_ENABLE") == 0
+            else "COMPASS_USE, COMPASS_USE2 and COMPASS_USE3 are 0"
+        )
+        msg = (
+            f"No compass is in use ({why}), but the EKF3 yaw source is EK3_SRC1_YAW={int(yaw)} ({name}). The EKF "
+            "sources page says a Copter flying without a compass needs a yaw source set explicitly: GSF "
+            "(EK3_SRC1_YAW=8), GPS yaw from a receiver that supplies it (2 or 3) or ExternalNav (6). Without one "
+            "the heading is unknown until the estimator finds it in flight, and it can jump when it does."
+        )
+        samples = {"ek3_src1_yaw": float(yaw)}
+        severity, when = Severity.WARN, None
+        reset = _inflight_yaw_reset(log)
+        if reset is not None:
+            when, jump = reset
+            severity = Severity.CRITICAL
+            msg += f" It did: the EKF reset its yaw in flight at {when:.1f} s (EV EKF_YAW_RESET)"
+            msg += f" and the heading jumped {jump:.0f} deg (ATT.Yaw)." if jump is not None else "."
+            samples["yaw_reset_s"] = round(when, 1)
+            if jump is not None:
+                samples["yaw_jump_deg"] = round(jump, 1)
+        return [
+            make_finding(
+                self.id,
+                severity,
+                "No EKF yaw source for compass-less flight",
+                msg,
+                recommendation=(
+                    "Set EK3_SRC1_YAW=8 (GSF), or 2 / 3 when the GPS supplies yaw, or fit and enable a compass."
+                ),
+                time_start_s=when,
+                message_types=["EV", "ATT"] if when is not None else None,
+                samples=samples,
+            )
+        ]
+
+    def _height_source(self, p: dict[str, float]) -> list[Finding]:
+        """EKF3 primary height source other than the barometer, as the EKF sources wiki weighs it."""
+        if p.get("AHRS_EKF_TYPE", 3) != 3:
+            return []
+        src = p.get("EK3_SRC1_POSZ")
+        if src == HEIGHT_SRC_RANGEFINDER:
+            msg = (
+                "EK3_SRC1_POSZ=2 makes the rangefinder the EKF's primary height source. The EKF sources page "
+                "says this should almost never be used: it is only appropriate indoors over a flat floor with no "
+                "clutter, and surface tracking and terrain following do not need it."
+            )
+        elif src == HEIGHT_SRC_GPS:
+            msg = (
+                "EK3_SRC1_POSZ=3 makes GPS the EKF's primary height source. The EKF sources page recommends it "
+                "only for long flights where air pressure may change, with a high-quality GPS (e.g. a dual-band "
+                "UBlox F9P); a GPS glitch then corrupts the height estimate directly. Read any GPS finding in "
+                "this log with that in mind."
+            )
+        else:
+            return []
+        return [
+            make_finding(
+                self.id,
+                Severity.INFO,
+                "EKF height source is not the barometer",
+                msg,
+                recommendation="Unless the vehicle needs it, use the barometer (EK3_SRC1_POSZ=1), the default.",
+                samples={"ek3_src1_posz": float(src)},
+            )
+        ]
+
+    def _airspeed_envelope(self, log: FlightLog) -> list[Finding]:
+        """Plane: an airspeed range that contradicts itself, or that the flight ran far above.
+
+        AIRSPEED_MIN/MAX (ARSPD_FBW_MIN/MAX before 4.5) bound the speeds TECS flies, and the
+        surfaces are scaled by SCALING_SPEED / airspeed, held between
+        min(0.5, SCALING_SPEED / (2 AIRSPEED_MAX)) and max(2, SCALING_SPEED / (0.7 AIRSPEED_MIN))
+        (Plane::calc_speed_scaler, ArduPlane/Attitude.cpp). Flying well above AIRSPEED_MAX means
+        the parameters do not describe the airframe, and the surfaces got a fraction of the
+        deflection they were tuned at.
+        """
+        p = log.params
+        vmax = _p(p, "AIRSPEED_MAX") if "AIRSPEED_MAX" in p else _p(p, "ARSPD_FBW_MAX")
+        vmin = _p(p, "AIRSPEED_MIN") if "AIRSPEED_MIN" in p else _p(p, "ARSPD_FBW_MIN")
+        max_name = "AIRSPEED_MAX" if "AIRSPEED_MAX" in p else "ARSPD_FBW_MAX"
+        min_name = "AIRSPEED_MIN" if "AIRSPEED_MIN" in p else "ARSPD_FBW_MIN"
+        out: list[Finding] = []
+        if vmax and vmin and vmax > 0 and vmin > 0 and vmax <= vmin:
+            out.append(
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    "Airspeed maximum not above the minimum",
+                    f"{max_name}={vmax:.1f} m/s is at or below {min_name}={vmin:.1f} m/s, so the speed range the "
+                    "autopilot flies (TECS, the speed scaling of the surfaces) is empty or inverted.",
+                    recommendation=f"Set {min_name} a margin above the stall speed and {max_name} to the airframe's maximum.",
+                    samples={max_name.lower(): round(vmax, 1), min_name.lower(): round(vmin, 1)},
+                )
+            )
+            return out
+        envelope = flew_above_airspeed_max(log)
+        if envelope is None:
+            return out
+        max_name, vmax, frac, times, aspd = envelope
+        over = aspd > vmax
+        scaling = _p(p, "SCALING_SPEED")
+        scaler_txt = ""
+        samples: dict[str, float] = {
+            max_name.lower(): round(vmax, 1),
+            "frac_above_max": round(frac, 2),
+            "median_airspeed_above_max": round(float(np.median(aspd[over])), 1),
+        }
+        if scaling and scaling > 0:
+            scaler = float(np.median(speed_scaler(log, aspd[over])))
+            scaler_txt = (
+                f" The surfaces are scaled by SCALING_SPEED ({scaling:.1f} m/s) / airspeed, so while above "
+                f"{max_name} they got a median {scaler:.2f}x of the deflection they were tuned at."
+            )
+            samples["median_speed_scaler"] = round(scaler, 2)
+        return out + [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"Flew far above {max_name}",
+                f"In flight the airspeed estimate (CTUN.As) was above {max_name} ({vmax:.1f} m/s) for "
+                f"{frac * 100:.0f}% of the time, at a median {samples['median_airspeed_above_max']:.1f} m/s there. "
+                "The airspeed parameters do not describe this airframe's real speeds." + scaler_txt,
+                recommendation=(
+                    f"Set {min_name}, AIRSPEED_CRUISE and {max_name} to the airframe's measured speeds and "
+                    "SCALING_SPEED to the cruise speed, then re-tune (changing SCALING_SPEED scales every PID)."
+                ),
+                time_start_s=float(times[over][0]),
+                message_types=["CTUN"],
+                samples=samples,
+            )
+        ]
+
+    def _untuned(self, log: FlightLog) -> list[Finding]:
+        """Copter: every initial-tune parameter still at its firmware default (PARM.Default)."""
+        last: dict[str, tuple[float, float]] = {}
+        for rec in log.get("PARM"):
+            name, value, default = rec.get("Name"), rec.get("Value"), rec.get("Default")
+            if (
+                name in INITIAL_TUNE_PARAMS
+                and isinstance(value, (int, float))
+                and isinstance(default, (int, float))
+            ):
+                last[name] = (float(value), float(default))
+        if len(last) < UNTUNED_MIN_PRESENT:
+            return []
+        if any(not np.isclose(v, d, rtol=1e-6, atol=1e-9) for v, d in last.values()):
+            return []
+
+        def off(name: str) -> bool:
+            return name in last and last[name][0] == 0
+
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                "Initial tuning parameters never set",
+                f"All {len(last)} parameters ArduPilot's tuning guide sets before the first flight (rate PIDs, "
+                "gyro filter, MOT_THST_EXPO, MOT_BAT_VOLT_MAX/MIN, acceleration limits, harmonic notch) are at "
+                "their firmware defaults (PARM.Default). Defaults are a starting point, not a tune for this "
+                "airframe: the copter flew untuned."
+                + (
+                    " MOT_BAT_VOLT_MAX 0 leaves out battery-voltage compensation."
+                    if off("MOT_BAT_VOLT_MAX")
+                    else ""
+                )
+                + (
+                    " INS_HNTCH_ENABLE 0 leaves out the harmonic notch filter."
+                    if off("INS_HNTCH_ENABLE")
+                    else ""
+                ),
+                recommendation=(
+                    "Run the initial parameter setup for the prop size and battery (Mission Planner: Initial "
+                    "Parameter Setup), then follow the tuning guide before flying missions."
+                ),
+                samples={"initial_params_at_default": float(len(last))},
+            )
+        ]
+
+    def _slow_at_full_throttle(self, log: FlightLog) -> list[Finding]:
+        """Plane: below AIRSPEED_MIN on the airspeed sensor with the throttle at THR_MAX."""
+        p = log.params
+        min_name = "AIRSPEED_MIN" if "AIRSPEED_MIN" in p else "ARSPD_FBW_MIN"
+        vmin = _p(p, min_name)
+        if not vmin or vmin <= 0 or not _p(p, "ARSPD_TYPE") or _p(p, "ARSPD_USE") == 0:
+            return []
+        times, (aspd, thr) = log.series_many("CTUN", ["As", "ThO"])
+        flying = log.flying_mask(times)
+        if times.size < 20 or flying is None:
+            return []
+        thr_max = _p(p, "THR_MAX") or 100.0
+        slow = flying & (aspd < vmin) & (thr >= thr_max - 1.0)
+        runs = intervals_above(times, slow.astype(float), 0.5, min_duration_s=SLOW_FULL_THROTTLE_S)
+        if not runs:
+            return []
+        run = max(runs, key=lambda iv: iv.duration_s)
+        inside = (times >= run.start_s) & (times <= run.end_s)
+        med = float(np.median(aspd[inside]))
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"Flew below {min_name} at full throttle",
+                f"For {run.duration_s:.0f} s without a break the airspeed sensor read below {min_name} "
+                f"({vmin:.1f} m/s), at a median {med:.1f} m/s, while the throttle output (CTUN.ThO) sat at "
+                f"THR_MAX ({thr_max:.0f}%). With all its power the plane could not reach the slowest speed it "
+                "is set to fly: it is under-powered or too heavy for this setup, or flying with that little "
+                "margin over the stall, and every turn or pull-up there risks one.",
+                recommendation=(
+                    f"Check the power system (motor, prop, battery sag) and the weight against the airframe's "
+                    f"limits, and the airspeed sensor's calibration; set {min_name} from the measured stall speed "
+                    "with a margin, and do not fly the plane this heavy."
+                ),
+                time_start_s=float(run.start_s),
+                time_end_s=float(run.end_s),
+                message_types=["CTUN"],
+                samples={
+                    "slow_full_throttle_s": round(run.duration_s, 1),
+                    "median_airspeed_mps": round(med, 1),
+                    min_name.lower(): round(vmin, 1),
+                },
+            )
+        ]
+
+    def _voltage_compensation(self, log: FlightLog) -> list[Finding]:
+        """MOT_BAT_VOLT_MAX / _MIN that the pack's voltage never enters.
+
+        The firmware clamps the pack's resting voltage into [MOT_BAT_VOLT_MIN,
+        MOT_BAT_VOLT_MAX] (MIN raised to 60% of MAX) and scales the thrust gains by
+        1 / lift_max from it (lift_max = r (1 - MOT_THST_EXPO) + MOT_THST_EXPO r^2, r = voltage / MAX);
+        MAX <= 0, MIN >= MAX or a voltage below 0.25 x MIN disables it
+        (Thrust_Linearization::update_lift_max_from_batt_voltage, AP_Motors). A pack that
+        stays above MAX all flight gets no compensation; one that stays below MIN gets its
+        gains raised by a constant factor all flight.
+        """
+        vmax, vmin = _p(log.params, "MOT_BAT_VOLT_MAX"), _p(log.params, "MOT_BAT_VOLT_MIN")
+        if not vmax or vmax <= 0 or vmin is None or vmin >= vmax:
+            return []
+        eff_min = max(vmin, 0.6 * vmax)
+        src = "BAT" if log.has("BAT") else ("CURR" if log.has("CURR") else None)
+        if src is None:
+            return []
+        insts = log.instances(src)
+        idx = int(log.params.get("MOT_BAT_IDX", 0))
+        inst = idx if idx in insts else (insts[0] if insts else None)
+        field = "VoltR" if "VoltR" in log.fields(src) else "Volt"
+        times, volts = log.series(src, field, inst)
+        armed = log.armed_mask(times)
+        if armed is not None:
+            volts = volts[armed]
+        volts = volts[np.isfinite(volts) & (volts > 0)]
+        if volts.size < 20:
+            return []
+        lo, hi = float(np.percentile(volts, 5)), float(np.percentile(volts, 95))
+        if lo > vmax * (1 + VOLT_COMP_MARGIN):
+            title = "Voltage compensation never active (MOT_BAT_VOLT_MAX below the pack)"
+            msg = (
+                f"While armed the pack's {'resting ' if field == 'VoltR' else ''}voltage stayed above "
+                f"{lo:.1f} V ({src}.{field}, 5th percentile), but MOT_BAT_VOLT_MAX is {vmax:.1f} V. The firmware "
+                "clamps the voltage to MOT_BAT_VOLT_MAX before scaling thrust, so the compensation did nothing "
+                "for the whole flight: the controller's gains did not follow the pack as it discharged."
+            )
+            rec = "Set MOT_BAT_VOLT_MAX to 4.2 V x cells and MOT_BAT_VOLT_MIN to 3.3 V x cells for this pack."
+        elif hi < eff_min * (1 - VOLT_COMP_MARGIN) and lo >= 0.25 * vmin:
+            # Below 0.25 x MOT_BAT_VOLT_MIN the firmware turns compensation off instead.
+            title = "Voltage compensation pinned at its minimum (MOT_BAT_VOLT_MIN above the pack)"
+            # gain = 1 / lift_max, lift_max = r (1 - expo) + expo r^2, r = voltage / MAX
+            # (Thrust_Linearization::update_lift_max_from_batt_voltage; MOT_THST_EXPO default 0.65).
+            expo = min(1.0, max(-1.0, float(log.params.get("MOT_THST_EXPO", THST_EXPO_DEFAULT))))
+            r = eff_min / vmax
+            gain = 1.0 / (r * (1 - expo) + expo * r * r)
+            msg = (
+                f"While armed the pack's {'resting ' if field == 'VoltR' else ''}voltage stayed below "
+                f"{hi:.1f} V ({src}.{field}, 95th percentile), but the compensation's floor is {eff_min:.1f} V "
+                f"(MOT_BAT_VOLT_MIN, at least 60% of MOT_BAT_VOLT_MAX {vmax:.1f} V). The firmware clamps the "
+                f"voltage there, so it raised the thrust gains by about {gain:.2f}x for the whole flight as if "
+                "the pack were nearly empty, which makes the controller over-respond."
+            )
+            rec = "Set MOT_BAT_VOLT_MAX to 4.2 V x cells and MOT_BAT_VOLT_MIN to 3.3 V x cells for this pack."
+        else:
+            return []
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                title,
+                msg,
+                recommendation=rec,
+                message_types=[src],
+                samples={
+                    "mot_bat_volt_max": round(vmax, 2),
+                    "mot_bat_volt_min": round(vmin, 2),
+                    "pack_volt_p5": round(lo, 2),
+                    "pack_volt_p95": round(hi, 2),
+                },
+            )
+        ]
 
     def _accel_limits(self, p: dict[str, float]) -> list[Finding]:
         out: list[Finding] = []
@@ -188,3 +619,68 @@ class ParamAuditCheck(Check):
                     )
                 )
         return out
+
+
+def flew_above_airspeed_max(log: FlightLog) -> tuple[str, float, float, np.ndarray, np.ndarray] | None:
+    """A plane that spent AIRSPEED_OVER_MAX_FRACTION of its flight above AIRSPEED_MAX.
+
+    Returns (parameter name, AIRSPEED_MAX, share of flight above it, in-flight CTUN times,
+    in-flight CTUN.As), or None.
+    """
+    p = log.params
+    max_name = "AIRSPEED_MAX" if "AIRSPEED_MAX" in p else "ARSPD_FBW_MAX"
+    vmax = _p(p, max_name)
+    if not vmax or vmax <= 0:
+        return None
+    times, aspd = log.series("CTUN", "As")
+    flying = log.flying_mask(times)
+    if flying is not None:
+        times, aspd = times[flying], aspd[flying]
+    ok = np.isfinite(aspd)
+    times, aspd = times[ok], aspd[ok]
+    if aspd.size < 20:
+        return None
+    frac = float(np.mean(aspd > vmax))
+    if frac < AIRSPEED_OVER_MAX_FRACTION:
+        return None
+    return max_name, vmax, frac, times, aspd
+
+
+def speed_scaler(log: FlightLog, aspd: np.ndarray) -> np.ndarray:
+    """Plane's surface speed scaler, SCALING_SPEED / airspeed within its limits.
+
+    Plane::calc_speed_scaler (ArduPlane/Attitude.cpp) holds it between
+    min(0.5, SCALING_SPEED / (2 AIRSPEED_MAX)) and max(2, SCALING_SPEED / (0.7 AIRSPEED_MIN)).
+    """
+    p = log.params
+    scaling = _p(p, "SCALING_SPEED") or 0.0
+    vmax = _p(p, "AIRSPEED_MAX") if "AIRSPEED_MAX" in p else _p(p, "ARSPD_FBW_MAX")
+    vmin = _p(p, "AIRSPEED_MIN") if "AIRSPEED_MIN" in p else _p(p, "ARSPD_FBW_MIN")
+    lo = min(0.5, scaling / (2.0 * vmax)) if vmax else 0.5
+    hi = max(2.0, scaling / (0.7 * max(vmin or 0.0, 1.0)))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.clip(scaling / aspd, lo, hi)
+
+
+def _inflight_yaw_reset(log: FlightLog) -> tuple[float, float | None] | None:
+    """(time, heading jump in deg or None) of the first EKF yaw reset logged while flying, else None."""
+    if not log.has("EV"):
+        return None
+    t = log.times("EV")
+    ids = np.array([r.get("Id") for r in log.get("EV")], dtype=float)
+    resets = t[ids == EKF_YAW_RESET_EV]
+    if resets.size == 0:
+        return None
+    flying = log.flying_mask(resets)
+    if flying is not None:
+        resets = resets[flying]
+    if resets.size == 0:
+        return None
+    when = float(resets[0])
+    ta, yaw = log.series("ATT", "Yaw")
+    before = yaw[(ta >= when - YAW_JUMP_WINDOW_S) & (ta < when)]
+    after = yaw[(ta > when) & (ta <= when + YAW_JUMP_WINDOW_S)]
+    if before.size == 0 or after.size == 0:
+        return when, None
+    jump = abs((float(after[0]) - float(before[-1]) + 180.0) % 360.0 - 180.0)
+    return when, jump

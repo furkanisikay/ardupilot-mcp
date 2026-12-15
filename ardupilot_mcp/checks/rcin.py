@@ -15,8 +15,10 @@ alone misses most real losses. Firmware 4.x also logs ``RCI2.Flags`` right after
 ``RCIN``: bit 0 HAS_VALID_INPUT ("receiving good RC values") and bit 1
 IN_RC_FAILSAFE (Copter-4.6.3 libraries/AP_Logger/AP_Logger.h RCLoggingFlags,
 LogFile.cpp Write_RCIN). When RCI2 is present it is the authoritative signal; the
-PWM heuristic is the fallback for older logs. Only armed time is judged: a
-receiver with no transmitter on the bench before arming is not a link loss.
+PWM heuristic is the fallback for older logs. Only flight is judged
+(``FlightLog.flying_mask``: armed, and airborne where the log says so): a receiver
+with no transmitter on the bench, or a failsafe tested on the ground, is not an
+in-flight link loss; the firmware's failsafe mode change is still reported.
 """
 
 from __future__ import annotations
@@ -41,6 +43,23 @@ _PRIMARY = ("C1", "C2", "C3", "C4")  # roll, pitch, throttle, yaw
 FLAG_HAS_VALID_INPUT = 1
 FLAG_IN_RC_FAILSAFE = 2
 
+# Copter's radio failsafe in AUTO with FS_OPTIONS bit 0 (RC_CONTINUE_IF_AUTO) takes no action and
+# announces "Radio Failsafe - Continuing Auto" (announce_failsafe, ArduCopter/events.cpp, Copter-4.6.3).
+CONTINUE_AUTO_MSG = "Radio Failsafe - Continuing Auto"
+# Design choice: the announcement belongs to a loss window when it is logged this close to it
+# (RC_FS_TIMEOUT defaults to 1 s; benchmark 145382_0 logs it 0.0 s after the loss began).
+CONTINUE_AUTO_SLACK_S = 1.5
+# Design choice: a loss after whose last window the vehicle kept flying this long did not end the
+# flight. Real logs: the RC losses that ended in a crash stopped 8.5-17 s before the log did; the
+# recovered ones flew on for 217-1065 s.
+MODE_REASON_RADIO_FAILSAFE = 3  # ModeReason::RADIO_FAILSAFE (AP_Vehicle/ModeReason.h)
+FLEW_ON_S = 60.0
+FLEW_ON_FRACTION = 0.9
+RECOVERED_TXT = (
+    f" The link came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after the last loss, "
+    "so the loss did not end the flight."
+)
+
 
 @register_check
 class RCInputCheck(Check):
@@ -57,12 +76,36 @@ class RCInputCheck(Check):
         if log.has("RCI2"):
             times, flags = log.series("RCI2", "Flags")
             if flags.size:
-                return self._flag_findings(log, times, flags.astype(int))
+                found = self._flag_findings(log, times, flags.astype(int))
+                if found:
+                    return found
+                # The receiver kept reporting valid input; one that outputs its own failsafe
+                # values on a dropout (a preset, not "no pulses") is only visible in the PWM.
+                return self._pwm_findings(log, receiver_valid=True)
         return self._pwm_findings(log)
 
     def _flag_findings(self, log: FlightLog, times: np.ndarray, flags: np.ndarray) -> list[Finding]:
+        if not np.any((flags & FLAG_HAS_VALID_INPUT) != 0):
+            # Never a valid RC input in the whole log: no link was lost. The vehicle was driven
+            # without an RC receiver (ArduSub logs RCIN while piloted by a MAVLink joystick,
+            # ArduSub.cpp; a companion computer or GCS can fly any vehicle), or none was connected.
+            return [
+                make_finding(
+                    self.id,
+                    Severity.INFO,
+                    "No RC input in this log",
+                    "The autopilot never received a valid RC input in this log (RCI2.Flags HAS_VALID_INPUT "
+                    "never set). There was no RC link to lose: the vehicle was controlled another way (a "
+                    "MAVLink joystick, as ArduSub normally is, a ground station or a companion computer), or "
+                    "the receiver was not connected.",
+                    time_start_s=float(times[0]),
+                    time_end_s=float(times[-1]),
+                    message_types=["RCI2"],
+                    samples={"valid_input_samples": 0.0},
+                )
+            ]
         lost = (flags & FLAG_HAS_VALID_INPUT) == 0
-        armed = log.armed_mask(times)
+        armed = log.flying_mask(times)
         if armed is not None:
             lost &= armed
         intervals = [
@@ -77,12 +120,23 @@ class RCInputCheck(Check):
         win = (times >= worst.start_s) & (times <= worst.end_s)
         failsafe = bool(np.any((flags[win] & FLAG_IN_RC_FAILSAFE) != 0))
         sev = Severity.CRITICAL if (lost_to_end or worst.duration_s >= 2.0) else Severity.WARN
+        flown_on = not lost_to_end and continued_auto(log, worst.start_s, worst.end_s)
+        recovered = not lost_to_end and not flown_on and flew_on(log, intervals)
+        if flown_on or recovered:
+            sev = Severity.WARN
         fs_txt = (
             " The firmware entered RC failsafe during the loss."
             if failsafe
             else " The firmware did NOT report RC failsafe during the loss — check the failsafe configuration."
         )
         tail = " The link did not recover before the log ended." if lost_to_end else ""
+        if recovered:
+            tail += RECOVERED_TXT
+        if flown_on:
+            tail += (
+                ' The firmware announced "Radio Failsafe - Continuing Auto": FS_OPTIONS told it to fly the '
+                "mission on without the pilot, and the link came back, so the loss did not change the flight."
+            )
         return [
             make_finding(
                 self.id,
@@ -108,16 +162,34 @@ class RCInputCheck(Check):
             )
         ]
 
-    def _pwm_findings(self, log: FlightLog) -> list[Finding]:
+    def _pwm_findings(self, log: FlightLog, *, receiver_valid: bool = False) -> list[Finding]:
         # The primary channels of each RCIN record, kept together.
         times, cols = log.series_many("RCIN", list(_PRIMARY))
         if times.size == 0:
             return []  # not enough channel data to reason about
         stack = np.vstack(cols)  # shape (4, n)
+        if not np.any(stack > NO_SIGNAL_US):
+            if receiver_valid:
+                return []
+            # No primary channel ever carried a stick value: no receiver, so no link to lose.
+            return [
+                make_finding(
+                    self.id,
+                    Severity.INFO,
+                    "No RC input in this log",
+                    f"No primary RC channel ever rose above {NO_SIGNAL_US:.0f} us in this log. There was no "
+                    "RC link to lose: the vehicle was controlled another way (a MAVLink joystick, a ground "
+                    "station or a companion computer), or the receiver was not connected.",
+                    time_start_s=float(times[0]),
+                    time_end_s=float(times[-1]),
+                    message_types=["RCIN"],
+                    samples={"max_primary_us": float(np.nanmax(stack)) if np.isfinite(stack).any() else 0.0},
+                )
+            ]
 
         # All four primary channels simultaneously below the no-signal threshold.
         all_low_b = np.all(stack <= NO_SIGNAL_US, axis=0)
-        armed = log.armed_mask(times)
+        armed = log.flying_mask(times)
         if armed is not None:
             all_low_b &= armed
         all_low = all_low_b.astype(float)
@@ -134,12 +206,40 @@ class RCInputCheck(Check):
 
         in_loss = (times >= worst.start_s) & (times <= worst.end_s)
         min_val = float(stack[:, in_loss].min()) if np.any(in_loss) else float(stack.min())
-        sev = Severity.CRITICAL if (lost_to_end or worst.duration_s >= 2.0) else Severity.WARN
+        # With FS_THR_ENABLE 0 nothing catches a throttle that low: it goes to the motors.
+        fs_off = log.params.get("FS_THR_ENABLE") == 0 and log.meta.vehicle_kind in ("copter", "heli")
+        sev = Severity.CRITICAL if (lost_to_end or worst.duration_s >= 2.0 or fs_off) else Severity.WARN
+        flown_on = not lost_to_end and continued_auto(log, worst.start_s, worst.end_s)
+        recovered = not lost_to_end and not flown_on and flew_on(log, intervals)
+        if flown_on or recovered:
+            sev = Severity.WARN
         tail = (
             " The link did not recover before the log ended, consistent with an RC-loss-induced crash."
             if lost_to_end
             else ""
         )
+        if receiver_valid:
+            tail += (
+                " The receiver kept reporting valid input (RCI2.Flags) throughout, so these are values it "
+                "sent itself: a failsafe preset or a glitch, which the autopilot flies as real stick inputs."
+            )
+        if fs_off:
+            tail += " FS_THR_ENABLE is 0, so the radio failsafe could not catch the low throttle."
+        if recovered:
+            tail += RECOVERED_TXT
+        if flown_on:
+            tail += (
+                ' The firmware announced "Radio Failsafe - Continuing Auto": FS_OPTIONS told it to fly the '
+                "mission on without the pilot, and the link came back, so the loss did not change the flight."
+            )
+        modes = [
+            float(r["timestamp"])
+            for r in log.get("MODE")
+            if isinstance(r.get("timestamp"), (int, float))
+            and any(iv.start_s - 0.2 <= float(r["timestamp"]) <= iv.end_s + 0.5 for iv in intervals)
+        ]
+        if modes:
+            tail += f" The flight mode changed during a drop ({len(modes)} time(s)): the mode channel fell with it."
         return [
             make_finding(
                 self.id,
@@ -147,19 +247,66 @@ class RCInputCheck(Check):
                 "RC signal loss",
                 f"All primary RC channels (C1-C4) dropped together to ~{min_val:.0f} us "
                 f"(below the {NO_SIGNAL_US:.0f} us valid floor) for {worst.duration_s:.1f} s starting at "
-                f"{worst.start_s:.0f} s. Normal flight never drives roll, pitch, throttle and yaw all low "
-                f"at once, so this is the receiver losing signal or outputting a failsafe value.{tail}",
+                f"{worst.start_s:.0f} s ({len(intervals)} drop(s) of {SUSTAINED_S:.1f} s or more). Normal flight "
+                f"never drives roll, pitch, throttle and yaw all low at once, so this is the receiver losing "
+                f"signal or outputting a failsafe value.{tail}",
                 recommendation=(
                     "Check the RC link (receiver power, antenna, range, binding) and verify the throttle "
                     "failsafe (FS_THR_ENABLE/FS_THR_VALUE) actually triggers at this value."
                 ),
                 time_start_s=worst.start_s,
                 time_end_s=worst.end_s,
-                message_types=["RCIN"],
+                message_types=["RCIN", "RCI2"] if receiver_valid else ["RCIN"],
                 samples={
                     "min_pwm_us": round(min_val, 0),
                     "lost_duration_s": round(worst.duration_s, 1),
                     "lost_to_end": 1.0 if lost_to_end else 0.0,
+                    "drops": len(intervals),
                 },
             )
         ]
+
+
+def flew_on(log: FlightLog, intervals: list) -> bool:
+    """Whether the vehicle kept flying FLEW_ON_S after the last loss window ended."""
+    return flew_on_after(log, max(iv.end_s for iv in intervals))
+
+
+def radio_failsafe_recovered(log: FlightLog, ts: float) -> bool:
+    """Whether the radio failsafe raised at ``ts`` cleared (ERR FAILSAFE_RADIO ECode 0) and the
+    vehicle then kept flying FLEW_ON_S."""
+    clears = [
+        float(r["timestamp"])
+        for r in log.get("ERR")
+        if r.get("Subsys") == 5 and r.get("ECode") == 0 and isinstance(r.get("timestamp"), (int, float))
+    ]
+    later = [c for c in clears if c >= ts]
+    return bool(later) and flew_on_after(log, min(later))
+
+
+def flew_on_after(log: FlightLog, end: float) -> bool:
+    """Whether the vehicle kept flying for FLEW_ON_S after ``end``."""
+    t = log.times("ATT")
+    after = t[(t > end) & (t <= end + FLEW_ON_S)]
+    if after.size < 2 or after[-1] - end < FLEW_ON_S - 1.0:
+        return False  # the log (or the attitude record) stopped too soon after
+    flying = log.flying_mask(after)
+    if flying is None or float(np.mean(flying)) < FLEW_ON_FRACTION:
+        return False
+    # A flight the failsafe's own mode carried to its end was ended by the loss: Copter keeps that
+    # mode after the link returns until the pilot changes it (events.cpp failsafe_radio_off_event).
+    stop = next((b for a, b in log.armed_intervals() if a <= end <= b), np.inf)
+    modes = [r for r in log.get("MODE") if r.get("timestamp") is not None and float(r["timestamp"]) <= stop]
+    return not (modes and modes[-1].get("Rsn") == MODE_REASON_RADIO_FAILSAFE)
+
+
+def continued_auto(log: FlightLog, start_s: float, end_s: float) -> bool:
+    """Copter announced it flew the mission on through this loss (FS_OPTIONS bit 0, events.cpp)."""
+    if log.meta.vehicle_kind not in ("copter", "heli"):
+        return False
+    for rec in log.get("MSG"):
+        text, ts = rec.get("Message"), rec.get("timestamp")
+        if isinstance(text, str) and ts is not None and text.strip() == CONTINUE_AUTO_MSG:
+            if start_s - CONTINUE_AUTO_SLACK_S <= float(ts) <= end_s + CONTINUE_AUTO_SLACK_S:
+                return True
+    return False

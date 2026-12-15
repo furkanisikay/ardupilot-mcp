@@ -23,6 +23,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import verdict_for
+from .health import health_owns
 from .util import make_finding
 
 # Substrings (case-insensitive) that mark a line as worth surfacing. Order does
@@ -110,6 +111,8 @@ def _is_notable(low: str) -> bool:
 # (AP_Arming::check_failed, libraries/AP_Arming/AP_Arming.cpp). Only the prefix, not the
 # word anywhere in a line, marks one.
 ARMING_FAILURE_PREFIXES = ("prearm:", "arm:")
+# An ARM record this close to an arm edge is that arm's record.
+ARM_RECORD_SLACK_S = 1.0
 
 
 def _is_arming_failure(low: str) -> bool:
@@ -138,13 +141,21 @@ class StartupMessagesCheck(Check):
         total = len(notable)
         capped = notable[:MAX_FINDINGS]
         findings: list[Finding] = []
+        arms = _arm_times(log)
         for idx, (text, ts, sev) in enumerate(capped):
             label = self._label(text)
+            cleared = _cleared_by(text, ts, arms, log)
+            if cleared is not None:
+                sev = Severity.INFO
             kind = "warning" if sev is Severity.WARN else "note"
             explanation = f'The firmware logged: "{text}". ' + (
                 "This is a pre-arm / configuration / health message the autopilot "
                 "emitted itself; review it before flying."
                 if sev is Severity.WARN
+                else f"The vehicle armed {f'at {cleared:.1f} s' if ts is not None and cleared > ts else 'after it'}"
+                ", and the firmware arms only once every check it runs "
+                "passes, so the condition had cleared; it says nothing about the flight that followed."
+                if cleared is not None
                 else "This is a status note the autopilot emitted; usually informational "
                 "(an anomaly it auto-corrected, a reset, or an info-level event)."
             )
@@ -182,6 +193,10 @@ class StartupMessagesCheck(Check):
                 continue
             if verdict_for(stripped) is not None:
                 continue  # reported by the firmware-verdicts check
+            if health_owns(stripped):
+                continue  # internal errors and watchdog lines: the health check decodes them
+            if _is_arming_failure(low) and not low.split(":", 1)[1].strip():
+                continue  # a bare "PreArm:" (the reason went out in a separate line)
             if _is_routine(low):
                 continue
             key = stripped
@@ -215,3 +230,30 @@ class StartupMessagesCheck(Check):
         clean = text.strip().replace("\r", " ").replace("\n", " ")
         clean = " ".join(clean.split())
         return clean if len(clean) <= 80 else clean[:77] + "..."
+
+
+def _arm_times(log: FlightLog) -> list[float]:
+    """When the vehicle armed, from the armed intervals."""
+    return [a for a, _ in log.armed_intervals()]
+
+
+def _cleared_by(text: str, ts: float | None, arms: list[float], log: FlightLog) -> float | None:
+    """The arming time that cleared an arming refusal logged before it, else None.
+
+    The firmware sends a "PreArm:"/"Arm:" refusal only for a check it runs, and arms only once
+    every check it runs passes (AP_Arming::arm), so a refusal followed by an arm had cleared,
+    whatever ARMING_CHECK leaves out. A forced arm (ARM.Forced 1, the GCS skipping the checks)
+    clears nothing.
+    """
+    if ts is None or not _is_arming_failure(text.strip().lower()):
+        return None
+    # >=: a log opening on the refusal starts its armed span there (FlightLog._opening_arm_time).
+    later = [a for a in arms if a >= ts]
+    if not later:
+        return None
+    forced = [
+        r.get("Forced")
+        for r in log.get("ARM")
+        if r.get("ArmState") == 1 and abs(float(r.get("timestamp", -1e9)) - later[0]) <= ARM_RECORD_SLACK_S
+    ]
+    return None if 1 in forced else later[0]

@@ -6,11 +6,702 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+- `param_audit` (Copter): **a throttle-based harmonic notch that cannot follow the motors**
+  (WARNING). With INS_HNTCH_MODE 1 the notch centre moves with the square root of throttle over
+  INS_HNTCH_REF; when REF is at least twice the learned hover throttle the notch sits far below
+  the motor noise in hover. Forum log 139585, whose cause was this setting, now has it first
+  (benchmark: top finding 43 to 44 of 74, cause first 41 to 42 and in the top three 49 to 50 of
+  67).
+- `config`: **an arm/disarm switch that disarmed the vehicle as the RC link returned** (CRITICAL).
+  When the switch disarms the vehicle in flight within 10 s of the radio failsafe clearing, the
+  failsafe had done its job and the switch channel brought the vehicle down; the finding says how
+  soon after the clear it happened, which switch channel RCIN shows in its disarm position (read
+  as the firmware does: RCn_REVERSED only with RC_OPTIONS bit 7, no pulse below 800 us), and how
+  to test the receiver's failsafe output. The events check's in-flight disarm at that moment names
+  it as the explanation. Forum logs
+  135872 and 141707 now carry their cause in the top three (cause in the top three 45 to 47 of 59);
+  none of the 24 other switch disarms in flight comes within 30 s of a failsafe clearing.
+- `thrust_loss` (Copter): **a motor that failed on a copter with power to spare** (CRITICAL).
+  Copter's own thrust-loss check judges only a level, controlled copter sinking at high throttle,
+  so it stays silent on a copter that hovers low in its range or tips over at once. When one motor
+  is held at its maximum output for a second while the others have headroom and the opposite motor
+  is lowest, the attitude was under control for the half second before that motor reached
+  maximum, and the attitude error then passes 30 degrees tilting toward that motor's side, the
+  finding names that motor. Forum log 138968, where motor 1 stopped at a 15% hover, had no
+  critical finding at all and now leads with it; the motor-failure logs 138534 and 146546 now lead
+  with the failed motor instead of the attitude loss it caused. Category first 37 to 40, in the
+  top three 47 to 50; cause first 39 to 40 and in the top three 43 to 45 of 59. The pattern
+  appears in no flight without a thrust loss. An attitude loss that starts within 5 s of a thrust
+  loss beginning names it as its explanation.
+- `motors` (Copter): **underpowered** (WARN). A copter that hovers at 62% throttle or more
+  (MOT_THST_HOVER, else the in-flight median of CTUN.ThO) has little thrust left for climbing,
+  wind and attitude corrections; ArduPilot calls 0.2-0.6 the usual range. A thrust-loss finding
+  on such a copter names it as the explanation and follows it; at 0.6875, where the firmware stops
+  learning MOT_THST_HOVER, the finding says "at least" unless the value was set by hand with
+  learning off. Forum log 144361, labelled underpowered
+  (hover 0.6875), now leads with its cause: cause in first place 33 to 34 and in the
+  top three 36 to 37 of 48. No other log changes.
+- `firmware`: **a battery failsafe the pilot overrode** (WARN). When the pilot or ground station
+  takes the mode back within 30 s of a battery failsafe's mode change and the vehicle stays armed
+  for a minute or more, the finding says so, with how long it flew on. Benchmark log 140954_0,
+  whose pilot cancelled the RTL and flew 599 s more until the pack collapsed, gets it; no other
+  log does.
+- `config` (Plane): **a reversed flap input** (WARN). When the RC flap input (RCx_OPTION 208) is
+  reversed and the log shows the flaps fully out with that switch at the low end of its range for
+  2 s or more armed, the flap direction was set on the input instead of the servo, so an RC
+  failsafe moves the flaps the wrong way. Benchmark log 141676_0, whose flaps behaved exactly so,
+  now leads with it: top-1 25 to 26, cause in first place 22 to 23 and in the top three 30 to 31
+  of 41.
+- `param_audit` (Copter): **initial tuning parameters never set** (WARN). PARM.Default (4.1 and
+  later) holds each parameter's firmware default. When the rate PIDs, gyro filter, MOT_THST_EXPO,
+  MOT_BAT_VOLT_MAX/MIN, acceleration limits and harmonic notch (at least 12 of these 17 logged)
+  are all still at their defaults, the copter was never set up for its airframe; the finding says
+  when that left out voltage compensation or the notch. Forum logs 146609 and 144361, where
+  experts said the parameters were at defaults, and benchmark 144427 get it; every other copter
+  log on the benchmark and 4 forum pools changed 4 or more of them. The benchmark is unchanged.
+- `calibration` (Plane): **an attitude estimate mirrored against the GPS motion** (CRITICAL). A
+  plane banks into its turns and pitches with its flight path. When, in at least 100 samples of
+  banked, turning flight, 90% bank away from the turn the GPS course shows and the pitch moves
+  against the GPS flight path (negative correlation), the board is mounted differently from
+  AHRS_ORIENTATION and every stabilized mode corrects the wrong way. Forum log 33501 (an expert
+  named the orientation; the plane dove in RTL while its attitude read nose-up) banks against
+  1596 of 1596 turns with a correlation of -0.90 and now leads with this; of the 12 other plane
+  logs with enough turns the highest share is 0.64. The benchmark is unchanged.
+- `param_audit` (Plane): **flew below AIRSPEED_MIN at full throttle** (WARN, timed). When the
+  airspeed sensor read below AIRSPEED_MIN (ARSPD_FBW_MIN before 4.5) while the throttle output sat
+  at THR_MAX, in flight, for 10 s without a break, the plane could not reach the slowest speed it
+  is set to fly: under-powered, too heavy, or flying that close to the stall. Forum log 143696
+  (an expert found it flying near the stall with the throttle pinned) holds it for 46 s; every
+  other plane log on the benchmark and 4 forum pools for 2.3 s at most, during the launch. Logs
+  without an airspeed sensor in use are not judged. The benchmark is unchanged.
+- `attitude` (Plane): a roll critical now says when **the roll surfaces were not correcting**:
+  the aileron output (`AETR.Ail`, before the flaperon/elevon mixers) stayed within 5% of neutral
+  for 3 s or more while roll was over 15 deg off its target in a fixed-wing mode. When the speed
+  scaler (`AETR.SS`) sat at its 0.001 floor while the GPS ground speed was above `AIRSPEED_MIN`,
+  it names that too: ArduPlane holds the surfaces in VTOL-assisted flight when the airspeed
+  estimate is low, and the estimate (`CTUN.As`) was near 0. Forum log 146120 (a Y3 tilt-rotor
+  with no airspeed sensor that rolled in 12 s after switching to FBWA) now says so, with the
+  estimate at 0.0 m/s and the ground speed at 17 m/s; its flaperons only reproduced the flat
+  aileron. On the other 28 plane logs of the benchmark and pools the longest such run was
+  0.3 s. The note never changes the severity; the benchmark is unchanged.
+- `attitude` (Copter): **a lean target swung by the velocity loop** (WARN). AC_PosControl adds its
+  horizontal velocity PID output to the path's acceleration and turns the sum into the roll/pitch
+  target, and PSCN/PSCE log both (TA and DA). When, in 30 s windows of position-controlled flight,
+  what the velocity loop adds swings by at least 0.7 m/s^2 RMS (about 4 deg of lean, steady wind and
+  drag lean removed) while the attitude follows its target within 0.55 of that swing, in at least
+  6 windows and half of all, the warning says the roll/pitch target is moving because the velocity
+  loop is, and names the parameters for the log's firmware (PSC_NE_VEL_P/I/D, WP_ACC, WP_JERK in
+  4.7; PSC_VELXY_P/I/D, WPNAV_ACCEL, WPNAV_JERK before) with their values. The benchmark's "Pitch
+  peaks in AUTO turns" (145382_0), where the expert blamed the velocity loop and called the attitude
+  tune fine, had only EKF, RC and GPS warnings; it now leads with "Velocity loop swinging the lean
+  target (AUTO)" at 26 s (27 of 36 windows, 0.88 m/s^2, 1.8 deg attitude error). None of the other
+  24 copter logs with a 30 s PSCN window in the benchmark and forum pools gets it. Benchmark: top-1
+  24 -> 25, top-3 32 -> 33, cause top-1 21 -> 22, cause top-3 29 -> 30, false criticals unchanged.
+  Fitted on that one log, so how often it finds the next one is not known yet.
+- `attitude` (Copter, heli): a lean warning or critical now **names the motor that lost thrust**
+  when one corner fell at full output: just before the lean error passed 30 deg, that motor was
+  at full output and the opposite one at minimum for at least 0.3 s, yet the body kept turning
+  toward it against the rate the controller demanded. Copter's own thrust-loss check stops judging
+  past 30 deg of error, so a sudden motor, ESC or propeller failure that flips the copter in under
+  a second had no finding naming the motor. Forum logs 146546 and 138534, where experts named
+  motor 1 and motor 2, now say "Attitude tracking failure (roll) as motor N lost thrust" and lead
+  the recommendation with inspecting that motor. Every other copter lean finding in the benchmark
+  and 29 forum logs shows the pattern for 0.2 s or less, or moving between corners, and gets no
+  note; the benchmark is unchanged. The note never changes the severity.
+- `motors` (Copter): **a yaw spin against the controller right after takeoff** (CRITICAL). When,
+  in every flight of the log and within 2 s of leaving the ground, the copter yawed beyond 30 deg/s
+  one way for 0.3 s while the yaw demand and the yaw output (RATE.YDes, RATE.YOut) pointed the
+  other way, peaking at 90 deg/s or more, the yaw correction is feeding its own error: the motors
+  or props turn opposite to what FRAME_TYPE assumes. The recommendation names the reversed frame
+  types and the motor direction check. Benchmark log 144952_0 (a props-out build on FRAME_TYPE 1,
+  both flights spinning 1.1 s after takeoff, fixed with FRAME_TYPE 18) led with a pitch failure
+  and now leads with this. Across the benchmark and 4 forum pools (53 copter logs) no other log
+  fires; the nearest stretch starts 5.8 s after takeoff in one flight of two. The benchmark scorer
+  counts this title as naming a configuration cause as well as a motor one.
+- `gps`: **a receiver at the edge of 5 Hz whose late frames made it unhealthy** (WARN, timed).
+  The slow-receiver warning needed the firmware's timing rule to fail for 10% of the armed time.
+  Below that, a receiver is now reported when the rule failed at any moment (ArduPilot then shows
+  "Unhealthy GPS"), or when its late frames were followed within 0.5 s by the EKF's position test
+  ratio rising above 0.8, at least twice and for at least half of those rises. Benchmark log
+  142202_0 (an Emlid receiver at 202 ms, "Unhealthy GPS" with good satellites, fixed by enabling
+  fewer constellations) had no finding at all; it now leads with this one. In 142202_1 each of the
+  four EKF position rejections came 0.1 s after a late frame, and the finding now names the
+  receiver. No other benchmark or forum log is reported.
+- `gps`: **a GPS the pilot switched off is not a lost fix.** With a GPS Disable aux switch
+  (RCx_OPTION 65) high, ArduPilot logs GPS.Status as NO_FIX whatever the receiver sees, and it
+  announces every switch move ("RC14: GPSDisable HIGH"). Those windows no longer count as a fix
+  loss; when nothing else is left, an info finding says how long the pilot had the GPS off, and a
+  real loss outside them stays critical and says the switched-off time was left out. Forum log
+  146546 (a VIO copter flying with the GPS switched off for most of the flight) led with "GPS lost
+  3D fix" (critical, 398 s); it now leads with the roll failure the expert explained. No benchmark
+  log uses the switch, so the benchmark is unchanged.
+- `gps`: **a vertical velocity that lags the receiver's own altitude** (WARN, per receiver). In
+  10 s windows of flight with vertical motion, the climb rate of GPS.Alt is lined up with GPS.VZ;
+  when every window (at least three) needs VZ shifted 0.3 s or more later, the finding names the
+  receiver and the lag. ArduPilot's EKF gives a GPS sample's position and velocity the same delay,
+  so it fuses such a vertical velocity late and no GPS_DELAY_MS setting can fix it; with
+  EK3_SRC1_VELZ = 3 the height estimate trails the real climb. Benchmark log 145422_0 (a RemoteID
+  module relaying GPS data, altitude oscillating) shows 0.40-0.50 s on GPS2, the receiver in use
+  all flight. On the other 46 benchmark and 7 forum logs, the 29 receivers with three or more
+  such windows show at most 0.05 s in their least-lagged window (single windows reach 0.85 s,
+  hence the every-window rule); 29 more had too little vertical motion to be judged. It compares
+  the receiver with itself, so a device that delays its altitude and velocity alike is not caught.
+  It leaves every benchmark score unchanged: the finding holds for the whole flight, so it has no
+  time and is listed after 145422_0's timed warnings, at sixth place.
+- Incident timeline (Plane): **the moment a plane hit the ground**. Plane has no crash check of
+  its own, so a plane log had no impact unless it ended armed or a flare touched down hard. A
+  stop from flying speed (8 m/s to under 1 m/s within 2.5 s) with a jolt of 40 m/s^2 or more,
+  after sinking at 4 m/s or faster, is now the impact, and what happens on the ground afterwards
+  is listed after it. On the 13 benchmark and 4 forum Plane logs it marks 3 of the 8 labelled
+  crashes and forum 128317's dive into the ground (sinking 5.1-13.2 m/s, jolts 71-92 m/s^2), and
+  nothing else: a MANUAL glide-in with the throttle cut (2.4 m/s, 43 m/s^2) is not marked. The
+  other crashes have no such stop in the log. Benchmark log 142491_1 now names its cause first.
+- Incident timeline (Plane): **a plane log that ends in a dive** has its impact at the end of the
+  recording. When the last second of an armed plane's log still shows the first GPS receiver, with
+  a 3D fix, at 8 m/s or more and sinking 4 m/s or more, the recording stopped within a fraction of
+  a second of the impact, before or after it (a caveat says so). Such logs carry no arm records at
+  all (LOG_DISARMED=0), so "log ended while armed" could not mark them. It marks 4 of the 5 labelled
+  plane crashes the stop rule misses (117787_0, 117787_1, 137589_1, 141884_0: 18.9-39.5 m/s,
+  sinking 6.5-67.2 m/s), so the timeline now has an impact for 7 of the 8 labelled crashes. The
+  other 13 benchmark and forum plane logs (and forum VTOL crash 146120_0) end at rest, at most
+  0.2 m/s on the 8 that did not crash and 0.9 m/s on any, so this rule leaves them alone; none of
+  them ends in normal flight, so that case is untested on real logs. 143223_0 stays unmarked: its
+  GPS had no fix during the 3 s flight and the IMU jolt was 39 m/s^2. Checked afterwards on 30
+  newer forum logs: it marks three plane crashes (143625, 143698 and 33501's nose dive) and no
+  other log. It leaves every benchmark score unchanged: the impact is the last moment of the log,
+  so only one finding (an EKF warning in 117787_0's last sample) starts after it.
+- `attitude` (Copter, heli): a lean warning or critical now says when it **began as an uncommanded
+  oscillation**: at least four roll- or pitch-rate swings in alternating directions (RATE, averaged
+  to 10 Hz, each above 30 deg/s) running into it while the attitude target moved less than 15 deg.
+  That is the controller overcorrecting (gains, filters or acceleration limits too aggressive for
+  the airframe, or a flexible frame), and the recommendation leads with the retune. It only adds to
+  an existing lean finding and never changes its severity. Benchmark: the 50 kg copter of 145571_0
+  (6 roll swings growing from 58 to 228 deg/s, target within 2.7 deg) now names the oscillation in
+  its top three (cause top-3 24 -> 25 of 41), and 141734_0 (labelled with large oscillations) gets
+  the note on its existing critical; top-1, top-3 and false criticals are unchanged.
+- `motors` (Copter): **yaw imbalance**, a yaw controller output held to one side for 90% of the
+  flight (RATE.YOut beyond 0.15 of full authority). The motors were fighting a constant yaw
+  torque: twisted or misaligned motor mounts, a motor or prop making more torque, a badly
+  calibrated ESC. Copter's own "Yaw Imbalance" message waits for the yaw I term to reach 75%
+  of its maximum; both benchmark logs labelled with a mechanical yaw bias (128873_2, 141734_0)
+  stayed below that and now show it in the top three. No other benchmark log is flagged.
+- `calibration` (Copter, heli): **a stick that rests outside its trim deadzone**. ArduPilot reads
+  no input while a stick is within RCn_TRIM +/- RCn_DZ; a resting stick outside that band is a
+  constant roll, pitch or yaw command, so Loiter drifts and the nose turns away in Auto. The
+  finding names each channel, where it rests and for how much of the armed time. It is the
+  labelled cause of four benchmark logs (143210_0, 145232_0, 145429_0, 145429_1) and appears on
+  no other benchmark log.
+- `attitude` (Plane): a critical now says when the **rate controller's integrator held the surface
+  against the demand**. The roll and pitch controllers command the aileron and elevator as the sum
+  of their P, I, D and FF terms (PIDR / PIDP); when the I term pointed the other way and outweighed
+  the rest for most of the failure's first 1.5 s, the surface never moved the way the demand
+  asked. Forum 128317 (a FBWA dive that did not pull out): 13 deg of down elevator held by the
+  integrator against 10 deg of pull from the other terms, so the elevator only crept back to
+  neutral, as the pilot saw. It also appears on the benchmark's 117787_0 and 137589_1, and on no
+  flight that ended normally.
+- `param_audit` (Copter, heli): **no EKF yaw source for compass-less flight**. With no compass in
+  use, EK3_SRC1_YAW must name another yaw source on a Copter: GSF (8), GPS yaw (2, 3) or
+  ExternalNav (6). The EKF sources page says Copter needs it set explicitly, unlike Plane.
+  Benchmark log 138886 (an in-flight yaw reset that tilted the copter, EK3_SRC1_YAW=0 with every
+  compass off) now names it; the three compass-less copters among the validation logs that set
+  EK3_SRC1_YAW=8 stay clean.
+- `landing` (Plane): **a flare that did not slow the descent**. For each automatic-landing flare
+  the firmware announces ("Flare 2.0m sink=1.92 ..."), the check follows TECS.dh to the
+  touchdown and reports a flare that reached the ground still sinking at half its starting rate
+  or more, with the flare's height, its time to the ground, LAND_FLARE_ALT / LAND_FLARE_SEC,
+  the TECS_LAND_SINK target and the touchdown jolt. The touchdown of the log's last such flare
+  is the incident's impact, so what happens on the ground afterwards is listed after it. Forum
+  log 142129 (flare started too low, fixed by raising LAND_FLARE_ALT) now names its cause: 2.07
+  and 1.36 m/s at touchdown against a 0.25 m/s target. Validated on 26 flares in 23 Plane logs,
+  21 of them downloaded for this: the 12 soft touchdowns stay clean, all 8 reported flares hit
+  the ground at 26-81 m/s^2, and four hard touchdowns that kept less of the sink are missed. The
+  benchmark counts it towards the configuration category, as it names the flare parameters.
+- `attitude` (Plane): a loss of control that began above AIRSPEED_MAX, on a flight that spent
+  much of its time there, now says the speed it began at and how much of their tuned deflection
+  the surfaces had (SCALING_SPEED / airspeed, Plane::calc_speed_scaler). The report's first
+  finding then points at the airspeed parameters instead of leaving them four findings down:
+  forum logs 137589 (a wing at 50 m/s on AIRSPEED_MAX 28, surfaces at 0.30x) and 142491
+  (TAKEOFF at 27 m/s on AIRSPEED_MAX 22, 0.56x), where the thread traced the crash to
+  SCALING_SPEED and the airspeed range. It states the measurement only: forum log 136852, whose
+  thread blamed roll tuning, shows the same.
+- `esc` (QuadPlane): **VTOL motors lost power while still commanded**. A QuadPlane's VTOL motors
+  run the multicopter motor library under Q_ parameters (Q_M_SPIN_MIN, Q_M_PWM_MIN/MAX) on the
+  outputs whose SERVOn_FUNCTION is a motor; the copter power-cut test now runs on them, and ESC
+  temperatures are read on planes too. Forum log 142142 (a 4-in-1 ESC overheating in an enclosed
+  fuselage: 46 A to 0 A with the motors at 1800+ us) now opens with it; no other of the 38
+  plane logs triggers it.
+- `config`: **an arm/disarm switch on a stick channel** (RCx_OPTION ArmDisarm, ArmDisarm with
+  AirMode or Arm/Emergency Stop on the roll, pitch, throttle or yaw channel of RCMAP_*): a stick
+  movement then disarms the vehicle in flight. An in-flight disarm by RC switch with this set is
+  a WARN that names the stick, not a commanded INFO. Found by forum thread 144992 (RC4_OPTION 153
+  on the yaw stick of a QuadPlane); no other of the 145 validation logs has it.
+- `firmware` (QuadPlane, Plane 4.7+): **VTOL thrust loss** ("Potential VTOL Thrust Loss (n)",
+  CRITICAL, with the suspect motor). The copter `thrust_loss` check does not run on a plane, so
+  this message went unreported beyond its ERR record. The QuadPlane transition-failure and VTOL
+  assist messages are now confirmed on real forum logs (140907, 142096, 143642, 143882).
+- `gps`: **poor reported accuracy in flight**. EKF3 starts using a GPS only once its horizontal
+  accuracy is within 5 m and holds it to 1.3 times that once in use (EK3_CHECK_SCALE scales
+  both); GPA.HAcc outside that for 10 s at a stretch in flight is a WARN. On the benchmark it
+  fires only on 141345_0, the GPS glitch that corrupted the height before the crash.
+- Vibration compensation (FAILSAFE_VIBE, "Vibration compensation ON") now says what the measured
+  vibration was in the 3 s before. The firmware triggers it from the EKF's vertical innovations,
+  not from the vibration level, and on the benchmark and forum logs it split cleanly: peaks of
+  57 m/s^2 and more with clipping at crashes and tumbles, at most 15 m/s^2 with no clipping
+  where the helpers found a height-estimate cause (a GPS glitch, poor GPS accuracy, prop wash on
+  the barometer, an oscillating altitude controller). In the second case the finding says
+  vibration did not trigger it and points at those causes.
+- `gps`: **a receiver too slow for the autopilot**. AP_GPS counts a frame more than 245 ms after
+  the last as delayed and holds the receiver unhealthy after two in a row or with an average
+  of 215 ms; the same rule is applied to GPA.Delta, and a receiver unhealthy by it for 10% of the
+  armed time is a WARN. It fires on one benchmark log: two NMEA receivers at 1 Hz (138886_0),
+  which ArduPilot does not configure itself.
+- `power` (multirotor): **the battery monitor is not reading the flight pack**. A configured
+  voltage-and-current monitor whose current never reaches 1 A over 10 s of flight, or whose
+  voltage stays under 4 V, is wired or set up wrong, and the capacity failsafe, current-based
+  compass compensation and the voltage failsafe work from a wrong number (WARN). It fires on
+  two benchmark logs with unconfigured sensors (141734_0, 144203_1) and one forum log reading
+  0.11 V in flight.
+- `health` check: **the flight controller was reset by its watchdog**. The firmware writes
+  WDOG only on the boot after a watchdog reset; the finding names the fault type (a hard fault
+  is CRITICAL, as the wiki calls it extremely serious), the fault line and task, and whether
+  the vehicle was armed or its safety switch off at the reset. A telemetry log's `WDG:` text
+  is read too. The same check reports a main loop stalled while armed (MON, WARN at the
+  firmware's 500 ms main_loop_stuck line) and internal errors decoded by name from PM.InE or
+  the "Internal errors 0x.." message, which the startup-message check no longer repeats.
+  Validated on four forum watchdog logs; no benchmark log changes.
+- Logging advice for Plane and Rover. Which LOG_BITMASK bit to turn on for a missing message
+  was given for Copter only, as the bit numbers differ; Plane and Rover now get their own
+  (Plane RC bit 13 and COMPASS 10, Rover RC 14 and COMPASS 11, from each vehicle's defines.h).
+- `firmware` (QuadPlane): a forward transition that timed out ("Transition failed, exceeded time
+  limit", CRITICAL, with the QLAND/QRTL it triggers counted as a failsafe mode change) and the
+  VTOL motors assisting fixed-wing flight for low altitude or a large attitude error (WARN).
+- `baro` check (multirotor): **the barometer follows the throttle**. Against the GPS altitude,
+  with the slow drift between them removed, a baro reading that rises and falls with CTUN.ThO
+  is prop wash or duct airflow on the barometer, which makes altitude hold surge. It fires on
+  the two benchmark flights of the cinewhoop whose thread found exactly this (145480) and on no
+  other log.
+- `circling` check: **toilet bowling**, which the README listed as not detected. In LOITER,
+  POSHOLD or QLOITER, the position error (PSCN/PSCE) turning the same way around a still target
+  (a target the pilot moves faster than 2 m/s is not judged), orbit after orbit; the wiki ties it
+  to a compass problem. Validated on a forum QuadPlane that
+  toilet-bowled once a fan was fitted (3.8 turns) against its log without the fan (0.3) and the
+  48 benchmark logs (at most 0.8).
+- `esc` check (multirotor). **Motors lost power while still commanded**: the battery current
+  collapses in flight while the motor outputs still ask for thrust, the pack voltage holds and
+  the log keeps running, so only the ESCs stopped drawing power (an ESC protection shutdown or
+  a failed ESC power feed). This is the signature the forum's helpers diagnose by hand; on
+  the 48 benchmark logs it fires only on the labelled ESC-overheating crash (132194_0).
+  **Hot ESCs**: ESC telemetry temperatures held at or above 80 degC, the bottom of BLHeli_S's
+  programmable thermal-protection range (WARN above its 140 degC top); a reading already that
+  high on a stopped motor at power-on is named and not judged.
+- `param_audit`: MOT_BAT_VOLT_MAX / _MIN that the pack never enters. The firmware clamps the
+  resting voltage into that range before scaling thrust, so a pack above MAX all flight (a 12S
+  pack with the 6S default left in) gets no voltage compensation, and one below MIN gets its
+  gains raised all flight. Found on one benchmark log (140954_0).
+- `param_audit` (Plane): **flew far above AIRSPEED_MAX** (CTUN.As above it for 20% of the flight
+  or more), with the surface speed scaling that results (SCALING_SPEED / airspeed, as
+  `calc_speed_scaler` applies it), and **AIRSPEED_MAX not above AIRSPEED_MIN**. On the
+  benchmark it fires on the six plane logs whose threads found the airspeed parameters wrong
+  for the airframe and on one with MAX 8 below MIN 9, and on no other plane.
+- `param_audit`: an EKF3 primary height source of GPS or rangefinder (EK3_SRC1_POSZ 3 / 2) is
+  noted with what the EKF sources page says of it; a GPS glitch corrupts a GPS height directly.
+- `events`: a disarm while still flying, with who did it (ARM.Method decoded: switch, rudder,
+  GCS, a failsafe, ...). An autopilot-initiated one (a failsafe or termination) is a WARN; a
+  commanded one is INFO, since it is most often the pilot's emergency stop after control was
+  lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
+
 ### Fixed
+- `timing`: **a logging gap the logger counted as dropped writes** is a note, not a warning.
+  When the logger's dropped-message count (DSF.Dp) rises across the gap, the log device fell behind and
+  the writes were discarded while the vehicle kept running; the finding gives the count. Forum log
+  127472 (15280 messages dropped over a 1.8 s gap, worst loop 30 ms) and two others lose 4 gap
+  warnings; benchmark scores are unchanged.
+- `power`: with BATT_FS_VOLTSRC 1 the check judges the larger of the logged voltage and resting
+  voltage, as the failsafe does. Firmware 4.1 and later log the raw resting estimate, which stays at
+  0 V without a current sensor, so a healthy pack could be reported as having reached critical
+  voltage.
+- `config`: on firmware before 4.3 a pulse of 900 us or less is not read as a switch position
+  (RC_MIN_LIMIT_PWM was 900 us then, 800 us from 4.3).
+- `param_audit`: the throttle-notch reference is not called wrong when the throttle actually flown
+  agrees with it; with MOT_HOVER_LEARN 0 a hand-set MOT_THST_HOVER can be stale.
+- `rcin`, `firmware`, `events`: **an RC loss the vehicle flew on from** is a warning, not a
+  critical finding. When the link came back (and the radio failsafe cleared) and the vehicle was
+  still flying a minute later, the loss did not end the flight. Forum log 142836, whose flight
+  controller lost power 18 minutes after a 2.6 s loss, now leads with the recording that stopped
+  in the air (benchmark: top finding 44 to 45, cause first 42 to 43 of 67, false criticals 37 to
+  35); RC losses that ended in a crash stopped 8.5-17 s before their logs did and stay critical,
+  and so does a loss whose failsafe mode (RTL, LAND) was still flying the vehicle when it ended.
+- `attitude`: **"Heading not held" at the firmware's cap** no longer reads as the full error. The
+  firmware never lets its heading target lead the actual heading by more than 45 degrees (before
+  4.5, 120 degrees over ATC_ANG_YAW_P) and drags the target along past that, so a logged error at
+  the cap means the heading ran further off. 11 of the 18 such findings on the forum logs sit at
+  45-48 degrees and four older-firmware logs at their 27 or 33 degree cap; all now say so.
+- `flight_log`: **a log that opens already armed** after a refused arming is no longer read as
+  armed from its first sample. When the log persists past a refused arming and the vehicle is
+  armed later in that recording, the arm record can be missing; the armed span now starts at the
+  end of the last logging pause before the first flight event (on Copter a pause of 0.5 s or more
+  that ends at the MODE record Copter writes on arming, elsewhere one of 5 s or more), and never
+  before an "Arm:" refusal logged ahead of the flight. Eight logging-gap warnings over the
+  refused-arming pause disappear from five forum logs, and forum log 146609, armed at 17.3 s, has
+  its refused arming in LAND mode as a note: the vehicle armed after it. That warning had put a configuration finding in that log's
+  first three by accident (its cause, default tuning, is not there), so the benchmark's
+  category-in-top-three count falls from 55 to 54.
+- `firmware`: **"EKF variance" after a landed disarm** is no longer reported. The firmware sends
+  it on the ground once the vehicle is disarmed and the filters settle; it is only kept when the
+  vehicle was still armed or was disarmed in flight. Three forum logs lost a false warning.
+- `power`: **a battery failsafe set to judge the resting voltage** (BATT_FS_VOLTSRC 1) is now
+  checked against the resting voltage (BAT.VoltR) instead of the raw one. Forum log 144337 lost a
+  low-voltage warning that the firmware never acted on.
+- `gps`: the update-rate check no longer calls the GPS unhealthy for the first half minute of a
+  log that starts with one slow frame. The firmware's running average of the frame gap has run
+  since boot, so it is now seeded with the log's median gap instead of its first frame. Forum log
+  145303 (opened at arming, first gap 600 ms, then a steady 200 ms) lost a false warning; no
+  other log changed.
+- `consequences`: **a recording cut by a crash** is listed after the loss of control that led
+  to it. "Recording ended while armed" is dated from the arm, so it led every report whose log
+  ended armed; when a loss of control runs up to the end of the log, the crash cut the
+  recording and now comes first. A log that stops in the air with no loss of control keeps the
+  cut recording first. Benchmark log 145571_0 now leads with its roll oscillation: top-1 28 to
+  29, cause in first place 28 to 29 of 41.
+- `consequences`: **an attitude loss during an earlier yaw imbalance** is listed after it. A
+  constant yaw correction held all flight is a mechanical fault (twisted mounts, mismatched
+  motors) that was already there when the attitude was lost. Benchmark logs 128873_2 and
+  141734_0, both caused by a yaw bias, now lead with it: cause in first place 26 to 28 of 41.
+- `calibration`: **a stick resting off its trim for 2% of the armed time** is reported (was
+  5%). Benchmark log 143210_0's roll stick rested at 1383 us against a trim of 1495 for 4.6% of
+  the flight, the axis the expert named, and was missed; it is now listed with the pitch stick.
+  No other log on the benchmark or the forum pools rests off its trim at any share.
+- `consequences`: **an EKF critical inside an attitude excursion past 30 degrees** is a WARN,
+  even when the excursion was an oscillation that never held 30 degrees for a full second.
+  Benchmark log 145571_0 (a roll oscillation that flipped a 50 kg copter) no longer reports its
+  compass rejection as a separate critical fault: false criticals 21 to 20.
+- `consequences`: **an EKF velocity or position rejection inside an earlier compass rejection**
+  is listed after it. A yaw pulled off by bad magnetometer data makes the EKF's predicted
+  velocity disagree with the GPS, so the compass is the first thing to check. Benchmark log
+  144128_0 (ground magnetic anomalies behind a flyaway) leads with the compass: cause in first
+  place 25 to 26 of 41.
+- `consequences`: **EKF position rejections caused by late GPS frames** are listed after the
+  GPS finding that traced them. When the update-rate finding showed the EKF rejected positions
+  right after the receiver's late frames, the EKF finding now says the receiver is the cause to
+  fix first. Benchmark log 142202_1 leads with its slow receiver: top-1 27 to 28, cause in first
+  place 24 to 25 of 41.
+- `consequences`: **an EKF critical that starts after the motors lost power** is a WARN that
+  says so, as one inside an attitude failure already was. When the ESCs stop driving, the craft
+  falls and the EKF's test ratios jump; the estimator did not cause that. Benchmark log 132194_0
+  (an ESC thermal shutdown) loses its false EKF critical: false criticals 22 to 21.
+- `gps`: **GPS findings on a vehicle flying on another position source** are INFO. When the
+  EKF announced that it fused optical flow, external nav or range beacons and never announced
+  using the GPS, a missing fix, a satellite drop or a high HDOP was not a fault in what the
+  flight navigated on. On the three indoor optical-flow logs (145616_0/1/2) the GPS no longer
+  leads; 145616_1 now leads with its EKF height fault: top-1 26 to 27, cause in first place 23
+  to 24 of 41, false criticals 23 to 22. "Started relative aiding" counts too, and when the
+  log missed those lines (they go out when aiding starts, often before logging), the EKF's
+  status word answers instead: in flight a relative position with the optical-flow takeoff
+  flag, never an absolute position and never the using-GPS flag. That reaches two more
+  optical-flow logs, benchmark 145352_0 and forum log 144522_0. The category top-3 count goes
+  33 to 34 (a post-flight EKF note now sits in 145352_0's first three); the cause scores do
+  not move.
+- `firmware`, `events`: **a battery failsafe at the low level is a warning.** The "Battery
+  Failsafe" announcement and ERR FAILSAFE_BATT were always critical, but ArduPilot raises them for
+  both levels. The battery's own status line just before says which one fired ("Battery 1 is low"
+  or "is critical"); the low one, the planned land or return at the end of a pack, is now a
+  warning, while a critical line or no line keeps it critical. Benchmark logs 143837_0 and
+  145352_0, whose packs reached the low level after the flight had gone wrong for other reasons,
+  lose a false critical (25 to 23); 140954_0, which went on to the critical level, keeps its.
+- `vibration`: **a few seconds of flight ending in a crash is not critical vibration.** The "10%
+  of the flight above 60 m/s^2" rule made a critical out of half a second of spikes when the
+  flight lasted only a few seconds. The share now also needs 2 s above 60 m/s^2 in total, the same
+  floor a single run needs. Forum logs 143710_0 (3.5 s in the air) and 143330_0 (5.8 s), the only
+  two critical vibration findings on the benchmark and 4 forum pools, drop to warnings; in
+  143330_0 the roll the copter could not hold now comes first. The benchmark is unchanged.
+- `power`: **a voltage sag under load cut short by the end of the log is not a low battery.** A
+  run below BATT_LOW_VOLT or BATT_CRT_VOLT that was still going when the log ended counted even
+  when the pack was full and only sagging under current. It now needs the firmware's resting
+  voltage (BAT.VoltR, when logged) below the threshold too. Forum log 143625_0 (a full 4S pack at
+  13.4 V under 34 A, resting voltage 15.1 V or more) loses its low-battery warning, so its
+  timeline now starts at the roll the ailerons could not hold; benchmark log 144952_0 loses one
+  as well. The benchmark numbers are unchanged.
+- `timeline`: **a vehicle that lay still and armed to the end of the log did not crash at the
+  end.** The end of such a log was taken as the impact. When the first IMU and GPS show no motion
+  for the last 5 s or more, the impact is the jolt of 40 m/s^2 or more in the 3 s before the
+  stillness began; without one the vehicle landed and the log has no impact, and a caveat says
+  so. Forum log 142142_0 (a VTOL whose motors lost power) moves its impact from 554.4 s to the
+  487.8 s jolt, 0.6 s after the power loss; benchmark log 143955_0, which landed and sat armed
+  for 79 s, no longer shows an impact. The benchmark numbers are unchanged.
+- `timeline`: **a vehicle disarmed in the air and still falling when the log ends hit the
+  ground.** A disarm stops the motors, not the fall, and a log that stops at the disarm used to
+  show no impact at all. When the log ends within 5 s of a disarm and the first GPS receiver, on a
+  3D fix, reads 4 m/s or more of descent in its last second, the end of the log is the impact.
+  Forum log 144992_0 (disarmed at 20 m by a stick-mapped switch, the log ends 3.2 s later at
+  15.7 m/s of descent) now has its impact; no other log on the benchmark and 4 forum pools changes.
+- `timeline`: **a log that ends armed on the ground is not an impact.** The end of a recording
+  that stops armed was taken as the impact even when the vehicle never took off. It now needs
+  flight in the last armed stretch: Copter's NOT_LANDED event, 1 m of barometric altitude change or
+  1 m/s of GPS ground speed; otherwise a caveat says the vehicle never left the ground. Forum log
+  145787_1 (armed on the bench for 4 s, 0.2 m and 0.1 m/s) no longer reports an impact; the 11
+  other logs that end armed, on the benchmark and 4 forum pools, read 2.1 m or more and keep it.
+- `compass`: **an unstable backup compass the EKF never used is a warning, not a critical.** EKF3
+  names the compass it fuses ("EKF3 IMU0 MAG0 in-flight yaw alignment complete", "switching to
+  compass N"); when a log has those messages and never names the unstable one, it did not steer the
+  heading in that flight, and the finding says so. One the EKF switched to, or any compass in a log
+  without those messages, stays critical. Benchmark 141345_0 (a GPS glitch, with a bad second
+  compass the EKF never selected) no longer leads with the compass: false criticals 26 -> 25, 20 of
+  them before the impact.
+- `rcin`, `firmware`, `events` (Copter): **an RC loss the mission flew through is a warning, not a
+  critical.** In AUTO with FS_OPTIONS set to continue the mission, Copter's radio failsafe takes no
+  action and announces "Radio Failsafe - Continuing Auto". When the link came back, the loss, the
+  firmware's announcement and its ERR record are now a warning that says so; a loss to the end of
+  the log, or one where the failsafe acted, stays critical. Benchmark 145382_0 (pitch oscillation in
+  AUTO turns, a 3 s loss that changed nothing) no longer leads with it: false criticals 27 -> 26,
+  21 of them before the impact.
+- `firmware`: **each firmware verdict recommends a fix for its own subject.** Radio, battery and GCS
+  failsafes, thrust loss, yaw imbalance, vibration compensation and the QuadPlane transition and
+  assist verdicts (10 of the 15) all told the reader to "check the sensors behind the estimate":
+  the keyword match was case-sensitive, so the yaw and vibration advice never matched either. Only
+  the EKF, GPS and dead-reckoning verdicts keep that advice now.
+- `attitude` (Plane): a turn reversal in AUTO was a critical tracking failure. Plane's roll and
+  pitch controllers follow their demand with a time constant (RLL2SRV_TCONST, PTCH2SRV_TCONST),
+  so when the demand jumps from +45 to -45 deg the aircraft lags it for about a second. A
+  divergence in a fixed-wing mode that starts within 1 s of the demand moving more than 25 deg
+  and is over within 1.5 s is now a WARN ("Attitude lagged a step in the demand"). VTOL modes are
+  unchanged. In completed flights among the forum landing logs all five such criticals were
+  these reversals; in the crash pools no labelled loss of control changes, and where a flight
+  also had a real divergence that one stays critical.
+- `attitude` (Plane): a turn reversal whose demand keeps moving after the error has grown (a
+  90 deg reversal in RTL takes about 1.6 s) was still critical, because most of the step came
+  after the divergence began. A divergence is now also that lag when the demand moved more than
+  25 deg around it, the aircraft kept rotating toward the demand at least 90% of the time it was
+  rotating, and it was over within the time the controller itself needs: four time constants
+  (RLL2SRV_TCONST / PTCH2SRV_TCONST, 2 s by default), plus the time the rate limit
+  (RLL2SRV_RMAX, PTCH2SRV_RMAX_UP / _DN) holds the rotation back on a large step, as
+  AP_RollController and AP_PitchController compute it. A loss of control rotates away from the
+  demand: no fixed-wing critical in the crash logs rotated toward it more than 79% of the time,
+  and the windy FBWA upset of forum 99954 (51%, aileron and elevator at their limits, 13 m of
+  height lost) stays critical.
+- An EKF rejection that began while the aircraft was already out of control (inside an attitude
+  tracking failure, or within 2 s of its end) was a second CRITICAL that read as an independent
+  fault. It began after the loss of control, so it cannot have caused it: it is now a WARN that
+  says how long after the loss it began. A tumbling aircraft makes the estimator's innovations
+  jump. On the benchmark this removes 6 false criticals (EKF 11 -> 5) and changes no hit.
+- `attitude` (Copter, heli): judged the way the firmware judges loss of control. Roll and pitch
+  were two separate Euler errors critical at 25 deg; they are now one thrust-vector ("lean")
+  error, named after the axis that carried most of it and critical at Copter's own line of
+  30 deg off the target for 1 s (crash_check.cpp). A heading divergence is at most a warning
+  ("Heading not held"): the motor mixer gives yaw only the room roll and pitch leave, and the
+  crash check does not count heading. The heading error is now the rotation left once the thrust
+  directions are aligned, as AC_AttitudeControl splits it, and is not judged while the lean
+  error is over 30 deg, where the controller stops holding heading. Near 90 deg of pitch the
+  Euler roll and yaw differences were reported as two critical tracking failures (forum log
+  145303_4, 28 deg each with the thrust direction on target); they are gone. Plane is unchanged.
+  On the 145 validation logs, attitude criticals fell from 107 to 80, none new.
+- An ERR record written while the vehicle was disarmed (the transmitter switched off after
+  landing, an EKF stopping its aiding at the disarm) was a CRITICAL fault at the top of the
+  report; with arming recorded it is now an INFO note saying the vehicle was disarmed. A failsafe
+  in flight is unchanged.
+- When an event reaches the log as both an ERR record and a firmware message, the firmware's
+  message now carries the merged finding ("Firmware detected a crash and disarmed" instead of
+  "Error: CRASH_CHECK (ECode 1)"): it names the suspect motor or the failsafe action, and the ERR
+  record stays listed under `related`. Benchmark top-3 22 -> 23 (144128_0).
+- A compass rejected by the EKF (XKF4.SM over 1 for a second) was CRITICAL on its own. The
+  firmware's EKF check (Copter and Plane) counts the compass only together with velocity or
+  position and never acts on it alone, so with SV and SP under FS_EKF_THRESH it is now a WARN
+  that says navigation carried on from GPS. Benchmark: top-1 10 -> 11, false criticals 48 -> 45.
+- GPS and RC input are judged in flight, not over all armed time. A plane with ARMING_REQUIRE=0
+  is armed from boot, so its GPS acquiring satellites and its receiver binding on the ground
+  were CRITICAL (forum log 145430_0); an RC failsafe tested on the ground was a CRITICAL link
+  loss (141676_0). Plane uses STAT.isFlying, Copter its land-detector events; the firmware's
+  failsafe mode change is still reported. Benchmark false criticals 49 -> 48.
+- "GPS / rangefinder configured but no data logged" when the data was simply not logged:
+  LOG_BITMASK without the GPS bit (2), or on a copter without the CTUN bit (4) that carries RFND,
+  says nothing about the sensor. The logging advice names the bit instead. Three benchmark and
+  three forum findings go. One benchmark top-1/top-3 hit went with them (142202_0, whose
+  labelled cause is a GNSS update rate, scored through the unrelated rangefinder line).
+- A log with a corrupt stretch flooded stderr: pymavlink's compiled indexer prints a "bad
+  header" line per bad byte below Python (146 MB for one 30 MB forum log), and MCP clients
+  write the server's stderr to a log file on every call. File descriptor 2 is now silenced
+  while the indexer runs; integrity is still judged from the record index.
+- RC dropouts the receiver did not report. With RCI2 in the log, only its "no valid input"
+  flag was read, so a receiver that sends its own failsafe values on a dropout (every channel
+  at 875 us while still flagged valid, a FrSky Fport link in forum thread 145881) went unseen
+  while the throttle and mode channel fell with it. The PWM signature is now checked too, and
+  it is CRITICAL when FS_THR_ENABLE is 0, since nothing then catches the low throttle; mode
+  changes during a drop are named.
+- A board-voltage dip as a vehicle hits the ground no longer reads as an in-flight brown-out:
+  CRITICAL also needs the rail under 4.6 V for 10% of the armed time (144427_0: 56%, 145881_0: 1%).
+- Board voltage (POWR.Vcc) below 4.6 V was always a CRITICAL "brown-out", including a 0.1 V dip
+  on a board running at 4.64 V that kept logging. 4.6 V is LogAnalyzer's FAIL level, which this
+  project reports as WARN elsewhere; it is CRITICAL now only when the recording then stops while
+  armed, the brown-out itself (benchmark log 144427_0).
+- Copter 3.x logs: EV, ERR, MODE, MSG and PM carry no timestamp there, so their events had
+  no time and a crash check never reached the incident timeline. Each such record now takes
+  the time of the last boot-clock record before it in the file. A logging gap that holds a
+  re-arm is a disarmed pause (3.x logged only while armed), not a stalled loop, and a log
+  re-armed with no disarm record at all no longer claims it "ended while armed".
+- Copter 3.x GPS records were timed by GPS time of week (GPS.TimeMS), hours away from the rest
+  of the log, so no GPS sample fell inside the flight; they now use their boot clock (GPS.T).
+- Bench logs judged as flights. An onboard log recorded from boot (LOG_DISARMED 1 or 3) with
+  no arm record was treated as "arming unknown", so a USB-powered bench session raised a
+  critical battery voltage and attitude failures. The firmware records every arm in such a
+  log, so it is now read as never armed (4.x firmware); this removes 10 false CRITICALs from
+  six forum logs and changes no benchmark log.
+- A bare "PreArm:" line no longer becomes its own startup warning.
+- Vibration false alarms. A single VIBE sample above 60 m/s^2 made the axis CRITICAL, and
+  samples before arming and after landing counted. Levels are now judged in flight only, and
+  CRITICAL needs 2 s above 60 m/s^2 or 10% of the flight (the wiki's levels are sustained
+  levels); a shorter run is reported as a spike (INFO). 100 or more clips are a WARN, and
+  CRITICAL only when the count keeps rising (3+ episodes, or one lasting 8 s or more): one
+  burst of clipping is the tumble or impact, not its cause. On the 48 benchmark crash logs
+  no run above 60 m/s^2 before the impact lasted more than 0.6 s, and every 100+ clip count
+  came from bursts of at most 4.6 s.
+- ERR FAILSAFE_VIBE was CRITICAL. The firmware only switches the altitude controller to
+  vibration-resistant gains (no mode change), and it fires on an EKF pattern that a fall
+  produces too (ekf_check.cpp); it is now a WARN, as the "Vibration compensation ON" text
+  already was.
+- EKF test ratios were judged on every sample, on the ground too, and a single sample above
+  1.0 was CRITICAL. They are now judged in flight, and a rejection is CRITICAL when it lasts
+  1 s, as long as Copter's own EKF failsafe waits (EKF_CHECK_ITERATIONS_MAX); a shorter one
+  is a WARN.
+- GPS: a single sample without a fix or with fewer than 4 satellites was CRITICAL, the time
+  on the ground between two flights of one log was judged as flight, and a receiver that
+  never had a fix (indoors) got a CRITICAL "0 satellites" on top of "never achieved a 3D
+  fix". A fix loss, satellite drop or HDOP excursion is now CRITICAL when it lasts 1 s, each
+  armed interval is judged on its own, and a receiver with no fix in flight gets the fix
+  finding only.
+- Plane: in MANUAL, STABILIZE, TRAINING and ACRO the logged roll/pitch target is no target
+  (STABILIZE logs 0 while the pilot banks), so a normal banked turn was a CRITICAL "attitude
+  tracking failure" and a "poor roll tracking" tuning advice. Those modes are no longer
+  judged. PID advice names the vehicle's own parameters (Plane RLL_RATE_* / PTCH_RATE_*,
+  not ATC_RAT_*) and is not given for Rover or Sub, which have no such parameters.
+- A vehicle with no RC receiver (an ArduSub piloted by joystick, a GCS- or companion-flown
+  vehicle) got a CRITICAL "RC signal loss" for the whole flight. A log that never had a
+  valid RC input now gets an INFO "No RC input in this log".
+- Helicopters were advised a throttle-based notch; a governed rotor does not follow throttle,
+  and the helicopter wiki sets a static notch (REF 0) without an RPM sensor or ESC telemetry.
+- A helicopter's default rate P (0.024; it flies on feed-forward) was "unusually low".
+- A Tri's tail servo (Motor7 function) was counted as a motor, so it showed as a motor
+  imbalance. Motor saturation is now judged at 95% of the vehicle's own MOT_PWM_MIN..MAX
+  range instead of a fixed 1950 us, which a motor limited to 1900 us never reached; the
+  evidence key `frac_above_1950_Cn` is now `frac_saturated_Cn`, with `saturation_pwm`.
+- ArduSub: mode 21 (SURFTRAK) is named, the leak and depth-sensor failsafes (ERR 27, 26) are
+  CRITICAL, and a "bad depth" mode change (ModeReason 28) counts as a failsafe.
+- The battery cell count rounded the peak voltage at 4.2 V per cell, so a 12S pack at
+  3.97 V per cell read 11S (and the derived low-voltage thresholds 11S), and a 6S pack at
+  3.84 V per cell gave no estimate. Every cell count that fits 3.5-4.4 V per cell is now a
+  candidate; MOT_BAT_VOLT_MAX / _MIN (4.2 / 3.3 V x cells, Copter wiki) decide between them
+  when they agree with the voltage, else the one nearest 4.1 V per cell. On the 48 benchmark
+  logs this matches MOT_BAT_VOLT_MAX on all 26 where that parameter fits the measured voltage.
+- "Sudden voltage drop" fired on a pack sagging under a current spike (a 50 kg copter at
+  120 A). When BAT.VoltR (the firmware's load-compensated resting voltage) is logged, a drop
+  it does not share is now treated as load, not a loose connector.
+- A non-finite parameter value (NaN or inf) in a log became `null` in `get_params`, which
+  broke the tool's output schema and failed the whole call; such values are dropped, in logs
+  and in `.param` files.
+- A `.param` file saved with a UTF-8 byte-order mark lost its first parameter.
+- `query_timeseries` with `instance` on a single-instance message returned the data anyway,
+  as if it were that instance; it now says the instance is not present.
+- A `.tlog` of a vehicle that never armed got an onset and the caveat "arming could not be
+  determined"; it now has no onset and says the vehicle never armed.
+- The vehicle profile estimated a hover throttle for a plane from its cruise throttle; only a
+  multirotor gets that estimate.
+- Real-crash benchmark on all 49 logs against 1.0.0: logs with a false critical 35 -> 22, false
+  criticals 97 -> 27 (vibration 29 -> 0, ekf 25 -> 5, attitude 25 -> 14, gps 6 -> 1, events
+  5 -> 1), top-1 11 -> 14 of 41, top-3 22 -> 25. Gained top-1: 132194_0 (the ESC-overheating
+  crash, through `esc`), 144337_0 (`thrust_loss`, once a lost heading stopped outranking it),
+  142129_1 (`landing`, with 142129_0 in the top 3),
+  128873_2, 144427_0 (once a compass rejected alone stopped outranking them), 145429_0 (`config`)
+  and 145616_0. Gained top-3: the two flights of 117787 through `param_audit`'s airspeed finding
+  (flown at 27 m/s on a SCALING_SPEED of 13, which halves the surface throw; the labelled cause
+  is a V-tail MIXING_GAIN of 0.5, another shortfall of elevator authority), 144128_0 and
+  142491_1 (through a pre-arm compass warning, once its turn reversals stopped outranking it;
+  the airspeed finding is fourth). Lost:
+  142202_0, whose hit came from a rangefinder line unrelated to its GPS cause; 138886_0 and
+  145352_0, whose hits came from an EKF variance written after the disarm or after landing;
+  144203_1, whose top-1 now goes to its current sensor reading 0 A, a real fault but not the
+  labelled one; 139371_0 (top-1 now its compass finding) and 145616_2 (no longer in the top 3).
+- Corrupt logs passed as clean. Integrity was judged from pymavlink's "bad header"
+  warnings, but its default compiled indexer prints them below Python, where they cannot be
+  captured. A log with garbage in the middle, or random bytes named `.bin`, came back with
+  integrity `ok` (the latter as "no issues detected"). The parser now reads pymavlink's
+  record index instead: bytes inside the log that belong to no record make it `partial`;
+  so does a log whose reading stopped early (pymavlink stops at a record whose type has no
+  format, which used to drop the rest of the flight without a word); and a file with no
+  records at all is an error. On the 48 benchmark logs, no record gap exists and no finding
+  changed.
+- `timeline`: **the onset comes from the flight that ends in the impact.** The incident timeline
+  took an anomaly from an earlier flight in the same log as the onset of a later crash (a "long loops" finding 1455 s before the impact). With an impact, the
+  onset is now the first anomaly in the armed period that ends in it; earlier ones stay in
+  the event list as before-onset, and a caveat names the first. On the 84 local real logs 3
+  onsets move, from 144–1455 s to 8–42 s before the impact; benchmark top-1, top-3 and false
+  criticals are unchanged (`onset_check` of 142533_0 timing → vibration, 144427_0 ekf → power).
 - `python examples/generate_demo_log.py --help` wrote a log file named `--help`. It now
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `bench`: **seven more labelled flights** from forum crash threads whose cause a developer or
+  experienced helper stated: two motor failures (138534_0, 146546_0), an overheated 4-in-1 ESC
+  (142142_0), an RC link that dropped out with no receiver failsafe (145881_0), an arm/disarm
+  switch on the yaw stick (144992_0), an underpowered quad (144361_0) and an untuned copter on
+  default parameters (146609_0). Scored as they stood, before any change for them: the cause is
+  first on 4 of the 7 and in the first three on 5. Totals: 54 logs scored, cause first on 33 and
+  in the top three on 36 of 48. 144108 was left out: the developer named a known log-download
+  watchdog bug, but it is not a flight and the pilot tied the fix to an SD card.
+- `bench`: **eleven more labelled flights** from ten forum threads: two flight controllers that
+  lost power in flight (127602_0, 141647_0), two arm/disarm switches that disarmed the copter when
+  the RC link came back (135872_0, 141707_0), two motor failures (138968_0, 142364_0), an untuned
+  copter whose motor 2 then lost thrust (136727_0), non-default altitude controller parameters
+  that set off oscillation and vibration compensation (145303_0) and three flights with severe
+  vibration (128618_0, 129116_0, 129116_1). Four threads were labelled by their outcome rather
+  than their title: the "FC power", "compass" and "vibration compensation" titles were not the
+  cause. Scored as they stood, before any change for them: the cause is first on 5 of the 11 and
+  in the first three on 6. Totals: 65 logs, cause first on 39 and in the top three on 43 of 59.
+  A quadplane compass thread (139172) was left out: its pilot found the cause, not a helper
+  reading the log.
+- `bench`: **nine more labelled flights** from nine forum threads: a copter whose oscillation on
+  default rate gains probably overheated its ESCs (143061_0), a flight controller that lost power
+  (142836_0), a quadplane motor that lost thrust (140907_0), a wall-contact copter brought down by
+  a pilot error on an under-tuned pitch axis (121336_0, scored for false criticals only), compass
+  interference behind EKF errors (127472_0), a motor failure (135472_0), a harmonic notch with the
+  wrong throttle reference (139585_0), a half-finished pitch tune (135358_0) and a motor mount that
+  lost its screw and turned in flight (101517_0). Scored as they stood, before any change for
+  them: the cause is first on 1 of the 8 scored and in the first three on 2. Totals: 74 logs,
+  cause first on 41 and in the top three on 49 of 67. A quadplane stall thread (140451) was left
+  out: the helper listed weight, balance, wind and the pitch tune as possible causes.
+- `param_audit` (Copter, heli): the compass-less yaw source finding is **critical when the heading
+  jumped in flight**. The finding warns that without a yaw source the heading can jump once the
+  EKF finds it; when the log shows that reset in flight (EV EKF_YAW_RESET), the finding is
+  critical, placed at the reset, and says how far the heading jumped. Benchmark log 138886_0
+  (166 deg at 267.7 s, then a 49 deg roll against a 20 deg target) now leads with its cause
+  instead of two logging gaps.
+- `compass` and `gps`: the motor/current interference and slow-receiver findings are statistics
+  over the whole flight and no longer carry the log's first timestamp, which put them at the top
+  of the report as if they were its first event (139371_0 now leads with its EKF magnetometer
+  rejection).
+- `attitude`: a brief tracking spike (over 30 deg for under 1 s, then recovered) is now an INFO
+  note instead of a warning. It is a transient the vehicle recovered from, and as a warning it
+  led the report of 142129_0 ahead of the flare that caused its hard landing.
+- A pre-arm refusal ("PreArm: ...", "Arm: ...") followed by an arm that was not forced is now
+  an INFO note: the firmware sends a refusal only for a check it runs and arms only once each
+  of those passes, so the condition had cleared and says nothing about the flight. Such lines
+  topped the report of logs whose real cause came later (145232_0, 143955_0). Before a forced
+  arm (ARM.Forced), or after the last arm, it stays a warning.
+- **Report order: an explanation comes before what it explains.** A finding can now name other
+  findings as its explanation (`explained_by`), and the report lists each of those just in
+  front of it, whatever their severity. The first link: a Plane loss of control that began
+  above AIRSPEED_MAX on a flight that spent much of its time there names 'Flew far above
+  AIRSPEED_MAX', so the configuration that cut the surface authority is read before the
+  tracking failure it caused. Benchmark: top-1 14 -> 18 of 40, top-3 24 -> 27 (117787_0,
+  117787_1, 137589_0 and 142491_0 now lead with the airspeed finding; 137589_1 has it in the
+  top 3). No severity changes.
+- Benchmark: each entry now carries `cause`, the findings that state its labelled cause, and the
+  results add a strict score next to the category score: the finding that states the cause
+  itself is first on 12 of 41 logs and in the first three on 17 (10 and 14 before the order
+  change). The category score credits any finding from a check that could name the cause, so
+  it was the kinder number. 144203_1 and 144690_0 are marked `unavailable`: their Google Drive
+  files now return 404, so every score covers the other 47 logs.
+- `pymavlink>=2.4.50` (was 2.4.49). The compiled log indexer in 2.4.49 ends the whole process
+  with exit status 1 when it meets an FMT record with an invalid length, so one corrupt log
+  stopped the server; 2.4.50 reports it and stops reading instead (pymavlink commit 20774b3).
 - `scripts/gen_docs.py` now generates the README example output, the check and
   benchmark-log counts, and the benchmark table in `bench/README.md` (from the new
   `bench/results.json`). CI fails when these sections drift from the code and

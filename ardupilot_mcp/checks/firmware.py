@@ -30,7 +30,9 @@ from ..ardupilot_meta import mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .rcin import RECOVERED_TXT, radio_failsafe_recovered
 from .util import make_finding
+from .vibration import trigger_note
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,10 @@ class Verdict:
     # Counted only while armed: Copter also announces it on the bench, disarmed, where it
     # changes nothing (a radio failsafe once RC input was seen; ArduCopter/radio.cpp).
     armed_only: bool = False
+    # While disarmed, counted only after a disarm in flight (the vehicle still falling): Copter's
+    # EKF check also runs on the ground, where EKF3 stops aiding at disarm and about a second later
+    # reports the variance it caused (ArduCopter/ekf_check.cpp has no armed test).
+    disarmed_only_after_air_disarm: bool = False
 
 
 # Matched against the start of each MSG line (case-sensitive, as the firmware writes it).
@@ -73,6 +79,15 @@ VERDICTS: tuple[Verdict, ...] = (
     # Copter::announce_failsafe (ArduCopter/events.cpp): "<type> Failsafe[ - <action>]". The
     # ERR and mode-change records say the same in an onboard log (and are merged with it);
     # in a telemetry log this line is the only record of the failsafe.
+    Verdict(
+        # FS_OPTIONS bit 0 (RC_CONTINUE_IF_AUTO): the failsafe took no action and the mission flew on.
+        re.compile(r"Radio Failsafe - Continuing Auto"),
+        Severity.WARN,
+        "Radio failsafe: the mission continued",
+        "the autopilot lost valid RC input for longer than the failsafe timeout and, as FS_OPTIONS "
+        "asks (continue in AUTO), took no action and flew the mission on",
+        armed_only=True,
+    ),
     Verdict(
         re.compile(r"Radio(?: \+ Battery)? Failsafe(?! Cleared)"),
         Severity.CRITICAL,
@@ -108,14 +123,50 @@ VERDICTS: tuple[Verdict, ...] = (
         re.compile(r"Vibration compensation ON"),
         Severity.WARN,
         "Firmware switched on vibration compensation",
-        "high vibration made the EKF's vertical estimate unreliable, so the firmware changed its "
-        "altitude control to cope",
+        "for over a second the EKF's vertical velocity and position disagreed with the accelerometers "
+        "(the pattern high vibration produces, though a fall produces it too), so the firmware switched "
+        "the altitude controller to vibration-resistant gains; read it with the measured vibration levels",
+    ),
+    # QuadPlane (ArduPlane/quadplane.cpp, VTOL_Assist.cpp).
+    # Plane 4.7+ runs Copter's thrust-loss test on the VTOL motors (QuadPlane::thrust_loss_check:
+    # throttle at 90% or saturated, above 25%, descending, attitude error under 30 deg, for 1 s);
+    # the copter `thrust_loss` check does not run on a plane, so this one reports it.
+    Verdict(
+        re.compile(r"Potential VTOL Thrust Loss \((\d+)\)"),
+        Severity.CRITICAL,
+        "Firmware detected VTOL thrust loss",
+        "the VTOL motors were at full throttle while the aircraft still descended with its attitude under "
+        "control, for a second; the number is the motor the firmware suspects (motor index + 1), and the "
+        "mixer switched to thrust boost to fly on the others",
+    ),
+    Verdict(
+        re.compile(r"Transition failed, exceeded time limit"),
+        Severity.CRITICAL,
+        "QuadPlane transition to forward flight failed",
+        "the plane did not reach its transition airspeed within Q_TRANS_FAIL seconds, so the firmware "
+        "took the Q_TRANS_FAIL_ACT action (QLAND or QRTL); look at the forward thrust, the airspeed "
+        "reading and AIRSPEED_MIN",
+    ),
+    Verdict(
+        re.compile(r"Alt assist"),
+        Severity.WARN,
+        "VTOL motors assisted: altitude too low",
+        "in fixed-wing flight the plane fell below Q_ASSIST_ALT above the ground, so the VTOL motors "
+        "switched on to hold it up",
+    ),
+    Verdict(
+        re.compile(r"Angle assist"),
+        Severity.WARN,
+        "VTOL motors assisted: attitude error",
+        "in fixed-wing flight the roll or pitch error stayed above Q_ASSIST_ANGLE for Q_ASSIST_DELAY, so "
+        "the VTOL motors switched on to recover control",
     ),
     Verdict(
         re.compile(r"EKF variance"),
         Severity.WARN,
         "Firmware reported EKF variance",
         "the EKF's innovations exceeded the EKF check thresholds",
+        disarmed_only_after_air_disarm=True,
     ),
     Verdict(
         re.compile(r"GPS Glitch or Compass error"),
@@ -131,6 +182,17 @@ VERDICTS: tuple[Verdict, ...] = (
     ),
 )
 
+# ModeReason RC_COMMAND (1) and GCS_COMMAND (2), BATTERY_FAILSAFE (4) (ModeReason.h, Copter-4.6.3).
+COMMANDED_REASONS = (1, 2)
+BATTERY_FAILSAFE_REASON = 4
+# Design choice: a commanded mode change within OVERRIDE_WINDOW_S of the battery failsafe's mode
+# change, followed by FLEW_ON_S or more armed, overrode it. Benchmark log 140954_0 (RTL by the
+# failsafe, Loiter by the pilot 4.7 s later, 599 s more flight to the critical-voltage crash) is
+# the one log of three with a battery failsafe that does so; 145352_0's pilot switch came 6 s before
+# its disarm.
+OVERRIDE_WINDOW_S = 30.0
+FLEW_ON_S = 60.0
+
 # ModeReason values that mean "a failsafe or protection changed the mode", not the
 # pilot or GCS. libraries/AP_Vehicle/ModeReason.h (Copter-4.6.3).
 FAILSAFE_REASONS: dict[int, str] = {
@@ -143,7 +205,10 @@ FAILSAFE_REASONS: dict[int, str] = {
     11: "terrain failsafe",
     17: "terminate",
     19: "crash failsafe",
+    23: "failed VTOL transition",
+    24: "failed VTOL takeoff",
     25: "failsafe",
+    28: "bad depth failsafe",  # Sub: depth sensor failed (ArduSub/failsafe.cpp)
     29: "leak failsafe",
     50: "dead-reckoning failsafe",
     51: "takeoff failsafe",
@@ -164,13 +229,77 @@ class FirmwareVerdictsCheck(Check):
     requires: set[str] = set()  # MSG and MODE are guarded inside run()
     description = (
         "In-flight conclusions the autopilot logged itself: crash disarm, EKF "
-        "failsafe, yaw imbalance, vibration compensation, and failsafe-driven mode changes (MODE.Rsn)."
+        "failsafe, yaw imbalance, vibration compensation, failsafe-driven mode changes (MODE.Rsn) and a battery "
+        "failsafe the pilot overrode."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
-        return self._message_verdicts(log) + self._failsafe_modes(log)
+        return (
+            self._message_verdicts(log) + self._failsafe_modes(log) + self._battery_failsafe_overridden(log)
+        )
+
+    def _battery_failsafe_overridden(self, log: FlightLog) -> list[Finding]:
+        """The pilot or GCS took the mode back from a battery failsafe and kept flying."""
+        modes = [
+            (float(ts), int(rsn), r.get("ModeNum", r.get("Mode")))
+            for r in log.get("MODE")
+            if isinstance(ts := r.get("timestamp"), (int, float))
+            and isinstance(rsn := r.get("Rsn"), (int, float))
+        ]
+        armed = log.armed_intervals()
+        for i, (t_fs, rsn, _) in enumerate(modes):
+            if rsn != BATTERY_FAILSAFE_REASON:
+                continue
+            nxt = next((m for m in modes[i + 1 :] if m[0] - t_fs <= OVERRIDE_WINDOW_S), None)
+            if nxt is None or nxt[1] not in COMMANDED_REASONS:
+                continue
+            t_back = nxt[0]
+            end = next((b for a, b in armed if a <= t_back <= b), None)
+            if end is None or end - t_back < FLEW_ON_S:
+                continue
+            num = nxt[2]
+            if isinstance(num, str):
+                name = mode_name(num)
+            elif isinstance(num, (int, float)):
+                name = mode_name(int(num), log.meta.vehicle_kind)
+            else:
+                name = "?"
+            who = "pilot" if nxt[1] == 1 else "ground station"
+            return [
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    "Battery failsafe overridden: the flight went on",
+                    f"The battery failsafe changed the mode at t={t_fs:.1f}s; {t_back - t_fs:.1f} s later the "
+                    f"{who} switched to {name} (MODE.Rsn {nxt[1]}) and the vehicle stayed armed for another "
+                    f"{end - t_back:.0f} s on a pack the failsafe had judged low.",
+                    recommendation="Land when the battery failsafe fires; if it fired too early, set BATT_LOW_VOLT "
+                    "and BATT_CRT_VOLT for the pack's cell count instead of overriding it in flight.",
+                    time_start_s=t_fs,
+                    time_end_s=t_back,
+                    message_types=["MODE"],
+                    samples={
+                        "flew_on_s": round(end - t_back, 1),
+                        "override_after_s": round(t_back - t_fs, 1),
+                    },
+                )
+            ]
+        return []
 
     def _message_verdicts(self, log: FlightLog) -> list[Finding]:
+        from .events import inflight_disarms  # events imports this module
+
+        disarms = sorted(
+            float(r["timestamp"])
+            for r in log.get("ARM")
+            if r.get("ArmState") == 0 and isinstance(r.get("timestamp"), (int, float))
+        )
+        air = {t for t, _ in inflight_disarms(log)}
+
+        def on_ground_after_disarm(ts: float) -> bool:
+            before = [d for d in disarms if d <= ts]
+            return bool(before) and not log.was_armed_at(ts) and before[-1] not in air
+
         hits: dict[Verdict, list[tuple[float | None, str]]] = {}
         for rec in log.get("MSG"):
             text = rec.get("Message")
@@ -180,6 +309,12 @@ class FirmwareVerdictsCheck(Check):
             if v is not None:
                 ts = rec.get("timestamp")
                 if v.armed_only and isinstance(ts, (int, float)) and not log.was_armed_at(float(ts)):
+                    continue
+                if (
+                    v.disarmed_only_after_air_disarm
+                    and isinstance(ts, (int, float))
+                    and on_ground_after_disarm(float(ts))
+                ):
                     continue
                 hits.setdefault(v, []).append(
                     (float(ts) if isinstance(ts, (int, float)) else None, text.strip())
@@ -194,16 +329,33 @@ class FirmwareVerdictsCheck(Check):
             samples: dict[str, float] = {"occurrences": len(seen)}
             m = v.pattern.match(first_text)
             if m and m.groups() and m.group(1).isdigit():
-                samples["value_pct"] = int(m.group(1))
+                # The captured number: a motor for thrust loss, a percentage for yaw imbalance.
+                samples["motor" if "Thrust Loss" in v.pattern.pattern else "value_pct"] = int(m.group(1))
             when = f" first at t={min(times):.1f}s" if times else ""
+            sev = v.severity
+            if v.title == "Firmware triggered a battery failsafe" and low_battery_failsafe(log, times):
+                sev = Severity.WARN
+            recovered = (
+                v.title == "Firmware triggered a radio failsafe"
+                and bool(times)
+                and all(radio_failsafe_recovered(log, t) for t in times)
+            )
+            if recovered:
+                sev = Severity.WARN
             out.append(
                 make_finding(
                     self.id,
-                    v.severity,
+                    sev,
                     v.title,
                     f'The autopilot logged "{first_text}"{when}'
                     + (f" ({len(seen)} times)" if len(seen) > 1 else "")
-                    + f": {v.meaning}. This is the firmware's own on-board conclusion, not an inference.",
+                    + f": {v.meaning}. This is the firmware's own on-board conclusion, not an inference."
+                    + (RECOVERED_TXT if recovered else "")
+                    + (
+                        trigger_note(log, min(times) if times else None)
+                        if v.title.startswith("Firmware switched on vibration")
+                        else ""
+                    ),
                     recommendation=_recommendation(v),
                     time_start_s=min(times) if times else None,
                     time_end_s=max(times) if times else None,
@@ -256,11 +408,69 @@ class FirmwareVerdictsCheck(Check):
         return out
 
 
+# AP_BattMonitor::check_failsafes: "Battery %d is %s %.2fV used %.0f mAh", %s "low" or "critical",
+# sent just before the vehicle announces the failsafe and logs ERR FAILSAFE_BATT.
+_BATTERY_STATUS = re.compile(r"Battery \d+ is (low|critical)")
+BATTERY_STATUS_LOOKBACK_S = 1.0
+
+
+def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
+    """Whether every battery failsafe at ``times`` followed a "Battery N is low" line, none "is critical".
+
+    The low level's failsafe is the planned end of a pack (land or return), not an emergency. With
+    no status line, or no time, the level is unknown and the failsafe is not taken as the low one.
+    """
+    status: list[tuple[float, str]] = []
+    for r in log.get("MSG"):
+        text, ts = r.get("Message"), r.get("timestamp")
+        if (
+            isinstance(text, str)
+            and isinstance(ts, (int, float))
+            and (m := _BATTERY_STATUS.match(text.strip()))
+        ):
+            status.append((float(ts), m.group(1)))
+    if not times:
+        return False
+    for t in times:
+        near = {level for c, level in status if 0.0 <= t - c <= BATTERY_STATUS_LOOKBACK_S}
+        if near != {"low"}:
+            return False
+    return True
+
+
 def _recommendation(v: Verdict) -> str:
-    if "crash" in v.title.lower():
+    t = v.title.lower()
+    if "crash" in t:
         return "Work backwards from the crash time: what failed first (see the incident timeline)."
-    if "Yaw" in v.title:
+    if "thrust loss" in t:
+        return (
+            "Inspect the motors, ESCs and propellers (the VTOL lift motors on a QuadPlane) and check the power "
+            "margin: a motor held at full output was not producing the thrust asked of it."
+        )
+    if "yaw imbalance" in t:
         return "Check motor mounts are straight and props are on the right motors and the right way up."
-    if "Vibration" in v.title:
+    if "vibration" in t:
         return "Reduce vibration (balance props, soft-mount the flight controller) before flying again."
+    if "radio" in t:
+        return (
+            "Check the RC link (receiver power, antenna placement, range, binding) and that the failsafe action "
+            "(FS_THR_ENABLE, FS_OPTIONS) is the one you want."
+        )
+    if "battery" in t:
+        return (
+            "Check the pack's capacity and health against the flight time, and the battery failsafe levels "
+            "(BATT_LOW_VOLT, BATT_CRT_VOLT, BATT_LOW_MAH) for its cell count."
+        )
+    if "gcs" in t:
+        return "Check the telemetry link and the GCS failsafe settings (FS_GCS_ENABLE, FS_GCS_TIMEOUT)."
+    if "transition" in t:
+        return (
+            "Check why airspeed did not reach AIRSPEED_MIN (ARSPD_FBW_MIN before Plane 4.5) within Q_TRANS_FAIL: "
+            "forward motor thrust, tilt servos, the airspeed sensor."
+        )
+    if "assisted" in t:
+        return (
+            "Find why fixed-wing flight could not hold its attitude or height (tuning, airspeed, centre of "
+            "gravity); Q_ASSIST_ANGLE and Q_ASSIST_ALT set when the VTOL motors step in."
+        )
     return "Check the sensors behind the estimate (GPS, compass, vibration) around that time."

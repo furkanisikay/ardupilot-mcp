@@ -19,7 +19,8 @@ Categories: `vibration`, `power_brownout`, `thrust_loss_motor_esc`, `compass_int
 ## The logs are not here
 
 The logs belong to the people who posted them, so they are not redistributed. Each entry has
-its `source_url` and `sha256`. Download the files, name each one `<id>.bin`, and run:
+its `source_url` and `sha256`. Download the files (unpack a `.zip` source to its `.bin`), name
+each one `<id>.bin`, and run:
 
 ```bash
 python -m bench.run --logs DIR [--json scores.json]
@@ -31,7 +32,8 @@ labelled flight. The runner never touches the network.
 ## What is scored
 
 For each log, `bench/scoring.py` takes the report's findings in report order: before the
-impact first, then the most severe.
+impact first, then the most severe, with a finding that another names as its explanation
+moved in front of it.
 
 - **top-1**: the first WARN/CRITICAL finding points at the labelled cause.
 - **top-3**: one of the first three does.
@@ -41,6 +43,14 @@ impact first, then the most severe.
   `not_a_fault` flight, every other CRITICAL finding is false.
 - `pilot_error`, `firmware_bug` and `not_a_fault` have no check that could name them, so they
   count only towards false criticals.
+- **strict (cause)**: an entry's `cause` lists the findings that state its labelled cause
+  itself, as `[check, title pattern]` pairs written from the label (the check id may be an
+  alternation, the pattern is a case-insensitive regex). The category score credits any finding
+  from a check that could name the cause; the strict score credits only the one that does. An
+  entry whose cause no finding could state from the log has no `cause` and is not scored strictly.
+
+An entry marked `unavailable` lost its source (the file was removed); it stays in the manifest
+for the record and is left out of every score.
 
 A finding points at a cause through its check (`CATEGORY_CHECKS`). For the `events`,
 `firmware` and `integrity` checks, which report many subsystems, the ERR subsystem, verdict
@@ -55,11 +65,13 @@ The changelog notes how each change moved these numbers. CI checks this table ag
 which renders this table from `bench/results.json`.
 
 <!-- gen:results -->
-Measured on ardupilot-mcp 1.0.0 (428556d).
+Measured on ardupilot-mcp 1.0.0 (627d14f).
 
 | Scorable logs | Top-1 | Top-3 | Logs with a false critical | False criticals |
 |---|---|---|---|---|
-| 41 | 11 | 22 | 35 / 49 | 97 |
+| 66 | 45 | 54 | 25 / 74 | 35 |
 
-False criticals by check: `vibration` 29, `attitude` 25, `ekf` 25, `gps` 6, `events` 5, `rcin` 4, `power` 2, `compass` 1. 95 of the 97 start before the impact, so they reach the top of the report rather than the after-impact tail.
+False criticals by check: `attitude` 20, `ekf` 5, `vibration` 3, `firmware` 2, `rcin` 1, `events` 1, `motors` 1, `gps` 1, `thrust_loss` 1. 30 of the 35 start before the impact, so they reach the top of the report rather than the after-impact tail.
+
+Strict score: the finding that states the labelled cause itself is first on 43 of the 67 logs with a cause pattern and in the first three on 50.
 <!-- /gen:results -->
