@@ -181,8 +181,7 @@ class GpsCheck(Check):
                 "GPS_AUTO_CONFIG) but not NMEA ones, which must be set up with the maker's tool; enabling fewer "
                 "constellations (GPS_GNSS_MODE) can also restore the rate."
             ),
-            time_start_s=float(t[0]),
-            time_end_s=float(t[-1]),
+            # A share of the whole armed time, not an event: no time, so it does not lead the report.
             message_types=["GPA"],
             samples={"median_delta_ms": round(med), "unhealthy_share": round(share, 2)},
         )

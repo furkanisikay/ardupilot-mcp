@@ -292,6 +292,7 @@ def test_a_1hz_receiver_is_unhealthy_by_the_firmware_rule():
         ("GPS updates too slowly for the autopilot", Severity.WARN)
     ]
     assert findings[0].evidence.samples == {"median_delta_ms": 1000, "unhealthy_share": 1.0}
+    assert findings[0].evidence.time_start_s is None  # a share of the armed time, not an event
 
 
 def test_a_5hz_receiver_with_an_odd_late_frame_is_healthy():
