@@ -1,5 +1,8 @@
 # CLAUDE.md
 
+Depo türü: herkese açık
+Takip sayfası: kuruluşun proje listesinde (Softivation/furkan-dusunce, PROJELER.md)
+
 The full, tool-agnostic rules for this repo live in **[AGENTS.md](AGENTS.md)** — read it
 first. It covers the architecture, the golden rules (deterministic core / offline &
 read-only / no unsupported assumptions / keep docs in sync / tests gate everything),
