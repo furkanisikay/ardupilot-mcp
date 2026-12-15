@@ -21,6 +21,8 @@ Watched parameters:
 
 from __future__ import annotations
 
+import numpy as np
+
 from ..ardupilot_meta import stick_arm_switch
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
@@ -38,6 +40,16 @@ FS_THR_DISABLED = 0.0
 # https://autotest.ardupilot.org/Parameters/versioned/Copter/stable-4.5.7/apm.pdef.xml
 FS_THR_VEHICLES = {"copter", "heli"}
 
+# RCx_OPTION 208 is the flap input (RC_Channel::AUX_FUNC::FLAP). Design choice: a reversed flap
+# input shows when the logged flap output (AETR.Flap) is at FLAP_OUT_PCT or more while that input
+# sits in the lowest FLAP_LOW_SHARE of its range for FLAP_LOW_MIN_S armed. Benchmark log 141676_0
+# (RC7 reversed, full flap at 999 us for 34 s armed) is the one of 5 logs with a flap input that
+# shows it; the other 4 do not reverse the input.
+FLAP_OPTION = 208
+FLAP_OUT_PCT = 90.0
+FLAP_LOW_SHARE = 0.1
+FLAP_LOW_MIN_S = 2.0
+
 
 @register_check
 class ConfigSafetyCheck(Check):
@@ -47,7 +59,7 @@ class ConfigSafetyCheck(Check):
     requires: set[str] = set()  # reads params; always runs, guards each param inside run()
     description = (
         "Risky safety configuration in parameters (ARMING_CHECK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
-        "switch on a stick channel)."
+        "switch on a stick channel, a reversed flap input)."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -56,7 +68,50 @@ class ConfigSafetyCheck(Check):
         findings.extend(self._batt_monitor(log))
         findings.extend(self._fs_thr_enable(log))
         findings.extend(self._stick_arm_switch(log))
+        findings.extend(self._reversed_flap_input(log))
         return findings
+
+    def _reversed_flap_input(self, log: FlightLog) -> list[Finding]:
+        """A reversed RC flap input that put the flaps fully out with its switch at the low end."""
+        if not log.has("AETR") or not log.has("RCIN"):
+            return []
+        out: list[Finding] = []
+        tf, flap = log.series("AETR", "Flap")
+        for ch in range(1, 17):
+            if log.params.get(f"RC{ch}_OPTION") != FLAP_OPTION or log.params.get(f"RC{ch}_REVERSED") != 1:
+                continue
+            lo, hi = log.params.get(f"RC{ch}_MIN"), log.params.get(f"RC{ch}_MAX")
+            ti, pwm = log.series("RCIN", f"C{ch}")
+            if lo is None or hi is None or hi <= lo or ti.size < 2 or tf.size < 2:
+                continue
+            armed = log.armed_mask(tf)
+            low = np.interp(tf, ti, pwm) <= lo + FLAP_LOW_SHARE * (hi - lo)
+            full = (flap >= FLAP_OUT_PCT) & low & (armed if armed is not None else True)
+            dt = np.minimum(np.diff(tf, append=tf[-1]), 1.0)
+            held = float(dt[full].sum())
+            if held < FLAP_LOW_MIN_S:
+                continue
+            out.append(
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    f"Flap input RC{ch} is reversed: full flap at the switch's low end",
+                    f"RC{ch} is the flap input (RC{ch}_OPTION {FLAP_OPTION}) and RC{ch}_REVERSED is 1. With the "
+                    f"switch at the low end of its range the flaps were commanded fully out (AETR.Flap "
+                    f"{FLAP_OUT_PCT:.0f}% or more) for {held:.1f} s while armed, so the flap direction was "
+                    "turned around on the input. Anything that drops the input to its low end or ignores it "
+                    "(an RC failsafe) then moves the flaps the opposite way to what the pilot expects.",
+                    recommendation=(
+                        f"Set RC{ch}_REVERSED to 0 and reverse the flap servo instead (SERVOn_REVERSED on the "
+                        "flap output), then check the flap direction on the bench."
+                    ),
+                    time_start_s=float(tf[full][0]),
+                    time_end_s=float(tf[full][-1]),
+                    message_types=["AETR", "RCIN", "PARM"],
+                    samples={"channel": ch, "full_flap_low_s": round(held, 1)},
+                )
+            )
+        return out
 
     def _stick_arm_switch(self, log: FlightLog) -> list[Finding]:
         found = stick_arm_switch(log.params)

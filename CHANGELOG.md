@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `config` (Plane): **a reversed flap input** (WARN). When the RC flap input (RCx_OPTION 208) is
+  reversed and the log shows the flaps fully out with that switch at the low end of its range for
+  2 s or more armed, the flap direction was set on the input instead of the servo, so an RC
+  failsafe moves the flaps the wrong way. Benchmark log 141676_0, whose flaps behaved exactly so,
+  now leads with it: top-1 25 to 26, cause in first place 22 to 23 and in the top three 30 to 31
+  of 41.
 - `param_audit` (Copter): **initial tuning parameters never set** (WARN). PARM.Default (4.1 and
   later) holds each parameter's firmware default. When the rate PIDs, gyro filter, MOT_THST_EXPO,
   MOT_BAT_VOLT_MAX/MIN, acceleration limits and harmonic notch (at least 12 of these 17 logged)

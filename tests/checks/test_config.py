@@ -131,3 +131,23 @@ def test_arm_disarm_switch_on_a_stick_channel():
     assert ConfigSafetyCheck().run(spare) == []
     remapped = make_flight_log({}, params={"RC7_OPTION": 153, "RCMAP_YAW": 7})
     assert [f.evidence.samples for f in ConfigSafetyCheck().run(remapped)] == [{"channel": 7}]
+
+
+def _flap_log(reversed_input: float):
+    from tests.helpers import build_series
+
+    n = 100  # 10 s armed, the flap switch at its low end (999 us), flaps fully out
+    params = {"RC7_OPTION": 208, "RC7_REVERSED": reversed_input, "RC7_MIN": 1100, "RC7_MAX": 1900}
+    msgs = {
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "RCIN": build_series(0.0, 10.0, C7=[999.0] * n),
+        "AETR": build_series(0.0, 10.0, Flap=[100.0] * n),
+    }
+    return make_flight_log(msgs, params=params, vehicle_kind="plane")
+
+
+def test_a_reversed_flap_input_that_put_the_flaps_out_is_a_warning():
+    # Benchmark log 141676_0: RC7 reversed, full flap with the switch low, retracted on RC failsafe.
+    f = [x for x in ConfigSafetyCheck().run(_flap_log(1)) if "Flap input" in x.title]
+    assert [(x.severity, x.evidence.samples["channel"]) for x in f] == [(Severity.WARN, 7)]
+    assert not [x for x in ConfigSafetyCheck().run(_flap_log(0)) if "Flap input" in x.title]

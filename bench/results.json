@@ -2,7 +2,7 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 25,
+  "top1_hits": 26,
   "top3_hits": 33,
   "logs_with_false_critical": 18,
   "false_criticals_total": 23,
@@ -15,11 +15,11 @@
   },
   "false_criticals_before_impact": 18,
   "cause_scored": 41,
-  "cause_top1": 22,
-  "cause_top3": 30,
+  "cause_top1": 23,
+  "cause_top3": 31,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "402ce48-dirty"
+   "revision": "44ec1d3-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -226,14 +226,14 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "firmware",
-   "hit": false,
+   "top_check": "config",
+   "hit": true,
    "top3": true,
    "onset_check": "mode",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "141734_0",
