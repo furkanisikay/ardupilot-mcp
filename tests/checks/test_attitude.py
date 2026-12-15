@@ -821,3 +821,70 @@ def test_plane_flat_ailerons_in_vtol_modes_are_not_flagged():
 def test_plane_brief_flat_ailerons_are_not_flagged():
     f = _roll(_plane_log(flat_s=2.0))
     assert "roll_surfaces_flat_s" not in f.evidence.samples
+
+
+_PSC_47 = {"PSC_NE_VEL_P": 1.8, "PSC_NE_VEL_I": 1.0, "PSC_NE_VEL_D": 0.15, "WP_ACC": 1.5, "WP_JERK": 0.5}
+
+
+def _velocity_copter(swing_mss, att_err_deg=0.5, *, seconds=200.0, steady_mss=0.0, params=None):
+    # AUTO at 10 Hz: the velocity loop adds TAN - DAN = steady + swing * sin(2 pi t / 3.5 s) to the
+    # path's acceleration (DAN = 0); the pitch target follows it and the pitch misses it by att_err.
+    n = int(seconds * 10)
+    t = [i / 10.0 for i in range(n)]
+    loop = [steady_mss + swing_mss * math.sin(2 * math.pi * x / 3.5) for x in t]
+    des = [-math.degrees(math.atan(a / 9.80665)) for a in loop]
+    miss = [att_err_deg * math.sqrt(2) * math.sin(2 * math.pi * x / 2.3) for x in t]
+    zeros = [0.0] * n
+    verr = [0.3 * math.sin(2 * math.pi * x / 3.5 - 1.0) for x in t]
+    msgs = {
+        "PSCN": build_series(0.0, 10.0, DAN=zeros, TAN=loop, TVN=verr, VN=zeros),
+        "PSCE": build_series(0.0, 10.0, DAE=zeros, TAE=zeros, TVE=zeros, VE=zeros),
+        "ATT": build_series(
+            0.0,
+            10.0,
+            DesRoll=zeros,
+            Roll=zeros,
+            DesPitch=des,
+            Pitch=[d + m for d, m in zip(des, miss, strict=True)],
+            DesYaw=zeros,
+            Yaw=zeros,
+        ),
+        "MODE": [{"TimeUS": 0, "Mode": 3, "ModeNum": 3, "Rsn": 1}],
+    }
+    return make_flight_log(msgs, params=params if params is not None else _PSC_47, vehicle_kind="copter")
+
+
+def test_copter_velocity_loop_swinging_a_followed_lean_target_is_a_warning():
+    f = AttitudeTrackingCheck().run(_velocity_copter(1.4))
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.WARN, "Velocity loop swinging the lean target (AUTO)")
+    ]
+    s = f[0].evidence.samples
+    assert s["velocity_loop_accel_rms_mss"] > 0.9 and s["attitude_err_rms_deg"] < 1.0
+    assert s["windows_swinging"] == s["windows_total"] >= 6
+    assert f[0].evidence.time_start_s == 2.0
+    assert "PSC_NE_VEL_P 1.8" in f[0].recommendation and "WP_JERK 0.5" in f[0].recommendation
+
+
+def test_copter_velocity_loop_names_the_4_6_parameters_on_a_4_6_log():
+    params = {"PSC_VELXY_P": 2.0, "PSC_VELXY_I": 1.0, "PSC_VELXY_D": 0.5, "WPNAV_ACCEL": 250.0}
+    f = AttitudeTrackingCheck().run(_velocity_copter(1.4, params=params))
+    rec = f[0].recommendation
+    assert "PSC_VELXY_P 2" in rec and "WPNAV_ACCEL 250" in rec and "WPNAV_JERK" in rec
+    assert "PSC_NE_VEL" not in rec
+
+
+def test_copter_velocity_loop_is_not_blamed_when_the_attitude_misses_its_target():
+    # Same swing, but the attitude misses the target by 4 deg RMS: that is not the velocity loop.
+    assert AttitudeTrackingCheck().run(_velocity_copter(1.4, att_err_deg=4.0)) == []
+
+
+def test_copter_small_velocity_corrections_and_a_steady_wind_lean_are_normal():
+    assert AttitudeTrackingCheck().run(_velocity_copter(0.6)) == []
+    # A steady 2.5 m/s^2 the loop holds against drag or wind is removed with the running mean.
+    assert AttitudeTrackingCheck().run(_velocity_copter(0.3, steady_mss=2.5)) == []
+
+
+def test_copter_velocity_loop_needs_enough_windows():
+    # 80 s of flight gives five 30 s windows, under the six the finding needs.
+    assert AttitudeTrackingCheck().run(_velocity_copter(1.4, seconds=80.0)) == []

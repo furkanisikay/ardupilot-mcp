@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..ardupilot_meta import mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -169,6 +170,36 @@ CORNER_RATE_DPS = 60.0
 CORNER_FLYING_S = 3.0
 CORNER_FULL_MARGIN = 0.03
 CORNER_MIN_MARGIN = 0.08
+# A copter whose lean target swings because its horizontal velocity loop does, while the attitude
+# follows that target. AC_PosControl builds the acceleration target as the velocity PID output plus
+# the path's feed-forward acceleration (update_xy_controller in Copter-4.6.3, NE_update_controller in
+# 4.7.1: _accel_target = _pid_vel(_vel_target, vel) + _accel_desired + _accel_offset) and turns it into
+# the roll/pitch target; PSCN/PSCE log it as TAN/TAE and the feed-forward as DAN/DAE
+# (AC_PosControl::write_log, at 10 Hz from Copter::ten_hz_logging_loop, only while the NE controller
+# runs). So TA - DA is what the velocity loop adds to the lean target. Design choices: it is resampled
+# to VEL_FS_HZ, cut into VEL_WIN_S windows every VEL_STEP_S inside one flight mode, and each window
+# loses its VEL_HP_S running mean (the steady drag and wind lean the loop must hold). A window "swings"
+# when that remainder is at least VEL_SWING_MSS RMS (about 4.1 deg of lean) and the ATT roll/pitch
+# error RMS is at most VEL_TRACK_RATIO of that swing in degrees. A flight is flagged when at least
+# VEL_MIN_WINDOWS windows, and VEL_MIN_FRACTION of all, swing. Fitted on one positive, forum 145382
+# (an expert named the velocity loop): 27 of 36 windows, median 0.88 m/s^2 with 1.8 deg of attitude
+# error. Of the other 24 copter logs with a 30 s PSCN window in the benchmark and forum pools none
+# passes; each threshold alone keeps that split from 0.6-0.8 m/s^2, 0.45-0.7, 1-27 windows and
+# 0.05-0.75. The closest: 144361 (GPS switched off, 0.97 m/s^2 but 5 deg of attitude error) and
+# 145555 (an unstable airframe, 5 of 14 windows).
+VEL_FS_HZ = 10.0
+VEL_WIN_S = 30.0
+VEL_STEP_S = 10.0
+VEL_HP_S = 10.0
+VEL_SWING_MSS = 0.7
+VEL_TRACK_RATIO = 0.55
+VEL_MIN_WINDOWS = 6
+VEL_MIN_FRACTION = 0.5
+# Design choices: a PSCN gap longer than this means the NE controller stopped; a window starts this
+# long after a mode change, past the hand-over transient.
+VEL_GAP_S = 0.5
+VEL_SETTLE_S = 2.0
+GRAVITY_MSS = 9.80665
 
 # (desired field, actual field, axis label, is-yaw-circular).
 _AXES = (
@@ -214,6 +245,7 @@ class AttitudeTrackingCheck(Check):
         findings = [
             self._judge(log, "lean", times, lean_err, rule="lean", axis_errs=axis_errs),
             self._judge(log, "yaw", times, heading_err, rule="heading"),
+            _velocity_loop_finding(log, self.id),
         ]
         return [f for f in findings if f is not None]
 
@@ -887,3 +919,98 @@ def _dominant_axis(times: np.ndarray, axis_errs: dict[str, np.ndarray], iv: Inte
     if not win.any():
         return "roll"
     return max(axis_errs, key=lambda k: float(np.max(axis_errs[k][win])))
+
+
+def _velocity_loop_finding(log: FlightLog, check_id: str) -> Finding | None:
+    """Copter: the horizontal velocity loop swinging the lean target the attitude follows (VEL_*)."""
+    if log.meta.vehicle_kind != "copter" or not log.has_all("PSCN", "PSCE"):
+        return None
+    t, (dan, tan, tvn, vn) = log.series_many("PSCN", ["DAN", "TAN", "TVN", "VN"])
+    te, (dae, tae, tve, ve) = log.series_many("PSCE", ["DAE", "TAE", "TVE", "VE"])
+    ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    if t.size < 2 or te.size < 2 or ta.size < 2:
+        return None
+    loop = np.vstack([tan - dan, np.interp(t, te, tae - dae)])  # what the velocity PID adds (m/s^2)
+    vel_err = np.vstack([tvn - vn, np.interp(t, te, tve - ve)])
+    flying = log.flying_mask(t)
+    ok = flying if flying is not None else np.ones(t.size, dtype=bool)
+    mode = np.full(t.size, -1)
+    for rec in log.get("MODE"):
+        num = rec.get("ModeNum", rec.get("Mode"))
+        if isinstance(num, (int, float)) and np.isfinite(num):
+            mode[log.mode_mask(t, {int(num)})] = int(num)
+    new_run = np.r_[True, (np.diff(t) > VEL_GAP_S) | (np.diff(mode) != 0) | (ok[1:] != ok[:-1])]
+    starts = np.flatnonzero(new_run)
+    n_hp = int(VEL_HP_S * VEL_FS_HZ)
+
+    def swing_rms(v: np.ndarray, grid: np.ndarray, run: slice) -> float:
+        """RMS over N and E of ``v`` on ``grid`` minus its VEL_HP_S running mean."""
+        x = np.vstack([np.interp(grid, t[run], row[run]) for row in v])
+        pad = n_hp // 2
+        padded = np.pad(x, ((0, 0), (pad, n_hp - 1 - pad)), mode="edge")
+        kernel = np.ones(n_hp) / n_hp
+        hp = x - np.array([np.convolve(row, kernel, mode="valid") for row in padded])
+        return float(np.sqrt(np.mean(np.sum(hp**2, axis=0))))
+
+    windows: list[tuple[float, int, float, float, float]] = []  # start, mode, swing, att err, vel err
+    for s, e in zip(starts, np.r_[starts[1:], t.size], strict=True):
+        if not ok[s]:
+            continue
+        w0 = float(t[s]) + VEL_SETTLE_S
+        while w0 + VEL_WIN_S <= t[e - 1]:
+            grid = np.arange(w0, w0 + VEL_WIN_S, 1.0 / VEL_FS_HZ)
+            swing, verr = swing_rms(loop, grid, slice(s, e)), swing_rms(vel_err, grid, slice(s, e))
+            w = (ta >= w0) & (ta < w0 + VEL_WIN_S)
+            att = float(np.sqrt(np.mean((r[w] - dr[w]) ** 2 + (p[w] - dp[w]) ** 2))) if w.any() else np.inf
+            windows.append((w0, int(mode[s]), swing, att, verr))
+            w0 += VEL_STEP_S
+    hits = [
+        w
+        for w in windows
+        if w[2] >= VEL_SWING_MSS and w[3] <= VEL_TRACK_RATIO * np.degrees(np.arctan(w[2] / GRAVITY_MSS))
+    ]
+    if len(hits) < VEL_MIN_WINDOWS or len(hits) < VEL_MIN_FRACTION * len(windows):
+        return None
+    modes = [w[1] for w in hits]
+    top = max(sorted(set(modes)), key=modes.count)
+    where = mode_name(top, "copter") if top >= 0 else "an unlogged mode"
+    swing = float(np.median([w[2] for w in hits]))
+    lean = float(np.degrees(np.arctan(swing / GRAVITY_MSS)))
+    att = float(np.median([w[3] for w in hits]))
+    verr = float(np.median([w[4] for w in hits]))
+    prm = log.params
+    names = (
+        ("PSC_NE_VEL_P", "PSC_NE_VEL_I", "PSC_NE_VEL_D", "WP_ACC", "WP_JERK")
+        if "PSC_NE_VEL_P" in prm
+        else ("PSC_VELXY_P", "PSC_VELXY_I", "PSC_VELXY_D", "WPNAV_ACCEL", "WPNAV_JERK")
+    )
+    shown = [f"{n} {prm[n]:g}" if n in prm else n for n in names]
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        f"Velocity loop swinging the lean target ({where})",
+        f"In {len(hits)} of {len(windows)} {VEL_WIN_S:.0f}-s windows of position-controlled flight "
+        f"(mostly {where}) the horizontal velocity controller moved the acceleration target by "
+        f"{swing:.2f} m/s^2 RMS beyond what the path asked for (PSCN/PSCE TA minus DA, steady part "
+        f"removed), about {lean:.1f} deg of lean, and the attitude followed that target within "
+        f"{att:.1f} deg RMS (ATT roll/pitch). The roll/pitch target was swinging because the velocity "
+        f"loop was (velocity error {verr:.2f} m/s RMS); the attitude controller tracked it. "
+        f"Threshold: {VEL_SWING_MSS} m/s^2 in at least {VEL_MIN_WINDOWS} windows and "
+        f"{VEL_MIN_FRACTION:.0%} of them.",
+        recommendation=(
+            "Leave the attitude tune alone and soften the horizontal velocity loop: lower "
+            f"{', '.join(shown[:3])} in small steps, and for missions lower {shown[3]} and {shown[4]} "
+            "so the path asks for gentler speed changes. Check the result in PSCN/PSCE (TV vs V)."
+        ),
+        time_start_s=hits[0][0],
+        time_end_s=hits[-1][0] + VEL_WIN_S,
+        message_types=["PSCN", "PSCE", "ATT"],
+        samples={
+            "velocity_loop_accel_rms_mss": round(swing, 2),
+            "velocity_loop_lean_rms_deg": round(lean, 1),
+            "attitude_err_rms_deg": round(att, 1),
+            "velocity_err_rms_ms": round(verr, 2),
+            "windows_swinging": float(len(hits)),
+            "windows_total": float(len(windows)),
+        },
+    )

@@ -2,8 +2,8 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 24,
-  "top3_hits": 32,
+  "top1_hits": 25,
+  "top3_hits": 33,
   "logs_with_false_critical": 20,
   "false_criticals_total": 25,
   "false_criticals_by_check": {
@@ -16,11 +16,11 @@
   },
   "false_criticals_before_impact": 20,
   "cause_scored": 41,
-  "cause_top1": 21,
-  "cause_top3": 29,
+  "cause_top1": 22,
+  "cause_top3": 30,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "7a90ce4-dirty"
+   "revision": "43ffcc1-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -638,14 +638,14 @@
    "expected": [
     "attitude"
    ],
-   "top_check": "ekf",
-   "hit": false,
-   "top3": false,
-   "onset_check": "ekf",
+   "top_check": "attitude",
+   "hit": true,
+   "top3": true,
+   "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "145422_0",

@@ -17,6 +17,20 @@ All notable changes to this project are documented here. The format is based on
   estimate at 0.0 m/s and the ground speed at 17 m/s; its flaperons only reproduced the flat
   aileron. On the other 28 plane logs of the benchmark and pools the longest such run was
   0.3 s. The note never changes the severity; the benchmark is unchanged.
+- `attitude` (Copter): **a lean target swung by the velocity loop** (WARN). AC_PosControl adds its
+  horizontal velocity PID output to the path's acceleration and turns the sum into the roll/pitch
+  target, and PSCN/PSCE log both (TA and DA). When, in 30 s windows of position-controlled flight,
+  what the velocity loop adds swings by at least 0.7 m/s^2 RMS (about 4 deg of lean, steady wind and
+  drag lean removed) while the attitude follows its target within 0.55 of that swing, in at least
+  6 windows and half of all, the warning says the roll/pitch target is moving because the velocity
+  loop is, and names the parameters for the log's firmware (PSC_NE_VEL_P/I/D, WP_ACC, WP_JERK in
+  4.7; PSC_VELXY_P/I/D, WPNAV_ACCEL, WPNAV_JERK before) with their values. The benchmark's "Pitch
+  peaks in AUTO turns" (145382_0), where the expert blamed the velocity loop and called the attitude
+  tune fine, had only EKF, RC and GPS warnings; it now leads with "Velocity loop swinging the lean
+  target (AUTO)" at 26 s (27 of 36 windows, 0.88 m/s^2, 1.8 deg attitude error). None of the other
+  24 copter logs with a 30 s PSCN window in the benchmark and forum pools gets it. Benchmark: top-1
+  24 -> 25, top-3 32 -> 33, cause top-1 21 -> 22, cause top-3 29 -> 30, false criticals unchanged.
+  Fitted on that one log, so how often it finds the next one is not known yet.
 - `attitude` (Copter, heli): a lean warning or critical now **names the motor that lost thrust**
   when one corner fell at full output: just before the lean error passed 30 deg, that motor was
   at full output and the opposite one at minimum for at least 0.3 s, yet the body kept turning
