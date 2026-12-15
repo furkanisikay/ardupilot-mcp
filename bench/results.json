@@ -2,7 +2,7 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 27,
+  "top1_hits": 28,
   "top3_hits": 33,
   "logs_with_false_critical": 16,
   "false_criticals_total": 21,
@@ -14,11 +14,11 @@
   },
   "false_criticals_before_impact": 16,
   "cause_scored": 41,
-  "cause_top1": 24,
+  "cause_top1": 25,
   "cause_top3": 31,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "b19b485"
+   "revision": "a0dbfa8-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -330,15 +330,15 @@
     "gps",
     "sensors"
    ],
-   "top_check": "ekf",
-   "hit": false,
+   "top_check": "gps",
+   "hit": true,
    "top3": true,
    "onset_check": "gps",
    "false_criticals": [
     "ekf"
    ],
    "false_criticals_before_impact": 1,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {

@@ -19,6 +19,7 @@ motors that lost power while still commanded.
 
 from __future__ import annotations
 
+from .checks.gps import LATE_EKF_FOLLOW_S
 from .model import Finding, Severity
 
 # Design choice: an EKF rejection up to this long after a loss of control ends still
@@ -58,6 +59,27 @@ def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[
             "caused it: an aircraft out of control makes the estimator's innovations jump."
         )
         f.evidence.samples["after_loss_of_control_s"] = round(t - onset, 1)
+    return findings
+
+
+def link_position_rejections_to_late_gps(findings: list[Finding]) -> list[Finding]:
+    """EKF position rejections the GPS update-rate finding traced to its late frames name it."""
+    for gps in findings:
+        if gps.check_id != "gps" or not gps.evidence.samples.get("ekf_rejections_linked"):
+            continue
+        g0, g1 = gps.evidence.time_start_s, gps.evidence.time_end_s
+        if g0 is None or g1 is None:
+            continue
+        for f in findings:
+            t = f.evidence.time_start_s
+            if f.check_id != "ekf" or "position variance (SP)" not in f.title or t is None:
+                continue
+            if g0 - LATE_EKF_FOLLOW_S <= t <= g1 + LATE_EKF_FOLLOW_S and gps.title not in f.explained_by:
+                f.explained_by.append(gps.title)
+                f.explanation += (
+                    f" It began while the GPS was delivering late frames ({gps.title.lower()}), and the EKF's "
+                    "position rejections followed those frames, so the receiver is the cause to fix first."
+                )
     return findings
 
 

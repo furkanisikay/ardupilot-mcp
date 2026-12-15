@@ -277,6 +277,11 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `consequences`: **EKF position rejections caused by late GPS frames** are listed after the
+  GPS finding that traced them. When the update-rate finding showed the EKF rejected positions
+  right after the receiver's late frames, the EKF finding now says the receiver is the cause to
+  fix first. Benchmark log 142202_1 leads with its slow receiver: top-1 27 to 28, cause in first
+  place 24 to 25 of 41.
 - `consequences`: **an EKF critical that starts after the motors lost power** is a WARN that
   says so, as one inside an attitude failure already was. When the ESCs stop driving, the craft
   falls and the EKF's test ratios jump; the estimator did not cause that. Benchmark log 132194_0

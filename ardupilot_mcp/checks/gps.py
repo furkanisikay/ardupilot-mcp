@@ -343,6 +343,7 @@ class GpsCheck(Check):
                 "late_frames": int(late.size),
                 "unhealthy_frames": int(bad.sum()),
                 "late_frames_before_ekf_rejection": len(followed),
+                "ekf_rejections_linked": int(ekf_linked),
             },
         )
 

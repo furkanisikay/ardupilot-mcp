@@ -77,3 +77,29 @@ def test_an_explanation_missing_from_the_report_changes_nothing():
     att.explained_by = ["Flew far above AIRSPEED_MAX"]
     other = make_finding("gps", Severity.WARN, "Low GPS satellite count", "x")
     assert explanations_first([att, other]) == [att, other]
+
+
+def test_a_position_rejection_traced_to_late_gps_frames_is_listed_after_the_gps():
+    from ardupilot_mcp.consequences import explanations_first, link_position_rejections_to_late_gps
+
+    gps = make_finding(
+        "gps",
+        Severity.WARN,
+        "GPS2 update rate dropped below the autopilot's health limit",
+        "x",
+        time_start_s=24.1,
+        time_end_s=160.0,
+        samples={"ekf_rejections_linked": 1},
+    )
+    ekf = make_finding(
+        "ekf", Severity.CRITICAL, "EKF position variance (SP) (core 1)", "x.", time_start_s=24.2
+    )
+    other = make_finding("ekf", Severity.CRITICAL, "EKF velocity variance (SV)", "x.", time_start_s=30.0)
+    link_position_rejections_to_late_gps([ekf, other, gps])
+    assert ekf.explained_by == [gps.title] and other.explained_by == []
+    assert explanations_first([ekf, other, gps])[0] is gps
+    # Without the traced link the rejection stands on its own.
+    gps.evidence.samples["ekf_rejections_linked"] = 0
+    ekf.explained_by = []
+    link_position_rejections_to_late_gps([ekf, gps])
+    assert ekf.explained_by == []

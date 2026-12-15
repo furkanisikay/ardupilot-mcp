@@ -12,7 +12,11 @@ from __future__ import annotations
 
 from . import ardupilot_docs as docs
 from .checks.base import Check, get_checks
-from .consequences import downgrade_rejections_after_loss_of_control, explanations_first
+from .consequences import (
+    downgrade_rejections_after_loss_of_control,
+    explanations_first,
+    link_position_rejections_to_late_gps,
+)
 from .dedupe import merge_duplicates
 from .flight_log import FlightLog
 from .logging_advice import logging_advice
@@ -63,6 +67,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = merge_duplicates(findings, log.params)
     # An EKF rejection that began during a loss of control is its consequence, not a cause.
     findings = downgrade_rejections_after_loss_of_control(findings)
+    # An EKF position rejection the GPS rate finding traced to late frames names it as its cause.
+    findings = link_position_rejections_to_late_gps(findings)
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings.sort(key=_finding_sort_key)
