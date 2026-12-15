@@ -101,33 +101,7 @@ class EventsCheck(Check):
         landing disarms are not reported here.
         """
         out: list[Finding] = []
-        if not log.has("ARM") or not log.flight_state_logged:
-            return out  # without a land detector record, a landing's disarm looks like flight
-        land_events = [
-            float(r["timestamp"])
-            for r in log.get("EV")
-            if r.get("Id") in (17, 18) and _is_number(r.get("timestamp"))
-        ]
-        for rec in log.get("ARM"):
-            state, m_raw, ts = rec.get("ArmState"), rec.get("Method"), rec.get("timestamp")
-            if (
-                not (isinstance(m_raw, (int, float)) and isinstance(ts, (int, float)) and _is_number(state))
-                or state != 0
-            ):
-                continue
-            method, t = int(m_raw), float(ts)
-            if method in ARM_METHODS_GROUND_OR_CRASH:
-                continue
-            flying = log.flying_mask(np.array([t - INFLIGHT_LOOKBACK_S]))
-            if flying is None or not bool(flying[0]):
-                continue
-            # Copter writes LAND_COMPLETE_MAYBE (17) as it settles on the ground, so a disarm
-            # right after touchdown (the pilot's switch) still reads "flying" a moment before; a
-            # land event in the seconds before it means it was on the ground. Every disarm,
-            # one in the air included, also writes 17 and 18 at its own instant, because
-            # disarming sets the land state (ArduCopter/land_detector.cpp); those are not counted.
-            if any(t - LAND_EVENT_WINDOW_S <= lt < t - SAME_INSTANT_S for lt in land_events):
-                continue
+        for t, method in inflight_disarms(log):
             name = ARM_METHODS.get(method, f"method {method}")
             on_stick = stick_arm_switch(log.params) if method == ARM_METHOD_AUXSWITCH else None
             commanded = method in ARM_METHODS_COMMANDED and on_stick is None
@@ -364,3 +338,37 @@ def _is_number(v: object) -> bool:
 
 def _is_finite(v: object) -> bool:
     return _is_number(v) and math.isfinite(float(v))  # type: ignore[arg-type]
+
+
+def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:
+    """(time s, ARM.Method) of every disarm the land detector had not cleared (crash disarms excluded)."""
+    out: list[tuple[float, int]] = []
+    if not log.has("ARM") or not log.flight_state_logged:
+        return out  # without a land detector record, a landing's disarm looks like flight
+    land_events = [
+        float(r["timestamp"])
+        for r in log.get("EV")
+        if r.get("Id") in (17, 18) and _is_number(r.get("timestamp"))
+    ]
+    for rec in log.get("ARM"):
+        state, m_raw, ts = rec.get("ArmState"), rec.get("Method"), rec.get("timestamp")
+        if (
+            not (isinstance(m_raw, (int, float)) and isinstance(ts, (int, float)) and _is_number(state))
+            or state != 0
+        ):
+            continue
+        method, t = int(m_raw), float(ts)
+        if method in ARM_METHODS_GROUND_OR_CRASH:
+            continue
+        flying = log.flying_mask(np.array([t - INFLIGHT_LOOKBACK_S]))
+        if flying is None or not bool(flying[0]):
+            continue
+        # Copter writes LAND_COMPLETE_MAYBE (17) as it settles on the ground, so a disarm
+        # right after touchdown (the pilot's switch) still reads "flying" a moment before; a
+        # land event in the seconds before it means it was on the ground. Every disarm,
+        # one in the air included, also writes 17 and 18 at its own instant, because
+        # disarming sets the land state (ArduCopter/land_detector.cpp); those are not counted.
+        if any(t - LAND_EVENT_WINDOW_S <= lt < t - SAME_INSTANT_S for lt in land_events):
+            continue
+        out.append((t, method))
+    return out

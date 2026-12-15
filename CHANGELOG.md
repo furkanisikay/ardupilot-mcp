@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `config`: **an arm/disarm switch that disarmed the vehicle as the RC link returned** (CRITICAL).
+  When the switch disarms the vehicle in flight within 10 s of the radio failsafe clearing, the
+  failsafe had done its job and the switch channel brought the vehicle down; the finding says how
+  soon after the clear it happened and how to test the receiver's failsafe output. Forum logs
+  135872 and 141707 now carry their cause in the top three (cause in the top three 45 to 47 of 59);
+  none of the 24 other switch disarms in flight comes within 30 s of a failsafe clearing.
 - `thrust_loss` (Copter): **a motor that failed on a copter with power to spare** (CRITICAL).
   Copter's own thrust-loss check needs 90% throttle, so it never fires on a copter that hovers low
   in its range. When one motor is held at its maximum output for a second while the others have

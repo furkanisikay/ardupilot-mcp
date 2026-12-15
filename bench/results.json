@@ -3,7 +3,7 @@
   "logs": 65,
   "scored": 58,
   "top1_hits": 40,
-  "top3_hits": 50,
+  "top3_hits": 51,
   "logs_with_false_critical": 22,
   "false_criticals_total": 29,
   "false_criticals_by_check": {
@@ -18,10 +18,10 @@
   "false_criticals_before_impact": 24,
   "cause_scored": 59,
   "cause_top1": 40,
-  "cause_top3": 45,
+  "cause_top3": 47,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "311c99e-dirty"
+   "revision": "c83ed9f-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -1047,7 +1047,7 @@
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "135872_0",
@@ -1062,12 +1062,12 @@
    ],
    "top_check": "firmware",
    "hit": false,
-   "top3": false,
+   "top3": true,
    "onset_check": "err",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "138968_0",

@@ -151,3 +151,30 @@ def test_a_reversed_flap_input_that_put_the_flaps_out_is_a_warning():
     f = [x for x in ConfigSafetyCheck().run(_flap_log(1)) if "Flap input" in x.title]
     assert [(x.severity, x.evidence.samples["channel"]) for x in f] == [(Severity.WARN, 7)]
     assert not [x for x in ConfigSafetyCheck().run(_flap_log(0)) if "Flap input" in x.title]
+
+
+def _rc_return_log(clear_s):
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 2_000_000, "Id": 28}]
+    arm = [{"TimeUS": 30_000_000, "ArmState": 0, "Method": 2}]  # AUXSWITCH
+    err = [
+        {"TimeUS": 10_000_000, "Subsys": 5, "ECode": 2},
+        {"TimeUS": int(clear_s * 1e6), "Subsys": 5, "ECode": 0},
+    ]
+    return make_flight_log(
+        {"EV": ev, "ARM": arm, "ERR": err}, params={"RC9_OPTION": 154}, vehicle_kind="copter"
+    )
+
+
+def _rc_return(log):
+    return [f for f in ConfigSafetyCheck().run(log) if "RC link returned" in f.title]
+
+
+def test_a_switch_disarm_right_after_the_rc_link_returned_is_critical():
+    (f,) = _rc_return(_rc_return_log(29.8))
+    assert f.severity == Severity.CRITICAL
+    assert f.evidence.samples["after_clear_s"] == 0.2
+    assert "RC9_OPTION ArmDisarm with AirMode" in f.explanation
+
+
+def test_a_switch_disarm_long_after_the_link_returned_is_not_tied_to_it():
+    assert _rc_return(_rc_return_log(15.0)) == []

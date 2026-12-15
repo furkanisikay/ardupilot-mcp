@@ -23,10 +23,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..ardupilot_meta import stick_arm_switch
+from ..ardupilot_meta import ARM_DISARM_AUX, ARM_METHOD_AUXSWITCH, stick_arm_switch
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .events import ERR_FAILSAFE_RADIO, inflight_disarms
 from .util import make_finding
 
 # Exact "disabled" sentinels we flag. Any other value (incl. negative bitmasks)
@@ -50,6 +51,12 @@ FLAP_OUT_PCT = 90.0
 FLAP_LOW_SHARE = 0.1
 FLAP_LOW_MIN_S = 2.0
 
+# Design choice: an arm/disarm switch disarm in flight within this long after the radio failsafe
+# cleared (ERR FAILSAFE_RADIO, ECode 0) came with the returning link. Real logs: the two such
+# crashes disarmed 0.2 s and 4.4 s after the clear; of 24 other switch disarms in flight none
+# came within 30 s of one.
+RC_RETURN_DISARM_S = 10.0
+
 
 @register_check
 class ConfigSafetyCheck(Check):
@@ -59,7 +66,7 @@ class ConfigSafetyCheck(Check):
     requires: set[str] = set()  # reads params; always runs, guards each param inside run()
     description = (
         "Risky safety configuration in parameters (ARMING_CHECK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
-        "switch on a stick channel, a reversed flap input)."
+        "switch on a stick channel or one that disarmed in flight as the RC link returned, a reversed flap input)."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -68,6 +75,7 @@ class ConfigSafetyCheck(Check):
         findings.extend(self._batt_monitor(log))
         findings.extend(self._fs_thr_enable(log))
         findings.extend(self._stick_arm_switch(log))
+        findings.extend(self._disarm_as_rc_returned(log))
         findings.extend(self._reversed_flap_input(log))
         return findings
 
@@ -112,6 +120,51 @@ class ConfigSafetyCheck(Check):
                 )
             )
         return out
+
+    def _disarm_as_rc_returned(self, log: FlightLog) -> list[Finding]:
+        """The arm/disarm switch disarmed the vehicle in flight just after the RC link came back."""
+        switches = [
+            (ch, ARM_DISARM_AUX[int(o)])
+            for ch in range(1, 17)
+            if (o := log.params.get(f"RC{ch}_OPTION")) is not None and int(o) in ARM_DISARM_AUX
+        ]
+        if not switches:
+            return []
+        cleared = sorted(
+            float(r["timestamp"])
+            for r in log.get("ERR")
+            if r.get("Subsys") == ERR_FAILSAFE_RADIO and r.get("ECode") == 0 and "timestamp" in r
+        )
+        for t, method in inflight_disarms(log):
+            back = [c for c in cleared if t - RC_RETURN_DISARM_S <= c <= t]
+            if method != ARM_METHOD_AUXSWITCH or not back:
+                continue
+            ch, func = switches[0]
+            named = ", ".join(f"RC{c}_OPTION {f}" for c, f in switches)
+            return [
+                make_finding(
+                    self.id,
+                    Severity.CRITICAL,
+                    "Arm/disarm switch disarmed the vehicle in flight as the RC link returned",
+                    f"The radio failsafe cleared at t={back[-1]:.1f}s and {t - back[-1]:.1f} s later the arm/disarm "
+                    f"switch ({named}) disarmed the vehicle while it was still flying (ARM.Method AUXSWITCH), so the "
+                    "motors stopped in the air. The failsafe had already ended; what brought the vehicle down was "
+                    "that switch channel reaching its disarm position right after the link came back. Once the "
+                    "link is back the autopilot acts on whatever the transmitter and receiver send on that "
+                    "channel, so their behaviour across a dropout decides it.",
+                    recommendation=(
+                        f"With the vehicle disarmed and props off, switch the transmitter off and on and watch RC{ch} "
+                        "(and every switch channel) as the link drops and returns. Set the receiver's failsafe to "
+                        "send no pulses rather than preset channel values, or move the arm/disarm function off a "
+                        "channel that can change on reconnection."
+                    ),
+                    time_start_s=back[-1],
+                    time_end_s=t,
+                    message_types=["ERR", "ARM", "RCIN", "PARM"],
+                    samples={"channel": ch, "after_clear_s": round(t - back[-1], 1)},
+                )
+            ]
+        return []
 
     def _stick_arm_switch(self, log: FlightLog) -> list[Finding]:
         found = stick_arm_switch(log.params)
