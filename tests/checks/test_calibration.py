@@ -310,3 +310,36 @@ def test_planes_are_not_judged_for_stick_centres():
     roll = [1470.0] * 100
     log = _sticks(roll, [1500.0] * 100, _TRIMS, kind="plane")
     assert not [x for x in CalibrationCheck().run(log) if "Stick" in x.title]
+
+
+def _turning_plane(mirrored):
+    # Forum log 33501: a plane whose attitude banked away from every GPS turn and pitched against
+    # the flight path (AHRS_ORIENTATION not matching the board).
+    import math
+
+    from tests.helpers import build_series
+
+    n = 300  # 60 s at 5 Hz, turning right at 10 deg/s, climbing and descending
+    crs = [(i * 2.0) % 360 for i in range(n)]
+    vz = [-3.0 * math.sin(i / 15.0) for i in range(n)]
+    path = [math.degrees(math.atan2(-v, 20.0)) for v in vz]
+    sign = -1.0 if mirrored else 1.0
+    gps = build_series(0.0, 5.0, Status=[3] * n, Spd=[20.0] * n, GCrs=crs, VZ=vz)
+    att = build_series(0.0, 5.0, Roll=[sign * 30.0] * n, Pitch=[sign * p for p in path])
+    stat = build_series(0.0, 5.0, isFlying=[1] * n)
+    log = make_flight_log(
+        {"GPS": gps, "ATT": att, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]},
+        params={"AHRS_ORIENTATION": 4},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    return [f for f in CalibrationCheck().run(log) if "mirrored" in f.title]
+
+
+def test_a_plane_attitude_mirrored_against_gps_turns_is_critical():
+    (f,) = _turning_plane(mirrored=True)
+    assert f.severity == Severity.CRITICAL
+    assert f.evidence.samples["bank_against_turn_share"] == 1.0
+    assert f.evidence.samples["pitch_path_correlation"] < -0.9
+    assert "AHRS_ORIENTATION 4" in f.explanation
+    assert _turning_plane(mirrored=False) == []

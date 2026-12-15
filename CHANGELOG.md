@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `calibration` (Plane): **an attitude estimate mirrored against the GPS motion** (CRITICAL). A
+  plane banks into its turns and pitches with its flight path. When, in at least 100 samples of
+  banked, turning flight, 90% bank away from the turn the GPS course shows and the pitch moves
+  against the GPS flight path (negative correlation), the board is mounted differently from
+  AHRS_ORIENTATION and every stabilized mode corrects the wrong way. Forum log 33501 (an expert
+  named the orientation; the plane dove in RTL while its attitude read nose-up) banks against
+  1596 of 1596 turns with a correlation of -0.90 and now leads with this; of the 12 other plane
+  logs with enough turns the highest share is 0.64. The benchmark is unchanged.
 - `param_audit` (Plane): **flew below AIRSPEED_MIN at full throttle** (WARN, timed). When the
   airspeed sensor read below AIRSPEED_MIN (ARSPD_FBW_MIN before 4.5) while the throttle output sat
   at THR_MAX, in flight, for 10 s without a break, the plane could not reach the slowest speed it
