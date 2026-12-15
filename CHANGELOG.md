@@ -328,6 +328,12 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `param_audit` (Copter, heli): the compass-less yaw source finding is **critical when the heading
+  jumped in flight**. The finding warns that without a yaw source the heading can jump once the
+  EKF finds it; when the log shows that reset in flight (EV EKF_YAW_RESET), the finding is
+  critical, placed at the reset, and says how far the heading jumped. Benchmark log 138886_0
+  (166 deg at 267.7 s, then a 49 deg roll against a 20 deg target) now leads with its cause
+  instead of two logging gaps.
 - `compass` and `gps`: the motor/current interference and slow-receiver findings are statistics
   over the whole flight and no longer carry the log's first timestamp, which put them at the top
   of the report as if they were its first event (139371_0 now leads with its EKF magnetometer

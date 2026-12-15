@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.param_audit import ParamAuditCheck
 from ardupilot_mcp.model import Severity
-from tests.helpers import make_flight_log
+from tests.helpers import build_series, make_flight_log
 
 
 def _run(params, kind="copter"):
@@ -225,3 +225,27 @@ def test_a_compassless_plane_is_not_flagged():
         {}, params={"COMPASS_ENABLE": 0, "EK3_SRC1_YAW": 1}, vehicle_type="ArduPlane", vehicle_kind="plane"
     )
     assert "No EKF yaw source for compass-less flight" not in [x.title for x in ParamAuditCheck().run(log)]
+
+
+def _yaw_reset_log(reset_s: float):
+    yaw = [10.0] * 50 + [180.0] * 50  # 10 s at 10 Hz; the heading jumps 170 deg at 5 s
+    events = [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 2_000_000, "Id": 28}]
+    events.append({"TimeUS": int(reset_s * 1e6), "Id": 62})
+    base = {"AHRS_EKF_TYPE": 3, "COMPASS_ENABLE": 0, "EK3_SRC1_YAW": 0}
+    return make_flight_log(
+        {"EV": sorted(events, key=lambda e: e["TimeUS"]), "ATT": build_series(0.0, 10.0, Yaw=yaw)},
+        params=base,
+        vehicle_kind="copter",
+    )
+
+
+def test_compassless_yaw_reset_in_flight_is_critical_at_the_reset():
+    f = [x for x in ParamAuditCheck().run(_yaw_reset_log(4.95)) if "compass-less" in x.title]
+    assert f and f[0].severity == Severity.CRITICAL
+    assert f[0].evidence.time_start_s == 4.95
+    assert f[0].evidence.samples["yaw_jump_deg"] == 170.0
+
+
+def test_compassless_yaw_reset_on_the_ground_stays_a_warning():
+    f = [x for x in ParamAuditCheck().run(_yaw_reset_log(1.5)) if "compass-less" in x.title]
+    assert f and f[0].severity == Severity.WARN and f[0].evidence.time_start_s is None

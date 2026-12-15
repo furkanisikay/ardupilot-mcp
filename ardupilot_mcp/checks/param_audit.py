@@ -55,6 +55,12 @@ YAW_SOURCE_NAMES = {
 }
 COMPASSLESS_YAW_SOURCES = {2, 3, 6, 8}
 _COMPASS_USE = ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3")
+# AP_Logger LogEvent EKF_YAW_RESET. Design choice: when that reset happened in flight on a compass-less
+# copter with no yaw source, the risk the finding names (the heading jumps once the EKF finds it) was
+# observed, so it is critical and placed at the reset. Benchmark 138886_0: 166 deg jump at 267.7 s,
+# then a 49 deg roll against a 20 deg target.
+EKF_YAW_RESET_EV = 62
+YAW_JUMP_WINDOW_S = 1.0
 
 
 def _p(params: dict[str, float], name: str) -> float | None:
@@ -85,10 +91,10 @@ class ParamAuditCheck(Check):
             out.extend(self._airspeed_envelope(log))
         out.extend(self._height_source(p))
         if log.meta.vehicle_kind in ("copter", "heli"):
-            out.extend(self._compassless_yaw_source(p))
+            out.extend(self._compassless_yaw_source(p, log))
         return out
 
-    def _compassless_yaw_source(self, p: dict[str, float]) -> list[Finding]:
+    def _compassless_yaw_source(self, p: dict[str, float], log: FlightLog) -> list[Finding]:
         """Copter with no compass in use and no other EKF3 yaw source selected.
 
         The EKF sources wiki: GSF (EK3_SRC1_YAW=8) "Plane will automatically use ... in
@@ -108,19 +114,35 @@ class ParamAuditCheck(Check):
             if p.get("COMPASS_ENABLE") == 0
             else "COMPASS_USE, COMPASS_USE2 and COMPASS_USE3 are 0"
         )
+        msg = (
+            f"No compass is in use ({why}), but the EKF3 yaw source is EK3_SRC1_YAW={int(yaw)} ({name}). The EKF "
+            "sources page says a Copter flying without a compass needs a yaw source set explicitly: GSF "
+            "(EK3_SRC1_YAW=8), GPS yaw from a receiver that supplies it (2 or 3) or ExternalNav (6). Without one "
+            "the heading is unknown until the estimator finds it in flight, and it can jump when it does."
+        )
+        samples = {"ek3_src1_yaw": float(yaw)}
+        severity, when = Severity.WARN, None
+        reset = _inflight_yaw_reset(log)
+        if reset is not None:
+            when, jump = reset
+            severity = Severity.CRITICAL
+            msg += f" It did: the EKF reset its yaw in flight at {when:.1f} s (EV EKF_YAW_RESET)"
+            msg += f" and the heading jumped {jump:.0f} deg (ATT.Yaw)." if jump is not None else "."
+            samples["yaw_reset_s"] = round(when, 1)
+            if jump is not None:
+                samples["yaw_jump_deg"] = round(jump, 1)
         return [
             make_finding(
                 self.id,
-                Severity.WARN,
+                severity,
                 "No EKF yaw source for compass-less flight",
-                f"No compass is in use ({why}), but the EKF3 yaw source is EK3_SRC1_YAW={int(yaw)} ({name}). The EKF "
-                "sources page says a Copter flying without a compass needs a yaw source set explicitly: GSF "
-                "(EK3_SRC1_YAW=8), GPS yaw from a receiver that supplies it (2 or 3) or ExternalNav (6). Without one "
-                "the heading is unknown until the estimator finds it in flight, and it can jump when it does.",
+                msg,
                 recommendation=(
                     "Set EK3_SRC1_YAW=8 (GSF), or 2 / 3 when the GPS supplies yaw, or fit and enable a compass."
                 ),
-                samples={"ek3_src1_yaw": float(yaw)},
+                time_start_s=when,
+                message_types=["EV", "ATT"] if when is not None else None,
+                samples=samples,
             )
         ]
 
@@ -473,3 +495,27 @@ def speed_scaler(log: FlightLog, aspd: np.ndarray) -> np.ndarray:
     hi = max(2.0, scaling / (0.7 * max(vmin or 0.0, 1.0)))
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.clip(scaling / aspd, lo, hi)
+
+
+def _inflight_yaw_reset(log: FlightLog) -> tuple[float, float | None] | None:
+    """(time, heading jump in deg or None) of the first EKF yaw reset logged while flying, else None."""
+    if not log.has("EV"):
+        return None
+    t = log.times("EV")
+    ids = np.array([r.get("Id") for r in log.get("EV")], dtype=float)
+    resets = t[ids == EKF_YAW_RESET_EV]
+    if resets.size == 0:
+        return None
+    flying = log.flying_mask(resets)
+    if flying is not None:
+        resets = resets[flying]
+    if resets.size == 0:
+        return None
+    when = float(resets[0])
+    ta, yaw = log.series("ATT", "Yaw")
+    before = yaw[(ta >= when - YAW_JUMP_WINDOW_S) & (ta < when)]
+    after = yaw[(ta > when) & (ta <= when + YAW_JUMP_WINDOW_S)]
+    if before.size == 0 or after.size == 0:
+        return when, None
+    jump = abs((float(after[0]) - float(before[-1]) + 180.0) % 360.0 - 180.0)
+    return when, jump
