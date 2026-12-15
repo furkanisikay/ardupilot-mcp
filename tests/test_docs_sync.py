@@ -87,3 +87,11 @@ def test_readme_example_is_real_demo_output():
     assert example.startswith("\n```text\nFirst anomaly")
     for check_id in gen_docs.EXAMPLE_CHECKS:
         assert f"[CRITICAL] {check_id}" in example
+
+
+def test_sources_name_code_without_line_numbers():
+    # Line numbers drift with every edit above them; a constant or function name does not.
+    import re
+
+    stale = re.findall(r"` · line \d", _read("docs/SOURCES.md"))
+    assert not stale, f"{len(stale)} SOURCES.md rows cite a line number instead of a name"
