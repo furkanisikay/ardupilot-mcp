@@ -533,3 +533,12 @@ def test_started_relative_aiding_names_a_non_gps_source():
     findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
     assert [f.severity for f in findings] == [Severity.INFO]
     assert "optical flow or odometry" in findings[0].explanation
+
+
+def test_one_slow_frame_where_the_log_starts_does_not_make_the_gps_unhealthy():
+    from ardupilot_mcp.checks.gps import _timing_unhealthy
+
+    # A log opened at arming: the firmware's average had settled at 200 ms long before.
+    assert not _timing_unhealthy(np.array([600.0] + [200.0] * 300)).any()
+    # A receiver that really slowed down still fails the average test.
+    assert _timing_unhealthy(np.array([200.0] * 50 + [230.0] * 200)).any()

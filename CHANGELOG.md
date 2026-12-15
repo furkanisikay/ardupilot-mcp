@@ -299,6 +299,11 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `gps`: the update-rate check no longer calls the GPS unhealthy for the first half minute of a
+  log that starts with one slow frame. The firmware's running average of the frame gap has run
+  since boot, so it is now seeded with the log's median gap instead of its first frame. Forum log
+  145303 (opened at arming, first gap 600 ms, then a steady 200 ms) lost a false warning; no
+  other log changed.
 - `consequences`: **a recording cut by a crash** is listed after the loss of control that led
   to it. "Recording ended while armed" is dated from the arm, so it led every report whose log
   ended armed; when a loss of control runs up to the end of the log, the crash cut the

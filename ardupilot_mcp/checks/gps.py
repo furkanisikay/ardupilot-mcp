@@ -200,9 +200,15 @@ def _vz_lag_windows(log: FlightLog, inst: int) -> list[tuple[float, float, float
 
 
 def _timing_unhealthy(delta_ms: np.ndarray) -> np.ndarray:
-    """Per GPA sample, whether AP_GPS::is_healthy's timing test fails after that frame."""
+    """Per GPA sample, whether AP_GPS::is_healthy's timing test fails after that frame.
+
+    The firmware's running average starts at boot, not where the log starts (a log opened at
+    arming begins long after), so it is seeded with the log's median gap: seeding it with the
+    first logged frame would carry one slow frame at the log's start through ~150 frames.
+    """
     bad = np.zeros(delta_ms.shape, dtype=bool)
-    avg: float | None = None
+    steady = delta_ms[np.isfinite(delta_ms) & (delta_ms < 2000) & (delta_ms > 0)]
+    avg: float | None = float(np.median(steady)) if steady.size else None
     delayed = 0
     for i, d in enumerate(delta_ms):
         if not np.isfinite(d):

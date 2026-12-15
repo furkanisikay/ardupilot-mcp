@@ -21,7 +21,7 @@
   "cause_top3": 47,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "c83ed9f-dirty"
+   "revision": "1942ad3-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -1117,10 +1117,10 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "gps",
+   "top_check": "ekf",
    "hit": false,
    "top3": false,
-   "onset_check": "gps",
+   "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": false,
