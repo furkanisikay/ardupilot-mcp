@@ -498,6 +498,12 @@ All notable changes to this project are documented here. The format is based on
   format, which used to drop the rest of the flight without a word); and a file with no
   records at all is an error. On the 48 benchmark logs, no record gap exists and no finding
   changed.
+- `timeline`: **the onset comes from the flight that ends in the impact.** The incident timeline
+  took an anomaly from an earlier flight in the same log as the onset of a later crash (a "long loops" finding 1455 s before the impact). With an impact, the
+  onset is now the first anomaly in the armed period that ends in it; earlier ones stay in
+  the event list as before-onset, and a caveat names the first. On the 84 local real logs 3
+  onsets move, from 144–1455 s to 8–42 s before the impact; benchmark top-1, top-3 and false
+  criticals are unchanged (`onset_check` of 142533_0 timing → vibration, 144427_0 ekf → power).
 - `python examples/generate_demo_log.py --help` wrote a log file named `--help`. It now
   prints its usage; the output path stays an optional argument.
 

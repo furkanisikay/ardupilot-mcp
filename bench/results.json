@@ -19,7 +19,7 @@
   "cause_top3": 31,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "44ec1d3-dirty"
+   "revision": "948d9dd-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -398,7 +398,7 @@
    "top_check": "attitude",
    "hit": null,
    "top3": null,
-   "onset_check": "timing",
+   "onset_check": "vibration",
    "false_criticals": [
     "attitude"
    ],
@@ -546,7 +546,7 @@
    "top_check": "power",
    "hit": true,
    "top3": true,
-   "onset_check": "ekf",
+   "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": true,

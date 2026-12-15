@@ -13,7 +13,8 @@ first and what came after.
   touchdown after the flare, an abrupt stop from flying speed, or a log that ends mid-dive.
 * **Onset**: the earliest anomaly while armed and before the impact: a firmware
   verdict message, a failsafe-driven mode change (MODE.Rsn), an ERR onset, or the
-  start of a WARN/CRITICAL finding.
+  start of a WARN/CRITICAL finding. With an impact, only the armed period that ends
+  in it counts: an anomaly from an earlier flight (before a disarm) is listed, not the onset.
 * Findings that start at or after the impact are flagged ``after_impact``.
 
 Sources: ArduCopter/crash_check.cpp, libraries/AP_Vehicle/ModeReason.h,
@@ -266,6 +267,13 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             anomalies.append((t, f.check_id, f.title))
 
     pre = [a for a in anomalies if impact_s is None or a[0] < impact_s]
+    # Design choice (docs/SOURCES.md): a disarm ends a flight, so an anomaly from an
+    # earlier armed period is not the onset of a crash in a later one.
+    crash_flight = max((a for a, _ in armed if a <= impact_s), default=None) if impact_s is not None else None
+    earlier: list[tuple[float, str, str]] = []
+    if crash_flight is not None:
+        earlier = sorted(a for a in pre if a[0] < crash_flight)
+        pre = [a for a in pre if a[0] >= crash_flight]
     onset = min(pre) if pre else None
     onset_s = onset[0] if onset else None
 
@@ -297,6 +305,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     elif not armed:
         caveats.append(
             "Arming could not be determined from this log, so the whole log was treated as flight."
+        )
+    if earlier:
+        caveats.append(
+            f"{len(earlier)} anomaly event(s) from an earlier flight, before a disarm, are listed but not "
+            f"taken as the onset of this crash; the first was {earlier[0][2]} @ {earlier[0][0]:.0f}s."
         )
     if impact is not None and impact[1] == "log ended while armed":
         caveats.append("The impact time is the end of the recording; the real event may be slightly earlier.")

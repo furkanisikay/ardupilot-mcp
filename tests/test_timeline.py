@@ -311,3 +311,29 @@ def test_a_log_ending_still_after_a_soft_landing_has_no_impact():
     tl = build_timeline(_still_at_end_log(jolt=15.0), [])
     assert tl.impact_s is None
     assert any("landed" in c for c in tl.caveats)
+
+
+def _two_flights(errs, landed=False):
+    # Flight 1 armed 0-30 s, flight 2 armed from 40 s (disarmed at 80 s when it landed).
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 30_000_000, "Id": 11}, {"TimeUS": 40_000_000, "Id": 10}]
+    ev += [{"TimeUS": 80_000_000, "Id": 11}] if landed else []
+    return make_flight_log({"EV": ev, "ERR": errs}, vehicle_kind="copter")
+
+
+def test_anomaly_from_an_earlier_flight_is_not_the_onset():
+    gps = {"TimeUS": 20_000_000, "Subsys": 11, "ECode": 2}  # flight 1
+    batt = {"TimeUS": 60_000_000, "Subsys": 6, "ECode": 1}  # flight 2
+    crash = {"TimeUS": 70_000_000, "Subsys": 12, "ECode": 1}
+    tl = build_timeline(_two_flights([gps, batt, crash]), [])
+    assert tl.impact_s == 70.0 and tl.onset_s == 60.0 and "FAILSAFE_BATT" in (tl.onset_basis or "")
+    assert any("earlier flight" in c and "@ 20s" in c for c in tl.caveats)
+    assert [e.phase for e in tl.events if e.time_s == 20.0] == ["before_onset"]
+    # Without an impact there is no crash flight: the earliest anomaly stays the onset.
+    assert build_timeline(_two_flights([gps, batt], landed=True), []).onset_s == 20.0
+
+
+def test_crash_flight_without_anomalies_has_no_onset():
+    gps = {"TimeUS": 20_000_000, "Subsys": 11, "ECode": 2}
+    tl = build_timeline(_two_flights([gps, {"TimeUS": 70_000_000, "Subsys": 12, "ECode": 1}]), [])
+    assert tl.impact_s == 70.0 and tl.onset_s is None
+    assert any("earlier flight" in c for c in tl.caveats)
