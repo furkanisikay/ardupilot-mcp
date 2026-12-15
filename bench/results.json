@@ -23,7 +23,7 @@
   "cause_top3": 50,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "33e825c-dirty"
+   "revision": "b5fb43c"
   },
   "unavailable": [
    "144203_1",
@@ -246,7 +246,7 @@
    "top_check": "motors",
    "hit": true,
    "top3": true,
-   "onset_check": "timing",
+   "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": true,
@@ -468,7 +468,7 @@
    "top_check": "gps",
    "hit": false,
    "top3": false,
-   "onset_check": "timing",
+   "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": false,
@@ -1251,10 +1251,10 @@
     "circling",
     "compass"
    ],
-   "top_check": "timing",
+   "top_check": "power",
    "hit": false,
    "top3": false,
-   "onset_check": "timing",
+   "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": false,
