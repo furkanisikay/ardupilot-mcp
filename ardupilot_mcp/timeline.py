@@ -21,6 +21,8 @@ libraries/AP_Logger/AP_Logger.h (LogErrorSubsystem CRASH_CHECK = 12), Copter-4.6
 
 from __future__ import annotations
 
+import numpy as np
+
 from .ardupilot_meta import ERR_EKF_PRIMARY, err_subsystem_name, ev_name, mode_name
 from .checks.firmware import FAILSAFE_REASONS, verdict_for
 from .flight_log import FlightLog
@@ -36,6 +38,20 @@ _CONTEXT_EVENTS = {10, 11, 15, 17, 18, 28, 54}
 # Design choice: findings starting this close after the impact time are still
 # "after impact" (the impact sample and its own aftermath share a timestamp).
 IMPACT_SLACK_S = 0.0
+# A plane has no crash check of its own. Design choice: it hit the ground when, armed, its GPS
+# ground speed fell from at least STOP_FROM_MS to at most STOP_TO_MS within STOP_WINDOW_S and
+# the first IMU's vertical acceleration moved at least STOP_JOLT_MS2 away from 1 g in that window
+# (from 1 s before), while in the STOP_SINK_LOOKBACK_S before that jolt GPS VZ showed a descent of
+# at least STOP_SINK_MS. On the benchmark and forum Plane logs the four crashes sank at 5.1-13.2 m/s
+# into jolts of 71-92 m/s^2; a pilot's belly landing (2.4 m/s, 43 m/s^2) and landing.py's normal
+# touchdowns (11 m/s^2 or less) are not counted. Hard touchdowns after a flare are landing.py's.
+STOP_FROM_MS = 8.0
+STOP_TO_MS = 1.0
+STOP_WINDOW_S = 2.5
+STOP_JOLT_MS2 = 40.0
+STOP_SINK_MS = 4.0
+STOP_SINK_LOOKBACK_S = 3.0
+GRAVITY = 9.80665
 
 
 def _num(v: object) -> float | None:
@@ -173,6 +189,9 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         touchdown = f.evidence.samples.get("final_touchdown_s") if f.check_id == "landing" else None
         if touchdown is not None:
             impacts.append((float(touchdown), "hard touchdown after the flare"))
+    stop = _plane_abrupt_stop(log, armed)
+    if stop is not None:
+        impacts.append((stop, "abrupt stop from flying speed"))
     impact = min(impacts) if impacts else None
     impact_s = impact[0] if impact else None
 
@@ -252,3 +271,33 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         events=events,
         caveats=caveats,
     )
+
+
+def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> float | None:
+    """When an armed plane hit the ground: the largest jolt of a stop from flying speed, else None."""
+    if log.meta.vehicle_kind != "plane" or not log.has("GPS") or not log.has("IMU"):
+        return None
+    t, v = log.series("GPS", "Spd")
+    inst = log.instances("IMU")
+    ti, az = log.series("IMU", "AccZ", inst[0] if inst else None)
+    tz, vz = log.series("GPS", "VZ")  # positive down
+    if t.size < 2 or ti.size < 2 or tz.size < 2:
+        return None
+    for i in np.flatnonzero(v >= STOP_FROM_MS):
+        t0 = float(t[i])
+        if not _in_armed(t0, armed):
+            continue
+        win = (t > t0) & (t <= t0 + STOP_WINDOW_S)
+        if not np.any(v[win] <= STOP_TO_MS):
+            continue
+        near = (ti >= t0 - 1.0) & (ti <= t0 + STOP_WINDOW_S) & np.isfinite(az)
+        if not near.any():
+            continue
+        jolt = np.abs(az[near] + GRAVITY)
+        if float(np.max(jolt)) < STOP_JOLT_MS2:
+            continue
+        hit = float(ti[near][int(np.argmax(jolt))])  # the impact is the jolt itself
+        before = (tz >= hit - STOP_SINK_LOOKBACK_S) & (tz < hit) & np.isfinite(vz)
+        if before.any() and float(np.max(vz[before])) >= STOP_SINK_MS:
+            return hit
+    return None
