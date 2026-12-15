@@ -29,6 +29,7 @@ import numpy as np
 from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
+from ..profile import HOVER_UNDERPOWERED, _hover_throttle
 from .base import Check, register_check
 from .util import fraction_at_or_above, intervals_above, make_finding
 
@@ -143,9 +144,9 @@ class MotorsCheck(Check):
         means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
         findings.extend(self._imbalance_findings(means))
         findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
-        for yaw in (_yaw_reversed_finding(log), _yaw_bias_finding(log)):
-            if yaw is not None:
-                findings.append(yaw)
+        for extra in (_yaw_reversed_finding(log), _yaw_bias_finding(log), _underpowered_finding(log)):
+            if extra is not None:
+                findings.append(extra)
         return findings
 
     def _imbalance_findings(self, means: dict[str, float]) -> list[Finding]:
@@ -341,4 +342,28 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
             "peak_yaw_rate_dps": round(peak),
             "after_takeoff_s": round(spins[0][0], 1),
         },
+    )
+
+
+UNDERPOWERED_TITLE = "Underpowered: hovers at"
+
+
+def _underpowered_finding(log: FlightLog) -> Finding | None:
+    """A hover throttle above the range ArduPilot calls usual (0.2-0.6): little thrust headroom."""
+    hover, estimated = _hover_throttle(log)
+    if hover is None or hover < HOVER_UNDERPOWERED:
+        return None
+    source = "the median CTUN.ThO in flight" if estimated else "MOT_THST_HOVER"
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        f"{UNDERPOWERED_TITLE} {hover * 100:.0f}% throttle",
+        f"The copter needs {hover * 100:.0f}% throttle to hover ({source}); ArduPilot gives 0.2-0.6 as the "
+        f"usual range. That leaves only {(1 - hover) * 100:.0f}% for climbing, wind and attitude corrections, "
+        "so the motors reach their maximum in ordinary manoeuvres: the firmware's thrust-loss check fires "
+        "and the copter can run out of authority to hold attitude.",
+        recommendation="Reduce the weight or fit more thrust (props, motors, battery cell count) until it "
+        "hovers at 0.6 or less.",
+        message_types=["PARM"] if not estimated else ["CTUN"],
+        samples={"hover_throttle": round(hover, 2), "threshold": HOVER_UNDERPOWERED},
     )

@@ -15,11 +15,11 @@
   },
   "false_criticals_before_impact": 20,
   "cause_scored": 48,
-  "cause_top1": 33,
-  "cause_top3": 36,
+  "cause_top1": 34,
+  "cause_top3": 37,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "0cfc1cb-dirty"
+   "revision": "31fac14-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -954,7 +954,7 @@
     "motors",
     "thrust_loss"
    ],
-   "top_check": "thrust_loss",
+   "top_check": "motors",
    "hit": true,
    "top3": true,
    "onset_check": "thrust_loss",
@@ -962,8 +962,8 @@
     "ekf"
    ],
    "false_criticals_before_impact": 1,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "142142_0",

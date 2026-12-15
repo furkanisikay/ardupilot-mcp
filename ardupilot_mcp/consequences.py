@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from .checks.attitude import LEAN_CRIT_DEG
 from .checks.gps import LATE_EKF_FOLLOW_S
+from .checks.motors import UNDERPOWERED_TITLE
 from .model import Finding, Severity
 
 # Design choice: an EKF rejection up to this long after a loss of control ends still
@@ -180,6 +181,26 @@ def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding
                 "(see the yaw imbalance finding): an earlier mechanical fault that had already used up part "
                 "of the yaw headroom, so fix it first."
             )
+    return findings
+
+
+def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
+    """A thrust-loss finding on a copter that hovers above the usual throttle range names it.
+
+    Copter's thrust-loss check fires when the throttle is near its maximum while the copter still
+    descends; a copter that needs most of its throttle to hover reaches that in ordinary flight.
+    """
+    under = [f for f in findings if f.check_id == "motors" and f.title.startswith(UNDERPOWERED_TITLE)]
+    if not under:
+        return findings
+    for f in findings:
+        if f.check_id != "thrust_loss" or under[0].title in f.explained_by:
+            continue
+        f.explained_by.append(under[0].title)
+        f.explanation += (
+            " The copter hovers near the top of its throttle range (see the underpowered finding), so "
+            "running out of thrust is expected from its weight before any motor fault; fix that first."
+        )
     return findings
 
 

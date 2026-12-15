@@ -184,3 +184,16 @@ def test_a_recording_that_ended_at_the_end_of_a_loss_of_control_names_it():
     end = ended()
     link_recording_end_to_loss_of_control([end, _att(100.0, 105.0)])
     assert end.explained_by == []
+
+
+def test_a_thrust_loss_on_an_underpowered_copter_names_it():
+    from ardupilot_mcp.consequences import explanations_first, link_thrust_loss_to_underpowered
+
+    under = make_finding("motors", Severity.WARN, "Underpowered: hovers at 69% throttle", "x")
+    loss = make_finding("thrust_loss", Severity.CRITICAL, "Thrust loss on motor 4", "x.", time_start_s=50.0)
+    link_thrust_loss_to_underpowered([loss, under])
+    assert loss.explained_by == [under.title] and "hovers near the top" in loss.explanation
+    assert explanations_first([loss, under])[0] is under
+    alone = make_finding("thrust_loss", Severity.CRITICAL, "Thrust loss on motor 4", "x.")
+    link_thrust_loss_to_underpowered([alone])
+    assert alone.explained_by == []

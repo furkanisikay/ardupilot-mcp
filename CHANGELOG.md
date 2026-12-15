@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `motors` (Copter): **underpowered** (WARN). A copter that hovers at 62% throttle or more
+  (MOT_THST_HOVER, else the in-flight median of CTUN.ThO) has little thrust left for climbing,
+  wind and attitude corrections; ArduPilot calls 0.2-0.6 the usual range. A thrust-loss finding
+  on such a copter names it as the explanation and follows it. Forum log 144361, labelled
+  underpowered (hover 0.69), now leads with its cause: cause in first place 33 to 34 and in the
+  top three 36 to 37 of 48. No other log changes.
 - `firmware`: **a battery failsafe the pilot overrode** (WARN). When the pilot or ground station
   takes the mode back within 30 s of a battery failsafe's mode change and the vehicle stays armed
   for a minute or more, the finding says so, with how long it flew on. Benchmark log 140954_0,
