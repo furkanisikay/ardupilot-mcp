@@ -210,9 +210,9 @@ All notable changes to this project are documented here. The format is based on
   21 of them before the impact.
 - `firmware`: **each firmware verdict recommends a fix for its own subject.** Radio, battery and GCS
   failsafes, thrust loss, yaw imbalance, vibration compensation and the QuadPlane transition and
-  assist verdicts all told the reader to "check the sensors behind the estimate"; the title match
-  was case-sensitive and covered only three verdicts. Only the EKF, GPS and dead-reckoning verdicts
-  keep that advice now.
+  assist verdicts (10 of the 15) all told the reader to "check the sensors behind the estimate":
+  the keyword match was case-sensitive, so the yaw and vibration advice never matched either. Only
+  the EKF, GPS and dead-reckoning verdicts keep that advice now.
 - `attitude` (Plane): a turn reversal in AUTO was a critical tracking failure. Plane's roll and
   pitch controllers follow their demand with a time constant (RLL2SRV_TCONST, PTCH2SRV_TCONST),
   so when the demand jumps from +45 to -45 deg the aircraft lags it for about a second. A
