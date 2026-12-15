@@ -17,6 +17,7 @@ from .consequences import (
     explanations_first,
     link_attitude_loss_to_yaw_imbalance,
     link_position_rejections_to_late_gps,
+    link_recording_end_to_loss_of_control,
     link_rejections_to_earlier_compass,
 )
 from .dedupe import merge_duplicates
@@ -75,6 +76,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_rejections_to_earlier_compass(findings)
     # An attitude loss during a yaw imbalance that was already running names it.
     findings = link_attitude_loss_to_yaw_imbalance(findings)
+    # A recording that ended armed at the end of a loss of control names it.
+    findings = link_recording_end_to_loss_of_control(findings)
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings.sort(key=_finding_sort_key)

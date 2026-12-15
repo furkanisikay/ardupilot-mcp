@@ -33,13 +33,14 @@ SLACK_S = 2.0
 LOSS_OF_CONTROL_CHECKS = {"attitude": "the loss of attitude control", "esc": "the loss of motor power"}
 
 
-def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[Finding]:
-    """EKF CRITICALs that began during a loss-of-control CRITICAL become WARNs that say so."""
-    windows = [
+def _loss_of_control(findings: list[Finding]) -> list[tuple[float, float, str, Finding]]:
+    """(start, end, what, finding) for every loss-of-control finding."""
+    out = [
         (
             f.evidence.time_start_s,
             f.evidence.time_end_s or f.evidence.time_start_s,
             LOSS_OF_CONTROL_CHECKS[f.check_id],
+            f,
         )
         for f in findings
         if f.check_id in LOSS_OF_CONTROL_CHECKS
@@ -48,14 +49,25 @@ def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[
     ]
     # An attitude warning whose roll/pitch error went past the firmware's loss-of-control
     # angle was out of control too, even when an oscillation kept it from holding 1 s.
-    windows += [
-        (f.evidence.time_start_s, f.evidence.time_end_s or f.evidence.time_start_s, "the attitude excursion")
+    out += [
+        (
+            f.evidence.time_start_s,
+            f.evidence.time_end_s or f.evidence.time_start_s,
+            "the attitude excursion",
+            f,
+        )
         for f in findings
         if f.check_id == "attitude"
         and f.severity == Severity.WARN
         and f.evidence.time_start_s is not None
         and _peak_tilt_error(f) >= LEAN_CRIT_DEG
     ]
+    return out
+
+
+def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[Finding]:
+    """EKF CRITICALs that began during a loss-of-control CRITICAL become WARNs that say so."""
+    windows = [(a, b, what) for a, b, what, _ in _loss_of_control(findings)]
     if not windows:
         return findings
     for f in findings:
@@ -124,6 +136,26 @@ def link_rejections_to_earlier_compass(findings: list[Finding]) -> list[Finding]
                     "running: a yaw estimate pulled off by bad magnetometer data makes the predicted velocity "
                     "disagree with the GPS, so check the compass first."
                 )
+    return findings
+
+
+def link_recording_end_to_loss_of_control(findings: list[Finding]) -> list[Finding]:
+    """A recording that ended armed at the end of a loss of control names it: the crash cut it."""
+    windows = _loss_of_control(findings)
+    for f in findings:
+        end = f.evidence.samples.get("log_end_s")
+        if f.check_id != "integrity" or f.title != "Recording ended while armed" or end is None:
+            continue
+        hit = [(a, what, g) for a, b, what, g in windows if b >= float(end) - SLACK_S]
+        if not hit:
+            continue
+        a, what, g = min(hit, key=lambda h: h[0])
+        if g.title not in f.explained_by:
+            f.explained_by.append(g.title)
+            f.explanation += (
+                f" It stopped at the end of {what} that began at t={a:.1f}s, so the crash it led to is what "
+                "cut the recording, not a power loss in the air."
+            )
     return findings
 
 

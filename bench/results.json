@@ -2,7 +2,7 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 28,
+  "top1_hits": 29,
   "top3_hits": 33,
   "logs_with_false_critical": 15,
   "false_criticals_total": 20,
@@ -14,11 +14,11 @@
   },
   "false_criticals_before_impact": 15,
   "cause_scored": 41,
-  "cause_top1": 28,
+  "cause_top1": 29,
   "cause_top3": 31,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "ed18af5-dirty"
+   "revision": "5e055df-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -733,13 +733,13 @@
    "expected": [
     "attitude"
    ],
-   "top_check": "integrity",
-   "hit": false,
+   "top_check": "attitude",
+   "hit": true,
    "top3": true,
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {

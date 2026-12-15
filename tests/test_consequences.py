@@ -160,3 +160,27 @@ def test_an_attitude_loss_during_an_earlier_yaw_imbalance_names_it():
     late = _att(80.0, 82.0)
     link_attitude_loss_to_yaw_imbalance([late, yaw])
     assert late.explained_by == []
+
+
+def test_a_recording_that_ended_at_the_end_of_a_loss_of_control_names_it():
+    from ardupilot_mcp.consequences import link_recording_end_to_loss_of_control
+
+    def ended():
+        return make_finding(
+            "integrity",
+            Severity.WARN,
+            "Recording ended while armed",
+            "x.",
+            time_start_s=147.9,
+            time_end_s=215.2,
+            samples={"armed_at_s": 147.9, "log_end_s": 215.2},
+        )
+
+    end = ended()
+    att = _att(213.1, 215.2)
+    link_recording_end_to_loss_of_control([end, att])
+    assert end.explained_by == [att.title] and "cut the recording" in end.explanation
+    # A loss of control the craft recovered from long before the log stopped says nothing.
+    end = ended()
+    link_recording_end_to_loss_of_control([end, _att(100.0, 105.0)])
+    assert end.explained_by == []

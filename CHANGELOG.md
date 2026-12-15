@@ -277,6 +277,12 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `consequences`: **a recording cut by a crash** is listed after the loss of control that led
+  to it. "Recording ended while armed" is dated from the arm, so it led every report whose log
+  ended armed; when a loss of control runs up to the end of the log, the crash cut the
+  recording and now comes first. A log that stops in the air with no loss of control keeps the
+  cut recording first. Benchmark log 145571_0 now leads with its roll oscillation: top-1 28 to
+  29, cause in first place 28 to 29 of 41.
 - `consequences`: **an attitude loss during an earlier yaw imbalance** is listed after it. A
   constant yaw correction held all flight is a mechanical fault (twisted mounts, mismatched
   motors) that was already there when the attitude was lost. Benchmark logs 128873_2 and
