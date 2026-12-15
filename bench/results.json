@@ -2,8 +2,8 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 22,
-  "top3_hits": 30,
+  "top1_hits": 23,
+  "top3_hits": 31,
   "logs_with_false_critical": 20,
   "false_criticals_total": 25,
   "false_criticals_by_check": {
@@ -16,11 +16,11 @@
   },
   "false_criticals_before_impact": 20,
   "cause_scored": 41,
-  "cause_top1": 19,
-  "cause_top3": 26,
+  "cause_top1": 20,
+  "cause_top3": 28,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "6c86018-dirty"
+   "revision": "1c52c34-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -318,14 +318,14 @@
     "gps",
     "sensors"
    ],
-   "top_check": null,
-   "hit": false,
-   "top3": false,
-   "onset_check": null,
+   "top_check": "gps",
+   "hit": true,
+   "top3": true,
+   "onset_check": "gps",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "142202_1",
@@ -337,13 +337,13 @@
    "top_check": "ekf",
    "hit": false,
    "top3": true,
-   "onset_check": "ekf",
+   "onset_check": "gps",
    "false_criticals": [
     "ekf"
    ],
    "false_criticals_before_impact": 1,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "142491_0",

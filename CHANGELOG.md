@@ -17,6 +17,15 @@ All notable changes to this project are documented here. The format is based on
   the recommendation with inspecting that motor. Every other copter lean finding in the benchmark
   and 29 forum logs shows the pattern for 0.2 s or less, or moving between corners, and gets no
   note; the benchmark is unchanged. The note never changes the severity.
+- `gps`: **a receiver at the edge of 5 Hz whose late frames made it unhealthy** (WARN, timed).
+  The slow-receiver warning needed the firmware's timing rule to fail for 10% of the armed time.
+  Below that, a receiver is now reported when the rule failed at any moment (ArduPilot then shows
+  "Unhealthy GPS"), or when its late frames were followed within 0.5 s by the EKF's position test
+  ratio rising above 0.8, at least twice and for at least half of those rises. Benchmark log
+  142202_0 (an Emlid receiver at 202 ms, "Unhealthy GPS" with good satellites, fixed by enabling
+  fewer constellations) had no finding at all; it now leads with this one. In 142202_1 each of the
+  four EKF position rejections came 0.1 s after a late frame, and the finding now names the
+  receiver. No other benchmark or forum log is reported.
 - `gps`: **a GPS the pilot switched off is not a lost fix.** With a GPS Disable aux switch
   (RCx_OPTION 65) high, ArduPilot logs GPS.Status as NO_FIX whatever the receiver sees, and it
   announces every switch move ("RC14: GPSDisable HIGH"). Those windows no longer count as a fix

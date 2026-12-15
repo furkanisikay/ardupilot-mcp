@@ -45,6 +45,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .ekf import FALLBACK_MSG, PREFERRED_MSG, WARN_RATIO
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
 
 # Fix-type thresholds (ArduPilot GPS Status enum).
@@ -88,6 +89,15 @@ GPS_AVG_DELTA_MAX_MS = 215.0
 # least this share of the armed time (benchmark: one log at 100%, a 1 Hz NMEA pair; the next
 # highest any log reaches is 7%).
 GPS_SLOW_SHARE = 0.10
+# Below that share, a receiver is still reported when the same rule failed at any moment of
+# armed time (the firmware then flags it "Unhealthy GPS"), or when its late frames (above
+# GPS_MAX_DELTA_MS) were followed, at least LATE_EKF_MIN times and for at least half of the
+# EKF's position-rejection onsets (XKF4/NKF4.SP rising above ekf.WARN_RATIO), within
+# LATE_EKF_FOLLOW_S. Design choices: on the benchmark and 4 forum pools only 142202's two logs
+# (an Emlid receiver at 202 ms, the one in use) fail the rule in short bursts, and only
+# 142202_1 has late frames followed by rejections (4 of 4); the next log has 1 of 5.
+LATE_EKF_FOLLOW_S = 0.5
+LATE_EKF_MIN = 2
 
 
 # EKF3 starts using a GPS only once its reported horizontal accuracy is within 5 m, scaled by
@@ -249,9 +259,9 @@ class GpsCheck(Check):
         if t.size < 20:
             return None
         share = float(np.mean(bad))
-        if share < GPS_SLOW_SHARE:
-            return None
         med = float(np.nanmedian(delta))
+        if share < GPS_SLOW_SHARE:
+            return self._late_frames_finding(log, label, t, delta, bad, med)
         return make_finding(
             self.id,
             Severity.WARN,
@@ -268,6 +278,55 @@ class GpsCheck(Check):
             # A share of the whole armed time, not an event: no time, so it does not lead the report.
             message_types=["GPA"],
             samples={"median_delta_ms": round(med), "unhealthy_share": round(share, 2)},
+        )
+
+    def _late_frames_finding(
+        self, log: FlightLog, label: str, t: np.ndarray, delta: np.ndarray, bad: np.ndarray, med: float
+    ) -> Finding | None:
+        """Short bursts of the same timing failure, or late frames the EKF rejected position after."""
+        late = t[delta > GPS_MAX_DELTA_MS]
+        onsets = _ekf_position_onsets(log)
+        followed = [float(g) for g in late if np.any((onsets >= g) & (onsets <= g + LATE_EKF_FOLLOW_S))]
+        ekf_linked = len(followed) >= LATE_EKF_MIN and 2 * len(followed) >= onsets.size
+        if not bad.any() and not ekf_linked:
+            return None
+        starts = ([float(t[bad][0])] if bad.any() else []) + (followed[:1] if ekf_linked else [])
+        text = (
+            f"{label} delivered a position every {med:.0f} ms ({1000.0 / med:.2f} Hz, median GPA.Delta) while armed, "
+            f"at the edge of the 5 Hz ArduPilot expects, and {late.size} frames came more than "
+            f"{GPS_MAX_DELTA_MS:.0f} ms after the last."
+        )
+        if bad.any():
+            text += (
+                f" Each late frame raises the firmware's running average of the gap; it reached "
+                f"{GPS_AVG_DELTA_MAX_MS:.0f} ms or two late frames came in a row, so the autopilot marked {label} "
+                f'unhealthy ("Unhealthy GPS"), first at t={t[bad][0]:.1f}s.'
+            )
+        if ekf_linked:
+            when = ", ".join(f"{g:.1f}" for g in followed[:6])
+            text += (
+                f" Within {LATE_EKF_FOLLOW_S:.1f} s of {len(followed)} late frames (t={when}s) the EKF's position "
+                f"test ratio rose above {WARN_RATIO:.1f}: the position jumps it rejected came from those frames."
+            )
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"{label} update rate dropped below the autopilot's health limit",
+            text,
+            recommendation=(
+                "Make the receiver deliver 5 Hz with margin: enable fewer constellations (GPS_GNSS_MODE, or the "
+                "maker's tool for a receiver ArduPilot does not configure) so its processor keeps up, or set a "
+                "higher rate where it supports one."
+            ),
+            message_types=["GPA", "XKF4"] if ekf_linked else ["GPA"],
+            time_start_s=min(starts),
+            time_end_s=float(t[bad][-1]) if bad.any() else followed[-1],
+            samples={
+                "median_delta_ms": round(med),
+                "late_frames": int(late.size),
+                "unhealthy_frames": int(bad.sum()),
+                "late_frames_before_ekf_rejection": len(followed),
+            },
         )
 
     def _accuracy_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
@@ -626,3 +685,16 @@ def _pilot_disabled(log: FlightLog, times: np.ndarray) -> np.ndarray:
 def _seconds(times: np.ndarray, mask: np.ndarray) -> float:
     """Total duration of the masked runs (sample spacing summed)."""
     return sum(iv.duration_s for iv in intervals_above(times, mask.astype(float), 0.5))
+
+
+def _ekf_position_onsets(log: FlightLog) -> np.ndarray:
+    """Times any EKF core's position test ratio (SP) rose above ekf.WARN_RATIO."""
+    msg = PREFERRED_MSG if log.has(PREFERRED_MSG) else FALLBACK_MSG if log.has(FALLBACK_MSG) else None
+    if msg is None:
+        return np.array([])
+    onsets: list[float] = []
+    for core in log.instances(msg):
+        t, sp = log.series(msg, "SP", core)
+        high = (sp > WARN_RATIO).astype(int)
+        onsets += list(t[1:][np.diff(high) == 1])
+    return np.array(sorted(onsets))

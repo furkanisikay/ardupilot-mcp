@@ -304,6 +304,55 @@ def test_a_5hz_receiver_with_an_odd_late_frame_is_healthy():
     assert GpsCheck().run(_rate_log(deltas)) == []
 
 
+def test_late_frames_on_a_receiver_at_the_edge_of_5hz_fail_the_firmware_rule():
+    # Forum log 142202_0: an Emlid receiver at 202 ms; two 610 ms gaps lift the firmware's
+    # running average past 215 ms, so it flags the GPS unhealthy for a moment.
+    findings = GpsCheck().run(_rate_log([202.0] * 30 + [610.0] + [202.0] * 5 + [610.0] + [202.0] * 300))
+    assert [(f.title, f.severity) for f in findings] == [
+        ("GPS update rate dropped below the autopilot's health limit", Severity.WARN)
+    ]
+    f = findings[0]
+    assert f.evidence.time_start_s is not None and abs(f.evidence.time_start_s - 7.2) < 1e-6
+    assert f.evidence.samples["late_frames"] == 2
+    assert f.evidence.samples["late_frames_before_ekf_rejection"] == 0
+
+
+def test_late_frames_each_followed_by_an_ekf_position_rejection():
+    # Forum log 142202_1: every rise of XKF4.SP came 0.1 s after a late frame of the GPS in use.
+    deltas = [200.0] * 100
+    late_at = (20, 50, 80)
+    for i in late_at:
+        deltas[i] = 400.0
+    log = _rate_log(deltas)
+    sp = [0.1] * 200
+    for i in late_at:
+        sp[2 * i + 1] = sp[2 * i + 2] = 1.5  # GPA every 0.2 s, XKF4 every 0.1 s
+    log = make_flight_log(
+        {
+            "GPS": log.get("GPS"),
+            "GPA": log.get("GPA"),
+            "XKF4": build_series(0.0, 10.0, SP=sp),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+    )
+    (f,) = GpsCheck().run(log)
+    assert f.title == "GPS update rate dropped below the autopilot's health limit"
+    assert f.evidence.samples["late_frames_before_ekf_rejection"] == 3
+    assert abs(f.evidence.time_start_s - 4.0) < 1e-6
+    # A single coincidence is not enough.
+    sp = [0.1] * 200
+    sp[41] = 1.5
+    log = make_flight_log(
+        {
+            "GPS": log.get("GPS"),
+            "GPA": log.get("GPA"),
+            "XKF4": build_series(0.0, 10.0, SP=sp),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+    )
+    assert GpsCheck().run(log) == []
+
+
 def test_plane_armed_from_boot_is_not_judged_while_on_the_ground():
     # Forum log 145430_0: ARMING_REQUIRE=0, so the plane is armed from boot; the GPS has no
     # satellites for the first 30 s on the ground (STAT.isFlying 0), then a good fix.
