@@ -83,6 +83,37 @@ def link_position_rejections_to_late_gps(findings: list[Finding]) -> list[Findin
     return findings
 
 
+def link_rejections_to_earlier_compass(findings: list[Finding]) -> list[Finding]:
+    """An EKF velocity/position rejection inside an earlier compass rejection (same core) names it.
+
+    The EKF predicts velocity by rotating the IMU's velocity increments through its attitude,
+    yaw included; a yaw pulled off by bad magnetometer data makes that prediction disagree with
+    the GPS, so the compass rejection that was already running is the cause to look at first.
+    """
+    mags = [f for f in findings if f.check_id == "ekf" and "magnetometer variance (SM)" in f.title]
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id != "ekf" or not ("(SV)" in f.title or "(SP)" in f.title) or t is None:
+            continue
+        for m in mags:
+            m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
+            same_core = m.evidence.samples.get("ekf_core") == f.evidence.samples.get("ekf_core")
+            if (
+                same_core
+                and m0 is not None
+                and m1 is not None
+                and m0 < t <= m1
+                and m.title not in f.explained_by
+            ):
+                f.explained_by.append(m.title)
+                f.explanation += (
+                    f" The compass rejection on the same core began {t - m0:.1f} s earlier and was still "
+                    "running: a yaw estimate pulled off by bad magnetometer data makes the predicted velocity "
+                    "disagree with the GPS, so check the compass first."
+                )
+    return findings
+
+
 def explanations_first(findings: list[Finding]) -> list[Finding]:
     """Move each finding another one names in ``explained_by`` to just before it.
 

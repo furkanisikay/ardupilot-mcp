@@ -14,11 +14,11 @@
   },
   "false_criticals_before_impact": 16,
   "cause_scored": 41,
-  "cause_top1": 25,
+  "cause_top1": 26,
   "cause_top3": 31,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "a0dbfa8-dirty"
+   "revision": "941619f-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -499,7 +499,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {

@@ -277,6 +277,11 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `consequences`: **an EKF velocity or position rejection inside an earlier compass rejection**
+  is listed after it. A yaw pulled off by bad magnetometer data makes the EKF's predicted
+  velocity disagree with the GPS, so the compass is the first thing to check. Benchmark log
+  144128_0 (ground magnetic anomalies behind a flyaway) leads with the compass: cause in first
+  place 25 to 26 of 41.
 - `consequences`: **EKF position rejections caused by late GPS frames** are listed after the
   GPS finding that traced them. When the update-rate finding showed the EKF rejected positions
   right after the receiver's late frames, the EKF finding now says the receiver is the cause to

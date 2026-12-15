@@ -103,3 +103,20 @@ def test_a_position_rejection_traced_to_late_gps_frames_is_listed_after_the_gps(
     ekf.explained_by = []
     link_position_rejections_to_late_gps([ekf, gps])
     assert ekf.explained_by == []
+
+
+def test_a_velocity_rejection_inside_an_earlier_compass_rejection_names_it():
+    from ardupilot_mcp.consequences import link_rejections_to_earlier_compass
+
+    def ekf(title, t0, t1, core):
+        return make_finding(
+            "ekf", Severity.WARN, title, "x.", time_start_s=t0, time_end_s=t1, samples={"ekf_core": core}
+        )
+
+    sm = ekf("EKF magnetometer variance (SM) (core 0)", 10.0, 35.0, 0)
+    sv = ekf("EKF velocity variance (SV) (core 0)", 15.0, 36.0, 0)
+    other_core = ekf("EKF velocity variance (SV) (core 1)", 15.0, 36.0, 1)
+    before = ekf("EKF position variance (SP) (core 0)", 5.0, 6.0, 0)
+    link_rejections_to_earlier_compass([sm, sv, other_core, before])
+    assert sv.explained_by == [sm.title]
+    assert other_core.explained_by == [] and before.explained_by == []

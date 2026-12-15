@@ -16,6 +16,7 @@ from .consequences import (
     downgrade_rejections_after_loss_of_control,
     explanations_first,
     link_position_rejections_to_late_gps,
+    link_rejections_to_earlier_compass,
 )
 from .dedupe import merge_duplicates
 from .flight_log import FlightLog
@@ -69,6 +70,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_rejections_after_loss_of_control(findings)
     # An EKF position rejection the GPS rate finding traced to late frames names it as its cause.
     findings = link_position_rejections_to_late_gps(findings)
+    # A velocity/position rejection inside an earlier compass rejection on the same core names it.
+    findings = link_rejections_to_earlier_compass(findings)
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings.sort(key=_finding_sort_key)
