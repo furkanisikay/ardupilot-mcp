@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `param_audit` (Copter): **initial tuning parameters never set** (WARN). PARM.Default (4.1 and
+  later) holds each parameter's firmware default. When the rate PIDs, gyro filter, MOT_THST_EXPO,
+  MOT_BAT_VOLT_MAX/MIN, acceleration limits and harmonic notch (at least 12 of these 17 logged)
+  are all still at their defaults, the copter was never set up for its airframe; the finding says
+  when that left out voltage compensation or the notch. Forum logs 146609 and 144361, where
+  experts said the parameters were at defaults, and benchmark 144427 get it; every other copter
+  log on the benchmark and 4 forum pools changed 4 or more of them. The benchmark is unchanged.
 - `calibration` (Plane): **an attitude estimate mirrored against the GPS motion** (CRITICAL). A
   plane banks into its turns and pitches with its flight path. When, in at least 100 samples of
   banked, turning flight, 90% bank away from the turn the GPS course shows and the pitch moves

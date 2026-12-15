@@ -46,6 +46,21 @@ AIRSPEED_OVER_MAX_FRACTION = 0.20
 # found it under-powered or too heavy, flying near the stall) holds it for 45.6 s; every other log
 # for 2.3 s at most, during the launch. Synthetic airspeed (no sensor in use) is not judged.
 SLOW_FULL_THROTTLE_S = 10.0
+# The parameters ArduPilot's tuning guide has set before the first tuning flight (Mission
+# Planner's initial parameter setup, https://ardupilot.org/copter/docs/tuning-process-instructions.html):
+# rate PIDs, gyro filter, thrust curve, battery voltage range, acceleration limits, harmonic notch.
+# PARM.Default (4.1 and later) holds the firmware default of each. Design choice: a copter with at
+# least UNTUNED_MIN_PRESENT of them logged and none changed was never set up. Benchmark and 4 forum
+# pools (53 copter logs): 3 logs have none changed (forum 146609 and 144361, where experts said the
+# parameters were at defaults, and benchmark 144427); every other log has changed 4 or more.
+INITIAL_TUNE_PARAMS = (
+    "ATC_RAT_RLL_P", "ATC_RAT_RLL_I", "ATC_RAT_RLL_D",
+    "ATC_RAT_PIT_P", "ATC_RAT_PIT_I", "ATC_RAT_PIT_D",
+    "ATC_RAT_YAW_P", "ATC_RAT_YAW_I", "ATC_RAT_YAW_D",
+    "INS_GYRO_FILTER", "MOT_THST_EXPO", "MOT_BAT_VOLT_MAX", "MOT_BAT_VOLT_MIN",
+    "ATC_ACCEL_R_MAX", "ATC_ACCEL_P_MAX", "ATC_ACCEL_Y_MAX", "INS_HNTCH_ENABLE",
+)  # fmt: skip
+UNTUNED_MIN_PRESENT = 12
 # EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
 HEIGHT_SRC_RANGEFINDER = 2
 HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
@@ -93,6 +108,8 @@ class ParamAuditCheck(Check):
         out.extend(self._contradictions(p, multirotor))
         if log.meta.vehicle_kind in ("copter", None):
             out.extend(self._voltage_compensation(log))
+        if log.meta.vehicle_kind == "copter":
+            out.extend(self._untuned(log))
         if log.meta.vehicle_kind == "plane":
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))
@@ -247,6 +264,52 @@ class ParamAuditCheck(Check):
                 time_start_s=float(times[over][0]),
                 message_types=["CTUN"],
                 samples=samples,
+            )
+        ]
+
+    def _untuned(self, log: FlightLog) -> list[Finding]:
+        """Copter: every initial-tune parameter still at its firmware default (PARM.Default)."""
+        last: dict[str, tuple[float, float]] = {}
+        for rec in log.get("PARM"):
+            name, value, default = rec.get("Name"), rec.get("Value"), rec.get("Default")
+            if (
+                name in INITIAL_TUNE_PARAMS
+                and isinstance(value, (int, float))
+                and isinstance(default, (int, float))
+            ):
+                last[name] = (float(value), float(default))
+        if len(last) < UNTUNED_MIN_PRESENT:
+            return []
+        if any(not np.isclose(v, d, rtol=1e-6, atol=1e-9) for v, d in last.values()):
+            return []
+
+        def off(name: str) -> bool:
+            return name in last and last[name][0] == 0
+
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                "Initial tuning parameters never set",
+                f"All {len(last)} parameters ArduPilot's tuning guide sets before the first flight (rate PIDs, "
+                "gyro filter, MOT_THST_EXPO, MOT_BAT_VOLT_MAX/MIN, acceleration limits, harmonic notch) are at "
+                "their firmware defaults (PARM.Default). Defaults are a starting point, not a tune for this "
+                "airframe: the copter flew untuned."
+                + (
+                    " MOT_BAT_VOLT_MAX 0 leaves out battery-voltage compensation."
+                    if off("MOT_BAT_VOLT_MAX")
+                    else ""
+                )
+                + (
+                    " INS_HNTCH_ENABLE 0 leaves out the harmonic notch filter."
+                    if off("INS_HNTCH_ENABLE")
+                    else ""
+                ),
+                recommendation=(
+                    "Run the initial parameter setup for the prop size and battery (Mission Planner: Initial "
+                    "Parameter Setup), then follow the tuning guide before flying missions."
+                ),
+                samples={"initial_params_at_default": float(len(last))},
             )
         ]
 

@@ -278,3 +278,24 @@ def test_a_plane_below_airspeed_min_at_full_throttle():
     assert f.evidence.samples["median_airspeed_mps"] == 15.0
     assert _slow_plane(5.0, params) == []  # a launch at full power is short
     assert _slow_plane(20.0, {**params, "ARSPD_TYPE": 0}) == []  # no sensor: synthetic airspeed
+
+
+def _parm_log(changed=()):
+    from ardupilot_mcp.checks.param_audit import INITIAL_TUNE_PARAMS
+
+    parm = []
+    for i, name in enumerate(INITIAL_TUNE_PARAMS):
+        default = 0.0 if name in ("MOT_BAT_VOLT_MAX", "MOT_BAT_VOLT_MIN", "INS_HNTCH_ENABLE") else 0.1 + i
+        value = default + 1.0 if name in changed else default
+        parm.append({"TimeUS": 1000 + i, "Name": name, "Value": value, "Default": default})
+    params = {r["Name"]: r["Value"] for r in parm}
+    log = make_flight_log({"PARM": parm}, params=params, vehicle_kind="copter")
+    return [f for f in ParamAuditCheck().run(log) if f.title == "Initial tuning parameters never set"]
+
+
+def test_a_copter_with_every_initial_tuning_parameter_at_default():
+    # Forum logs 146609 and 144361: all 17 initial tuning parameters at their PARM.Default.
+    (f,) = _parm_log()
+    assert f.severity == Severity.WARN and f.evidence.samples["initial_params_at_default"] == 17
+    assert "harmonic notch" in f.explanation and "battery-voltage" in f.explanation
+    assert _parm_log(changed=("ATC_RAT_RLL_P",)) == []
