@@ -2,8 +2,8 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 18,
-  "top3_hits": 27,
+  "top1_hits": 19,
+  "top3_hits": 28,
   "logs_with_false_critical": 22,
   "false_criticals_total": 27,
   "false_criticals_by_check": {
@@ -17,11 +17,11 @@
   },
   "false_criticals_before_impact": 25,
   "cause_scored": 41,
-  "cause_top1": 12,
-  "cause_top3": 17,
+  "cause_top1": 15,
+  "cause_top3": 21,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "8e25b67"
+   "revision": "982a141"
   },
   "unavailable": [
    "144203_1",
@@ -393,7 +393,7 @@
    ],
    "false_criticals_before_impact": 2,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "142533_0",
@@ -485,9 +485,9 @@
    "expected": [
     "power"
    ],
-   "top_check": "prearm",
-   "hit": false,
-   "top3": false,
+   "top_check": "integrity",
+   "hit": true,
+   "top3": true,
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
@@ -608,14 +608,14 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "prearm",
+   "top_check": "calibration",
    "hit": true,
    "top3": true,
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "145352_0",
@@ -679,14 +679,14 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "config",
+   "top_check": "calibration",
    "hit": true,
    "top3": true,
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "145429_1",
@@ -699,14 +699,14 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "config",
+   "top_check": "calibration",
    "hit": true,
    "top3": true,
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "145480_0",
