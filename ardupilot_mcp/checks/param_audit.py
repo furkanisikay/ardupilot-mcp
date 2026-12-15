@@ -124,10 +124,11 @@ def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
                 "param_audit",
                 Severity.WARN,
                 f"Throttle notch does not track: {pre}REF is {ref:.2f}",
-                f"{pre}MODE is 1 (throttle), so the notch frequency is {pre}FREQ x sqrt(throttle / {pre}REF), and it "
-                f"never goes below its minimum ({pre}FREQ x {pre}FM_RAT). {pre}REF should be the hover throttle; it "
-                f"is {ref:.2f} against a hover throttle of {hover:.2f} (MOT_THST_HOVER), so at hover and in ordinary "
-                "flight the notch stays at its minimum frequency instead of following the motor noise.",
+                f"{pre}MODE is 1 (throttle), so the notch frequency is {pre}FREQ x sqrt(throttle / {pre}REF), held "
+                f"at its minimum ({pre}FREQ x {pre}FM_RAT) below that; without the TreatLowAsMin option the filter fades "
+                f"the notch out there instead. {pre}REF should be the hover throttle; it is {ref:.2f} against a hover "
+                f"throttle of {hover:.2f} (MOT_THST_HOVER), so at hover and in ordinary flight the notch sits at or "
+                "below its minimum frequency instead of following the motor noise.",
                 recommendation=f"Set {pre}REF to the hover throttle ({hover:.2f}) and {pre}FREQ to the noise frequency "
                 "measured at hover (see recommend_tuning).",
                 message_types=["PARM"],

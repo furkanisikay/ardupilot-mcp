@@ -321,9 +321,6 @@ All notable changes to this project are documented here. The format is based on
   voltage, as the failsafe does. Firmware 4.1 and later log the raw resting estimate, which stays at
   0 V without a current sensor, so a healthy pack could be reported as having reached critical
   voltage.
-- Copter logs that open with an arming refusal: the arm is placed at the MODE record Copter writes
-  on arming, at the end of the logger's pause, rather than at the refusal. Forum log 146609 now arms
-  at 17.3 s and loses a logging-gap warning at the pause.
 - `config`: on firmware before 4.3 a pulse of 900 us or less is not read as a switch position
   (RC_MIN_LIMIT_PWM was 900 us then, 800 us from 4.3).
 - `param_audit`: the throttle-notch reference is not called wrong when the throttle actually flown
@@ -341,10 +338,11 @@ All notable changes to this project are documented here. The format is based on
 - `flight_log`: **a log that opens already armed** after a refused arming is no longer read as
   armed from its first sample. When the log persists past a refused arming and the vehicle is
   armed later in that recording, the arm record can be missing; the armed span now starts at the
-  end of the last logging pause of 5 s or more before the first flight event, and never before an
-  "Arm:" refusal logged ahead of the flight. Seven logging-gap warnings over the refused-arming
-  pause disappear from four forum logs, and forum log 146609's refused arming in LAND mode is now
-  a note: the vehicle armed after it. That warning had put a configuration finding in that log's
+  end of the last logging pause before the first flight event (on Copter a pause of 0.5 s or more
+  that ends at the MODE record Copter writes on arming, elsewhere one of 5 s or more), and never
+  before an "Arm:" refusal logged ahead of the flight. Eight logging-gap warnings over the
+  refused-arming pause disappear from five forum logs, and forum log 146609, armed at 17.3 s, has
+  its refused arming in LAND mode as a note: the vehicle armed after it. That warning had put a configuration finding in that log's
   first three by accident (its cause, default tuning, is not there), so the benchmark's
   category-in-top-three count falls from 55 to 54.
 - `firmware`: **"EKF variance" after a landed disarm** is no longer reported. The firmware sends
