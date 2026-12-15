@@ -2,7 +2,7 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 19,
+  "top1_hits": 20,
   "top3_hits": 28,
   "logs_with_false_critical": 22,
   "false_criticals_total": 27,
@@ -17,11 +17,11 @@
   },
   "false_criticals_before_impact": 25,
   "cause_scored": 41,
-  "cause_top1": 15,
+  "cause_top1": 16,
   "cause_top3": 23,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "e30220d"
+   "revision": "359d70d"
   },
   "unavailable": [
    "144203_1",
@@ -281,15 +281,15 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "attitude",
-   "hit": false,
+   "top_check": "landing",
+   "hit": true,
    "top3": true,
-   "onset_check": "attitude",
+   "onset_check": "landing",
    "false_criticals": [
     "attitude"
    ],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
