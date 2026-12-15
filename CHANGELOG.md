@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (Copter, heli): a lean warning or critical now **names the motor that lost thrust**
+  when one corner fell at full output: just before the lean error passed 30 deg, that motor was
+  at full output and the opposite one at minimum for at least 0.3 s, yet the body kept turning
+  toward it against the rate the controller demanded. Copter's own thrust-loss check stops judging
+  past 30 deg of error, so a sudden motor, ESC or propeller failure that flips the copter in under
+  a second had no finding naming the motor. Forum logs 146546 and 138534, where experts named
+  motor 1 and motor 2, now say "Attitude tracking failure (roll) as motor N lost thrust" and lead
+  the recommendation with inspecting that motor. Every other copter lean finding in the benchmark
+  and 29 forum logs shows the pattern for 0.2 s or less, or moving between corners, and gets no
+  note; the benchmark is unchanged. The note never changes the severity.
 - `gps`: **a GPS the pilot switched off is not a lost fix.** With a GPS Disable aux switch
   (RCx_OPTION 65) high, ArduPilot logs GPS.Status as NO_FIX whatever the receiver sees, and it
   announces every switch move ("RC14: GPSDisable HIGH"). Those windows no longer count as a fix
@@ -26,9 +36,8 @@ All notable changes to this project are documented here. The format is based on
   such windows show at most 0.05 s in their least-lagged window (single windows reach 0.85 s,
   hence the every-window rule); 29 more had too little vertical motion to be judged. It compares
   the receiver with itself, so a device that delays its altitude and velocity alike is not caught.
-  Benchmark totals are unchanged (top-1 22, top-3 31, cause top-1 18, cause top-3 24, false
-  criticals 27): the finding holds for the whole flight, so it has no time and is listed after
-  145422_0's timed warnings, at sixth place.
+  It leaves every benchmark score unchanged: the finding holds for the whole flight, so it has no
+  time and is listed after 145422_0's timed warnings, at sixth place.
 - Incident timeline (Plane): **the moment a plane hit the ground**. Plane has no crash check of
   its own, so a plane log had no impact unless it ended armed or a flare touched down hard. A
   stop from flying speed (8 m/s to under 1 m/s within 2.5 s) with a jolt of 40 m/s^2 or more,

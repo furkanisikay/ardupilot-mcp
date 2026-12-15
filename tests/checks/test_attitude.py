@@ -696,3 +696,60 @@ def test_copter_fast_rate_log_is_averaged_before_counting_swings():
 
 def test_copter_oscillation_without_a_lean_finding_is_not_judged():
     assert AttitudeTrackingCheck().run(_oscillating_copter(lean_deg=0.0)) == []
+
+
+def _corner_copter(arm_s=0.0):
+    """Quad X hovering; from 5.0 s motor 1 at full output, motor 2 at minimum, the body rolling toward
+    motor 1 against the demand; the roll error passes 30 deg at 5.5 s and holds."""
+    n = 80  # 8 s at 10 Hz
+    ts = [i / 10 for i in range(n)]
+    fail = [5.0 <= t < 5.6 for t in ts]
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=[0.0] * n,
+        Roll=[40.0 if t >= 5.5 else 0.0 for t in ts],
+        DesPitch=[0.0] * n,
+        Pitch=[0.0] * n,
+        DesYaw=[0.0] * n,
+        Yaw=[0.0] * n,
+    )
+    rate = build_series(
+        0.0,
+        10.0,
+        R=[150.0 if f else 0.0 for f in fail],
+        RDes=[-200.0 if f else 0.0 for f in fail],
+        P=[0.0] * n,
+        PDes=[0.0] * n,
+    )
+    rcou = build_series(
+        0.0,
+        10.0,
+        C1=[1960.0 if f else 1500.0 for f in fail],
+        C2=[1180.0 if f else 1500.0 for f in fail],
+        C3=[1500.0] * n,
+        C4=[1500.0] * n,
+    )
+    params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+    ev = [{"TimeUS": int(arm_s * 1e6), "Id": 10}]
+    return make_flight_log(
+        {"ATT": att, "RATE": rate, "RCOU": rcou, "EV": ev}, params=params, vehicle_kind="copter"
+    )
+
+
+def test_copter_lean_after_a_corner_falls_at_full_output_names_the_motor():
+    f = AttitudeTrackingCheck().run(_corner_copter())
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.CRITICAL, "Attitude tracking failure (roll) as motor 1 lost thrust")
+    ]
+    s = f[0].evidence.samples
+    assert s["corner_motor"] == 1.0 and s["corner_start_s"] == 5.0 and s["corner_held_s"] == 0.6
+    assert "motor 2 at minimum" in f[0].explanation
+    assert f[0].recommendation.startswith("Inspect motor 1")
+
+
+def test_copter_corner_pattern_right_after_take_off_is_not_a_thrust_loss():
+    # Armed 4 s in: under 3 s of flight before the pattern, as when a copter tips over on take-off.
+    f = AttitudeTrackingCheck().run(_corner_copter(arm_s=4.0))
+    assert f and "corner_motor" not in f[0].evidence.samples
+    assert "lost thrust" not in f[0].title

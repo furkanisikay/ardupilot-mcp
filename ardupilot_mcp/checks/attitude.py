@@ -131,6 +131,24 @@ OSC_MIN_BLOCKS = 2
 OSC_RATE_DPS = 30.0
 OSC_MIN_SWINGS = 4
 OSC_LOOKBACK_S = 10.0
+# A corner that lost its thrust: the mixer drives that motor (group) to full output and the opposite
+# one to minimum, which is all the authority the frame has, and the body still rotates toward that
+# corner, against the rate the controller asks for. Copter's own thrust-loss check never sees it,
+# because it stops judging once the attitude error passes 30 deg, which a sudden loss reaches in under
+# a second. Design choices, fitted on forum logs 146546 (motor 1) and 138534 (motor 2), each with an
+# expert naming that motor: the pattern counts only before the lean error first passes
+# LEAN_CRIT_DEG (and CORNER_AFTER_S past it), where both show 0.4 s of it on one motor and every other
+# copter lean finding in the benchmark and forum pools shows 0.2 s or less; at 10 Hz RCOU that is 4
+# samples against 2. Full output is within 0.03 of MOT_SPIN_MAX, minimum within 0.08 of MOT_SPIN_MIN,
+# and demand and rotation are both at least CORNER_RATE_DPS. The vehicle must have been flying for
+# CORNER_FLYING_S before, so a tip-over at take-off (142533_0, 0.4 s) is not read as one.
+CORNER_LOOKBACK_S = 2.0
+CORNER_AFTER_S = 0.3
+CORNER_MIN_S = 0.3
+CORNER_RATE_DPS = 60.0
+CORNER_FLYING_S = 3.0
+CORNER_FULL_MARGIN = 0.03
+CORNER_MIN_MARGIN = 0.08
 
 # (desired field, actual field, axis label, is-yaw-circular).
 _AXES = (
@@ -451,6 +469,16 @@ class AttitudeTrackingCheck(Check):
                     "without oscillating (initial tuning flight), and check the frame for flex. " + rec
                 )
                 types.append("RATE")
+            corner = _corner_note(log, t0)
+            if corner is not None:
+                msg += corner[0]
+                samples.update(corner[1])
+                title += f" as motor {corner[2]} lost thrust"
+                rec = (
+                    f"Inspect motor {corner[2]} before flying again: its propeller and adapter, the motor bearings "
+                    "and mount, the ESC and its solder joints and signal wire. " + rec
+                )
+                types += [m for m in ("RCOU", "RATE") if m not in types]
 
         finding = make_finding(
             self.id,
@@ -547,6 +575,80 @@ def _oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, 
         "osc_target_moved_deg": round(moved, 1),
     }
     return text, samples, axis
+
+
+def _corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], int] | None:
+    """One motor at full output with its opposite at minimum while the body rotated toward it, before a lean."""
+    from .thrust_loss import _hold, frame_geometry, motor_channel, opposite_side, pwm_range, same_side
+
+    geo = frame_geometry(log)
+    if t0 is None or geo is None or not log.has_all("RATE", "RCOU", "ATT"):
+        return None
+    chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+    if not set(chans) <= set(log.fields("RCOU")):
+        return None
+    ta, aa = log.aligned("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    err = np.hypot(aa["Roll"] - aa["DesRoll"], aa["Pitch"] - aa["DesPitch"])
+    past = np.flatnonzero((ta >= t0 - 3.0) & (ta <= t0 + 1.0) & (err > LEAN_CRIT_DEG))
+    onset = float(ta[past[0]]) if past.size else t0
+    t, cols = log.aligned("RCOU", chans)
+    win = (t >= onset - CORNER_LOOKBACK_S) & (t <= onset + CORNER_AFTER_S)
+    if win.sum() < 2:
+        return None
+    t, cols = t[win], {c: v[win] for c, v in cols.items()}
+    pmin, pmax = pwm_range(log)
+    out = np.vstack([(cols[c] - pmin) / (pmax - pmin) for c in chans])
+    spin_max = float(log.params.get("MOT_SPIN_MAX", 0.95))
+    spin_min = float(log.params.get("MOT_SPIN_MIN", 0.15))
+    tr, rr = log.aligned("RATE", ["R", "RDes", "P", "PDes"])
+    r, rd, p, pd = (_hold(tr, rr[k], t) for k in ("R", "RDes", "P", "PDes"))
+    flying = log.flying_mask(t)
+    step = float(np.median(np.diff(t)))
+    hits: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = []
+    for k in range(len(geo)):
+        group = same_side(geo, k)
+        opp = opposite_side(geo, k)
+        if group[0] != k or not opp:
+            continue
+        d = np.array(geo[k], dtype=float) / float(np.hypot(*geo[k]))
+        demand, turn = rd * d[0] + pd * d[1], r * d[0] + p * d[1]
+        with np.errstate(invalid="ignore"):
+            mask = (
+                (out[group].max(axis=0) >= spin_max - CORNER_FULL_MARGIN)
+                & (out[opp].max(axis=0) <= spin_min + CORNER_MIN_MARGIN)
+                & (demand >= CORNER_RATE_DPS)
+                & (turn <= -CORNER_RATE_DPS)
+            )
+        if flying is not None:
+            mask &= flying
+        if mask.sum() * step >= CORNER_MIN_S:
+            hits.append((k, mask, demand, turn))
+    if len(hits) != 1:
+        return None  # none, or the pattern moves between corners (an oscillation, a tumble)
+    k, mask, demand, turn = hits[0]
+    first = float(t[mask][0])
+    tf = log.times("ATT")
+    before = log.flying_mask(tf[(tf >= first - CORNER_FLYING_S) & (tf < first)])
+    if before is None or before.size == 0 or not bool(before.all()):
+        return None
+    opp_txt = "/".join(str(j + 1) for j in opposite_side(geo, k))
+    held = float(mask.sum() * step)
+    text = (
+        f" It began at motor {k + 1}'s corner: from {first:.1f} s motor {k + 1} ({chans[k]}) was at full output and "
+        f"motor {opp_txt} at minimum, all the correction the frame has, yet for {held:.1f} s the body kept turning "
+        f"toward motor {k + 1} at up to {float(-turn[mask].min()):.0f} deg/s against a demand of "
+        f"{float(demand[mask].max()):.0f} deg/s the other way (RCOU, RATE). A corner that falls at full output was "
+        "not producing its thrust: a failed motor, ESC or propeller, or a loose or twisted motor mount. Copter's own "
+        "thrust-loss check stops judging past 30 deg of attitude error, so it does not report a loss this sudden."
+    )
+    samples = {
+        "corner_motor": float(k + 1),
+        "corner_start_s": round(first, 2),
+        "corner_held_s": round(held, 2),
+        "corner_turn_dps": round(float(-turn[mask].min()), 0),
+        "corner_demand_dps": round(float(demand[mask].max()), 0),
+    }
+    return text, samples, k + 1
 
 
 def _body_axes(roll: np.ndarray, pitch: np.ndarray, yaw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
