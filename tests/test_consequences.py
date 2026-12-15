@@ -120,3 +120,23 @@ def test_a_velocity_rejection_inside_an_earlier_compass_rejection_names_it():
     link_rejections_to_earlier_compass([sm, sv, other_core, before])
     assert sv.explained_by == [sm.title]
     assert other_core.explained_by == [] and before.explained_by == []
+
+
+def test_an_ekf_rejection_inside_an_attitude_warning_past_30_degrees_is_a_warning():
+    osc = make_finding(
+        "attitude",
+        Severity.WARN,
+        "Sustained attitude tracking error (roll) after a roll oscillation",
+        "x",
+        time_start_s=213.1,
+        time_end_s=215.2,
+        samples={"peak_err_deg_lean": 120.2, "peak_err_deg_yaw": 10.0},
+    )
+    ekf = _ekf(213.4)
+    downgrade_rejections_after_loss_of_control([osc, ekf])
+    assert ekf.severity == Severity.WARN and "attitude excursion" in ekf.explanation
+    # A small tracking error is not a loss of control.
+    osc.evidence.samples = {"peak_err_deg_roll": 20.0, "peak_err_deg_yaw": 60.0}
+    ekf = _ekf(213.4)
+    downgrade_rejections_after_loss_of_control([osc, ekf])
+    assert ekf.severity == Severity.CRITICAL

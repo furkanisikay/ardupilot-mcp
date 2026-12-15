@@ -277,6 +277,10 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `consequences`: **an EKF critical inside an attitude excursion past 30 degrees** is a WARN,
+  even when the excursion was an oscillation that never held 30 degrees for a full second.
+  Benchmark log 145571_0 (a roll oscillation that flipped a 50 kg copter) no longer reports its
+  compass rejection as a separate critical fault: false criticals 21 to 20.
 - `consequences`: **an EKF velocity or position rejection inside an earlier compass rejection**
   is listed after it. A yaw pulled off by bad magnetometer data makes the EKF's predicted
   velocity disagree with the GPS, so the compass is the first thing to check. Benchmark log

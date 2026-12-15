@@ -14,11 +14,14 @@ flags saturated motors on a craft that may fly on for minutes (one forum log, 23
 
 Design choice; the loss of control is the attitude check's CRITICAL (for Copter, the
 firmware's own loss-of-control line of 30 deg held for 1 s) or the esc check's CRITICAL for
-motors that lost power while still commanded.
+motors that lost power while still commanded, or an attitude WARN whose roll, pitch or lean
+error passed the firmware's 30 deg loss-of-control angle without holding it for 1 s (a growing
+oscillation crosses zero every swing).
 """
 
 from __future__ import annotations
 
+from .checks.attitude import LEAN_CRIT_DEG
 from .checks.gps import LATE_EKF_FOLLOW_S
 from .model import Finding, Severity
 
@@ -42,6 +45,16 @@ def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[
         if f.check_id in LOSS_OF_CONTROL_CHECKS
         and f.severity == Severity.CRITICAL
         and f.evidence.time_start_s is not None
+    ]
+    # An attitude warning whose roll/pitch error went past the firmware's loss-of-control
+    # angle was out of control too, even when an oscillation kept it from holding 1 s.
+    windows += [
+        (f.evidence.time_start_s, f.evidence.time_end_s or f.evidence.time_start_s, "the attitude excursion")
+        for f in findings
+        if f.check_id == "attitude"
+        and f.severity == Severity.WARN
+        and f.evidence.time_start_s is not None
+        and _peak_tilt_error(f) >= LEAN_CRIT_DEG
     ]
     if not windows:
         return findings
@@ -112,6 +125,16 @@ def link_rejections_to_earlier_compass(findings: list[Finding]) -> list[Finding]
                     "disagree with the GPS, so check the compass first."
                 )
     return findings
+
+
+def _peak_tilt_error(f: Finding) -> float:
+    """The largest roll, pitch or lean tracking error an attitude finding recorded (deg)."""
+    peaks = [
+        float(v)
+        for k, v in f.evidence.samples.items()
+        if k.startswith("peak_err_deg_") and not k.endswith("_yaw") and isinstance(v, (int, float))
+    ]
+    return max(peaks, default=0.0)
 
 
 def explanations_first(findings: list[Finding]) -> list[Finding]:
