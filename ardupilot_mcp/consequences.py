@@ -31,7 +31,7 @@ from .model import Finding, Severity
 # belongs to it (the test ratios are filtered and lag the motion).
 SLACK_S = 2.0
 # Design choice: an attitude loss is the thrust loss's consequence only when it starts within
-# this long of the thrust loss beginning. On the real logs the linked ones start 1.0-1.1 s after
+# this long of the thrust loss beginning. On the real logs the linked ones start 1.0-2.1 s after
 # it; the next one starts 18.9 s after, while thrust boost was still logged, a separate event.
 THRUST_LOSS_ATTITUDE_S = 5.0
 # Checks whose CRITICAL is a loss of control: attitude lost, or motors that stopped driving

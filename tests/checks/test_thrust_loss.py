@@ -166,6 +166,21 @@ def test_attitude_lost_before_the_motor_pinned_is_not_its_thrust_loss():
     assert ThrustLossCheck().run(_flight(thr_in=0.4, thr_out=0.4, climb=0.0, extra={"ATT": att})) == []
 
 
+def test_a_copter_spinning_before_the_motor_pinned_is_not_under_control():
+    # Rolling over at 360 deg/s it passes level each turn: one level sample is not control.
+    n_hover, n_spin, n_fault = 160, 40, 60
+    spin = [((-18.0 * i + 180) % 360) - 180 for i in range(n_spin + n_fault)]
+    att = build_series(
+        0.0,
+        20.0,
+        DesRoll=[0.2] * (n_hover + n_spin + n_fault),
+        Roll=[0.2] * n_hover + spin,
+        DesPitch=[0.1] * (n_hover + n_spin + n_fault),
+        Pitch=[0.1] * (n_hover + n_spin + n_fault),
+    )
+    assert ThrustLossCheck().run(_flight(thr_in=0.4, thr_out=0.4, climb=0.0, extra={"ATT": att})) == []
+
+
 def test_a_pinned_motor_at_low_throttle_under_control_is_not_reported():
     # A copter with power to spare holds one motor high in a manoeuvre: not a loss on its own.
     assert ThrustLossCheck().run(_flight(thr_in=0.5, thr_out=0.4)) == []

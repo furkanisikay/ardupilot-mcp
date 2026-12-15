@@ -28,6 +28,9 @@ from ..ardupilot_meta import (
     AUX_SWITCH_PWM_HIGH,
     AUX_SWITCH_PWM_LOW,
     DISARMING_AUX,
+    RC_OPTIONS_ALLOW_SWITCH_REV,
+    RC_PWM_INVALID_HIGH,
+    RC_PWM_INVALID_LOW,
     stick_arm_switch,
 )
 from ..flight_log import FlightLog
@@ -75,7 +78,10 @@ def _switch_at_disarm(
     for ch, _, pos in switches:
         ts, pwm = log.series("RCIN", f"C{ch}")
         near = pwm[(ts >= t - SWITCH_READ_S) & (ts <= t + SWITCH_READ_S)]
-        if int(log.params.get(f"RC{ch}_REVERSED", 0) or 0):
+        near = near[(near > RC_PWM_INVALID_LOW) & (near < RC_PWM_INVALID_HIGH)]
+        if int(log.params.get(f"RC{ch}_REVERSED", 0) or 0) and (
+            int(log.params.get("RC_OPTIONS", 0) or 0) & RC_OPTIONS_ALLOW_SWITCH_REV
+        ):
             pos = "low" if pos == "high" else "high"
         hit = near[near < AUX_SWITCH_PWM_LOW] if pos == "low" else near[near > AUX_SWITCH_PWM_HIGH]
         if hit.size:

@@ -289,6 +289,10 @@ ARM_DISARM_AUX = {153: "ArmDisarm", 154: "ArmDisarm with AirMode", 165: "Arm / E
 DISARMING_AUX = {81: ("Disarm", "high"), 153: ("ArmDisarm", "low"), 154: ("ArmDisarm with AirMode", "low")}
 # RC_Channel.h: an aux switch reads low under 1200 us and high over 1800 us.
 AUX_SWITCH_PWM_LOW, AUX_SWITCH_PWM_HIGH = 1200.0, 1800.0
+# RC_Channel.h RC_MIN_LIMIT_PWM / RC_MAX_LIMIT_PWM: read_3pos_switch ignores a pulse at or past these.
+RC_PWM_INVALID_LOW, RC_PWM_INVALID_HIGH = 800.0, 2200.0
+# RC_Channels::Option::ALLOW_SWITCH_REV: only with this RC_OPTIONS bit does RCn_REVERSED flip a switch.
+RC_OPTIONS_ALLOW_SWITCH_REV = 1 << 7
 # The stick channels (RCMAP_*; default 1-4) and what they fly.
 _STICK_MAPS = (
     ("RCMAP_ROLL", 1, "roll"),

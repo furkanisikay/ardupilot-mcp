@@ -267,9 +267,9 @@ def test_a_reversed_frame_spins_in_every_flight():
     assert _spin(_spin_log([1.0, 3.5], two)) == []  # the second flight took off cleanly
 
 
-def _hover_log(hover):
+def _hover_log(hover, **params):
     recs = build_series(0.0, 10.0, C1=[1500.0] * 50, C2=[1500.0] * 50, C3=[1500.0] * 50, C4=[1500.0] * 50)
-    return make_flight_log({"RCOU": recs}, params={"MOT_THST_HOVER": hover})
+    return make_flight_log({"RCOU": recs}, params={"MOT_THST_HOVER": hover, **params})
 
 
 def test_a_copter_that_hovers_above_the_usual_throttle_range_is_underpowered():
@@ -283,6 +283,16 @@ def test_a_copter_that_hovers_above_the_usual_throttle_range_is_underpowered():
 def test_an_underpowered_hover_below_the_learning_ceiling_is_exact():
     (f,) = [f for f in MotorsCheck().run(_hover_log(0.64)) if f.title.startswith("Underpowered")]
     assert "needs 64%" in f.explanation and "at least" not in f.explanation
+
+
+def test_a_hand_set_hover_throttle_is_not_called_capped():
+    # MOT_HOVER_LEARN 0: the firmware never clamps the value, so 75% means 75%.
+    (f,) = [
+        f
+        for f in MotorsCheck().run(_hover_log(0.75, MOT_HOVER_LEARN=0))
+        if f.title.startswith("Underpowered")
+    ]
+    assert "needs 75%" in f.explanation and "at least" not in f.explanation
 
 
 def test_a_hover_inside_the_usual_range_is_not_underpowered():

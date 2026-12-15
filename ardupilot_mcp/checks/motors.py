@@ -360,7 +360,12 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
         return None
     source = "the median CTUN.ThO in flight" if estimated else "MOT_THST_HOVER"
     # The learned value stops at its ceiling, so there it only says "at least".
-    capped = not estimated and hover >= THST_HOVER_MAX - 1e-4
+    # A hand-set value (MOT_HOVER_LEARN 0) is not clamped, so it means what it says.
+    capped = (
+        not estimated
+        and hover >= THST_HOVER_MAX - 1e-4
+        and int(log.params.get("MOT_HOVER_LEARN", 2) or 0) != 0
+    )
     at_least, only = ("at least ", "at most ") if capped else ("", "only ")
     return make_finding(
         "motors",

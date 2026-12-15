@@ -190,6 +190,26 @@ def test_the_switch_rcin_shows_in_its_disarm_position_is_the_one_named():
     assert "RC9 at 1055 us" in f.explanation and "RC6" not in f.explanation and "RC7" not in f.explanation
 
 
+def _rcin_shows_rc7(params, c7):
+    rcin = [{"TimeUS": int(t * 1e6), "C7": c7} for t in (29.9, 30.1)]
+    (f,) = _rc_return(_rc_return_log(29.8, params, rcin))
+    return "RCIN shows RC7" in f.explanation
+
+
+def test_rc_reversed_flips_a_switch_only_when_rc_options_allows_it():
+    # RC_Channel::read_3pos_switch honours RCn_REVERSED only with RC_OPTIONS bit 7 (ALLOW_SWITCH_REV).
+    base = {"RC7_OPTION": 153, "RC7_REVERSED": 1}
+    assert _rcin_shows_rc7({**base, "RC_OPTIONS": 32}, 1100.0)
+    assert _rcin_shows_rc7({**base, "RC_OPTIONS": 128}, 1900.0)
+    assert not _rcin_shows_rc7({**base, "RC_OPTIONS": 128}, 1100.0)
+
+
+def test_an_out_of_range_pulse_is_not_a_switch_position():
+    # read_3pos_switch ignores pulses at or below 800 us (no signal) and at or above 2200 us.
+    assert not _rcin_shows_rc7({"RC7_OPTION": 153}, 0.0)
+    assert _rcin_shows_rc7({"RC7_OPTION": 153}, 1000.0)
+
+
 def test_an_emergency_stop_switch_alone_does_not_explain_a_disarm():
     assert _rc_return(_rc_return_log(29.8, {"RC9_OPTION": 165})) == []
 

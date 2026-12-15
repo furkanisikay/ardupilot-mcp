@@ -79,7 +79,7 @@ OPPOSITE_MAX_COS = -0.7
 # Design choice: a motor-pattern episode outside the firmware's gates counts as a thrust loss
 # when the lean error passes CRASH_CHECK_ANGLE_DEVIATION_DEG from its start to this long after it.
 # Its motor's run at maximum starts at the first saturated sample with no gap longer than this
-# before the episode, and the attitude must have been under that error within CONTROL_BEFORE_S
+# before the episode, and the attitude must have been under that error throughout CONTROL_BEFORE_S
 # before the run started (the motor failed first, not a tumble that pinned it).
 LOST_AFTER_S = 1.0
 CONTROL_BEFORE_S = 0.5
@@ -396,8 +396,11 @@ class ThrustLossCheck(Check):
                         if run_start - ts > LOST_AFTER_S:
                             break
                         run_start = float(ts)
-                    before = (t >= run_start - CONTROL_BEFORE_S) & (t <= run_start)
-                    controlled = bool((lean_err[before] < CRASH_CHECK_ANGLE_DEVIATION_DEG).any())
+                    # Every sample before the run, not just one: a tumbling copter passes level each turn.
+                    before = (t >= run_start - CONTROL_BEFORE_S) & (t < run_start)
+                    controlled = bool(
+                        before.any() and (lean_err[before] < CRASH_CHECK_ANGLE_DEVIATION_DEG).all()
+                    )
                     past = np.flatnonzero((t >= run_start) & (lean_err > CRASH_CHECK_ANGLE_DEVIATION_DEG))
                 # A motor short of thrust lets its side drop: the error points opposite its factors.
                 toward = bool(
