@@ -111,6 +111,8 @@ def _is_notable(low: str) -> bool:
 # (AP_Arming::check_failed, libraries/AP_Arming/AP_Arming.cpp). Only the prefix, not the
 # word anywhere in a line, marks one.
 ARMING_FAILURE_PREFIXES = ("prearm:", "arm:")
+# An ARM record this close to an arm edge is that arm's record.
+ARM_RECORD_SLACK_S = 1.0
 
 
 def _is_arming_failure(low: str) -> bool:
@@ -237,13 +239,19 @@ def _arm_times(log: FlightLog) -> list[float]:
 def _cleared_by(text: str, ts: float | None, arms: list[float], log: FlightLog) -> float | None:
     """The arming time that cleared an arming refusal logged before it, else None.
 
-    With every arming check enabled (ARMING_CHECK 1, the default) the firmware arms only
-    once each check passes (AP_Arming::arm), so a "PreArm:"/"Arm:" refusal followed by an
-    arm had cleared. With some checks off (any other value) the refusal may still hold.
+    The firmware sends a "PreArm:"/"Arm:" refusal only for a check it runs, and arms only once
+    every check it runs passes (AP_Arming::arm), so a refusal followed by an arm had cleared,
+    whatever ARMING_CHECK leaves out. A forced arm (ARM.Forced 1, the GCS skipping the checks)
+    clears nothing.
     """
     if ts is None or not _is_arming_failure(text.strip().lower()):
         return None
-    if log.params.get("ARMING_CHECK", 1) != 1:
-        return None
     later = [a for a in arms if a > ts]
-    return later[0] if later else None
+    if not later:
+        return None
+    forced = [
+        r.get("Forced")
+        for r in log.get("ARM")
+        if r.get("ArmState") == 1 and abs(float(r.get("timestamp", -1e9)) - later[0]) <= ARM_RECORD_SLACK_S
+    ]
+    return None if 1 in forced else later[0]

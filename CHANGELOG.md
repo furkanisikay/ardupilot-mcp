@@ -314,11 +314,11 @@ All notable changes to this project are documented here. The format is based on
 - `attitude`: a brief tracking spike (over 30 deg for under 1 s, then recovered) is now an INFO
   note instead of a warning. It is a transient the vehicle recovered from, and as a warning it
   led the report of 142129_0 ahead of the flare that caused its hard landing.
-- A pre-arm refusal ("PreArm: ...", "Arm: ...") followed by a successful arm, with every
-  arming check enabled, is now an INFO note: the firmware armed only once the check passed, so
-  it says nothing about the flight. Such lines topped the report of logs whose real cause came
-  later (145232_0, 143955_0). With ARMING_CHECK other than 1, or after the last arm, it stays
-  a warning.
+- A pre-arm refusal ("PreArm: ...", "Arm: ...") followed by an arm that was not forced is now
+  an INFO note: the firmware sends a refusal only for a check it runs and arms only once each
+  of those passes, so the condition had cleared and says nothing about the flight. Such lines
+  topped the report of logs whose real cause came later (145232_0, 143955_0). Before a forced
+  arm (ARM.Forced), or after the last arm, it stays a warning.
 - **Report order: an explanation comes before what it explains.** A finding can now name other
   findings as its explanation (`explained_by`), and the report lists each of those just in
   front of it, whatever their severity. The first link: a Plane loss of control that began

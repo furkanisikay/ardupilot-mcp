@@ -210,9 +210,10 @@ def test_an_arming_refusal_cleared_by_a_later_arm_is_a_note():
     assert "armed at 4.0 s" in f.explanation  # times start at the first record (1 s)
 
 
-def test_an_arming_refusal_stays_a_warning_with_arming_checks_reduced():
-    # With some checks off the vehicle can arm while the refusal still holds.
-    log = _armed_after([(1_000_000, "PreArm: GPS 1: Bad fix")], 5_000_000, params={"ARMING_CHECK": 0})
+def test_an_arming_refusal_before_a_forced_arm_stays_a_warning():
+    recs = [{"TimeUS": 1_000_000, "Message": "PreArm: GPS 1: Bad fix"}]
+    arm = [{"TimeUS": 5_000_000, "ArmState": 1, "ArmChecks": 0, "Forced": 1, "Method": 0}]
+    log = make_flight_log({"MSG": recs, "EV": [{"TimeUS": 5_000_000, "Id": 10}], "ARM": arm})
     (f,) = StartupMessagesCheck().run(log)
     assert f.severity == Severity.WARN
 
