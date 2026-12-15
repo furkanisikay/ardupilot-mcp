@@ -19,7 +19,7 @@
   "cause_top3": 31,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "177909a-dirty"
+   "revision": "87aa7ea-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -757,7 +757,7 @@
    "top_check": "ekf",
    "hit": true,
    "top3": true,
-   "onset_check": "gps",
+   "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": true,
@@ -788,10 +788,10 @@
     "baro",
     "ekf"
    ],
-   "top_check": "gps",
+   "top_check": "prearm",
    "hit": false,
    "top3": false,
-   "onset_check": "gps",
+   "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": false,

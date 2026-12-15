@@ -77,6 +77,15 @@ LOSS_MIN_DURATION_S = 1.0
 # Source: Copter-4.6.3 libraries/RC_Channel/RC_Channel.cpp, libraries/AP_GPS/AP_GPS.h.
 GPS_DISABLE_RE = re.compile(r"RC\d+: GPSDisable (HIGH|MIDDLE|LOW)$")
 
+# The EKF announces when it starts navigating on a source other than GPS: "EKF3 IMU%u fusing
+# optical flow", "... is using external nav data", "... is using range beacons". A receiver
+# with no fix on such a vehicle (indoors, on flow) is not the position source it flew on.
+# Source: Copter-4.6.3 libraries/AP_NavEKF3/AP_NavEKF3_Control.cpp (setAidingMode) and
+# AP_NavEKF3_OptFlowFusion.cpp (FuseOptFlow).
+OTHER_AIDING_RE = re.compile(
+    r"EKF3 IMU\d+ (fusing optical flow|is using external nav data|is using range beacons)"
+)
+
 
 # AP_GPS update-rate health (libraries/AP_GPS/AP_GPS.cpp, Copter-4.6.3): a frame more than
 # 245 ms after the last ("200 ms (5Hz) + 45 ms buffer") is delayed; the receiver is unhealthy
@@ -457,13 +466,20 @@ class GpsCheck(Check):
         if achieved.size == 0:
             # Never reached a 3D fix at all.
             worst = safe_max(status) or 0.0
+            other = _other_aiding(log)
             return make_finding(
                 self.id,
-                Severity.WARN,
+                Severity.INFO if other else Severity.WARN,
                 f"{label} never achieved a 3D fix",
                 f"{label} Status never reached {FIX_3D} (3D fix) across {status.size} samples; "
                 f"the best fix type seen was {int(worst)}. Without a 3D fix the GPS cannot "
-                "supply usable position to the EKF.",
+                "supply usable position to the EKF."
+                + (
+                    f" The EKF reported navigating on another source ({other}), so the GPS was not "
+                    "the position source this flight relied on."
+                    if other
+                    else ""
+                ),
                 recommendation="Check antenna placement and interference; allow more time/clear sky to acquire a fix before flying.",
                 time_start_s=float(times[0]) if times.size else None,
                 time_end_s=float(times[-1]) if times.size else None,
@@ -680,6 +696,16 @@ def _pilot_disabled(log: FlightLog, times: np.ndarray) -> np.ndarray:
     if since is not None:
         off |= times >= since
     return off
+
+
+def _other_aiding(log: FlightLog) -> str | None:
+    """The non-GPS source the EKF announced it navigated on, if any."""
+    for rec in log.get("MSG"):
+        text = rec.get("Message")
+        m = OTHER_AIDING_RE.search(text) if isinstance(text, str) else None
+        if m:
+            return m.group(1).removeprefix("fusing ").removeprefix("is using ")
+    return None
 
 
 def _seconds(times: np.ndarray, mask: np.ndarray) -> float:

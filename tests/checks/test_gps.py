@@ -472,3 +472,14 @@ def test_a_fix_loss_outside_the_switch_window_stays_critical():
     assert fix and fix[0].severity == Severity.CRITICAL
     assert fix[0].evidence.time_start_s == 8.0
     assert "GPS Disable switch" in fix[0].explanation
+
+
+def test_no_fix_on_a_vehicle_navigating_on_optical_flow_is_info():
+    # Indoors on optical flow: the EKF said it fused flow, so the absent GPS fix was not the
+    # position source the flight relied on.
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    msg = [{"TimeUS": 1_000_000, "Message": "EKF3 IMU0 fusing optical flow"}]
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
+    assert [f.title for f in findings] == ["GPS never achieved a 3D fix"]
+    assert findings[0].severity == Severity.INFO
+    assert "optical flow" in findings[0].explanation

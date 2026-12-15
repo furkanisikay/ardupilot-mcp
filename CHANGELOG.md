@@ -277,6 +277,11 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `gps`: **no 3D fix on a vehicle flying on another position source** is INFO, not WARN. When
+  the EKF announced that it fused optical flow, external nav or range beacons, a receiver that
+  never got a fix was not what the flight navigated on. The two indoor optical-flow logs
+  (145616_0, 145616_2) no longer start their story with the GPS; the onset of 145616_0 moves to
+  the EKF, which is what failed. The benchmark scores are unchanged.
 - `firmware`, `events`: **a battery failsafe at the low level is a warning.** The "Battery
   Failsafe" announcement and ERR FAILSAFE_BATT were always critical, but ArduPilot raises them for
   both levels. The battery's own status line just before says which one fired ("Battery 1 is low"
