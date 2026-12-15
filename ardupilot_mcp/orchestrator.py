@@ -17,6 +17,7 @@ from .consequences import (
     explanations_first,
     link_attitude_loss_to_thrust_loss,
     link_attitude_loss_to_yaw_imbalance,
+    link_disarm_to_rc_return,
     link_position_rejections_to_late_gps,
     link_recording_end_to_loss_of_control,
     link_rejections_to_earlier_compass,
@@ -82,6 +83,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_thrust_loss_to_underpowered(findings)
     # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
     findings = link_attitude_loss_to_thrust_loss(findings)
+    # The in-flight disarm a switch made as the RC link returned names that finding.
+    findings = link_disarm_to_rc_return(findings)
     # A recording that ended armed at the end of a loss of control names it.
     findings = link_recording_end_to_loss_of_control(findings)
     # Flags after-impact findings (it must run before sorting).

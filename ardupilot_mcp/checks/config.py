@@ -23,7 +23,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..ardupilot_meta import ARM_DISARM_AUX, ARM_METHOD_AUXSWITCH, stick_arm_switch
+from ..ardupilot_meta import (
+    ARM_METHOD_AUXSWITCH,
+    AUX_SWITCH_PWM_HIGH,
+    AUX_SWITCH_PWM_LOW,
+    DISARMING_AUX,
+    stick_arm_switch,
+)
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -56,6 +62,25 @@ FLAP_LOW_MIN_S = 2.0
 # crashes disarmed 0.2 s and 4.4 s after the clear; of 24 other switch disarms in flight none
 # came within 30 s of one.
 RC_RETURN_DISARM_S = 10.0
+# Design choice: RCIN is read for the switch position from just before a disarm to this long
+# after it (RCIN is logged at its own rate, so the sample that shows the move can trail ARM).
+SWITCH_READ_S = 0.5
+RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
+
+
+def _switch_at_disarm(
+    log: FlightLog, switches: list[tuple[int, str, str]], t: float
+) -> tuple[int, float] | None:
+    """(channel, PWM) of the first disarming switch RCIN shows in its disarm position at ``t``."""
+    for ch, _, pos in switches:
+        ts, pwm = log.series("RCIN", f"C{ch}")
+        near = pwm[(ts >= t - SWITCH_READ_S) & (ts <= t + SWITCH_READ_S)]
+        if int(log.params.get(f"RC{ch}_REVERSED", 0) or 0):
+            pos = "low" if pos == "high" else "high"
+        hit = near[near < AUX_SWITCH_PWM_LOW] if pos == "low" else near[near > AUX_SWITCH_PWM_HIGH]
+        if hit.size:
+            return ch, float(hit[0])
+    return None
 
 
 @register_check
@@ -124,9 +149,9 @@ class ConfigSafetyCheck(Check):
     def _disarm_as_rc_returned(self, log: FlightLog) -> list[Finding]:
         """The arm/disarm switch disarmed the vehicle in flight just after the RC link came back."""
         switches = [
-            (ch, ARM_DISARM_AUX[int(o)])
+            (ch, *DISARMING_AUX[int(o)])
             for ch in range(1, 17)
-            if (o := log.params.get(f"RC{ch}_OPTION")) is not None and int(o) in ARM_DISARM_AUX
+            if (o := log.params.get(f"RC{ch}_OPTION")) is not None and int(o) in DISARMING_AUX
         ]
         if not switches:
             return []
@@ -139,18 +164,20 @@ class ConfigSafetyCheck(Check):
             back = [c for c in cleared if t - RC_RETURN_DISARM_S <= c <= t]
             if method != ARM_METHOD_AUXSWITCH or not back:
                 continue
-            ch, func = switches[0]
-            named = ", ".join(f"RC{c}_OPTION {f}" for c, f in switches)
+            moved = _switch_at_disarm(log, switches, t)
+            ch = moved[0] if moved else switches[0][0]
+            named = ", ".join(f"RC{c}_OPTION {f}" for c, f, _ in switches if not moved or c == ch)
+            pwm = f" RCIN shows RC{ch} at {moved[1]:.0f} us at that moment." if moved else ""
             return [
                 make_finding(
                     self.id,
                     Severity.CRITICAL,
-                    "Arm/disarm switch disarmed the vehicle in flight as the RC link returned",
+                    RC_RETURN_DISARM_TITLE,
                     f"The radio failsafe cleared at t={back[-1]:.1f}s and {t - back[-1]:.1f} s later the arm/disarm "
                     f"switch ({named}) disarmed the vehicle while it was still flying (ARM.Method AUXSWITCH), so the "
                     "motors stopped in the air. The failsafe had already ended; what brought the vehicle down was "
-                    "that switch channel reaching its disarm position right after the link came back. Once the "
-                    "link is back the autopilot acts on whatever the transmitter and receiver send on that "
+                    f"that switch channel reaching its disarm position right after the link came back.{pwm} Once "
+                    "the link is back the autopilot acts on whatever the transmitter and receiver send on that "
                     "channel, so their behaviour across a dropout decides it.",
                     recommendation=(
                         f"With the vehicle disarmed and props off, switch the transmitter off and on and watch RC{ch} "
@@ -160,7 +187,7 @@ class ConfigSafetyCheck(Check):
                     ),
                     time_start_s=back[-1],
                     time_end_s=t,
-                    message_types=["ERR", "ARM", "RCIN", "PARM"],
+                    message_types=["ERR", "ARM", "PARM"] + (["RCIN"] if moved else []),
                     samples={"channel": ch, "after_clear_s": round(t - back[-1], 1)},
                 )
             ]

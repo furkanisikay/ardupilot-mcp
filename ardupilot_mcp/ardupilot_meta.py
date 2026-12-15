@@ -283,6 +283,12 @@ ARM_METHOD_AUXSWITCH = 2
 # RCx_OPTION aux functions that arm and disarm (libraries/RC_Channel/RC_Channel.h, Copter-4.6.3):
 # 153 ARMDISARM, 154 ARMDISARM_AIRMODE, 165 ARM_EMERGENCY_STOP.
 ARM_DISARM_AUX = {153: "ArmDisarm", 154: "ArmDisarm with AirMode", 165: "Arm / Emergency Stop"}
+# The aux functions that disarm (ARM.Method AUXSWITCH) and the switch position that does it
+# (RC_Channel.cpp do_aux_function_armdisarm, AUX_FUNC::DISARM): 81 DISARM high, 153/154 low.
+# 165 low only sets the motor emergency stop; it never disarms.
+DISARMING_AUX = {81: ("Disarm", "high"), 153: ("ArmDisarm", "low"), 154: ("ArmDisarm with AirMode", "low")}
+# RC_Channel.h: an aux switch reads low under 1200 us and high over 1800 us.
+AUX_SWITCH_PWM_LOW, AUX_SWITCH_PWM_HIGH = 1200.0, 1800.0
 # The stick channels (RCMAP_*; default 1-4) and what they fly.
 _STICK_MAPS = (
     ("RCMAP_ROLL", 1, "roll"),

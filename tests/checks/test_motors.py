@@ -277,6 +277,12 @@ def test_a_copter_that_hovers_above_the_usual_throttle_range_is_underpowered():
     assert f.severity == Severity.WARN
     assert f.title == "Underpowered: hovers at 69% throttle"
     assert f.evidence.samples["hover_throttle"] == 0.69
+    assert "at least 69%" in f.explanation  # 0.69 is above the learned value's ceiling (0.6875)
+
+
+def test_an_underpowered_hover_below_the_learning_ceiling_is_exact():
+    (f,) = [f for f in MotorsCheck().run(_hover_log(0.64)) if f.title.startswith("Underpowered")]
+    assert "needs 64%" in f.explanation and "at least" not in f.explanation
 
 
 def test_a_hover_inside_the_usual_range_is_not_underpowered():

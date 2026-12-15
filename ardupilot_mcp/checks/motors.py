@@ -349,6 +349,8 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
 
 
 UNDERPOWERED_TITLE = "Underpowered: hovers at"
+# The learned MOT_THST_HOVER is clamped to at most this (AP_MotorsMulticopter.h AP_MOTORS_THST_HOVER_MAX).
+THST_HOVER_MAX = 0.6875
 
 
 def _underpowered_finding(log: FlightLog) -> Finding | None:
@@ -357,14 +359,18 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
     if hover is None or hover < HOVER_UNDERPOWERED:
         return None
     source = "the median CTUN.ThO in flight" if estimated else "MOT_THST_HOVER"
+    # The learned value stops at its ceiling, so there it only says "at least".
+    capped = not estimated and hover >= THST_HOVER_MAX - 1e-4
+    at_least, only = ("at least ", "at most ") if capped else ("", "only ")
     return make_finding(
         "motors",
         Severity.WARN,
         f"{UNDERPOWERED_TITLE} {hover * 100:.0f}% throttle",
-        f"The copter needs {hover * 100:.0f}% throttle to hover ({source}); ArduPilot gives 0.2-0.6 as the "
-        f"usual range. That leaves only {(1 - hover) * 100:.0f}% for climbing, wind and attitude corrections, "
-        "so the motors reach their maximum in ordinary manoeuvres: the firmware's thrust-loss check fires "
-        "and the copter can run out of authority to hold attitude.",
+        f"The copter needs {at_least}{hover * 100:.0f}% throttle to hover ({source}"
+        + (", which the firmware stops learning at this ceiling" if capped else "")
+        + f"); ArduPilot gives 0.2-0.6 as the usual range. That leaves {only}{(1 - hover) * 100:.0f}% for "
+        "climbing, wind and attitude corrections, so the motors reach their maximum in ordinary manoeuvres: "
+        "that can trip the firmware's thrust-loss check and leave the copter short of authority to hold attitude.",
         recommendation="Reduce the weight or fit more thrust (props, motors, battery cell count) until it "
         "hovers at 0.6 or less.",
         message_types=["PARM"] if not estimated else ["CTUN"],

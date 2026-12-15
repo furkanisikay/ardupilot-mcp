@@ -10,24 +10,28 @@ All notable changes to this project are documented here. The format is based on
 - `config`: **an arm/disarm switch that disarmed the vehicle as the RC link returned** (CRITICAL).
   When the switch disarms the vehicle in flight within 10 s of the radio failsafe clearing, the
   failsafe had done its job and the switch channel brought the vehicle down; the finding says how
-  soon after the clear it happened and how to test the receiver's failsafe output. Forum logs
+  soon after the clear it happened, which switch channel RCIN shows in its disarm position, and how
+  to test the receiver's failsafe output. The events check's in-flight disarm at that moment names
+  it as the explanation. Forum logs
   135872 and 141707 now carry their cause in the top three (cause in the top three 45 to 47 of 59);
   none of the 24 other switch disarms in flight comes within 30 s of a failsafe clearing.
 - `thrust_loss` (Copter): **a motor that failed on a copter with power to spare** (CRITICAL).
-  Copter's own thrust-loss check needs 90% throttle, so it never fires on a copter that hovers low
-  in its range. When one motor is held at its maximum output for a second while the others have
-  headroom and the opposite motor is lowest, and the attitude error then passes 30 degrees,
-  the finding names that motor. Forum log 138968, where motor 1 stopped at a 15% hover, had no
+  Copter's own thrust-loss check judges only a level, controlled copter sinking at high throttle,
+  so it stays silent on a copter that hovers low in its range or tips over at once. When one motor
+  is held at its maximum output for a second while the others have headroom and the opposite motor
+  is lowest, the attitude was still under control as that motor reached maximum, and the attitude
+  error then passes 30 degrees tilting toward that motor's side, the finding names that motor. Forum log 138968, where motor 1 stopped at a 15% hover, had no
   critical finding at all and now leads with it; the motor-failure logs 138534 and 146546 now lead
   with the failed motor instead of the attitude loss it caused. Category first 37 to 40, in the
   top three 47 to 50; cause first 39 to 40 and in the top three 43 to 45 of 59. The pattern
-  appears in no flight without a thrust loss. An attitude loss that starts while a thrust loss is
-  under way now names it as its explanation.
+  appears in no flight without a thrust loss. An attitude loss that starts within 5 s of a thrust
+  loss beginning names it as its explanation.
 - `motors` (Copter): **underpowered** (WARN). A copter that hovers at 62% throttle or more
   (MOT_THST_HOVER, else the in-flight median of CTUN.ThO) has little thrust left for climbing,
   wind and attitude corrections; ArduPilot calls 0.2-0.6 the usual range. A thrust-loss finding
-  on such a copter names it as the explanation and follows it. Forum log 144361, labelled
-  underpowered (hover 0.69), now leads with its cause: cause in first place 33 to 34 and in the
+  on such a copter names it as the explanation and follows it; at 0.6875, where the firmware stops
+  learning MOT_THST_HOVER, the finding says "at least". Forum log 144361, labelled underpowered
+  (hover 0.6875), now leads with its cause: cause in first place 33 to 34 and in the
   top three 36 to 37 of 48. No other log changes.
 - `firmware`: **a battery failsafe the pilot overrode** (WARN). When the pilot or ground station
   takes the mode back within 30 s of a battery failsafe's mode change and the vehicle stays armed

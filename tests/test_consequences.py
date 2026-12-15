@@ -197,6 +197,12 @@ def test_a_thrust_loss_on_an_underpowered_copter_names_it():
     alone = make_finding("thrust_loss", Severity.CRITICAL, "Thrust loss on motor 4", "x.")
     link_thrust_loss_to_underpowered([alone])
     assert alone.explained_by == []
+    # Found from the vehicle tipping toward the motor: a failed motor, not the weight.
+    tipped = make_finding(
+        "thrust_loss", Severity.CRITICAL, "Thrust loss on motor 4", "x.", samples={"peak_err_deg": 60.0}
+    )
+    link_thrust_loss_to_underpowered([tipped, under])
+    assert tipped.explained_by == []
 
 
 def test_an_attitude_loss_during_a_thrust_loss_names_it():
@@ -211,3 +217,29 @@ def test_an_attitude_loss_during_a_thrust_loss_names_it():
     early = _att(640.0, 650.0)  # lost before the motor did: not its consequence
     link_attitude_loss_to_thrust_loss([early, loss])
     assert early.explained_by == []
+    # A long firmware detection (thrust boost logged for half a minute): a loss far into it is
+    # a separate event.
+    long_loss = make_finding(
+        "thrust_loss",
+        Severity.CRITICAL,
+        "Thrust loss on motor 1, 4",
+        "x.",
+        time_start_s=797.5,
+        time_end_s=830.3,
+    )
+    late = _att(816.4, 820.0)
+    link_attitude_loss_to_thrust_loss([late, long_loss])
+    assert late.explained_by == []
+
+
+def test_the_disarm_event_names_the_switch_on_rc_return_finding():
+    from ardupilot_mcp.checks.config import RC_RETURN_DISARM_TITLE
+    from ardupilot_mcp.consequences import link_disarm_to_rc_return
+
+    cause = make_finding(
+        "config", Severity.CRITICAL, RC_RETURN_DISARM_TITLE, "x.", time_start_s=1332.4, time_end_s=1336.8
+    )
+    disarm = make_finding("events", Severity.INFO, "Disarmed in flight (switch)", "x.", time_start_s=1336.8)
+    other = make_finding("events", Severity.INFO, "Disarmed in flight (switch)", "x.", time_start_s=1901.6)
+    link_disarm_to_rc_return([disarm, other, cause])
+    assert disarm.explained_by == [cause.title] and other.explained_by == []

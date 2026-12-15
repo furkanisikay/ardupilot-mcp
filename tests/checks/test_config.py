@@ -153,16 +153,17 @@ def test_a_reversed_flap_input_that_put_the_flaps_out_is_a_warning():
     assert not [x for x in ConfigSafetyCheck().run(_flap_log(0)) if "Flap input" in x.title]
 
 
-def _rc_return_log(clear_s):
+def _rc_return_log(clear_s, params=None, rcin=None):
     ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 2_000_000, "Id": 28}]
     arm = [{"TimeUS": 30_000_000, "ArmState": 0, "Method": 2}]  # AUXSWITCH
     err = [
         {"TimeUS": 10_000_000, "Subsys": 5, "ECode": 2},
         {"TimeUS": int(clear_s * 1e6), "Subsys": 5, "ECode": 0},
     ]
-    return make_flight_log(
-        {"EV": ev, "ARM": arm, "ERR": err}, params={"RC9_OPTION": 154}, vehicle_kind="copter"
-    )
+    msgs = {"EV": ev, "ARM": arm, "ERR": err}
+    if rcin:
+        msgs["RCIN"] = rcin
+    return make_flight_log(msgs, params=params or {"RC9_OPTION": 154}, vehicle_kind="copter")
 
 
 def _rc_return(log):
@@ -174,6 +175,23 @@ def test_a_switch_disarm_right_after_the_rc_link_returned_is_critical():
     assert f.severity == Severity.CRITICAL
     assert f.evidence.samples["after_clear_s"] == 0.2
     assert "RC9_OPTION ArmDisarm with AirMode" in f.explanation
+
+
+def test_the_switch_rcin_shows_in_its_disarm_position_is_the_one_named():
+    # Benchmark log 135872_0: RC9 (ArmDisarm) went from 1935 to 1055 us as ARM logged the disarm.
+    # RC6 is a Disarm switch too but stayed low (Disarm acts on high); option 165 never disarms.
+    rcin = [
+        {"TimeUS": int(t * 1e6), "C6": 1000.0, "C9": 1935.0 if t < 30.0 else 1055.0}
+        for t in (29.6, 29.9, 30.1)
+    ]
+    params = {"RC6_OPTION": 81, "RC7_OPTION": 165, "RC9_OPTION": 153}
+    (f,) = _rc_return(_rc_return_log(29.8, params, rcin))
+    assert f.evidence.samples["channel"] == 9
+    assert "RC9 at 1055 us" in f.explanation and "RC6" not in f.explanation and "RC7" not in f.explanation
+
+
+def test_an_emergency_stop_switch_alone_does_not_explain_a_disarm():
+    assert _rc_return(_rc_return_log(29.8, {"RC9_OPTION": 165})) == []
 
 
 def test_a_switch_disarm_long_after_the_link_returned_is_not_tied_to_it():

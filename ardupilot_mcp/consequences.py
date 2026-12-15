@@ -22,6 +22,7 @@ oscillation crosses zero every swing).
 from __future__ import annotations
 
 from .checks.attitude import LEAN_CRIT_DEG
+from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.gps import LATE_EKF_FOLLOW_S
 from .checks.motors import UNDERPOWERED_TITLE
 from .model import Finding, Severity
@@ -29,6 +30,10 @@ from .model import Finding, Severity
 # Design choice: an EKF rejection up to this long after a loss of control ends still
 # belongs to it (the test ratios are filtered and lag the motion).
 SLACK_S = 2.0
+# Design choice: an attitude loss is the thrust loss's consequence only when it starts within
+# this long of the thrust loss beginning. On the real logs the linked ones start 1.0-1.1 s after
+# it; the next one starts 18.9 s after, while thrust boost was still logged, a separate event.
+THRUST_LOSS_ATTITUDE_S = 5.0
 # Checks whose CRITICAL is a loss of control: attitude lost, or motors that stopped driving
 # (the esc check has no other CRITICAL).
 LOSS_OF_CONTROL_CHECKS = {"attitude": "the loss of attitude control", "esc": "the loss of motor power"}
@@ -193,7 +198,12 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             continue
         for m in losses:
             m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
-            if m0 is None or m1 is None or not m0 <= t <= m1 + SLACK_S or m.title in f.explained_by:
+            if (
+                m0 is None
+                or m1 is None
+                or not m0 <= t <= min(m1 + SLACK_S, m0 + THRUST_LOSS_ATTITUDE_S)
+                or m.title in f.explained_by
+            ):
                 continue
             f.explained_by.append(m.title)
             f.explanation += (
@@ -208,18 +218,43 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
 
     Copter's thrust-loss check fires when the throttle is near its maximum while the copter still
     descends; a copter that needs most of its throttle to hover reaches that in ordinary flight.
+    A thrust loss found from a loss of attitude toward one motor (``peak_err_deg``) is a failed
+    motor, not weight, and is left alone.
     """
     under = [f for f in findings if f.check_id == "motors" and f.title.startswith(UNDERPOWERED_TITLE)]
     if not under:
         return findings
     for f in findings:
-        if f.check_id != "thrust_loss" or under[0].title in f.explained_by:
+        if (
+            f.check_id != "thrust_loss"
+            or "peak_err_deg" in f.evidence.samples
+            or under[0].title in f.explained_by
+        ):
             continue
         f.explained_by.append(under[0].title)
         f.explanation += (
             " The copter hovers near the top of its throttle range (see the underpowered finding), so "
             "running out of thrust is expected from its weight before any motor fault; fix that first."
         )
+    return findings
+
+
+def link_disarm_to_rc_return(findings: list[Finding]) -> list[Finding]:
+    """The in-flight disarm the events check reports names the switch-on-RC-return finding for it."""
+    for cause in (f for f in findings if f.check_id == "config" and f.title == RC_RETURN_DISARM_TITLE):
+        t = cause.evidence.time_end_s
+        for f in findings:
+            if (
+                f.check_id == "events"
+                and f.title.startswith("Disarmed in flight")
+                and t is not None
+                and f.evidence.time_start_s == t
+                and cause.title not in f.explained_by
+            ):
+                f.explained_by.append(cause.title)
+                f.explanation += (
+                    " This disarm came from the arm/disarm switch as the RC link returned (see that finding)."
+                )
     return findings
 
 

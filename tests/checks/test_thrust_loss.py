@@ -142,7 +142,28 @@ def test_a_pinned_motor_that_ends_in_lost_attitude_is_a_critical_thrust_loss():
     (f,) = ThrustLossCheck().run(_flight(roll=-35.0))
     assert f.severity == Severity.CRITICAL
     assert f.title == "Thrust loss on motor 2"
-    assert "90%" in f.explanation
+    assert "tilting toward that motor's side" in f.explanation
+    assert f.evidence.time_start_s == 10.0  # when the motor first reached maximum
+
+
+def test_a_tilt_away_from_the_pinned_motor_is_not_its_thrust_loss():
+    # Motor 2 (left on a plus frame) pinned, but the vehicle rolls right: not that motor failing.
+    assert ThrustLossCheck().run(_flight(roll=40.0)) == []
+
+
+def test_attitude_lost_before_the_motor_pinned_is_not_its_thrust_loss():
+    # A tumble (collision, earlier fault) pins motors as the controller fights it; the motor
+    # was not what failed when the attitude was already gone before it reached maximum.
+    n_hover, n_tumble, n_fault = 160, 40, 60
+    att = build_series(
+        0.0,
+        20.0,
+        DesRoll=[0.2] * (n_hover + n_tumble + n_fault),
+        Roll=[0.2] * n_hover + [-60.0] * (n_tumble + n_fault),
+        DesPitch=[0.1] * (n_hover + n_tumble + n_fault),
+        Pitch=[0.1] * (n_hover + n_tumble + n_fault),
+    )
+    assert ThrustLossCheck().run(_flight(thr_in=0.4, thr_out=0.4, climb=0.0, extra={"ATT": att})) == []
 
 
 def test_a_pinned_motor_at_low_throttle_under_control_is_not_reported():
