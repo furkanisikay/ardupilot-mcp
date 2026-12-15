@@ -220,12 +220,12 @@ MCP spec) on 2026-06-14. Generated from a fan-out verification pass over **198 a
 | `ardupilot_mcp/checks/attitude.py` · SUSTAINED_S | Divergence held for 1.0 second or more is sustained |
 | `ardupilot_mcp/checks/attitude.py` · CRIT_DEG | Sustained attitude error above 25 degrees is critical loss-of-tracking (Plane and vehicles of unknown type; Copter and heli use the firmware's LEAN_CRIT_DEG) |
 | `ardupilot_mcp/checks/attitude.py` · WARN_DEG | Sustained attitude error above 15 degrees is concerning |
-| `ardupilot_mcp/checks/attitude.py` · BRIEF_WARN_DEG | Brief error above 30 degrees warrants warning even if self-corrects |
+| `ardupilot_mcp/checks/attitude.py` · BRIEF_WARN_DEG | Design choice: an error above 30 degrees for under 1 s that self-corrects is reported as an INFO note: a transient it recovered from. As a WARN it topped the report of 142129_0 ahead of the flare that caused the hard landing |
 | `ardupilot_mcp/checks/attitude.py` · MOTOR_SATURATION_US | RCOU PWM above 1950 us is treated as motor saturation |
 | `ardupilot_mcp/checks/attitude.py` · line 29, SUSTAINED_S | Attitude error held for 1.0+ seconds is 'sustained' rather than transient |
 | `ardupilot_mcp/checks/attitude.py` · line 31, CRIT_DEG | Sustained attitude error > 25 degrees is a loss-of-control emergency (Plane and vehicles of unknown type) |
 | `ardupilot_mcp/checks/attitude.py` · line 33, WARN_DEG | Sustained attitude error > 15 degrees is concerning but not critical |
-| `ardupilot_mcp/checks/attitude.py` · line 35, BRIEF_WARN_DEG | Brief error > 30 degrees still warrants warning even if self-corrects |
+| `ardupilot_mcp/checks/attitude.py` · line 35, BRIEF_WARN_DEG | Brief error > 30 degrees that self-corrects is noted (INFO) |
 | `ardupilot_mcp/checks/attitude.py` · line 37, MOTOR_SATURATION_US | Motor RCOU PWM >1950 us is treated as saturated/maxed-out during attitude analysis |
 | `ardupilot_mcp/checks/calibration.py` · line 115 | Check compass zero-offset condition only for primary compass (instance 1) when device present to avoid false positives on defaulted secondary mags |
 | `ardupilot_mcp/checks/calibration.py` · line 45, LARGE_OFFSET_MGAUSS | Compass hard-iron offset > 600 mGauss indicates poor calibration or interference (healthy <~300) |

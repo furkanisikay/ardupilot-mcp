@@ -82,8 +82,8 @@ def test_critical_sustained_roll_divergence():
     assert f.evidence.time_start_s >= 1.0
 
 
-def test_warn_brief_spike():
-    # 35 deg error but for only 0.3 s (3 samples @ 10 Hz) -> WARN, not CRITICAL.
+def test_brief_spike_is_a_note():
+    # 35 deg error but for only 0.3 s (3 samples @ 10 Hz): a transient it recovered from, INFO.
     n = 50
     des = [0.0] * n
     roll = [0.0] * 20 + [35.0] * 3 + [0.0] * 27
@@ -100,7 +100,7 @@ def test_warn_brief_spike():
     findings = AttitudeTrackingCheck().run(_log(recs))
     roll_findings = [f for f in findings if "roll" in f.title.lower()]
     assert roll_findings, "expected a roll finding"
-    assert roll_findings[0].severity == Severity.WARN
+    assert roll_findings[0].severity == Severity.INFO
     assert not any(f.severity == Severity.CRITICAL for f in findings)
     assert roll_findings[0].evidence.samples["peak_err_deg_roll"] >= 30
 

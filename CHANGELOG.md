@@ -311,6 +311,9 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `attitude`: a brief tracking spike (over 30 deg for under 1 s, then recovered) is now an INFO
+  note instead of a warning. It is a transient the vehicle recovered from, and as a warning it
+  led the report of 142129_0 ahead of the flare that caused its hard landing.
 - A pre-arm refusal ("PreArm: ...", "Arm: ...") followed by a successful arm, with every
   arming check enabled, is now an INFO note: the firmware armed only once the check passed, so
   it says nothing about the flight. Such lines topped the report of logs whose real cause came

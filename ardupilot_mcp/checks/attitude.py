@@ -367,7 +367,7 @@ class AttitudeTrackingCheck(Check):
             worst = max(brief, key=lambda iv: iv.peak) if brief else None
             if axis_errs is not None and worst is not None:
                 axis = _dominant_axis(times, axis_errs, worst)
-            sev = Severity.WARN
+            sev = Severity.INFO
             title = f"Brief attitude tracking spike ({axis})"
             dur = worst.duration_s if worst else 0.0
             msg = (
