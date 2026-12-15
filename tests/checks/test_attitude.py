@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from ardupilot_mcp.checks.attitude import AttitudeTrackingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
@@ -627,3 +629,70 @@ def test_plane_vtol_mode_step_is_not_excused():
     roll = [45.0] * 20 + [45.0 - 90.0 * min(1.0, i / 16) for i in range(40)]
     f = AttitudeTrackingCheck().run(_plane_roll(des, roll, modes=[19]))  # QLOITER
     assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def _oscillating_copter(*, rate_hz=10.0, cycles=3.0, amp=60.0, des_roll_amp=0.0, noise=0.0, lean_deg=35.0):
+    """Roll rate swinging at 1 Hz from t=2 s, then the roll error held at ``lean_deg`` from t=5 s."""
+    n_att = 80  # 8 s at 10 Hz
+    roll = [0.0] * 50 + [lean_deg] * 15 + [0.0] * 15
+    des_roll = [des_roll_amp * math.sin(2 * math.pi * i / 10) for i in range(n_att)]
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=des_roll,
+        Roll=roll,
+        DesPitch=[0.0] * n_att,
+        Pitch=[0.0] * n_att,
+        DesYaw=[0.0] * n_att,
+        Yaw=[0.0] * n_att,
+    )
+    n_rate = int(8 * rate_hz)
+    r = []
+    for i in range(n_rate):
+        t = i / rate_hz
+        swing = amp * math.sin(2 * math.pi * (t - 2.0)) if 5.0 - cycles <= t <= 5.0 else 0.0
+        r.append(swing + (noise if i % 2 else -noise))
+    rate = build_series(0.0, rate_hz, R=r, P=[0.0] * n_rate, Y=[0.0] * n_rate)
+    return make_flight_log({"ATT": att, "RATE": rate}, vehicle_kind="copter")
+
+
+def test_copter_lean_finding_after_an_uncommanded_oscillation_names_it():
+    f = AttitudeTrackingCheck().run(_oscillating_copter())
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.CRITICAL, "Attitude tracking failure (roll) after a roll oscillation")
+    ]
+    s = f[0].evidence.samples
+    assert s["osc_swings"] >= 4 and s["osc_target_moved_deg"] == 0.0
+    assert "uncommanded roll oscillation" in f[0].explanation
+    assert "RATE" in f[0].evidence.message_types
+
+
+def test_copter_oscillation_note_keeps_a_warning_a_warning():
+    # Under 30 deg the lean finding stays a warning; the note never raises the severity.
+    f = AttitudeTrackingCheck().run(_oscillating_copter(lean_deg=25.0))
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.WARN, "Sustained attitude tracking error (roll) after a roll oscillation")
+    ]
+
+
+def test_copter_swings_the_target_asked_for_are_not_an_oscillation():
+    f = AttitudeTrackingCheck().run(_oscillating_copter(des_roll_amp=10.0))  # target moves 20 deg
+    assert f and not any("oscillation" in x.title or "osc_swings" in x.evidence.samples for x in f)
+
+
+def test_copter_one_and_a_half_cycles_are_not_an_oscillation():
+    f = AttitudeTrackingCheck().run(_oscillating_copter(cycles=1.4))
+    assert [x.title for x in f] == ["Attitude tracking failure (roll)"]
+
+
+def test_copter_fast_rate_log_is_averaged_before_counting_swings():
+    # At 400 Hz, sample-to-sample noise flips the sign every sample; averaged into 0.1 s blocks
+    # it is gone, and the 1 Hz swings under it are still seen.
+    f = AttitudeTrackingCheck().run(_oscillating_copter(rate_hz=400.0, noise=40.0))
+    assert f[0].title == "Attitude tracking failure (roll) after a roll oscillation"
+    noise_only = AttitudeTrackingCheck().run(_oscillating_copter(rate_hz=400.0, amp=0.0, noise=40.0))
+    assert [x.title for x in noise_only] == ["Attitude tracking failure (roll)"]
+
+
+def test_copter_oscillation_without_a_lean_finding_is_not_judged():
+    assert AttitudeTrackingCheck().run(_oscillating_copter(lean_deg=0.0)) == []

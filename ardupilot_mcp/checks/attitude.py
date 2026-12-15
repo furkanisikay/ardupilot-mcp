@@ -112,6 +112,25 @@ PLANE_Q_MODES = {17, 18, 19, 20, 21, 22, 23, 25}  # QSTABILIZE..QACRO, LOITER_AL
 # not pull out, and the benchmark's 117787_0 and 137589_1), and in no flight that ended normally.
 INTEGRATOR_WINDOW_S = 1.5
 INTEGRATOR_HELD_FRACTION = 0.75
+# A copter lean finding that starts as roll or pitch rate swinging back and forth while the attitude
+# target stays put was not a demand the aircraft failed to follow: the controller was overcorrecting
+# (too much gain or too little filtering for the airframe, or a flexible frame feeding back into the
+# loop), and each swing grew until tracking was lost. A swing through zero also resets the lean error,
+# which is why such a divergence can miss the 30 deg / 1 s rule. Design choice: RATE is averaged into
+# OSC_BIN_S blocks (10 Hz, the slowest RATE logging in the benchmark) so a fast log's sensor noise is
+# not read as swings; a swing is a stretch of one sign at least OSC_MIN_BLOCKS blocks long peaking
+# above OSC_RATE_DPS; OSC_MIN_SWINGS consecutive swings (two full cycles) running into the finding,
+# within OSC_LOOKBACK_S, with the attitude target moving less than WARN_DEG over them, make the note.
+# Benchmark, the seven Copter logs with a lean finding: the 50 kg copter of 145571_0 (6 swings of
+# 58-228 deg/s with the roll target within 2.7 deg) and 141734_0, labelled with large oscillations
+# (11 pitch swings, target within 12.2 deg); the others had at most 3 swings with the target that
+# still, or a pilot moving the target 39-48 deg (128873_2). Held at 20 and 50 deg/s as well. Not judged
+# without a lean finding: a normal flight (145480_1) swung 4 times at 40-103 deg/s and recovered.
+OSC_BIN_S = 0.1
+OSC_MIN_BLOCKS = 2
+OSC_RATE_DPS = 30.0
+OSC_MIN_SWINGS = 4
+OSC_LOOKBACK_S = 10.0
 
 # (desired field, actual field, axis label, is-yaw-circular).
 _AXES = (
@@ -420,6 +439,18 @@ class AttitudeTrackingCheck(Check):
                     samples[f"peak_err_deg_{name}"] = round(float(np.max(e[win])), 1)
         if motors_saturated:
             samples["motors_saturated"] = 1.0
+        if rule == "lean" and sev in (Severity.WARN, Severity.CRITICAL):
+            osc = _oscillation_note(log, t0)
+            if osc is not None:
+                msg += osc[0]
+                samples.update(osc[1])
+                title += f" after a {osc[2]} oscillation"
+                rec = (
+                    "Retune before flying again: set the gyro filter and acceleration limits for the propeller "
+                    "size (ArduPilot's tuning set-up), halve the roll and pitch rate P, I and D until it hovers "
+                    "without oscillating (initial tuning flight), and check the frame for flex. " + rec
+                )
+                types.append("RATE")
 
         finding = make_finding(
             self.id,
@@ -445,6 +476,77 @@ class AttitudeTrackingCheck(Check):
             if vals.size and float(np.mean(vals)) >= MOTOR_SATURATION_US:
                 return True
         return False
+
+
+def _swings(log: FlightLog, field: str, t0: float) -> list[tuple[float, float, float]]:
+    """(start s, end s, peak deg/s) of the consecutive RATE swings that run into ``t0``, oldest first.
+
+    Only the qualifying swings at the end of the window are returned; any swing that is too
+    small, too short or followed by a gap ends the run.
+    """
+    t, rate = log.series("RATE", field)
+    win = (t >= t0 - OSC_LOOKBACK_S) & (t <= t0)
+    t, rate = t[win], rate[win]
+    if t.size < 2:
+        return []
+    flying = log.flying_mask(t)
+    if flying is not None:
+        rate = np.where(flying, rate, 0.0)  # ground time ends a run
+    step = float(np.median(np.diff(t)))
+    if step < OSC_BIN_S / 2:
+        k = ((t - t[0]) // OSC_BIN_S).astype(int)
+        count = np.bincount(k)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            rate = np.bincount(k, rate) / count  # an empty block (a gap) is NaN
+        t = t[0] + (np.arange(count.size) + 0.5) * OSC_BIN_S
+        step = OSC_BIN_S
+    sign = np.nan_to_num(np.sign(rate))
+    bounds = np.flatnonzero(np.diff(sign)) + 1
+    runs: list[tuple[float, float, float]] = []
+    for idx in np.split(np.arange(t.size), bounds):
+        seg = rate[idx]
+        ok = sign[idx[0]] != 0 and idx.size >= OSC_MIN_BLOCKS and float(np.max(np.abs(seg))) >= OSC_RATE_DPS
+        if ok and runs and t[idx[0]] - runs[-1][1] > 1.5 * step:
+            runs = []
+        runs = [*runs, (float(t[idx[0]]), float(t[idx[-1]]), float(np.max(np.abs(seg))))] if ok else []
+    return runs
+
+
+def _oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
+    """An uncommanded roll or pitch oscillation that ran into a copter lean finding starting at ``t0``."""
+    if t0 is None or not log.has_all("RATE", "ATT"):
+        return None
+    best: tuple[str, list[tuple[float, float, float]], float] | None = None
+    for axis, field, target in (("roll", "R", "DesRoll"), ("pitch", "P", "DesPitch")):
+        swings = _swings(log, field, t0)
+        if len(swings) < OSC_MIN_SWINGS:
+            continue
+        ta, des = log.series("ATT", target)
+        des = des[(ta >= swings[0][0]) & (ta <= t0)]
+        moved = float(np.ptp(des)) if des.size else np.inf
+        if moved < WARN_DEG and (best is None or len(swings) > len(best[1])):
+            best = (axis, swings, moved)
+    if best is None:
+        return None
+    axis, swings, moved = best
+    peaks = [p for _, _, p in swings]
+    span = t0 - swings[0][0]
+    hz = len(swings) / 2.0 / span if span > 0 else 0.0
+    text = (
+        f" It began as an uncommanded {axis} oscillation: {len(swings)} {axis}-rate swings in alternating "
+        f"directions over {span:.1f} s (about {hz:.1f} Hz), from {peaks[0]:.0f} to {peaks[-1]:.0f} deg/s, "
+        f"while the {axis} target moved only {moved:.1f} deg (RATE, ATT). Swings the target does not ask for "
+        "that end in a loss of tracking are the controller overcorrecting: rate gains, filters or acceleration "
+        "limits too aggressive for this airframe, or a flexible frame feeding back into the loop."
+    )
+    samples = {
+        "osc_swings": float(len(swings)),
+        "osc_first_dps": round(peaks[0], 1),
+        "osc_last_dps": round(peaks[-1], 1),
+        "osc_hz": round(hz, 2),
+        "osc_target_moved_deg": round(moved, 1),
+    }
+    return text, samples, axis
 
 
 def _body_axes(roll: np.ndarray, pitch: np.ndarray, yaw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

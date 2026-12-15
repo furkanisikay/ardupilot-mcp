@@ -15,6 +15,15 @@ All notable changes to this project are documented here. The format is based on
   crashes and forum 128317's dive into the ground (sinking 5.1-13.2 m/s, jolts 71-92 m/s^2), and
   nothing else: a MANUAL glide-in with the throttle cut (2.4 m/s, 43 m/s^2) is not marked. The
   other crashes have no such stop in the log. Benchmark log 142491_1 now names its cause first.
+- `attitude` (Copter, heli): a lean warning or critical now says when it **began as an uncommanded
+  oscillation**: at least four roll- or pitch-rate swings in alternating directions (RATE, averaged
+  to 10 Hz, each above 30 deg/s) running into it while the attitude target moved less than 15 deg.
+  That is the controller overcorrecting (gains, filters or acceleration limits too aggressive for
+  the airframe, or a flexible frame), and the recommendation leads with the retune. It only adds to
+  an existing lean finding and never changes its severity. Benchmark: the 50 kg copter of 145571_0
+  (6 roll swings growing from 58 to 228 deg/s, target within 2.7 deg) now names the oscillation in
+  its top three (cause top-3 24 -> 25 of 41), and 141734_0 (labelled with large oscillations) gets
+  the note on its existing critical; top-1, top-3 and false criticals are unchanged.
 - `motors` (Copter): **yaw imbalance**, a yaw controller output held to one side for 90% of the
   flight (RATE.YOut beyond 0.15 of full authority). The motors were fighting a constant yaw
   torque: twisted or misaligned motor mounts, a motor or prop making more torque, a badly
