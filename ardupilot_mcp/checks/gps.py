@@ -721,7 +721,7 @@ def _other_aiding(log: FlightLog) -> str | None:
     """The non-GPS source the EKF navigated on, unless it also used the GPS.
 
     From its announcements first, else from XKF4.SS: in flight a relative position with the
-    optical-flow takeoff flag, never an absolute position, and never the using-GPS flag.
+    optical-flow takeoff flag in the same sample, never an absolute position, and never the using-GPS flag.
     """
     texts = [t for t in (rec.get("Message") for rec in log.get("MSG")) if isinstance(t, str)]
     if any(USING_GPS_RE.search(t) for t in texts):
@@ -736,11 +736,8 @@ def _other_aiding(log: FlightLog) -> str | None:
         flying = log.flying_mask(times)
         if flying is not None:
             bits = bits[flying]
-        seen = {
-            bit: bool(np.any((bits >> bit) & 1))
-            for bit in (SS_HORIZ_POS_REL_BIT, SS_HORIZ_POS_ABS_BIT, SS_FLOW_TAKEOFF_BIT)
-        }
-        ss_flow = seen[SS_HORIZ_POS_REL_BIT] and seen[SS_FLOW_TAKEOFF_BIT] and not seen[SS_HORIZ_POS_ABS_BIT]
+        rel_flow = ((bits >> SS_HORIZ_POS_REL_BIT) & 1) & ((bits >> SS_FLOW_TAKEOFF_BIT) & 1)
+        ss_flow = bool(rel_flow.any()) and not bool(np.any((bits >> SS_HORIZ_POS_ABS_BIT) & 1))
     for t in texts:
         m = OTHER_AIDING_RE.search(t)
         if m:

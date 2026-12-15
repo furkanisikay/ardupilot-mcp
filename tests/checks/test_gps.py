@@ -521,6 +521,10 @@ def test_a_relative_position_without_the_flow_flag_keeps_the_gps_finding():
     wind = build_series(0.0, 5.0, C=[0] * 50, SS=[(1 << 3) | (1 << 16)] * 50)
     findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": wind}))
     assert [f.severity for f in findings] == [Severity.WARN]
+    # Nor do the two flags in different status words: they must hold together.
+    apart = build_series(0.0, 5.0, C=[0] * 50, SS=[(1 << 3) | (1 << 16)] * 25 + [(1 << 10) | (1 << 16)] * 25)
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": apart}))
+    assert [f.severity for f in findings] == [Severity.WARN]
     # Nor does flow next to an absolute position.
     both = build_series(0.0, 5.0, C=[0] * 50, SS=[FLOW_NAV | (1 << 4)] * 50)
     findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": both}))
