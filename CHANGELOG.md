@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `param_audit` (Plane): **flew below AIRSPEED_MIN at full throttle** (WARN, timed). When the
+  airspeed sensor read below AIRSPEED_MIN (ARSPD_FBW_MIN before 4.5) while the throttle output sat
+  at THR_MAX, in flight, for 10 s without a break, the plane could not reach the slowest speed it
+  is set to fly: under-powered, too heavy, or flying that close to the stall. Forum log 143696
+  (an expert found it flying near the stall with the throttle pinned) holds it for 46 s; every
+  other plane log on the benchmark and 4 forum pools for 2.3 s at most, during the launch. Logs
+  without an airspeed sensor in use are not judged. The benchmark is unchanged.
 - `attitude` (Plane): a roll critical now says when **the roll surfaces were not correcting**:
   the aileron output (`AETR.Ail`, before the flaperon/elevon mixers) stayed within 5% of neutral
   for 3 s or more while roll was over 15 deg off its target in a fixed-wing mode. When the speed

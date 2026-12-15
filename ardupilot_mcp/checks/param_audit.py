@@ -21,7 +21,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import make_finding
+from .util import intervals_above, make_finding
 
 # Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
 # AC_AttitudeControl_Multi.h). Not used for a helicopter: its default is 0.024 and its
@@ -40,6 +40,12 @@ THST_EXPO_DEFAULT = 0.65
 # configured speed range. On the benchmark planes the share was 0.33-0.86 where the thread
 # found the airspeed parameters wrong and at most 0.04 elsewhere.
 AIRSPEED_OVER_MAX_FRACTION = 0.20
+# Design choice: a plane whose airspeed sensor read below AIRSPEED_MIN while the throttle output
+# (CTUN.ThO) sat at THR_MAX, in flight, for this long without a break could not reach the slowest
+# speed it was set to fly. Benchmark and 4 forum pools (29 plane logs): forum 143696 (an expert
+# found it under-powered or too heavy, flying near the stall) holds it for 45.6 s; every other log
+# for 2.3 s at most, during the launch. Synthetic airspeed (no sensor in use) is not judged.
+SLOW_FULL_THROTTLE_S = 10.0
 # EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
 HEIGHT_SRC_RANGEFINDER = 2
 HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
@@ -89,6 +95,7 @@ class ParamAuditCheck(Check):
             out.extend(self._voltage_compensation(log))
         if log.meta.vehicle_kind == "plane":
             out.extend(self._airspeed_envelope(log))
+            out.extend(self._slow_at_full_throttle(log))
         out.extend(self._height_source(p))
         if log.meta.vehicle_kind in ("copter", "heli"):
             out.extend(self._compassless_yaw_source(p, log))
@@ -240,6 +247,51 @@ class ParamAuditCheck(Check):
                 time_start_s=float(times[over][0]),
                 message_types=["CTUN"],
                 samples=samples,
+            )
+        ]
+
+    def _slow_at_full_throttle(self, log: FlightLog) -> list[Finding]:
+        """Plane: below AIRSPEED_MIN on the airspeed sensor with the throttle at THR_MAX."""
+        p = log.params
+        min_name = "AIRSPEED_MIN" if "AIRSPEED_MIN" in p else "ARSPD_FBW_MIN"
+        vmin = _p(p, min_name)
+        if not vmin or vmin <= 0 or not _p(p, "ARSPD_TYPE") or _p(p, "ARSPD_USE") == 0:
+            return []
+        times, (aspd, thr) = log.series_many("CTUN", ["As", "ThO"])
+        flying = log.flying_mask(times)
+        if times.size < 20 or flying is None:
+            return []
+        thr_max = _p(p, "THR_MAX") or 100.0
+        slow = flying & (aspd < vmin) & (thr >= thr_max - 1.0)
+        runs = intervals_above(times, slow.astype(float), 0.5, min_duration_s=SLOW_FULL_THROTTLE_S)
+        if not runs:
+            return []
+        run = max(runs, key=lambda iv: iv.duration_s)
+        inside = (times >= run.start_s) & (times <= run.end_s)
+        med = float(np.median(aspd[inside]))
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"Flew below {min_name} at full throttle",
+                f"For {run.duration_s:.0f} s without a break the airspeed sensor read below {min_name} "
+                f"({vmin:.1f} m/s), at a median {med:.1f} m/s, while the throttle output (CTUN.ThO) sat at "
+                f"THR_MAX ({thr_max:.0f}%). With all its power the plane could not reach the slowest speed it "
+                "is set to fly: it is under-powered or too heavy for this setup, or flying with that little "
+                "margin over the stall, and every turn or pull-up there risks one.",
+                recommendation=(
+                    f"Check the power system (motor, prop, battery sag) and the weight against the airframe's "
+                    f"limits, and the airspeed sensor's calibration; set {min_name} from the measured stall speed "
+                    "with a margin, and do not fly the plane this heavy."
+                ),
+                time_start_s=float(run.start_s),
+                time_end_s=float(run.end_s),
+                message_types=["CTUN"],
+                samples={
+                    "slow_full_throttle_s": round(run.duration_s, 1),
+                    "median_airspeed_mps": round(med, 1),
+                    min_name.lower(): round(vmin, 1),
+                },
             )
         ]
 

@@ -249,3 +249,32 @@ def test_compassless_yaw_reset_in_flight_is_critical_at_the_reset():
 def test_compassless_yaw_reset_on_the_ground_stays_a_warning():
     f = [x for x in ParamAuditCheck().run(_yaw_reset_log(1.5)) if "compass-less" in x.title]
     assert f and f[0].severity == Severity.WARN and f[0].evidence.time_start_s is None
+
+
+def _slow_plane(slow_s, params):
+    # Forum log 143696: airspeed sensor at ~16 m/s, AIRSPEED_MIN 22, throttle at 100% for 46 s.
+    n = 400
+    slow = int(slow_s * 10)
+    aspd = [24.0] * 50 + [15.0] * slow + [24.0] * (n - 50 - slow)
+    thr = [60.0] * 50 + [100.0] * slow + [60.0] * (n - 50 - slow)
+    log = make_flight_log(
+        {
+            "CTUN": build_series(0.0, 10.0, As=aspd, ThO=thr),
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        },
+        params=params,
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    return [f for f in ParamAuditCheck().run(log) if "at full throttle" in f.title]
+
+
+def test_a_plane_below_airspeed_min_at_full_throttle():
+    params = {"AIRSPEED_MIN": 22.0, "AIRSPEED_MAX": 30.0, "ARSPD_TYPE": 8, "ARSPD_USE": 1}
+    (f,) = _slow_plane(20.0, params)
+    assert f.title == "Flew below AIRSPEED_MIN at full throttle" and f.severity == Severity.WARN
+    assert f.evidence.time_start_s is not None and abs(f.evidence.time_start_s - 5.0) < 1e-6
+    assert f.evidence.samples["median_airspeed_mps"] == 15.0
+    assert _slow_plane(5.0, params) == []  # a launch at full power is short
+    assert _slow_plane(20.0, {**params, "ARSPD_TYPE": 0}) == []  # no sensor: synthetic airspeed
