@@ -15,6 +15,10 @@ degrade position-hold / RTL reliability:
   and ArduPilot's default ``GPS_HDOP_GOOD`` arming gate is 1.4; rising HDOP
   means the satellite geometry is poor and the horizontal position is loose.
 
+It also reports, per receiver, an update rate too slow for AP_GPS's health test (GPA.Delta),
+a reported accuracy (GPA.HAcc) outside EKF3's limit, and a vertical velocity (VZ) that lags
+the receiver's own altitude.
+
 Judged in flight (``FlightLog.flying_mask``): armed, and airborne where the log says so, so a
 plane with ARMING_REQUIRE=0, armed from boot, is not judged while its GPS still acquires on
 the ground. A fix loss, satellite drop or HDOP excursion
@@ -91,6 +95,71 @@ HACC_NOT_REPORTED_M = 655.0
 HACC_MIN_DURATION_S = 10.0
 
 
+# EKF3 stamps a GPS sample's position and velocity with one time: arrival minus the receiver
+# lag (AP_GPS::get_lag: GPSn_DELAY_MS when set, else the driver's figure, 0.12-0.22 s for
+# u-blox; AP_NavEKF3_Measurements.cpp readGpsData, Copter-4.6.3). A vertical velocity (GPS.VZ)
+# that trails the same receiver's altitude (GPS.Alt) is therefore fused late by that
+# difference, and no GPSn_DELAY_MS value can correct it.
+# Design choices, measured on the 47 benchmark and 7 forum logs (docs/SOURCES.md): the climb
+# rate of GPS.Alt is compared with -GPS.VZ in 10 s windows of flight with vertical motion.
+VZ_LAG_GRID_HZ = 20.0
+VZ_LAG_WINDOW_S = 10.0
+VZ_LAG_SMOOTH_S = 0.25  # moving average on the altitude before differentiating it
+VZ_LAG_SCAN_S = (-0.5, 1.5)  # positive = VZ later than the altitude
+VZ_LAG_MAX_SPACING_S = 0.25  # the receiver must log at 4 Hz or faster to resolve the lag
+VZ_LAG_MAX_GAP_S = 0.5  # a window may not span a gap in the receiver's samples
+VZ_LAG_MIN_CLIMB_SD = 0.2  # m/s; a window without vertical motion has nothing to align
+VZ_LAG_MIN_CORR = 0.8  # the best shift must explain the climb rate well
+VZ_LAG_MIN_WINDOWS = 3
+VZ_LAG_WARN_S = 0.3  # every qualifying window shows at least this lag
+
+
+def _vz_lag_windows(log: FlightLog, inst: int) -> list[tuple[float, float, float, float]]:
+    """(start, end, lag s, correlation) of each flight window where GPS.VZ aligns with GPS.Alt.
+
+    The lag is the shift of -VZ that best matches the climb rate of the receiver's own
+    altitude; windows whose best shift is at the edge of the scan are left out.
+    """
+    t, (status, alt, vz) = log.series_many("GPS", ["Status", "Alt", "VZ"], inst)
+    fix = status >= FIX_3D
+    t, alt, vz = t[fix], alt[fix], vz[fix]
+    if t.size < 50 or float(np.median(np.diff(t))) > VZ_LAG_MAX_SPACING_S:
+        return []
+    dt = 1.0 / VZ_LAG_GRID_HZ
+    grid = np.arange(t[0], t[-1], dt)
+    half = round(VZ_LAG_SMOOTH_S / dt) // 2
+    # Centred moving average; edge padding keeps the ends from sagging towards zero.
+    padded = np.pad(np.interp(grid, t, alt), half, mode="edge")
+    smooth_alt = np.convolve(padded, np.ones(2 * half + 1) / (2 * half + 1), mode="valid")
+    climb = np.gradient(smooth_alt, dt)
+    # Grid points in flight that lie between two receiver samples no more than MAX_GAP apart.
+    j = np.clip(np.searchsorted(t, grid), 1, t.size - 1)
+    ok = (t[j] - t[j - 1]) <= VZ_LAG_MAX_GAP_S
+    flying = log.flying_mask(grid)
+    if flying is not None:
+        ok &= flying
+    lags = np.arange(VZ_LAG_SCAN_S[0], VZ_LAG_SCAN_S[1] + dt / 2, dt)
+    size = round(VZ_LAG_WINDOW_S * VZ_LAG_GRID_HZ)
+    idx = np.flatnonzero(ok)
+    runs = np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1) if idx.size else []
+    out: list[tuple[float, float, float, float]] = []
+    for run in runs:
+        for k in range(run.size // size):
+            w = grid[run[k * size : (k + 1) * size]]
+            a = climb[run[k * size : (k + 1) * size]]
+            a = a - a.mean()
+            if a.std() < VZ_LAG_MIN_CLIMB_SD:
+                continue
+            b = -np.interp(w[None, :] + lags[:, None], t, vz)
+            b = b - b.mean(axis=1, keepdims=True)
+            den = np.sqrt((a * a).sum() * (b * b).sum(axis=1))
+            r = np.where(den > 0, (b @ a) / np.where(den > 0, den, 1.0), -1.0)
+            best = int(np.argmax(r))
+            if 0 < best < lags.size - 1 and r[best] >= VZ_LAG_MIN_CORR:
+                out.append((float(w[0]), float(w[-1]), float(lags[best]), float(r[best])))
+    return out
+
+
 def _timing_unhealthy(delta_ms: np.ndarray) -> np.ndarray:
     """Per GPA sample, whether AP_GPS::is_healthy's timing test fails after that frame."""
     bad = np.zeros(delta_ms.shape, dtype=bool)
@@ -124,7 +193,10 @@ class GpsCheck(Check):
     title = "GPS quality"
     category = "gps"
     requires = {"GPS"}
-    description = "GPS fix quality, satellite count and HDOP from the GPS message."
+    description = (
+        "GPS fix quality, satellite count and HDOP; update rate, reported accuracy and a vertical "
+        "velocity lagging the altitude."
+    )
 
     def run(self, log: FlightLog) -> list[Finding]:
         # Evaluate GPS over the flight window so the pre-arm acquisition
@@ -146,7 +218,11 @@ class GpsCheck(Check):
                     f.evidence.samples["gps_instance"] = inst
                     self._downgrade_if_covered(log, f, inst, receivers)
                 findings.append(f)
-            for extra in (self._rate_finding(log, inst, label), self._accuracy_finding(log, inst, label)):
+            for extra in (
+                self._rate_finding(log, inst, label),
+                self._accuracy_finding(log, inst, label),
+                self._vz_lag_finding(log, inst, label),
+            ):
                 if extra is not None:
                     findings.append(extra)
         return findings
@@ -220,6 +296,61 @@ class GpsCheck(Check):
             time_end_s=float(t[bad][-1]) if bad.any() else None,
             message_types=["GPA"],
             samples={"longest_s": round(run, 1), "peak_hacc_m": round(worst, 1), "limit_m": round(limit, 2)},
+        )
+
+    def _vz_lag_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
+        """The receiver's vertical velocity trailing its own altitude (GPS.VZ against GPS.Alt)."""
+        wins = _vz_lag_windows(log, inst)
+        if len(wins) < VZ_LAG_MIN_WINDOWS:
+            return None
+        lags = np.array([w[2] for w in wins])
+        low = float(lags.min())
+        if low < VZ_LAG_WARN_S:
+            return None
+        med = float(np.median(lags))
+        fused = (
+            " EK3_SRC1_VELZ is 3 (GPS), so EKF3 fuses that vertical velocity."
+            if log.params.get("EK3_SRC1_VELZ") == 3
+            else ""
+        )
+        # GPS.U: whether this receiver is the one in use (primary_sensor, AP_GPS.cpp Write_GPS).
+        in_use = ""
+        samples: dict[str, float] = {}
+        tu, used = log.series("GPS", "U", inst)
+        if len(log.instances("GPS")) > 1 and used.size:
+            _, used = _in_flight(log, tu, used)
+            if used.size:
+                share = float(np.mean(used > 0))
+                samples["in_use_share"] = round(share, 2)
+                in_use = f" {label} was the receiver in use (GPS.U) for {share * 100:.0f}% of the flight."
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"{label} vertical velocity lags its altitude by {med:.1f} s",
+            f"In {len(wins)} windows of flight with vertical motion, {label}'s vertical velocity (GPS.VZ) "
+            f"matched the climb rate of its own altitude (GPS.Alt) best when shifted {low:.2f}-"
+            f"{float(lags.max()):.2f} s later (median {med:.2f} s, correlation {VZ_LAG_MIN_CORR} or better). "
+            "A receiver's velocity normally lines up with its altitude within a sample. ArduPilot's EKF "
+            "gives a GPS sample's position and velocity one delay (the receiver's DELAY_MS parameter, "
+            "else the driver's own), so while it uses this receiver it takes the vertical velocity about "
+            f"{med:.1f} s late and no delay setting can correct it; a late vertical velocity pulls the "
+            f"height estimate behind the real climb and can make altitude hold oscillate.{fused}{in_use} "
+            "This compares the receiver with itself: a device that delayed its altitude and velocity "
+            "alike would not show here.",
+            recommendation=(
+                "Check what sits between the receiver and the autopilot (a RemoteID or other module that "
+                "relays GPS data, a protocol converter) and connect the receiver directly or replace it. "
+                "Until then, EK3_SRC1_VELZ = 0 stops EKF3 using GPS vertical velocity."
+            ),
+            # A property of the receiver over the whole flight, not an event: no time.
+            message_types=["GPS"],
+            samples={
+                "median_lag_s": round(med, 2),
+                "min_lag_s": round(low, 2),
+                "windows": len(wins),
+                "threshold_s": VZ_LAG_WARN_S,
+                **samples,
+            },
         )
 
     @staticmethod

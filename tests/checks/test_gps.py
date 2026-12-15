@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from ardupilot_mcp.checks.gps import GpsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -334,3 +336,60 @@ def test_accuracy_limit_follows_ek3_check_scale_and_ignores_brief_or_unreported(
     assert GpsCheck().run(_hacc_log(hacc, {"EK3_CHECK_SCALE": 150})) == []  # limit 9.75 m
     assert GpsCheck().run(_hacc_log([1.0] * 50 + [40.0] * 30 + [1.0] * 120)) == []  # 6 s
     assert GpsCheck().run(_hacc_log([655.35] * 200)) == []  # receiver does not report it
+
+
+def _vz_log(lag_s=0.0, rate_hz=10.0, duration_s=60.0, amplitude_m=2.0, params=None, in_step_after_s=None):
+    """A receiver climbing and sinking on a 6 s cycle, its VZ lagging its altitude by ``lag_s``."""
+    n = int(duration_s * rate_hz)
+    t = np.arange(n) / rate_hz
+    w = 2 * np.pi / 6.0
+    alt = 100.0 + amplitude_m * np.sin(w * t)
+    lag = np.where(t < in_step_after_s, lag_s, 0.0) if in_step_after_s is not None else lag_s
+    vz = -amplitude_m * w * np.cos(w * (t - lag))  # NED: positive down
+    gps = build_series(
+        0.0, rate_hz, Status=[3] * n, NSats=[14] * n, HDop=[0.7] * n, Alt=alt.tolist(), VZ=vz.tolist()
+    )
+    return make_flight_log({"GPS": gps}, params=params)
+
+
+def _lag_findings(log):
+    return [f for f in GpsCheck().run(log) if "lags" in f.title]
+
+
+def test_vertical_velocity_lagging_the_altitude_is_a_warning():
+    # Benchmark log 145422_0: GPS2 behind a RemoteID module, VZ 0.40 s behind its altitude.
+    [f] = _lag_findings(_vz_log(lag_s=0.5, params={"EK3_SRC1_VELZ": 3}))
+    assert f.severity == Severity.WARN
+    assert f.title == "GPS vertical velocity lags its altitude by 0.5 s"
+    assert f.evidence.samples["median_lag_s"] == 0.5
+    assert f.evidence.samples["windows"] == 5
+    assert f.evidence.time_start_s is None  # a property of the receiver, not an event
+    assert "EK3_SRC1_VELZ is 3" in f.explanation
+
+
+def test_vertical_velocity_in_step_with_the_altitude_is_clean():
+    assert _lag_findings(_vz_log(lag_s=0.0)) == []
+    assert _lag_findings(_vz_log(lag_s=0.2)) == []  # below the 0.3 s threshold
+
+
+def test_vertical_velocity_lag_needs_motion_windows_and_rate():
+    assert _lag_findings(_vz_log(lag_s=0.5, amplitude_m=0.05)) == []  # hover: nothing to align
+    assert _lag_findings(_vz_log(lag_s=0.5, duration_s=25.0)) == []  # two windows only
+    assert _lag_findings(_vz_log(lag_s=0.5, rate_hz=2.0)) == []  # too slow to resolve 0.5 s
+
+
+def test_vertical_velocity_lag_must_show_in_every_window():
+    # Four windows lag 0.5 s, the fifth is in step: a constant device lag would show in all.
+    assert len(_lag_findings(_vz_log(lag_s=0.5))) == 1
+    assert _lag_findings(_vz_log(lag_s=0.5, in_step_after_s=40.0)) == []
+
+
+def test_vertical_velocity_lag_is_judged_per_receiver():
+    good, late = _vz_log(lag_s=0.0), _vz_log(lag_s=0.6)
+    gps = interleave_instances("I", {0: good.get("GPS"), 1: late.get("GPS")})
+    # GPS.U: GPS1 is the receiver in use, so the late GPS2 is not what the EKF fused.
+    gps = [{**{k: v for k, v in r.items() if k != "timestamp"}, "U": int(r["I"] == 0)} for r in gps]
+    [f] = _lag_findings(make_flight_log({"GPS": gps}))
+    assert f.title == "GPS2 vertical velocity lags its altitude by 0.6 s"
+    assert f.evidence.samples["in_use_share"] == 0.0
+    assert "GPS2 was the receiver in use (GPS.U) for 0% of the flight" in f.explanation

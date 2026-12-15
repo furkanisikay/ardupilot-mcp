@@ -7,6 +7,20 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `gps`: **a vertical velocity that lags the receiver's own altitude** (WARN, per receiver). In
+  10 s windows of flight with vertical motion, the climb rate of GPS.Alt is lined up with GPS.VZ;
+  when every window (at least three) needs VZ shifted 0.3 s or more later, the finding names the
+  receiver and the lag. ArduPilot's EKF gives a GPS sample's position and velocity the same delay,
+  so it fuses such a vertical velocity late and no GPS_DELAY_MS setting can fix it; with
+  EK3_SRC1_VELZ = 3 the height estimate trails the real climb. Benchmark log 145422_0 (a RemoteID
+  module relaying GPS data, altitude oscillating) shows 0.40-0.50 s on GPS2, the receiver in use
+  all flight. On the other 46 benchmark and 7 forum logs, the 29 receivers with three or more
+  such windows show at most 0.05 s in their least-lagged window (single windows reach 0.85 s,
+  hence the every-window rule); 29 more had too little vertical motion to be judged. It compares
+  the receiver with itself, so a device that delays its altitude and velocity alike is not caught.
+  Benchmark totals are unchanged (top-1 22, top-3 31, cause top-1 18, cause top-3 24, false
+  criticals 27): the finding holds for the whole flight, so it has no time and is listed after
+  145422_0's timed warnings, at sixth place.
 - Incident timeline (Plane): **the moment a plane hit the ground**. Plane has no crash check of
   its own, so a plane log had no impact unless it ended armed or a flare touched down hard. A
   stop from flying speed (8 m/s to under 1 m/s within 2.5 s) with a jolt of 40 m/s^2 or more,
