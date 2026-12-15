@@ -430,6 +430,12 @@ def test_copter_heading_divergence_is_at_most_a_warning():
     f = AttitudeTrackingCheck().run(_copter(n, Yaw=[0.0] * 10 + [60.0] * 30 + [0.0] * 10))
     assert [(x.severity, x.title) for x in f] == [(Severity.WARN, "Heading not held (yaw)")]
     assert f[0].evidence.samples["peak_err_deg_yaw"] == 60.0
+    assert "heading ran further off than this" in f[0].explanation  # at or past the 45 deg cap
+
+
+def test_a_heading_error_under_the_firmware_cap_is_quoted_as_it_is():
+    f = AttitudeTrackingCheck().run(_copter(50, Yaw=[0.0] * 10 + [38.0] * 30 + [0.0] * 10))
+    assert "error up to 38 deg." in f[0].explanation
 
 
 def test_copter_near_90_deg_pitch_euler_differences_are_not_errors():

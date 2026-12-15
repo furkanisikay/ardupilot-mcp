@@ -312,6 +312,10 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `attitude`: **"Heading not held" at 45 degrees** no longer reads as the full error. The
+  firmware never lets its heading target lead the actual heading by more than 45 degrees and
+  drags the target along past that, so a logged error at the cap means the heading ran further
+  off. 11 of the 18 such findings on the forum logs sit at 45-48 degrees and now say so.
 - `flight_log`: **a log that opens already armed** after a refused arming is no longer read as
   armed from its first sample. When the log persists past a refused arming and the vehicle is
   armed later in that recording, the arm record can be missing; the armed span now starts at the

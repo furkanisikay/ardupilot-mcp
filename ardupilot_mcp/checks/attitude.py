@@ -62,6 +62,11 @@ LEAN_CRIT_S = 1.0
 # Above this lean error the attitude controller scales its yaw correction down, and above twice
 # it stops correcting heading (AC_ATTITUDE_THRUST_ERROR_ANGLE, AC_AttitudeControl.h/.cpp).
 THRUST_ERROR_YAW_LIMIT_DEG = 30.0
+# The heading target never leads the actual heading by more than this: past it the controller
+# drags the target along (AC_ATTITUDE_YAW_MAX_ERROR_ANGLE_RAD, thrust_heading_rotation_angles).
+# Logged errors reach 45-48 deg at the cap (Euler angles of a leaning target), so from 44 deg on
+# the real heading was further off than the log shows.
+YAW_ERROR_CAP_DEG = 45.0
 # Vehicles judged by that rule (Copter's crash_check runs for multirotors and helis alike).
 LEAN_KINDS = {"copter", "heli"}
 # Design choice: the airspeed note uses the last CTUN sample at most this old at the onset.
@@ -382,7 +387,14 @@ class AttitudeTrackingCheck(Check):
             title = "Heading not held (yaw)"
             msg = (
                 f"Yaw failed to track the demand for {worst.duration_s:.1f} s, error up to "
-                f"{worst.peak:.0f} deg. A multirotor gives heading the lowest priority: the motor "
+                f"{worst.peak:.0f} deg"
+                + (
+                    f", the most the firmware lets its heading target lead the actual heading ({YAW_ERROR_CAP_DEG:.0f} "
+                    "deg): past it the target is dragged along, so the heading ran further off than this"
+                    if worst.peak >= YAW_ERROR_CAP_DEG - 1.0
+                    else ""
+                )
+                + ". A multirotor gives heading the lowest priority: the motor "
                 "mixer fits yaw into whatever room roll and pitch leave, so heading is the first "
                 "thing given up when the motors saturate or one of them fails, and the firmware's "
                 "crash check does not count it. On its own this is not a loss of control."
