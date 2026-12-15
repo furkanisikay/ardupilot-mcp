@@ -39,6 +39,21 @@ def test_an_ekf_rejection_long_after_a_recovered_loss_of_control_stays_critical(
     assert ekf.severity == Severity.CRITICAL
 
 
+def test_an_ekf_rejection_after_motors_lost_power_is_a_warning_that_says_so():
+    esc = make_finding(
+        "esc",
+        Severity.CRITICAL,
+        "Motors lost power while still commanded",
+        "x",
+        time_start_s=10.0,
+        time_end_s=30.0,
+    )
+    ekf = _ekf(11.0)
+    downgrade_rejections_after_loss_of_control([esc, ekf])
+    assert ekf.severity == Severity.WARN
+    assert "after the loss of motor power" in ekf.explanation
+
+
 def test_other_checks_are_left_alone():
     gps = make_finding("gps", Severity.CRITICAL, "GPS lost 3D fix", "x", time_start_s=12.0)
     downgrade_rejections_after_loss_of_control([_att(10.0, 15.0), gps])

@@ -277,6 +277,10 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `consequences`: **an EKF critical that starts after the motors lost power** is a WARN that
+  says so, as one inside an attitude failure already was. When the ESCs stop driving, the craft
+  falls and the EKF's test ratios jump; the estimator did not cause that. Benchmark log 132194_0
+  (an ESC thermal shutdown) loses its false EKF critical: false criticals 22 to 21.
 - `gps`: **GPS findings on a vehicle flying on another position source** are INFO. When the
   EKF announced that it fused optical flow, external nav or range beacons and never announced
   using the GPS, a missing fix, a satellite drop or a high HDOP was not a fault in what the
