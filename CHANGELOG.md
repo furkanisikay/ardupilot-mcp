@@ -557,6 +557,14 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `bench`: **seven more labelled flights** from forum crash threads whose cause a developer or
+  experienced helper stated: two motor failures (138534_0, 146546_0), an overheated 4-in-1 ESC
+  (142142_0), an RC link that dropped out with no receiver failsafe (145881_0), an arm/disarm
+  switch on the yaw stick (144992_0), an underpowered quad (144361_0) and an untuned copter on
+  default parameters (146609_0). Scored as they stood, before any change for them: the cause is
+  first on 4 of the 7 and in the first three on 5. Totals: 54 logs scored, cause first on 33 and
+  in the top three on 36 of 48. 144108 was left out: the developer named a known log-download
+  watchdog bug, but it is not a flight and the pilot tied the fix to an SD card.
 - `param_audit` (Copter, heli): the compass-less yaw source finding is **critical when the heading
   jumped in flight**. The finding warns that without a yaw source the heading can jump once the
   EKF finds it; when the log shows that reset in flight (EV EKF_YAW_RESET), the finding is

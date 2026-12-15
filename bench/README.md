@@ -19,7 +19,8 @@ Categories: `vibration`, `power_brownout`, `thrust_loss_motor_esc`, `compass_int
 ## The logs are not here
 
 The logs belong to the people who posted them, so they are not redistributed. Each entry has
-its `source_url` and `sha256`. Download the files, name each one `<id>.bin`, and run:
+its `source_url` and `sha256`. Download the files (unpack a `.zip` source to its `.bin`), name
+each one `<id>.bin`, and run:
 
 ```bash
 python -m bench.run --logs DIR [--json scores.json]
@@ -64,13 +65,13 @@ The changelog notes how each change moved these numbers. CI checks this table ag
 which renders this table from `bench/results.json`.
 
 <!-- gen:results -->
-Measured on ardupilot-mcp 1.0.0 (5738209-dirty).
+Measured on ardupilot-mcp 1.0.0 (0cfc1cb-dirty).
 
 | Scorable logs | Top-1 | Top-3 | Logs with a false critical | False criticals |
 |---|---|---|---|---|
-| 40 | 29 | 34 | 15 / 47 | 20 |
+| 47 | 32 | 40 | 20 / 54 | 25 |
 
-False criticals by check: `attitude` 14, `ekf` 3, `rcin` 2, `events` 1. 15 of the 20 start before the impact, so they reach the top of the report rather than the after-impact tail.
+False criticals by check: `attitude` 17, `ekf` 4, `rcin` 2, `events` 1, `firmware` 1. 20 of the 25 start before the impact, so they reach the top of the report rather than the after-impact tail.
 
-Strict score: the finding that states the labelled cause itself is first on 29 of the 41 logs with a cause pattern and in the first three on 31.
+Strict score: the finding that states the labelled cause itself is first on 33 of the 48 logs with a cause pattern and in the first three on 36.
 <!-- /gen:results -->

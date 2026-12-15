@@ -1,6 +1,6 @@
 {
  "description": "Real ArduPilot flights from discuss.ardupilot.org whose cause was stated by a developer or an experienced helper who analysed the log. Logs are not redistributed: fetch each from source_url and check sha256.",
- "labelled": "2026-10",
+ "labelled": "2026-12",
  "entries": [
   {
    "id": "117787_0",
@@ -1140,6 +1140,169 @@
    "labelled_by": "Yuri_Rage",
    "label_post": "https://discuss.ardupilot.org/t/145754/2",
    "rationale": "The odd throttle response in this props-off bench log is expected open-loop behaviour, not a fault; the separate real problem (motor 5 not spinning in the motor test) was a bad ESC, which the OP replaced."
+  },
+  {
+   "id": "146609_0",
+   "topic_url": "https://discuss.ardupilot.org/t/146609",
+   "title": "Could anyone help to analyze this crash",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/m7eScMqXmdNtxMPX9yHRuOrtQHL.zip",
+   "sha256": "e23d650d83d83700c778ae29d41c7c34e79504e65a94f2c86a553ed55a974fe6",
+   "bytes": 1638400,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [
+    "tuning_oscillation"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/146609/2",
+   "rationale": "The copter flew on an all-default parameter set on three-year-old firmware, never configured or tuned for its airframe, so it could not hold attitude and crashed.",
+   "cause": [
+    [
+     "param_audit",
+     "Initial tuning parameters never set|default"
+    ]
+   ]
+  },
+  {
+   "id": "146546_0",
+   "topic_url": "https://discuss.ardupilot.org/t/146546",
+   "title": "Crash Analysis, version 4.4.4",
+   "source_url": "https://drive.usercontent.google.com/download?id=1Mq_bLO4ErA_l1UG030J_zTCVRQd2uUfE&export=download&confirm=t",
+   "sha256": "e8530c74d8f65641268f4694206f1513139559f5748591a3d535b56346069f88",
+   "bytes": 16105472,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/146546/3",
+   "rationale": "Motor 1 lost thrust while commanded to its maximum, the opposite motor dropped to hold attitude, and the copter fell for lack of total thrust.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 1"
+    ]
+   ]
+  },
+  {
+   "id": "145881_0",
+   "topic_url": "https://discuss.ardupilot.org/t/145881",
+   "title": "Identifying reason for crash",
+   "source_url": "https://drive.usercontent.google.com/download?id=16YN3CafqcNK6eyUxsrr5C5i90lIMzfQw&export=download&confirm=t",
+   "sha256": "e78946cd19a475c2feb191af586dc8f948bffb622917443c5407ab2a5f2d2909",
+   "bytes": 67614907,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "rc_failsafe_link",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/145881/4",
+   "rationale": "RC link dropouts drove every RC input low, which switched the mode to Stabilize with the throttle at minimum, and the receiver failsafe was not set to stop sending pulses, so no RC failsafe fired; the pilot reproduced the dropouts.",
+   "cause": [
+    [
+     "rcin",
+     "RC signal loss|dropout"
+    ]
+   ]
+  },
+  {
+   "id": "138534_0",
+   "topic_url": "https://discuss.ardupilot.org/t/138534",
+   "title": "Drone Crashed, please help me to analyze the log and find the cause of the crash",
+   "source_url": "https://drive.usercontent.google.com/download?id=18NQRiGNxZ6eUGgoK9vaYwvFWk1asu40I&export=download&confirm=t",
+   "sha256": "15910295873a2273d77349babd553d9fb1122860619fa4985dd58cb1cdf1bd6d",
+   "bytes": 2097152,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/138534/8",
+   "rationale": "A motor or ESC failure on motor 2 (its output pegged at maximum while the opposite motor dropped) brought the copter down; the EKF lane switch and yaw reset followed from the tumble.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 2"
+    ]
+   ]
+  },
+  {
+   "id": "144992_0",
+   "topic_url": "https://discuss.ardupilot.org/t/144992",
+   "title": "How can explain my crash?",
+   "source_url": "https://www.dropbox.com/scl/fi/0vq1rhqohec479q14cwji/2026-07-31-10-49-30.bin?rlkey=yapc9vqbhffn9yvhgi1ia1wqw&st=inek2ter&dl=1",
+   "sha256": "613e7ea22c6ae9276eb6f7d337e8fe125990aeab04e00299fe57d5b2b68da9d5",
+   "bytes": 9097216,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [
+    "pilot_error"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "iampete",
+   "label_post": "https://discuss.ardupilot.org/t/144992/2",
+   "rationale": "RC4_OPTION was 153 (ArmDisarm) on the yaw stick channel, so a yaw input disarmed the VTOL in QLoiter in the air, with arming checks disabled.",
+   "cause": [
+    [
+     "config|events|param_audit",
+     "arm/disarm switch|disarmed in flight \\(RC|RC4_OPTION"
+    ]
+   ]
+  },
+  {
+   "id": "144361_0",
+   "topic_url": "https://discuss.ardupilot.org/t/144361",
+   "title": "Quadcopter crash diagnosis",
+   "source_url": "https://drive.usercontent.google.com/download?id=1fl7sLj64ZE-R82pEaJ3EyholqfNQnmII&export=download&confirm=t",
+   "sha256": "638ba35de17522b5d12c74487740bdfaa68b4895ac68f0afbcf239d602d182e7",
+   "bytes": 23493695,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "mechanical_frame",
+    "configuration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/144361/14",
+   "rationale": "The F450 was grossly underpowered or overweight (motors saturating in hover), which produced repeated thrust-loss errors, together with a mechanical yaw bias and an untuned all-default parameter set.",
+   "cause": [
+    [
+     "motors|power|param_audit",
+     "underpowered|hover|saturat"
+    ]
+   ]
+  },
+  {
+   "id": "142142_0",
+   "topic_url": "https://discuss.ardupilot.org/t/142142",
+   "title": "4+1 VTOL Crash analysis in Q mode (VTOL motors quit)",
+   "source_url": "https://drive.usercontent.google.com/download?id=1dVKWYs22b-u3WfHLohTlR_nnmjqu05NJ&export=download&confirm=t",
+   "sha256": "ee705ca665b3c0bdf547080d970492f7ad5bb658e99920bc081425d92b080067",
+   "bytes": 40935424,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "steph280",
+   "label_post": "https://discuss.ardupilot.org/t/142142/39",
+   "rationale": "The 4-in-1 ESC enclosed in the fuselage overheated in hover and cut power to the VTOL motors; the pilot measured the ESC temperature rise and fixed it with separate ESCs in the prop wash.",
+   "cause": [
+    [
+     "esc",
+     "lost power|temperature|hot"
+    ]
+   ]
   }
  ]
 }
