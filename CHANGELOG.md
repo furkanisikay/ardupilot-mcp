@@ -571,6 +571,17 @@ All notable changes to this project are documented here. The format is based on
   first on 4 of the 7 and in the first three on 5. Totals: 54 logs scored, cause first on 33 and
   in the top three on 36 of 48. 144108 was left out: the developer named a known log-download
   watchdog bug, but it is not a flight and the pilot tied the fix to an SD card.
+- `bench`: **eleven more labelled flights** from ten forum threads: two flight controllers that
+  lost power in flight (127602_0, 141647_0), two arm/disarm switches that disarmed the copter when
+  the RC link came back (135872_0, 141707_0), two motor failures (138968_0, 142364_0), an untuned
+  copter whose motor 2 then lost thrust (136727_0), non-default altitude controller parameters
+  that set off oscillation and vibration compensation (145303_0) and three flights with severe
+  vibration (128618_0, 129116_0, 129116_1). Four threads were labelled by their outcome rather
+  than their title: the "FC power", "compass" and "vibration compensation" titles were not the
+  cause. Scored as they stood, before any change for them: the cause is first on 5 of the 11 and
+  in the first three on 6. Totals: 65 logs, cause first on 39 and in the top three on 43 of 59.
+  A quadplane compass thread (139172) was left out: its pilot found the cause, not a helper
+  reading the log.
 - `param_audit` (Copter, heli): the compass-less yaw source finding is **critical when the heading
   jumped in flight**. The finding warns that without a yaw source the heading can jump once the
   EKF finds it; when the log shows that reset in flight (EV EKF_YAW_RESET), the finding is

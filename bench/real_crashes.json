@@ -1303,6 +1303,279 @@
      "lost power|temperature|hot"
     ]
    ]
+  },
+  {
+   "id": "136727_0",
+   "topic_url": "https://discuss.ardupilot.org/t/136727",
+   "title": "FC power goes out and crashes in flight",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=1w5u10LRejbEX-H0nEMez0Nt0LHBwb3HL",
+   "sha256": "8510fb9dcc70c3ef648df1bd4659a4b22847f433eb72cd0bab4823cda30337b0",
+   "bytes": 2131844,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "tuning_oscillation",
+   "secondary": [
+    "thrust_loss_motor_esc"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/136727/9",
+   "rationale": "Logging continued to impact so the FC never lost power; default rate PIDs produced output oscillation, motor 2 then lost thrust and the quad fell, and the pilot fixed it by tuning the PIDs and replacing the propellers.",
+   "cause": [
+    [
+     "attitude|thrust_loss|motors|esc",
+     "motor 2"
+    ],
+    [
+     "attitude|tuning|param_audit",
+     "oscillat|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "141647_0",
+   "topic_url": "https://discuss.ardupilot.org/t/141647",
+   "title": "Sudden power loss and tilt in loiter mode",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=1xDVUznycyTQtWb759_vvCit-LiUfS7At",
+   "sha256": "53a7b1772c4b7b54ae0dd714662560f2cb8ce555132dd66a8a394eaabbb8efe7",
+   "bytes": 4976640,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "power_brownout",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/141647/17",
+   "rationale": "The log stops abruptly at a level attitude on touchdown, meaning the Cube lost its supply, and replacing the power connectors cured it on the next flights.",
+   "cause": [
+    [
+     "integrity",
+     "ended while armed"
+    ],
+    [
+     "power",
+     "Vcc|brown"
+    ]
+   ]
+  },
+  {
+   "id": "127602_0",
+   "topic_url": "https://discuss.ardupilot.org/t/127602",
+   "title": "Drone prop stops in mid air",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=1-0nCQ_IPGY6ClHBp3LvN2S5kfHxXfqis",
+   "sha256": "3639fc2aa5b13b9c0fc940ac0d8d96deb82f4ccdd3da9f6653f046f25d2606b1",
+   "bytes": 2240512,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "power_brownout",
+   "secondary": [
+    "tuning_oscillation"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/127602/3",
+   "rationale": "Logging halts abruptly in flight, showing a total loss of power to the Radiolink Pixhawk rather than a control problem, with poor tune and an unreferenced notch noted as side issues.",
+   "cause": [
+    [
+     "integrity",
+     "ended while armed"
+    ],
+    [
+     "power",
+     "Vcc|brown"
+    ]
+   ]
+  },
+  {
+   "id": "141707_0",
+   "topic_url": "https://discuss.ardupilot.org/t/141707",
+   "title": "Sudden data loss → RTL → mid-landing disarm & crash",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=186olugthHu55JkINbfN9BBGtKV_vwxdk",
+   "sha256": "5a5232655a07fdc5818f2d26fe847df5fe4dd1cd445357f7f2d436b40062ca48",
+   "bytes": 7561216,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [
+    "rc_failsafe_link"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "Eosbandi",
+   "label_post": "https://discuss.ardupilot.org/t/141707/4",
+   "rationale": "Herelink RC link dropped and triggered RTL, and when the link came back the SBUS channel mapped to arm/disarm returned low and disarmed the hexacopter mid-air, a setup the Herelink manual forbids.",
+   "cause": [
+    [
+     "config|events|param_audit",
+     "arm/disarm switch|disarmed in flight \\(RC|RC9_OPTION|RC\\d+_OPTION"
+    ]
+   ]
+  },
+  {
+   "id": "135872_0",
+   "topic_url": "https://discuss.ardupilot.org/t/135872",
+   "title": "Radio Failsafe - Disarmed",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=1iupsPFCUf4jaW5-tZH7nyC8CGhZvKCzI",
+   "sha256": "35feec3ab9530e6cacfb134f26f94e1d3e4c243a403f15becb0ff9bcb124fcd7",
+   "bytes": 39976960,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [
+    "rc_failsafe_link"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "rmackay9",
+   "label_post": "https://discuss.ardupilot.org/t/135872/2",
+   "rationale": "During a range test the RC link failed and recovered with RC9, configured as an ArmDisarm aux switch, pulled low, so the auxiliary switch disarmed the copter in flight, pointing at the TX/RX failsafe channel behaviour.",
+   "cause": [
+    [
+     "config|events|param_audit",
+     "arm/disarm switch|disarmed in flight \\(RC|RC9_OPTION|RC\\d+_OPTION"
+    ]
+   ]
+  },
+  {
+   "id": "138968_0",
+   "topic_url": "https://discuss.ardupilot.org/t/138968",
+   "title": "Crashed – It yawed badly and crashed due to compass anomalies in ArduCopter 4.6.0 with MicoAir NXT PX4 V2",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=1kHH5Nw-3jX0cnZm3A6HAJ2zMwJxk8w98",
+   "sha256": "a3fb7c7f6379013c02b7aa8646f8eb2acb45b5fe4355bb66247f3c7a843e54af",
+   "bytes": 18867410,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "compass_interference"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "Eosbandi",
+   "label_post": "https://discuss.ardupilot.org/t/138968/2",
+   "rationale": "Motor 1 output went to maximum without response, i.e. the motor stopped in flight and the quad yawed and tumbled; the mag anomaly message and poor compass calibration were present but not the cause.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 1"
+    ]
+   ]
+  },
+  {
+   "id": "142364_0",
+   "topic_url": "https://discuss.ardupilot.org/t/142364",
+   "title": "Crash During Range Test at 2.6km – Need Help with Log Analysis",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=13sPBXFERkNOwHjIgYOqihbJor4pvdTGF",
+   "sha256": "de9643c72dd4a59e965de0838dbfe37b1101cf27bc3a88483fbbea2321867023",
+   "bytes": 8908800,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "Yuri_Rage",
+   "label_post": "https://discuss.ardupilot.org/t/142364/2",
+   "rationale": "Motor 4 saturated high with no effect while motor 3 dropped to compensate, alongside a sharp current spike suggesting an internal short or arcing in that motor or ESC.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 4"
+    ]
+   ]
+  },
+  {
+   "id": "145303_0",
+   "topic_url": "https://discuss.ardupilot.org/t/145303",
+   "title": "EKF Lane Switching, Vibration Compensation and GPS/Compass Errors at ~30 m/s in Loiter",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=1xAxbqM8BNydiVFzPxzors7ktfBhgQXnt",
+   "sha256": "d9c88c793e3f973e8597c51b2189b0c3e747144da24af42abfcb1454de2f9371",
+   "bytes": 110493696,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "tuning_oscillation",
+    "ekf"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/145303/6",
+   "rationale": "Non-default position controller parameters (notably PSC_JERK_Z) drove altitude controller oscillation on hard braking that tripped EKF vibration compensation without real vibration, and restoring PSC defaults resolved it.",
+   "cause": [
+    [
+     "attitude|tuning|param_audit|config",
+     "PSC_JERK|PSC_|altitude.*oscillat|vertical.*oscillat"
+    ]
+   ]
+  },
+  {
+   "id": "128618_0",
+   "topic_url": "https://discuss.ardupilot.org/t/128618",
+   "title": "High Vibrations but Low Clip on Loiter Flight",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=15icqs6TZgUwNjtUG6zYW8YlazFlg_I4x",
+   "sha256": "840d060d4ef6eb464e781ff2f367d5d77f314e887f9af2ded434a34b4f989a7e",
+   "bytes": 6266880,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/128618/5",
+   "rationale": "VIBE levels are far too high even though clipping is low, on a quad with no ESC telemetry and an unconfigured harmonic notch, so the mechanical vibration needs fixing first.",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "129116_0",
+   "topic_url": "https://discuss.ardupilot.org/t/129116",
+   "title": "Quadcopter crash after EKF error",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=1YszdXRflOqQKl1d73jRuEplpCPqohWBv",
+   "sha256": "245ced120b3ce0a39c238ebb5e06e6d776595091d9b7f2f8b6fa2568fbb05205",
+   "bytes": 1724416,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "vibration",
+   "secondary": [
+    "ekf"
+   ],
+   "confidence": "expert",
+   "labelled_by": "randyV",
+   "label_post": "https://discuss.ardupilot.org/t/129116/4",
+   "rationale": "Z-axis vibration exceeded 100 m/s/s right after takeoff, setting the FAILSAFE_VIBE flag and pushing EKF velocity and position variances to 5, so the EKF failsafe fired and the quad drifted away.",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "129116_1",
+   "topic_url": "https://discuss.ardupilot.org/t/129116",
+   "title": "Quadcopter crash after EKF error",
+   "source_url": "https://drive.usercontent.google.com/download?export=download&confirm=t&id=1VdJUtrx_cdgg89mtT1-Jcp0Fk1SaYGya",
+   "sha256": "bcba1591ff1a2505dd5f13a9572174a5fe07398fecb0ec2e93f24895c3147778",
+   "bytes": 2545240,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "tuning_oscillation"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/129116/8",
+   "rationale": "Extreme vibration with accelerometer clipping plus heavy motor output oscillation caused the uncommanded climbs in AltHold and Loiter, which no parameter change can fix on that hardware.",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
   }
  ]
 }
