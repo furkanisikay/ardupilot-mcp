@@ -316,9 +316,11 @@ All notable changes to this project are documented here. The format is based on
   leads; 145616_1 now leads with its EKF height fault: top-1 26 to 27, cause in first place 23
   to 24 of 41, false criticals 23 to 22. "Started relative aiding" counts too, and when the
   log missed those lines (they go out when aiding starts, often before logging), the EKF's
-  status word answers instead: a relative position in flight and the using-GPS bit never set.
-  That reaches two more optical-flow logs, benchmark 145352_0 (its EKF finding moves into the
-  top three: 33 to 34) and forum log 144522_0.
+  status word answers instead: in flight a relative position with the optical-flow takeoff
+  flag, never an absolute position and never the using-GPS flag. That reaches two more
+  optical-flow logs, benchmark 145352_0 and forum log 144522_0. The category top-3 count goes
+  33 to 34 (a post-flight EKF note now sits in 145352_0's first three); the cause scores do
+  not move.
 - `firmware`, `events`: **a battery failsafe at the low level is a warning.** The "Battery
   Failsafe" announcement and ERR FAILSAFE_BATT were always critical, but ArduPilot raises them for
   both levels. The battery's own status line just before says which one fired ("Battery 1 is low"

@@ -87,9 +87,14 @@ OTHER_AIDING_RE = re.compile(
 )
 USING_GPS_RE = re.compile(r"EKF3 IMU\d+ is using GPS")
 # The same fact in the EKF's own status word, for a log that missed those lines (they go out
-# when aiding starts, often before logging does). XKF4.SS is nav_filter_status (Copter-4.6.3
-# AP_NavEKF3_Logging.cpp; bits in libraries/AP_NavEKF/AP_Nav_Common.h).
+# when aiding starts, often before logging does). XKF4.SS is nav_filter_status, set in
+# NavEKF3_core::updateFilterStatus (Copter-4.6.3 AP_NavEKF3_Control.cpp). A relative position
+# also comes from GPS or airspeed navigation, so flow is proven by takeoff_detected, which only
+# the optical-flow measurement path sets (detectOptFlowTakeoff), and GPS ruled out by
+# horiz_pos_abs and using_gps never set.
 SS_HORIZ_POS_REL_BIT = 3
+SS_HORIZ_POS_ABS_BIT = 4
+SS_FLOW_TAKEOFF_BIT = 10
 SS_USING_GPS_BIT = 13
 RELATIVE = "a relative position (optical flow or odometry)"
 
@@ -709,13 +714,13 @@ def _pilot_disabled(log: FlightLog, times: np.ndarray) -> np.ndarray:
 def _other_aiding(log: FlightLog) -> str | None:
     """The non-GPS source the EKF navigated on, unless it also used the GPS.
 
-    From its announcements first, else from XKF4.SS: a relative position in flight with the
-    using-GPS bit never set.
+    From its announcements first, else from XKF4.SS: in flight a relative position with the
+    optical-flow takeoff flag, never an absolute position, and never the using-GPS flag.
     """
     texts = [t for t in (rec.get("Message") for rec in log.get("MSG")) if isinstance(t, str)]
     if any(USING_GPS_RE.search(t) for t in texts):
         return None
-    ss_rel = False
+    ss_flow = False
     if log.has("XKF4") and "SS" in log.fields("XKF4"):
         times, ss = log.series("XKF4", "SS")
         ok = np.isfinite(ss)
@@ -725,13 +730,17 @@ def _other_aiding(log: FlightLog) -> str | None:
         flying = log.flying_mask(times)
         if flying is not None:
             bits = bits[flying]
-        ss_rel = bool(np.any((bits >> SS_HORIZ_POS_REL_BIT) & 1))
+        seen = {
+            bit: bool(np.any((bits >> bit) & 1))
+            for bit in (SS_HORIZ_POS_REL_BIT, SS_HORIZ_POS_ABS_BIT, SS_FLOW_TAKEOFF_BIT)
+        }
+        ss_flow = seen[SS_HORIZ_POS_REL_BIT] and seen[SS_FLOW_TAKEOFF_BIT] and not seen[SS_HORIZ_POS_ABS_BIT]
     for t in texts:
         m = OTHER_AIDING_RE.search(t)
         if m:
             name = m.group(1).removeprefix("fusing ").removeprefix("is using ")
             return RELATIVE if name == "started relative aiding" else name
-    return RELATIVE if ss_rel else None
+    return "optical flow" if ss_flow else None
 
 
 def _seconds(times: np.ndarray, mask: np.ndarray) -> float:

@@ -497,17 +497,33 @@ def test_satellite_loss_on_a_vehicle_navigating_on_optical_flow_is_info():
     assert any(f.severity == Severity.CRITICAL for f in findings)
 
 
-def test_no_fix_while_the_ekf_status_shows_relative_navigation_only_is_info():
-    # No aiding lines in MSG (aiding began before logging); XKF4.SS has the relative-position bit
-    # (3) and never the using-GPS bit (13), so the EKF navigated without the GPS.
+FLOW_NAV = (1 << 3) | (1 << 10) | (1 << 16)  # relative position, optical-flow takeoff, initialised
+
+
+def test_no_fix_while_the_ekf_status_shows_optical_flow_navigation_is_info():
+    # No aiding lines in MSG (aiding began before logging); XKF4.SS has a relative position (bit
+    # 3) with the optical-flow takeoff flag (10), never an absolute one (4) or the GPS (13).
     recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
-    rel = build_series(0.0, 5.0, C=[0] * 50, SS=[(1 << 3) | (1 << 16)] * 50)
-    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": rel}))
+    flow = build_series(0.0, 5.0, C=[0] * 50, SS=[FLOW_NAV] * 50)
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": flow}))
     assert [f.severity for f in findings] == [Severity.INFO]
-    assert "relative position" in findings[0].explanation
+    assert "optical flow" in findings[0].explanation
     # One status word with the using-GPS bit and the absent fix counts again.
-    gps = build_series(0.0, 5.0, C=[0] * 50, SS=[(1 << 3)] * 49 + [(1 << 3) | (1 << 13)])
+    gps = build_series(0.0, 5.0, C=[0] * 50, SS=[FLOW_NAV] * 49 + [FLOW_NAV | (1 << 13)])
     findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": gps}))
+    assert [f.severity for f in findings] == [Severity.WARN]
+
+
+def test_a_relative_position_without_the_flow_flag_keeps_the_gps_finding():
+    # Airspeed (wind-relative) navigation also sets the relative-position bit; without the
+    # optical-flow takeoff flag nothing shows the vehicle navigated on flow.
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    wind = build_series(0.0, 5.0, C=[0] * 50, SS=[(1 << 3) | (1 << 16)] * 50)
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": wind}))
+    assert [f.severity for f in findings] == [Severity.WARN]
+    # Nor does flow next to an absolute position.
+    both = build_series(0.0, 5.0, C=[0] * 50, SS=[FLOW_NAV | (1 << 4)] * 50)
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": both}))
     assert [f.severity for f in findings] == [Severity.WARN]
 
 
