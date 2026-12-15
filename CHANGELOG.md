@@ -314,7 +314,11 @@ All notable changes to this project are documented here. The format is based on
   using the GPS, a missing fix, a satellite drop or a high HDOP was not a fault in what the
   flight navigated on. On the three indoor optical-flow logs (145616_0/1/2) the GPS no longer
   leads; 145616_1 now leads with its EKF height fault: top-1 26 to 27, cause in first place 23
-  to 24 of 41, false criticals 23 to 22.
+  to 24 of 41, false criticals 23 to 22. "Started relative aiding" counts too, and when the
+  log missed those lines (they go out when aiding starts, often before logging), the EKF's
+  status word answers instead: a relative position in flight and the using-GPS bit never set.
+  That reaches two more optical-flow logs, benchmark 145352_0 (its EKF finding moves into the
+  top three: 33 to 34) and forum log 144522_0.
 - `firmware`, `events`: **a battery failsafe at the low level is a warning.** The "Battery
   Failsafe" announcement and ERR FAILSAFE_BATT were always critical, but ArduPilot raises them for
   both levels. The battery's own status line just before says which one fired ("Battery 1 is low"

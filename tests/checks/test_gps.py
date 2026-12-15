@@ -495,3 +495,25 @@ def test_satellite_loss_on_a_vehicle_navigating_on_optical_flow_is_info():
     msg.append({"TimeUS": 2_000_000, "Message": "EKF3 IMU0 is using GPS"})
     findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
     assert any(f.severity == Severity.CRITICAL for f in findings)
+
+
+def test_no_fix_while_the_ekf_status_shows_relative_navigation_only_is_info():
+    # No aiding lines in MSG (aiding began before logging); XKF4.SS has the relative-position bit
+    # (3) and never the using-GPS bit (13), so the EKF navigated without the GPS.
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    rel = build_series(0.0, 5.0, C=[0] * 50, SS=[(1 << 3) | (1 << 16)] * 50)
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": rel}))
+    assert [f.severity for f in findings] == [Severity.INFO]
+    assert "relative position" in findings[0].explanation
+    # One status word with the using-GPS bit and the absent fix counts again.
+    gps = build_series(0.0, 5.0, C=[0] * 50, SS=[(1 << 3)] * 49 + [(1 << 3) | (1 << 13)])
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "XKF4": gps}))
+    assert [f.severity for f in findings] == [Severity.WARN]
+
+
+def test_started_relative_aiding_names_a_non_gps_source():
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    msg = [{"TimeUS": 1_000_000, "Message": "EKF3 IMU0 started relative aiding"}]
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
+    assert [f.severity for f in findings] == [Severity.INFO]
+    assert "optical flow or odometry" in findings[0].explanation

@@ -64,11 +64,11 @@ The changelog notes how each change moved these numbers. CI checks this table ag
 which renders this table from `bench/results.json`.
 
 <!-- gen:results -->
-Measured on ardupilot-mcp 1.0.0 (5e055df-dirty).
+Measured on ardupilot-mcp 1.0.0 (5738209-dirty).
 
 | Scorable logs | Top-1 | Top-3 | Logs with a false critical | False criticals |
 |---|---|---|---|---|
-| 40 | 29 | 33 | 15 / 47 | 20 |
+| 40 | 29 | 34 | 15 / 47 | 20 |
 
 False criticals by check: `attitude` 14, `ekf` 3, `rcin` 2, `events` 1. 15 of the 20 start before the impact, so they reach the top of the report rather than the after-impact tail.
 

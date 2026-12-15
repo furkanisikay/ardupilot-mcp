@@ -83,9 +83,15 @@ GPS_DISABLE_RE = re.compile(r"RC\d+: GPSDisable (HIGH|MIDDLE|LOW)$")
 # Source: Copter-4.6.3 libraries/AP_NavEKF3/AP_NavEKF3_Control.cpp (setAidingMode) and
 # AP_NavEKF3_OptFlowFusion.cpp (FuseOptFlow).
 OTHER_AIDING_RE = re.compile(
-    r"EKF3 IMU\d+ (fusing optical flow|is using external nav data|is using range beacons)"
+    r"EKF3 IMU\d+ (fusing optical flow|is using external nav data|is using range beacons|started relative aiding)"
 )
 USING_GPS_RE = re.compile(r"EKF3 IMU\d+ is using GPS")
+# The same fact in the EKF's own status word, for a log that missed those lines (they go out
+# when aiding starts, often before logging does). XKF4.SS is nav_filter_status (Copter-4.6.3
+# AP_NavEKF3_Logging.cpp; bits in libraries/AP_NavEKF/AP_Nav_Common.h).
+SS_HORIZ_POS_REL_BIT = 3
+SS_USING_GPS_BIT = 13
+RELATIVE = "a relative position (optical flow or odometry)"
 
 
 # AP_GPS update-rate health (libraries/AP_GPS/AP_GPS.cpp, Copter-4.6.3): a frame more than
@@ -249,7 +255,7 @@ class GpsCheck(Check):
                 if other:
                     f.severity = Severity.INFO
                     f.explanation += (
-                        f" The EKF navigated on {other} and never announced using the GPS, so the "
+                        f" The EKF navigated on {other} and never reported using the GPS, so the "
                         "GPS was not the position source this flight relied on."
                     )
                 findings.append(f)
@@ -701,15 +707,31 @@ def _pilot_disabled(log: FlightLog, times: np.ndarray) -> np.ndarray:
 
 
 def _other_aiding(log: FlightLog) -> str | None:
-    """The non-GPS source the EKF announced it navigated on, unless it also announced the GPS."""
+    """The non-GPS source the EKF navigated on, unless it also used the GPS.
+
+    From its announcements first, else from XKF4.SS: a relative position in flight with the
+    using-GPS bit never set.
+    """
     texts = [t for t in (rec.get("Message") for rec in log.get("MSG")) if isinstance(t, str)]
     if any(USING_GPS_RE.search(t) for t in texts):
         return None
+    ss_rel = False
+    if log.has("XKF4") and "SS" in log.fields("XKF4"):
+        times, ss = log.series("XKF4", "SS")
+        ok = np.isfinite(ss)
+        times, bits = times[ok], ss[ok].astype(np.int64)
+        if np.any((bits >> SS_USING_GPS_BIT) & 1):
+            return None
+        flying = log.flying_mask(times)
+        if flying is not None:
+            bits = bits[flying]
+        ss_rel = bool(np.any((bits >> SS_HORIZ_POS_REL_BIT) & 1))
     for t in texts:
         m = OTHER_AIDING_RE.search(t)
         if m:
-            return m.group(1).removeprefix("fusing ").removeprefix("is using ")
-    return None
+            name = m.group(1).removeprefix("fusing ").removeprefix("is using ")
+            return RELATIVE if name == "started relative aiding" else name
+    return RELATIVE if ss_rel else None
 
 
 def _seconds(times: np.ndarray, mask: np.ndarray) -> float:

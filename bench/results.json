@@ -3,7 +3,7 @@
   "logs": 47,
   "scored": 40,
   "top1_hits": 29,
-  "top3_hits": 33,
+  "top3_hits": 34,
   "logs_with_false_critical": 15,
   "false_criticals_total": 20,
   "false_criticals_by_check": {
@@ -18,7 +18,7 @@
   "cause_top3": 31,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "5e055df-dirty"
+   "revision": "5738209-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -615,9 +615,9 @@
     "baro",
     "ekf"
    ],
-   "top_check": "gps",
+   "top_check": "power",
    "hit": false,
-   "top3": false,
+   "top3": true,
    "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
