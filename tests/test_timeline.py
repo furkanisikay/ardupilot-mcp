@@ -266,6 +266,22 @@ def test_telemetry_ending_in_a_dive_is_not_the_impact():
     assert build_timeline(log, []).impact_s is None
 
 
-def test_plane_dive_after_a_disarm_is_not_the_impact():
+def test_plane_dive_after_a_disarm_is_the_fall_not_the_armed_dive():
     log = _plane_dive_log(ev=ARMED + [{"TimeUS": 28_000_000, "Id": 11}])  # disarmed at 28 s, end at 29.9 s
-    assert build_timeline(log, []).impact_s is None
+    # Still diving 1.9 s after the disarm: it hit the ground disarmed, not under power.
+    assert build_timeline(log, []).impact_basis == "log ended falling after a disarm"
+
+
+def test_a_log_ending_seconds_after_a_disarm_while_falling_is_the_impact():
+    # Forum log 144992: disarmed at 20 m by a stick-mapped switch, the log ends 3.2 s later at 15.7 m/s.
+    n = 100  # 20 s of GPS at 5 Hz, falling over the last 3 s
+    vz = [0.0] * 85 + [15.0] * 15
+    gps = build_series(0.0, 5.0, Status=[3] * n, NSats=[12] * n, HDop=[0.8] * n, Spd=[10.0] * n, VZ=vz)
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 17_000_000, "Id": 11}]
+    log = make_flight_log({"EV": ev, "GPS": gps, "ATT": build_series(0.0, 10.0, Roll=[0.0] * 200)})
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.impact_basis == "log ended falling after a disarm"
+    # A disarm long before the end (a landed vehicle whose GPS wanders) is not a fall.
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 5_000_000, "Id": 11}]
+    log = make_flight_log({"EV": ev, "GPS": gps, "ATT": build_series(0.0, 10.0, Roll=[0.0] * 200)})
+    assert build_timeline(log, diagnose(log).findings).impact_basis != "log ended falling after a disarm"

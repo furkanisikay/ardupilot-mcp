@@ -67,6 +67,14 @@ END_DIVE_LABEL = "log ended in a dive at flying speed"
 # choice: forum log 145787_1 (armed on the bench for 4 s, never took off) reads 0.2 m and 0.1 m/s;
 # the 11 other logs that end armed, on the benchmark and 4 forum pools, read 2.1 m or more.
 LEFT_GROUND_ALT_M = 1.0
+# A log that stops within END_FALL_AFTER_DISARM_S of a disarm while the first GPS receiver, holding
+# a 3D fix, reads a descent of STOP_SINK_MS or more in its last END_DIVE_WINDOW_S fell after the
+# disarm, and the end of the log is the impact. Design choice: forum log 144992 (a quadplane
+# disarmed at 20 m by a stick-mapped switch) ends 3.2 s after the disarm sinking 15.7 m/s; of the
+# other logs that end disarmed on the benchmark and 4 forum pools, the one that still reads a
+# descent (145382_0, 7.4 m/s from a GPS on the ground) ends 14 s after its disarm.
+END_FALL_AFTER_DISARM_S = 5.0
+END_FALL_LABEL = "log ended falling after a disarm"
 LEFT_GROUND_SPEED_MS = 1.0
 GRAVITY = 9.80665
 
@@ -203,6 +211,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         impacts.append((float(log.meta.duration_s), "log ended while armed"))
     elif (dive := _plane_ended_in_dive(log, armed, never_armed)) is not None:
         impacts.append((dive, END_DIVE_LABEL))
+    elif (fall := _ended_falling_after_disarm(log)) is not None:
+        impacts.append((fall, END_FALL_LABEL))
 
     for f in findings:
         # A hard touchdown at the end of the log's last automatic landing (checks/landing.py).
@@ -257,7 +267,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             e.phase = "onset"
         else:
             e.phase = "after_onset"
-    if impact_label in ("log ended while armed", END_DIVE_LABEL):
+    if impact_label in ("log ended while armed", END_DIVE_LABEL, END_FALL_LABEL):
         events.append(TimelineEvent(time_s=impact_s, source="log", label=impact_label, phase="impact"))
     order = {"before_onset": 0, "onset": 1, "after_onset": 2, "impact": 3, "after_impact": 4, "unknown": 5}
     events.sort(key=lambda e: (e.time_s if e.time_s is not None else float("inf"), order[e.phase]))
@@ -273,6 +283,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         )
     if impact is not None and impact[1] == "log ended while armed":
         caveats.append("The impact time is the end of the recording; the real event may be slightly earlier.")
+    if impact is not None and impact[1] == END_FALL_LABEL:
+        caveats.append(
+            "The vehicle disarmed and the recording stopped seconds later while it was still descending "
+            "fast, so the impact time is the end of the recording."
+        )
     if impact is not None and impact[1] == END_DIVE_LABEL:
         caveats.append(
             "The recording stopped while the plane was still flying fast and descending, so the impact "
@@ -366,3 +381,19 @@ def _left_ground(log: FlightLog, start_s: float) -> bool:
         return True
     # Neither sensor logged: no evidence either way, so keep the end of the log as the impact.
     return not alt.size and not spd.size
+
+
+def _ended_falling_after_disarm(log: FlightLog) -> float | None:
+    """The end of the log when it stopped shortly after a disarm, still descending fast."""
+    end = log.meta.duration_s
+    if log.is_telemetry or end is None or not log.has("GPS"):
+        return None
+    disarms = [d for r in log.get("EV") if r.get("Id") == 11 and (d := _num(r.get("timestamp"))) is not None]
+    if not disarms or not 0 <= end - max(disarms) <= END_FALL_AFTER_DISARM_S:
+        return None
+    gps = log.instances("GPS")
+    t, (vz, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
+    last = (t >= end - END_DIVE_WINDOW_S) & (fix >= FIX_3D)
+    if last.any() and float(np.max(vz[last])) >= STOP_SINK_MS:
+        return float(end)
+    return None

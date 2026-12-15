@@ -266,6 +266,12 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `timeline`: **a vehicle disarmed in the air and still falling when the log ends hit the
+  ground.** A disarm stops the motors, not the fall, and a log that stops at the disarm used to
+  show no impact at all. When the log ends within 5 s of a disarm and the first GPS receiver, on a
+  3D fix, reads 4 m/s or more of descent in its last second, the end of the log is the impact.
+  Forum log 144992_0 (disarmed at 20 m by a stick-mapped switch, the log ends 3.2 s later at
+  15.7 m/s of descent) now has its impact; no other log on the benchmark and 4 forum pools changes.
 - `timeline`: **a log that ends armed on the ground is not an impact.** The end of a recording
   that stops armed was taken as the impact even when the vehicle never took off. It now needs
   flight in the last armed stretch: Copter's NOT_LANDED event, 1 m of barometric altitude change or
