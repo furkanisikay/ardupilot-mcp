@@ -152,8 +152,9 @@ class StartupMessagesCheck(Check):
                 "This is a pre-arm / configuration / health message the autopilot "
                 "emitted itself; review it before flying."
                 if sev is Severity.WARN
-                else f"The vehicle armed at {cleared:.1f} s with every arming check enabled, so the "
-                "condition had cleared by then; it says nothing about the flight that followed."
+                else f"The vehicle armed {f'at {cleared:.1f} s' if ts is not None and cleared > ts else 'after it'}"
+                ", and the firmware arms only once every check it runs "
+                "passes, so the condition had cleared; it says nothing about the flight that followed."
                 if cleared is not None
                 else "This is a status note the autopilot emitted; usually informational "
                 "(an anomaly it auto-corrected, a reset, or an info-level event)."
@@ -246,7 +247,8 @@ def _cleared_by(text: str, ts: float | None, arms: list[float], log: FlightLog) 
     """
     if ts is None or not _is_arming_failure(text.strip().lower()):
         return None
-    later = [a for a in arms if a > ts]
+    # >=: a log opening on the refusal starts its armed span there (FlightLog._opening_arm_time).
+    later = [a for a in arms if a >= ts]
     if not later:
         return None
     forced = [

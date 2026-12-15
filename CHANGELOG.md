@@ -315,8 +315,10 @@ All notable changes to this project are documented here. The format is based on
 - `flight_log`: **a log that opens already armed** after a refused arming is no longer read as
   armed from its first sample. When the log persists past a refused arming and the vehicle is
   armed later in that recording, the arm record can be missing; the armed span now starts at the
-  end of the last logging pause of 5 s or more before the first flight event. Seven logging-gap
-  warnings over the refused-arming pause disappear from four forum logs; no other finding moved.
+  end of the last logging pause of 5 s or more before the first flight event, and never before an
+  "Arm:" refusal logged ahead of the flight. Seven logging-gap warnings over the refused-arming
+  pause disappear from four forum logs, and forum log 146609's refused arming in LAND mode is now
+  a note: the vehicle armed after it.
 - `firmware`: **"EKF variance" after a landed disarm** is no longer reported. The firmware sends
   it on the ground once the vehicle is disarmed and the filters settle; it is only kept when the
   vehicle was still armed or was disarmed in flight. Three forum logs lost a false warning.

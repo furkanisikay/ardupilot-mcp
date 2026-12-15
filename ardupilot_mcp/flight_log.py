@@ -660,7 +660,16 @@ class FlightLog:
             return 0.0
         t = self.times("ATT")
         gaps = np.flatnonzero((np.diff(t) >= ARM_PERSIST_GAP_S) & (t[:-1] < min(flight)))
-        return float(t[gaps[-1] + 1]) if gaps.size else 0.0
+        # An "Arm:" refusal proves the vehicle was disarmed then (AP_Arming::arm returns at once
+        # when armed), so the arm came after the last one before the flight.
+        refused = [
+            float(r["timestamp"])
+            for r in self.get("MSG")
+            if str(r.get("Message", "")).startswith("Arm: ")
+            and _is_number(r.get("timestamp"))
+            and float(r["timestamp"]) < min(flight)
+        ]
+        return max([float(t[gaps[-1] + 1]) if gaps.size else 0.0, *refused])
 
     def armed_mask(self, times: np.ndarray) -> np.ndarray | None:
         """Boolean mask of ``times`` that fall inside any armed interval (None if never armed)."""

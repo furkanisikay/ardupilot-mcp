@@ -133,6 +133,15 @@ def test_log_opening_with_the_refused_arming_persistence_arms_after_the_pause():
     assert log.armed_intervals() == [(pytest.approx(31.8), 61.0)]
 
 
+def test_an_arm_refusal_before_the_flight_shows_the_log_did_not_open_armed():
+    # Forum 146609_0: "Arm: LAND mode not armable" at 1.3 s, no arm record, the flight from 19.3 s.
+    att = build_series(0.0, 10.0, Roll=[0.0] * 300)
+    msg = [{"TimeUS": 1_300_000, "Message": "Arm: LAND mode not armable"}]
+    ev = [{"TimeUS": 19_300_000, "Id": 15}]
+    log = make_flight_log({"ATT": att, "MSG": msg, "EV": ev, "ARM": [{"TimeUS": 25_000_000, "ArmState": 0}]})
+    assert log.armed_intervals() == [(pytest.approx(1.3), 25.0)]
+
+
 def test_no_arm_edges_with_log_disarmed_off_means_whole_log_armed():
     att = build_series(0.0, 10.0, Roll=[0.0] * 300)
     log = make_flight_log({"ATT": att}, params={"LOG_DISARMED": 0})
