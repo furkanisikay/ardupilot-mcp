@@ -132,7 +132,7 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 |---|---|---|---|---|---|
 | `integrity` | integrity | all | `.bin` | — | Reports whether the log parsed cleanly, was truncated/partial, or stopped while armed. |
 | `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE. |
-| `firmware` | events | all | `.bin`, `.tlog` | — | In-flight conclusions the autopilot logged itself: crash disarm, EKF failsafe, yaw imbalance, vibration compensation, and failsafe-driven mode changes (MODE.Rsn). |
+| `firmware` | events | all | `.bin`, `.tlog` | — | In-flight conclusions the autopilot logged itself: crash disarm, EKF failsafe, yaw imbalance, vibration compensation, failsafe-driven mode changes (MODE.Rsn) and a battery failsafe the pilot overrode. |
 | `rcin` | rc | all | `.bin`, `.tlog` | `RCIN` | Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels dropping to a low/no-pulse value together. |
 | `events` | events | all | `.bin`, `.tlog` | — | Errors, failsafes and the flight mode/event timeline from ERR/MODE/EV. |
 | `ekf` | estimator | all | `.bin`, `.tlog` | — | EKF innovation/variance test ratios (XKF4/NKF4) per sensor. |

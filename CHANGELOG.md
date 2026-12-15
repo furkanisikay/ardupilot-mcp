@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `firmware`: **a battery failsafe the pilot overrode** (WARN). When the pilot or ground station
+  takes the mode back within 30 s of a battery failsafe's mode change and the vehicle stays armed
+  for a minute or more, the finding says so, with how long it flew on. Benchmark log 140954_0,
+  whose pilot cancelled the RTL and flew 599 s more until the pack collapsed, gets it; no other
+  log does.
 - `config` (Plane): **a reversed flap input** (WARN). When the RC flap input (RCx_OPTION 208) is
   reversed and the log shows the flaps fully out with that switch at the low end of its range for
   2 s or more armed, the flap direction was set on the input instead of the servo, so an RC

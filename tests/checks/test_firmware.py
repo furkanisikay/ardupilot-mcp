@@ -146,3 +146,25 @@ def test_a_battery_failsafe_at_the_low_level_is_a_warning():
     both = low + _msgs((119.9, "Battery 1 is critical 22.66V used 5982 mAh"), (120, "Battery Failsafe"))
     f = [x for x in FirmwareVerdictsCheck().run(make_flight_log({"MSG": both})) if "battery" in x.title]
     assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def test_a_battery_failsafe_the_pilot_overrode_and_flew_on_is_a_warning():
+    # Benchmark log 140954_0: RTL by the battery failsafe, Loiter by the pilot 4.7 s later, then 599 s more.
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 700_000_000, "Id": 11}]
+    modes = [
+        {"TimeUS": 566_000_000, "Mode": 6, "ModeNum": 6, "Rsn": 4},
+        {"TimeUS": 571_000_000, "Mode": 5, "ModeNum": 5, "Rsn": 1},
+    ]
+    found = [
+        f
+        for f in FirmwareVerdictsCheck().run(make_flight_log({"EV": ev, "MODE": modes}))
+        if "overridden" in f.title
+    ]
+    assert [f.evidence.samples["flew_on_s"] for f in found] == [129.0]
+    # Disarmed soon after the switch (landed): not an override that flew on.
+    ev[1]["TimeUS"] = 580_000_000
+    assert not [
+        f
+        for f in FirmwareVerdictsCheck().run(make_flight_log({"EV": ev, "MODE": modes}))
+        if "overridden" in f.title
+    ]

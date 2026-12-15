@@ -176,6 +176,17 @@ VERDICTS: tuple[Verdict, ...] = (
     ),
 )
 
+# ModeReason RC_COMMAND (1) and GCS_COMMAND (2), BATTERY_FAILSAFE (4) (ModeReason.h, Copter-4.6.3).
+COMMANDED_REASONS = (1, 2)
+BATTERY_FAILSAFE_REASON = 4
+# Design choice: a commanded mode change within OVERRIDE_WINDOW_S of the battery failsafe's mode
+# change, followed by FLEW_ON_S or more armed, overrode it. Benchmark log 140954_0 (RTL by the
+# failsafe, Loiter by the pilot 4.7 s later, 599 s more flight to the critical-voltage crash) is
+# the one log of three with a battery failsafe that does so; 145352_0's pilot switch came 6 s before
+# its disarm.
+OVERRIDE_WINDOW_S = 30.0
+FLEW_ON_S = 60.0
+
 # ModeReason values that mean "a failsafe or protection changed the mode", not the
 # pilot or GCS. libraries/AP_Vehicle/ModeReason.h (Copter-4.6.3).
 FAILSAFE_REASONS: dict[int, str] = {
@@ -212,11 +223,57 @@ class FirmwareVerdictsCheck(Check):
     requires: set[str] = set()  # MSG and MODE are guarded inside run()
     description = (
         "In-flight conclusions the autopilot logged itself: crash disarm, EKF "
-        "failsafe, yaw imbalance, vibration compensation, and failsafe-driven mode changes (MODE.Rsn)."
+        "failsafe, yaw imbalance, vibration compensation, failsafe-driven mode changes (MODE.Rsn) and a battery "
+        "failsafe the pilot overrode."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
-        return self._message_verdicts(log) + self._failsafe_modes(log)
+        return (
+            self._message_verdicts(log) + self._failsafe_modes(log) + self._battery_failsafe_overridden(log)
+        )
+
+    def _battery_failsafe_overridden(self, log: FlightLog) -> list[Finding]:
+        """The pilot or GCS took the mode back from a battery failsafe and kept flying."""
+        modes = [
+            (float(ts), int(rsn), r.get("ModeNum", r.get("Mode")))
+            for r in log.get("MODE")
+            if isinstance(ts := r.get("timestamp"), (int, float))
+            and isinstance(rsn := r.get("Rsn"), (int, float))
+        ]
+        armed = log.armed_intervals()
+        for i, (t_fs, rsn, _) in enumerate(modes):
+            if rsn != BATTERY_FAILSAFE_REASON:
+                continue
+            nxt = next((m for m in modes[i + 1 :] if m[0] - t_fs <= OVERRIDE_WINDOW_S), None)
+            if nxt is None or nxt[1] not in COMMANDED_REASONS:
+                continue
+            t_back = nxt[0]
+            end = next((b for a, b in armed if a <= t_back <= b), None)
+            if end is None or end - t_back < FLEW_ON_S:
+                continue
+            num = nxt[2]
+            name = mode_name(num) if isinstance(num, str) else mode_name(int(num), log.meta.vehicle_kind)
+            who = "pilot" if nxt[1] == 1 else "ground station"
+            return [
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    "Battery failsafe overridden: the flight went on",
+                    f"The battery failsafe changed the mode at t={t_fs:.1f}s; {t_back - t_fs:.1f} s later the "
+                    f"{who} switched to {name} (MODE.Rsn {nxt[1]}) and the vehicle stayed armed for another "
+                    f"{end - t_back:.0f} s on a pack the failsafe had judged low.",
+                    recommendation="Land when the battery failsafe fires; if it fired too early, set BATT_LOW_VOLT "
+                    "and BATT_CRT_VOLT for the pack's cell count instead of overriding it in flight.",
+                    time_start_s=t_fs,
+                    time_end_s=t_back,
+                    message_types=["MODE"],
+                    samples={
+                        "flew_on_s": round(end - t_back, 1),
+                        "override_after_s": round(t_back - t_fs, 1),
+                    },
+                )
+            ]
+        return []
 
     def _message_verdicts(self, log: FlightLog) -> list[Finding]:
         hits: dict[Verdict, list[tuple[float | None, str]]] = {}
