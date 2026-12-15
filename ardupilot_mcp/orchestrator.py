@@ -15,6 +15,7 @@ from .checks.base import Check, get_checks
 from .consequences import (
     downgrade_rejections_after_loss_of_control,
     explanations_first,
+    link_attitude_loss_to_yaw_imbalance,
     link_position_rejections_to_late_gps,
     link_rejections_to_earlier_compass,
 )
@@ -72,6 +73,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_position_rejections_to_late_gps(findings)
     # A velocity/position rejection inside an earlier compass rejection on the same core names it.
     findings = link_rejections_to_earlier_compass(findings)
+    # An attitude loss during a yaw imbalance that was already running names it.
+    findings = link_attitude_loss_to_yaw_imbalance(findings)
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings.sort(key=_finding_sort_key)

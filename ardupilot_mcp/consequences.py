@@ -127,6 +127,30 @@ def link_rejections_to_earlier_compass(findings: list[Finding]) -> list[Finding]
     return findings
 
 
+def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding]:
+    """An attitude CRITICAL during a yaw imbalance that was already running names it.
+
+    A constant yaw correction is a mechanical fault (twisted mounts, mismatched motors) that was
+    there before the attitude was lost, and it had already used up part of the yaw headroom.
+    """
+    imbalances = [f for f in findings if f.check_id == "motors" and f.title.startswith("Yaw imbalance")]
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id != "attitude" or f.severity != Severity.CRITICAL or t is None:
+            continue
+        for m in imbalances:
+            m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
+            if m0 is None or m1 is None or not m0 < t <= m1 + SLACK_S or m.title in f.explained_by:
+                continue
+            f.explained_by.append(m.title)
+            f.explanation += (
+                f" A constant yaw correction had been running for {t - m0:.1f} s when the attitude was lost "
+                "(see the yaw imbalance finding): an earlier mechanical fault that had already used up part "
+                "of the yaw headroom, so fix it first."
+            )
+    return findings
+
+
 def _peak_tilt_error(f: Finding) -> float:
     """The largest roll, pitch or lean tracking error an attitude finding recorded (deg)."""
     peaks = [

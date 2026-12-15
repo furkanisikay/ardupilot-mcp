@@ -140,3 +140,23 @@ def test_an_ekf_rejection_inside_an_attitude_warning_past_30_degrees_is_a_warnin
     ekf = _ekf(213.4)
     downgrade_rejections_after_loss_of_control([osc, ekf])
     assert ekf.severity == Severity.CRITICAL
+
+
+def test_an_attitude_loss_during_an_earlier_yaw_imbalance_names_it():
+    from ardupilot_mcp.consequences import explanations_first, link_attitude_loss_to_yaw_imbalance
+
+    yaw = make_finding(
+        "motors",
+        Severity.WARN,
+        "Yaw imbalance: constant yaw correction in flight",
+        "x",
+        time_start_s=4.9,
+        time_end_s=54.8,
+    )
+    att = _att(51.0, 54.8)
+    link_attitude_loss_to_yaw_imbalance([att, yaw])
+    assert att.explained_by == [yaw.title]
+    assert explanations_first([att, yaw])[0] is yaw
+    late = _att(80.0, 82.0)
+    link_attitude_loss_to_yaw_imbalance([late, yaw])
+    assert late.explained_by == []

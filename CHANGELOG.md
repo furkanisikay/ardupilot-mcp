@@ -277,6 +277,10 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `consequences`: **an attitude loss during an earlier yaw imbalance** is listed after it. A
+  constant yaw correction held all flight is a mechanical fault (twisted mounts, mismatched
+  motors) that was already there when the attitude was lost. Benchmark logs 128873_2 and
+  141734_0, both caused by a yaw bias, now lead with it: cause in first place 26 to 28 of 41.
 - `calibration`: **a stick resting off its trim for 2% of the armed time** is reported (was
   5%). Benchmark log 143210_0's roll stick rested at 1383 us against a trim of 1495 for 4.6% of
   the flight, the axis the expert named, and was missed; it is now listed with the pitch stick.

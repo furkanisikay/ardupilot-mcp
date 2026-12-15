@@ -14,11 +14,11 @@
   },
   "false_criticals_before_impact": 15,
   "cause_scored": 41,
-  "cause_top1": 26,
+  "cause_top1": 28,
   "cause_top3": 31,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "17d5157-dirty"
+   "revision": "ed18af5-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -77,13 +77,13 @@
     "attitude",
     "motors"
    ],
-   "top_check": "attitude",
+   "top_check": "motors",
    "hit": true,
    "top3": true,
    "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -239,13 +239,13 @@
     "attitude",
     "motors"
    ],
-   "top_check": "attitude",
+   "top_check": "motors",
    "hit": true,
    "top3": true,
    "onset_check": "timing",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
