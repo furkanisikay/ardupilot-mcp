@@ -277,6 +277,10 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `calibration`: **a stick resting off its trim for 2% of the armed time** is reported (was
+  5%). Benchmark log 143210_0's roll stick rested at 1383 us against a trim of 1495 for 4.6% of
+  the flight, the axis the expert named, and was missed; it is now listed with the pitch stick.
+  No other log on the benchmark or the forum pools rests off its trim at any share.
 - `consequences`: **an EKF critical inside an attitude excursion past 30 degrees** is a WARN,
   even when the excursion was an oscillation that never held 30 degrees for a full second.
   Benchmark log 145571_0 (a roll oscillation that flipped a 50 kg copter) no longer reports its

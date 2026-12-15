@@ -284,6 +284,22 @@ def test_a_stick_resting_outside_its_trim_deadzone_is_a_warning():
     assert f[0].evidence.samples["roll_rest_outside_share"] == 0.8
 
 
+def test_a_short_rest_off_the_trim_counts_from_two_percent():
+    # The pilot flew around the centre most of the time; the released stick sat 112 us off the
+    # trim for 3% of the samples (143210_0's roll stick: 4.6%).
+    flown = [1450.0 + i for i in range(97)]  # each value seen once
+    f = [
+        x
+        for x in CalibrationCheck().run(_sticks([1388.0] * 3 + flown, [1500.0] * 100, _TRIMS))
+        if "Stick" in x.title
+    ]
+    assert f and f[0].evidence.samples["roll_rest_outside_share"] == 0.03
+    once = [1388.0] + flown + [1600.0, 1601.0]  # a single sample is not a rest
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(once, [1500.0] * 100, _TRIMS)) if "Stick" in x.title
+    ]
+
+
 def test_a_stick_resting_inside_its_deadzone_is_clean():
     roll = [1485.0] * 100  # 15 us off, inside RC1_DZ 20
     assert not [

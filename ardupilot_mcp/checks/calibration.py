@@ -69,10 +69,11 @@ HELI_YAW_DZ_DEFAULT = 15
 STICK_REST_JITTER_US = 5
 STICK_REST_MAX_OFFSET_US = 150
 # Design choice: the stick rested outside TRIM +/- DZ for at least this share of the armed time.
-# Benchmark: the four logs labelled with a trim/centre mismatch (143210_0, 145232_0, 145429_0,
-# 145429_1) score 0.05-0.86 on the labelled channel; no other benchmark log has a channel
-# above 0.
-STICK_REST_SHARE = 0.05
+# On the 84 benchmark and pool logs every non-zero share is a rest off its trim: the four logs
+# labelled with a trim/centre mismatch (143210_0, 145232_0, 145429_0, 145429_1) score 0.046-0.86
+# on the labelled channel (143210_0's roll stick is the lowest), forum log 143010_0 0.53; every
+# other log 0.
+STICK_REST_SHARE = 0.02
 # Plane attitude against GPS motion. In a coordinated turn a plane banks into the turn, so the
 # sign of ATT.Roll matches the sign of the GPS course's rate of change; and its pitch follows the
 # flight path angle atan(-GPS.VZ / GPS.Spd). An attitude estimate that contradicts both, all
