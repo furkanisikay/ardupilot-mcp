@@ -123,3 +123,15 @@ def test_single_glitch_sample_is_not_instability():
     mx[30] = 900.0
     recs = build_series(0.0, 10.0, MagX=mx, MagY=[0.0] * n, MagZ=[0.0] * n)
     assert CompassCheck().run(_log(recs)) == []
+
+
+def test_throttle_interference_is_a_whole_flight_finding_without_a_time():
+    # |B| = 300 + 300 * throttle: the field changes 100% at full throttle.
+    n = 40
+    thr = [0.2 + 0.6 * (i % 10) / 9 for i in range(n)]
+    mag = build_series(0.0, 10.0, MagX=[300.0 + 300.0 * t for t in thr], MagY=[0.0] * n, MagZ=[0.0] * n)
+    ctun = build_series(0.0, 10.0, ThO=thr)
+    log = make_flight_log({"MAG": mag, "CTUN": ctun}, vehicle_kind="copter")
+    f = [x for x in CompassCheck().run(log) if x.title.startswith("Compass interference")]
+    assert f and f[0].severity == Severity.WARN
+    assert f[0].evidence.time_start_s is None and f[0].evidence.time_end_s is None

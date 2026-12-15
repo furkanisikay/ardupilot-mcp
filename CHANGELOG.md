@@ -311,6 +311,9 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `compass`: the motor/current interference finding is a whole-flight statistic and no longer
+  carries the log's first timestamp, which put it at the top of the report as if it were the
+  first event (139371_0 now leads with its EKF magnetometer rejection).
 - `attitude`: a brief tracking spike (over 30 deg for under 1 s, then recovered) is now an INFO
   note instead of a warning. It is a transient the vehicle recovered from, and as a warning it
   led the report of 142129_0 ahead of the flare that caused its hard landing.

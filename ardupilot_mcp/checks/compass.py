@@ -119,8 +119,7 @@ class CompassCheck(Check):
                     "Move the compass away from power wiring/ESCs (an external GPS/compass mast helps) and run "
                     "CompassMot calibration with a current sensor."
                 ),
-                time_start_s=float(tm[0]),
-                time_end_s=float(tm[-1]),
+                # A whole-log statistic, not an event: no time, so it does not lead the report.
                 message_types=["MAG", "CTUN"],
                 samples={
                     "interference_pct": round(pct, 1),
