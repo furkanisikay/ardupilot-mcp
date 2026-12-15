@@ -58,6 +58,17 @@ SATURATION_FRACTION_OF_RANGE = 0.95
 FRAME_TRI = 7
 TRI_SERVO_FUNCTION = 39  # k_motor7
 TRI_MOTOR_CHANNELS = ("C1", "C2", "C4")
+# Yaw bias: the yaw rate controller's output (RATE.YOut, -1..1 of full yaw authority) held to one
+# side in flight means the motors are fighting a constant yaw torque: twisted or misaligned motor
+# mounts, a motor or prop that makes more torque, a badly calibrated ESC. Copter warns itself
+# ("Yaw Imbalance") only when the yaw I term passes 75% of its IMAX (Copter::yaw_imbalance_check,
+# ArduCopter/crash_check.cpp, Copter-4.6.3). Design choice: flagged here when 90% of the flying
+# samples sit beyond YAW_BIAS_OUT on the same side. Benchmark: the two logs labelled with a
+# mechanical yaw bias (128873_2, 141734_0) hold 0.24 and 0.22; on the other 31 Copter logs the
+# same percentile stays within 0.07 of zero.
+YAW_BIAS_OUT = 0.15
+YAW_BIAS_SHARE = 0.90
+
 # Fraction of the flight a motor may spend saturated before it is a concern.
 SATURATION_WARN_FRACTION = 0.20
 SATURATION_CRIT_FRACTION = 0.50
@@ -118,6 +129,9 @@ class MotorsCheck(Check):
         means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
         findings.extend(self._imbalance_findings(means))
         findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
+        yaw = _yaw_bias_finding(log)
+        if yaw is not None:
+            findings.append(yaw)
         return findings
 
     def _imbalance_findings(self, means: dict[str, float]) -> list[Finding]:
@@ -204,3 +218,37 @@ class MotorsCheck(Check):
                 )
             )
         return out
+
+
+def _yaw_bias_finding(log: FlightLog) -> Finding | None:
+    """A yaw controller output held to one side for most of the flight."""
+    if not log.has("RATE"):
+        return None
+    t, out = log.series("RATE", "YOut")
+    flying = log.flying_mask(t)
+    if flying is not None:
+        t, out = t[flying], out[flying]
+    if out.size < 50:
+        return None
+    low, high = np.percentile(out, [100 * (1 - YAW_BIAS_SHARE), 100 * YAW_BIAS_SHARE])
+    if low < YAW_BIAS_OUT and high > -YAW_BIAS_OUT:
+        return None
+    held = float(low if low >= YAW_BIAS_OUT else high)
+    median = float(np.median(out))
+    side = "clockwise" if median > 0 else "counter-clockwise"
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        "Yaw imbalance: constant yaw correction in flight",
+        f"For {YAW_BIAS_SHARE * 100:.0f}% of the flight the yaw controller's output stayed beyond "
+        f"{abs(held):.2f} {side} (median {median:+.2f} of full yaw authority, RATE.YOut): the motors were "
+        "fighting a constant yaw torque instead of only correcting disturbances. Twisted or misaligned motor "
+        "mounts, a motor or prop making more torque than the others, or a badly calibrated ESC do this, and the "
+        "yaw headroom left for control shrinks by the same amount.",
+        recommendation="Check that every motor is mounted straight (a few degrees of twist is enough), the props "
+        "match, and the ESCs are calibrated; the motor outputs (RCOU) show which pair runs higher.",
+        time_start_s=float(t[0]),
+        time_end_s=float(t[-1]),
+        message_types=["RATE"],
+        samples={"yaw_out_median": round(median, 3), "yaw_out_held": round(held, 3)},
+    )

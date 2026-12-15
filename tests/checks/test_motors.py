@@ -196,3 +196,28 @@ def test_saturation_follows_mot_pwm_max():
     sat = [f for f in MotorsCheck().run(log) if f.title.startswith("Motor saturation")]
     assert [f.title for f in sat] == ["Motor saturation (C1)"]
     assert sat[0].evidence.samples["saturation_pwm"] == 1855.0
+
+
+def _yaw_log(yaw_out):
+    from tests.helpers import build_series
+
+    n = len(yaw_out)
+    rcou = build_series(0.0, 10.0, C1=[1500.0] * n, C2=[1500.0] * n, C3=[1500.0] * n, C4=[1500.0] * n)
+    rate = build_series(0.0, 10.0, YOut=yaw_out)
+    return make_flight_log({"RCOU": rcou, "RATE": rate}, params={"FRAME_CLASS": 1})
+
+
+def test_a_yaw_output_held_to_one_side_is_a_yaw_imbalance():
+    f = [x for x in MotorsCheck().run(_yaw_log([0.3] * 90 + [0.0] * 10)) if "Yaw imbalance" in x.title]
+    assert len(f) == 1 and f[0].severity == Severity.WARN
+    assert f[0].evidence.samples["yaw_out_median"] == 0.3
+    assert "clockwise" in f[0].explanation
+
+
+def test_a_yaw_output_that_crosses_zero_is_balanced():
+    out = [0.3, -0.3] * 50  # corrects both ways: disturbances, not a constant torque
+    assert not [x for x in MotorsCheck().run(_yaw_log(out)) if "Yaw imbalance" in x.title]
+
+
+def test_a_small_constant_yaw_output_is_balanced():
+    assert not [x for x in MotorsCheck().run(_yaw_log([0.1] * 100)) if "Yaw imbalance" in x.title]

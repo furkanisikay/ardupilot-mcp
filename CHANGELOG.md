@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `motors` (Copter): **yaw imbalance**, a yaw controller output held to one side for 90% of the
+  flight (RATE.YOut beyond 0.15 of full authority). The motors were fighting a constant yaw
+  torque: twisted or misaligned motor mounts, a motor or prop making more torque, a badly
+  calibrated ESC. Copter's own "Yaw Imbalance" message waits for the yaw I term to reach 75%
+  of its maximum; both benchmark logs labelled with a mechanical yaw bias (128873_2, 141734_0)
+  stayed below that and now show it in the top three. No other benchmark log is flagged.
 - `calibration` (Copter, heli): **a stick that rests outside its trim deadzone**. ArduPilot reads
   no input while a stick is within RCn_TRIM +/- RCn_DZ; a resting stick outside that band is a
   constant roll, pitch or yaw command, so Loiter drifts and the nose turns away in Auto. The
