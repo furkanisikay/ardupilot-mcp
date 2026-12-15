@@ -2,7 +2,7 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 21,
+  "top1_hits": 22,
   "top3_hits": 31,
   "logs_with_false_critical": 22,
   "false_criticals_total": 27,
@@ -15,13 +15,13 @@
    "events": 1,
    "gps": 1
   },
-  "false_criticals_before_impact": 25,
+  "false_criticals_before_impact": 22,
   "cause_scored": 41,
-  "cause_top1": 17,
+  "cause_top1": 18,
   "cause_top3": 24,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "917f6f8"
+   "revision": "f88eba6"
   },
   "unavailable": [
    "144203_1",
@@ -368,7 +368,7 @@
     "attitude",
     "rcin"
    ],
-   "false_criticals_before_impact": 3,
+   "false_criticals_before_impact": 2,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -383,16 +383,16 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "ekf",
-   "hit": false,
+   "top_check": "param_audit",
+   "hit": true,
    "top3": true,
    "onset_check": "attitude",
    "false_criticals": [
     "ekf",
     "ekf"
    ],
-   "false_criticals_before_impact": 2,
-   "cause_top1": false,
+   "false_criticals_before_impact": 0,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
