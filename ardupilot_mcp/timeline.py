@@ -62,6 +62,12 @@ STOP_SINK_LOOKBACK_S = 3.0
 # at rest (0.9 m/s at most), so no log that ends in normal flight was there to test against.
 END_DIVE_WINDOW_S = 1.0
 END_DIVE_LABEL = "log ended in a dive at flying speed"
+# A log that ends armed is the impact only when the last armed stretch shows flight: Copter's
+# NOT_LANDED event, or a barometric altitude range or GPS ground speed of at least these. Design
+# choice: forum log 145787_1 (armed on the bench for 4 s, never took off) reads 0.2 m and 0.1 m/s;
+# the 11 other logs that end armed, on the benchmark and 4 forum pools, read 2.1 m or more.
+LEFT_GROUND_ALT_M = 1.0
+LEFT_GROUND_SPEED_MS = 1.0
 GRAVITY = 9.80665
 
 
@@ -192,7 +198,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     # A telemetry log that stops while armed is the radio link or the ground station
     # stopping, so it is not taken as the impact (a caveat says so below).
     telemetry_cut = ended_armed and log.is_telemetry
-    if ended_armed and not telemetry_cut and log.meta.duration_s is not None:
+    on_ground = ended_armed and not telemetry_cut and not _left_ground(log, armed[-1][0])
+    if ended_armed and not telemetry_cut and not on_ground and log.meta.duration_s is not None:
         impacts.append((float(log.meta.duration_s), "log ended while armed"))
     elif (dive := _plane_ended_in_dive(log, armed, never_armed)) is not None:
         impacts.append((dive, END_DIVE_LABEL))
@@ -272,6 +279,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             "time is the end of the recording; the plane hit the ground within a fraction of a second "
             "of it, before or after."
         )
+    if on_ground:
+        caveats.append(
+            "The recording stopped while the vehicle was armed, but in its last armed stretch it never left "
+            "the ground (no altitude change or ground speed), so the end of the log is not taken as an impact."
+        )
     if telemetry_cut:
         caveats.append(
             "The telemetry stopped while the vehicle was armed; that is the radio link or the ground "
@@ -338,3 +350,19 @@ def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> floa
         if before.any() and float(np.max(vz[before])) >= STOP_SINK_MS:
             return hit
     return None
+
+
+def _left_ground(log: FlightLog, start_s: float) -> bool:
+    """Whether the vehicle shows flight after ``start_s``: NOT_LANDED, altitude change or ground speed."""
+    if any(r.get("Id") == 28 and (_num(r.get("timestamp")) or -1.0) >= start_s for r in log.get("EV")):
+        return True
+    t, alt = log.series("BARO", "Alt")
+    alt = alt[t >= start_s]
+    if alt.size and float(np.nanmax(alt) - np.nanmin(alt)) >= LEFT_GROUND_ALT_M:
+        return True
+    t, spd = log.series("GPS", "Spd")
+    spd = spd[t >= start_s]
+    if spd.size and float(np.nanmax(spd)) >= LEFT_GROUND_SPEED_MS:
+        return True
+    # Neither sensor logged: no evidence either way, so keep the end of the log as the impact.
+    return not alt.size and not spd.size

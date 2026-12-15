@@ -220,6 +220,12 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `timeline`: **a log that ends armed on the ground is not an impact.** The end of a recording
+  that stops armed was taken as the impact even when the vehicle never took off. It now needs
+  flight in the last armed stretch: Copter's NOT_LANDED event, 1 m of barometric altitude change or
+  1 m/s of GPS ground speed; otherwise a caveat says the vehicle never left the ground. Forum log
+  145787_1 (armed on the bench for 4 s, 0.2 m and 0.1 m/s) no longer reports an impact; the 11
+  other logs that end armed, on the benchmark and 4 forum pools, read 2.1 m or more and keep it.
 - `compass`: **an unstable backup compass the EKF never used is a warning, not a critical.** EKF3
   names the compass it fuses ("EKF3 IMU0 MAG0 in-flight yaw alignment complete", "switching to
   compass N"); when a log has those messages and never names the unstable one, it did not steer the

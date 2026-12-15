@@ -77,6 +77,25 @@ def test_log_ending_armed_is_the_impact():
     assert tl.impact_s is not None and abs(tl.impact_s - 29.9) < 1e-6
 
 
+def test_log_ending_armed_on_the_ground_is_not_an_impact():
+    # Forum log 145787_1: armed for 4 s on the bench, altitude within 0.2 m, no ground speed.
+    n = 300
+    baro = build_series(0.0, 10.0, Alt=[0.1 * (i % 3) for i in range(n)])
+    gps = build_series(0.0, 5.0, Status=[3] * 150, NSats=[12] * 150, HDop=[0.8] * 150, Spd=[0.05] * 150)
+    log = make_flight_log(
+        {"EV": ARMED, "BARO": baro, "GPS": gps, "ATT": build_series(0.0, 10.0, Roll=[0.0] * n)}
+    )
+    tl = build_timeline(log, diagnose(log).findings)
+    assert tl.log_ended_armed and tl.impact_s is None
+    assert any("never left the ground" in c for c in tl.caveats)
+    # The same log with a climb is a flight that stopped recording.
+    climb = build_series(0.0, 10.0, Alt=[i * 0.05 for i in range(n)])
+    log = make_flight_log(
+        {"EV": ARMED, "BARO": climb, "GPS": gps, "ATT": build_series(0.0, 10.0, Roll=[0.0] * n)}
+    )
+    assert build_timeline(log, diagnose(log).findings).impact_basis == "log ended while armed"
+
+
 def test_flight_long_conditions_are_not_the_onset():
     from ardupilot_mcp.checks.util import make_finding
     from ardupilot_mcp.model import Finding, Severity
