@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `thrust_loss` (Copter): **a motor that failed on a copter with power to spare** (CRITICAL).
+  Copter's own thrust-loss check needs 90% throttle, so it never fires on a copter that hovers low
+  in its range. When one motor is held at its maximum output for a second while the others have
+  headroom and the opposite motor is lowest, and the attitude error then passes 30 degrees,
+  the finding names that motor. Forum log 138968, where motor 1 stopped at a 15% hover, had no
+  critical finding at all and now leads with it; the motor-failure logs 138534 and 146546 now lead
+  with the failed motor instead of the attitude loss it caused. Category first 37 to 40, in the
+  top three 47 to 50; cause first 39 to 40 and in the top three 43 to 45 of 59. The pattern
+  appears in no flight without a thrust loss.
 - `motors` (Copter): **underpowered** (WARN). A copter that hovers at 62% throttle or more
   (MOT_THST_HOVER, else the in-flight median of CTUN.ThO) has little thrust left for climbing,
   wind and attitude corrections; ArduPilot calls 0.2-0.6 the usual range. A thrust-loss finding

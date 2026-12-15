@@ -68,6 +68,9 @@ HEADROOM = 0.08
 # direction points at least this far away (cosine <= OPPOSITE_MAX_COS).
 SAME_SIDE_COS = 0.05
 OPPOSITE_MAX_COS = -0.7
+# Design choice: a motor-pattern episode below the firmware's throttle gate counts as a thrust loss
+# when the lean error passes CRASH_CHECK_ANGLE_DEVIATION_DEG from its start to this long after it.
+LOST_AFTER_S = 1.0
 # Design choice: an output-signature episode corroborates the firmware's detection when it
 # overlaps the detection time within this slack (the firmware fires after 1 s of the pattern).
 DETECTION_SLACK_S = 2.0
@@ -191,9 +194,18 @@ class ThrustLossCheck(Check):
             ]
             sig = max(near, key=lambda e: e["duration"]) if near else None
             return [self._firmware_finding(log, firmware, sig)]
-        if not episodes:
+        if episodes:
+            return [self._signature_finding(max(episodes, key=lambda e: e["duration"]))]
+        # Below the firmware's 90% throttle gate (a copter with plenty of power) its check cannot
+        # fire; the same output pattern followed by a loss of control is the motor failing.
+        lost = [
+            e
+            for e in self._signature_episodes(log, firmware_gate=False)
+            if e["peak_err_deg"] > CRASH_CHECK_ANGLE_DEVIATION_DEG
+        ]
+        if not lost:
             return []
-        return [self._signature_finding(max(episodes, key=lambda e: e["duration"]))]
+        return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
 
     # -- the firmware's own detection -----------------------------------------
 
@@ -299,8 +311,13 @@ class ThrustLossCheck(Check):
 
     # -- the signature in the outputs -----------------------------------------
 
-    def _signature_episodes(self, log: FlightLog) -> list[dict]:
-        """Every window where one motor shows the thrust-loss output pattern for at least 1 s."""
+    def _signature_episodes(self, log: FlightLog, firmware_gate: bool = True) -> list[dict]:
+        """Every window where one motor shows the thrust-loss output pattern for at least 1 s.
+
+        With ``firmware_gate`` the firmware's own throttle, descent and attitude conditions must
+        hold too; without it only the outputs and flight are judged, and each episode carries the
+        largest lean error from its start to LOST_AFTER_S after its end.
+        """
         geo = frame_geometry(log)
         if geo is None or not log.has("RCOU") or not log.has("CTUN") or not log.has("ATT"):
             return []
@@ -328,6 +345,9 @@ class ThrustLossCheck(Check):
                 & (np.hypot(dr, dp) <= THRUST_LOSS_CHECK_ANGLE_DEVIATION_DEG)
                 & (np.hypot(r - dr, p - dp) < CRASH_CHECK_ANGLE_DEVIATION_DEG)
             )
+        lean_err = np.hypot(r - dr, p - dp)
+        if not firmware_gate:
+            gate = np.ones(t.shape, dtype=bool)
         flying = log.flying_mask(t)
         if flying is not None:
             gate &= flying
@@ -351,6 +371,9 @@ class ThrustLossCheck(Check):
                 )
             mask = gate & sat & room & lowest
             for iv in intervals_above(t, mask.astype(float), 0.5, THRUST_LOSS_CHECK_TRIGGER_SEC):
+                near = (t >= iv.start_s) & (t <= iv.end_s + LOST_AFTER_S)
+                with np.errstate(invalid="ignore"):
+                    peak = float(np.nanmax(lean_err[near])) if np.isfinite(lean_err[near]).any() else 0.0
                 episodes.append(
                     {
                         "motor": k + 1,
@@ -359,9 +382,38 @@ class ThrustLossCheck(Check):
                         "start": iv.start_s,
                         "end": iv.end_s,
                         "duration": iv.duration_s,
+                        "peak_err_deg": peak,
                     }
                 )
         return episodes
+
+    def _lost_control_finding(self, sig: dict) -> Finding:
+        return make_finding(
+            self.id,
+            Severity.CRITICAL,
+            f"Thrust loss on motor {sig['motor']}",
+            (
+                f"From t={sig['start']:.1f}s motor {sig['motor']} ({sig['channel']}) was held at maximum output for "
+                f"{sig['duration']:.1f} s while the other motors had headroom and the opposite motor "
+                f"({sig['opposite_txt']}) was the lowest, and the attitude error reached {sig['peak_err_deg']:.0f} deg: "
+                "the controller asked that motor for everything it had and the vehicle still fell toward it. "
+                "The motor, its ESC or its propeller stopped producing thrust. The firmware's own thrust-loss "
+                f"check needs the throttle at {THRUST_LOSS_CHECK_MINIMUM_THROTTLE:.0%} or more, so it does not fire on "
+                "a copter with this much spare power."
+            ),
+            recommendation=(
+                f"Inspect motor {sig['motor']}, its ESC (solder joints, signal wire, desync) and propeller before "
+                "flying again; confirm the motor order matches the frame type."
+            ),
+            time_start_s=sig["start"],
+            time_end_s=sig["end"],
+            message_types=["RCOU", "ATT"],
+            samples={
+                "motor": sig["motor"],
+                "signature_s": round(sig["duration"], 2),
+                "peak_err_deg": round(sig["peak_err_deg"], 1),
+            },
+        )
 
     def _signature_finding(self, sig: dict) -> Finding:
         return make_finding(
