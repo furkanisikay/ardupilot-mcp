@@ -77,6 +77,19 @@ END_FALL_AFTER_DISARM_S = 5.0
 END_FALL_LABEL = "log ended falling after a disarm"
 LEFT_GROUND_SPEED_MS = 1.0
 GRAVITY = 9.80665
+# A log that ends armed after the vehicle lay still for REST_END_S or more did not stop at the
+# impact. Still: the first IMU's rotation under REST_GYRO_RADS and its acceleration within
+# REST_ACC_MS2 of 1 g, and the first GPS under LEFT_GROUND_SPEED_MS. The impact is the largest
+# jolt of STOP_JOLT_MS2 or more in the REST_JOLT_LOOKBACK_S before the stillness; without one the
+# vehicle landed and the log has no impact. Design choice: of the 12 logs that end armed on the
+# benchmark and 4 forum pools, three end still for 6.8-79 s: forum 142142_0 (a VTOL that lost
+# motor power, 93 m/s^2 then 65 s still) and two landings (21 and 22 m/s^2); the rest move until
+# the last 0.2 s.
+REST_END_S = 5.0
+REST_GYRO_RADS = 0.2
+REST_ACC_MS2 = 2.0
+REST_JOLT_LOOKBACK_S = 3.0
+REST_LABEL = "jolt before the vehicle lay still, armed, to the end of the log"
 
 
 def _num(v: object) -> float | None:
@@ -207,7 +220,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     # stopping, so it is not taken as the impact (a caveat says so below).
     telemetry_cut = ended_armed and log.is_telemetry
     on_ground = ended_armed and not telemetry_cut and not _left_ground(log, armed[-1][0])
-    if ended_armed and not telemetry_cut and not on_ground and log.meta.duration_s is not None:
+    rest = _final_rest(log) if ended_armed and not telemetry_cut and not on_ground else None
+    if rest is not None:
+        if rest[1] is not None:
+            impacts.append((rest[1], REST_LABEL))
+    elif ended_armed and not telemetry_cut and not on_ground and log.meta.duration_s is not None:
         impacts.append((float(log.meta.duration_s), "log ended while armed"))
     elif (dive := _plane_ended_in_dive(log, armed, never_armed)) is not None:
         impacts.append((dive, END_DIVE_LABEL))
@@ -267,7 +284,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             e.phase = "onset"
         else:
             e.phase = "after_onset"
-    if impact_label in ("log ended while armed", END_DIVE_LABEL, END_FALL_LABEL):
+    if impact_label in ("log ended while armed", END_DIVE_LABEL, END_FALL_LABEL, REST_LABEL):
         events.append(TimelineEvent(time_s=impact_s, source="log", label=impact_label, phase="impact"))
     order = {"before_onset": 0, "onset": 1, "after_onset": 2, "impact": 3, "after_impact": 4, "unknown": 5}
     events.sort(key=lambda e: (e.time_s if e.time_s is not None else float("inf"), order[e.phase]))
@@ -293,6 +310,16 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             "The recording stopped while the plane was still flying fast and descending, so the impact "
             "time is the end of the recording; the plane hit the ground within a fraction of a second "
             "of it, before or after."
+        )
+    if rest is not None:
+        caveats.append(
+            f"The vehicle lay still from {rest[0]:.1f} s until the recording stopped while armed, so the end "
+            "of the log is not the impact; "
+            + (
+                "the impact is the jolt just before it came to rest."
+                if rest[1] is not None
+                else "no jolt came before it, so it landed and the log shows no impact."
+            )
         )
     if on_ground:
         caveats.append(
@@ -397,3 +424,26 @@ def _ended_falling_after_disarm(log: FlightLog) -> float | None:
     if last.any() and float(np.max(vz[last])) >= STOP_SINK_MS:
         return float(end)
     return None
+
+
+def _final_rest(log: FlightLog) -> tuple[float, float | None] | None:
+    """(start of the stillness, impact jolt or None) when the log ended still for REST_END_S, else None."""
+    end = log.meta.duration_s
+    imu = log.instances("IMU")
+    t, (gx, gy, gz, ax, ay, az) = log.series_many(
+        "IMU", ["GyrX", "GyrY", "GyrZ", "AccX", "AccY", "AccZ"], imu[0] if imu else None
+    )
+    if end is None or t.size < 2:
+        return None
+    acc_dev = np.abs(np.sqrt(ax**2 + ay**2 + az**2) - GRAVITY)
+    moving = t[(np.sqrt(gx**2 + gy**2 + gz**2) >= REST_GYRO_RADS) | (acc_dev >= REST_ACC_MS2)]
+    gps = log.instances("GPS")
+    tg, spd = log.series("GPS", "Spd", gps[0] if gps else None)
+    moving = np.concatenate([moving, tg[spd >= LEFT_GROUND_SPEED_MS]])
+    still_from = float(moving.max()) if moving.size else float(t[0])
+    if end - still_from < REST_END_S:
+        return None
+    near = (t >= still_from - REST_JOLT_LOOKBACK_S) & (t <= still_from)
+    if near.any() and float(np.max(acc_dev[near])) >= STOP_JOLT_MS2:
+        return still_from, float(t[near][int(np.argmax(acc_dev[near]))])
+    return still_from, None

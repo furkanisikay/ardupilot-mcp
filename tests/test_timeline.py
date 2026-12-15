@@ -285,3 +285,29 @@ def test_a_log_ending_seconds_after_a_disarm_while_falling_is_the_impact():
     ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 5_000_000, "Id": 11}]
     log = make_flight_log({"EV": ev, "GPS": gps, "ATT": build_series(0.0, 10.0, Roll=[0.0] * 200)})
     assert build_timeline(log, diagnose(log).findings).impact_basis != "log ended falling after a disarm"
+
+
+def _still_at_end_log(jolt: float):
+    # Flies (GPS 10 m/s, rotating) until 20 s, a jolt at 19.5 s, then lies still and armed to 30 s.
+    n = 300  # 30 s of IMU at 10 Hz
+    moving = [0.5] * 200 + [0.0] * 100
+    acc_z = [-9.8] * n
+    acc_z[195] = -9.8 - jolt
+    imu = build_series(
+        0.0, 10.0, GyrX=moving, GyrY=[0.0] * n, GyrZ=[0.0] * n, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=acc_z
+    )
+    gps = build_series(0.0, 5.0, Spd=[10.0] * 100 + [0.0] * 50, VZ=[0.0] * 150, Status=[3] * 150)
+    return make_flight_log({"EV": [{"TimeUS": 0, "Id": 10}], "IMU": imu, "GPS": gps})
+
+
+def test_a_log_ending_still_after_a_jolt_puts_the_impact_at_the_jolt():
+    # Forum log 142142: motors lost power at 487 s, a 93 m/s^2 jolt, then 65 s still and armed.
+    tl = build_timeline(_still_at_end_log(jolt=60.0), [])
+    assert tl.impact_basis == "jolt before the vehicle lay still, armed, to the end of the log"
+    assert tl.impact_s is not None and abs(tl.impact_s - 19.5) < 0.05
+
+
+def test_a_log_ending_still_after_a_soft_landing_has_no_impact():
+    tl = build_timeline(_still_at_end_log(jolt=15.0), [])
+    assert tl.impact_s is None
+    assert any("landed" in c for c in tl.caveats)

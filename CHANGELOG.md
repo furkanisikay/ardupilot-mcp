@@ -266,6 +266,13 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `timeline`: **a vehicle that lay still and armed to the end of the log did not crash at the
+  end.** The end of such a log was taken as the impact. When the first IMU and GPS show no motion
+  for the last 5 s or more, the impact is the jolt of 40 m/s^2 or more in the 3 s before the
+  stillness began; without one the vehicle landed and the log has no impact, and a caveat says
+  so. Forum log 142142_0 (a VTOL whose motors lost power) moves its impact from 554.4 s to the
+  487.8 s jolt, 0.6 s after the power loss; benchmark log 143955_0, which landed and sat armed
+  for 79 s, no longer shows an impact. The benchmark numbers are unchanged.
 - `timeline`: **a vehicle disarmed in the air and still falling when the log ends hit the
   ground.** A disarm stops the motors, not the fall, and a log that stops at the disarm used to
   show no impact at all. When the log ends within 5 s of a disarm and the first GPS receiver, on a
