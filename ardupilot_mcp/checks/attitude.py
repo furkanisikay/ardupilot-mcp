@@ -62,7 +62,8 @@ LEAN_CRIT_S = 1.0
 # Above this lean error the attitude controller scales its yaw correction down, and above twice
 # it stops correcting heading (AC_ATTITUDE_THRUST_ERROR_ANGLE, AC_AttitudeControl.h/.cpp).
 THRUST_ERROR_YAW_LIMIT_DEG = 30.0
-# The heading target never leads the actual heading by more than this: past it the controller
+# The heading target never leads the actual heading by more than this (less with a high yaw rate
+# P; see docs/SOURCES.md for why the constant is used): past it the controller
 # drags the target along (AC_ATTITUDE_YAW_MAX_ERROR_ANGLE_RAD, thrust_heading_rotation_angles).
 # Logged errors reach 45-48 deg at the cap (Euler angles of a leaning target), so from 44 deg on
 # the real heading was further off than the log shows.
