@@ -117,7 +117,10 @@ class VibrationCheck(Check):
         # so a spike before one landing and one after the next take-off are not one run.
         longest_crit = longest_run_above(times, vals, CRIT_MS2)
         where = f" on IMU{imu}" if multi else ""
-        if longest_crit >= CRIT_MIN_DURATION_S or frac_crit >= SUSTAINED_FRACTION:
+        # A share of a flight of a few seconds is a spike too: the share needs CRIT_MIN_DURATION_S above CRIT.
+        if longest_crit >= CRIT_MIN_DURATION_S or (
+            frac_crit >= SUSTAINED_FRACTION and _time_above(times, vals, CRIT_MS2) >= CRIT_MIN_DURATION_S
+        ):
             sev = Severity.CRITICAL
             msg = (
                 f"{axis} vibration{where} stayed above {CRIT_MS2:.0f} m/s^2 for up to {longest_crit:.1f} s "
@@ -321,3 +324,11 @@ def trigger_note(log: FlightLog, t: float | None) -> str:
         f" Vibration was high in the {TRIGGER_LOOKBACK_S:.0f} s before (VibeZ peak {z_peak:.0f} m/s^2, X/Y "
         f"{xy_peak:.0f}, {clips} clip(s))."
     )
+
+
+def _time_above(times: np.ndarray, vals: np.ndarray, level: float) -> float:
+    """Seconds spent above ``level``: each sample counts until the next (gaps over 1 s count 1 s)."""
+    if times.size < 2:
+        return 0.0
+    dt = np.minimum(np.diff(times, append=times[-1] + np.median(np.diff(times))), 1.0)
+    return float(dt[vals > level].sum())

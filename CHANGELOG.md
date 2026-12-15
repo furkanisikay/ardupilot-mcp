@@ -266,6 +266,12 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `vibration`: **a few seconds of flight ending in a crash is not critical vibration.** The "10%
+  of the flight above 60 m/s^2" rule made a critical out of half a second of spikes when the
+  flight lasted only a few seconds. The share now also needs 2 s above 60 m/s^2 in total, the same
+  floor a single run needs. Forum logs 143710_0 (3.5 s in the air) and 143330_0 (5.8 s), the only
+  two critical vibration findings on the benchmark and 4 forum pools, drop to warnings; in
+  143330_0 the roll the copter could not hold now comes first. The benchmark is unchanged.
 - `power`: **a voltage sag under load cut short by the end of the log is not a low battery.** A
   run below BATT_LOW_VOLT or BATT_CRT_VOLT that was still going when the log ended counted even
   when the pack was full and only sagging under current. It now needs the firmware's resting

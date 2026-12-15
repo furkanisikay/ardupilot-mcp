@@ -208,3 +208,13 @@ def test_spikes_in_two_flights_are_not_joined_across_the_ground_time():
     ]
     assert [x.severity for x in f] == [Severity.INFO]
     assert f[0].evidence.samples["longest_above_60_s"] <= 1.0
+
+
+def test_a_few_seconds_of_flight_need_two_seconds_above_critical():
+    # Forum log 143710: a 3.5 s flight ending in a crash, 0.5 s above 60 m/s^2 in short bursts.
+    vz = [35.0] * 40
+    for i in (5, 12, 20, 28, 35):
+        vz[i] = 70.0  # 12.5% of the flight above 60 m/s^2, but only 0.5 s of it
+    recs = _modern({"VibeZ": vz}, {}, n=40)
+    vz_f = [f for f in VibrationCheck().run(_log(recs)) if f.title.startswith("Elevated VibeZ")]
+    assert [f.severity for f in vz_f] == [Severity.WARN]
