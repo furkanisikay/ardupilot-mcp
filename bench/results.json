@@ -2,8 +2,8 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 20,
-  "top3_hits": 29,
+  "top1_hits": 21,
+  "top3_hits": 30,
   "logs_with_false_critical": 22,
   "false_criticals_total": 27,
   "false_criticals_by_check": {
@@ -17,11 +17,11 @@
   },
   "false_criticals_before_impact": 25,
   "cause_scored": 41,
-  "cause_top1": 16,
+  "cause_top1": 17,
   "cause_top3": 24,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "153382c"
+   "revision": "e165f0b"
   },
   "unavailable": [
    "144203_1",
@@ -177,13 +177,13 @@
     "baro",
     "ekf"
    ],
-   "top_check": "compass",
-   "hit": false,
+   "top_check": "ekf",
+   "hit": true,
    "top3": true,
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -414,7 +414,7 @@
    "id": "143189_0",
    "category": "not_a_fault",
    "expected": [],
-   "top_check": "compass",
+   "top_check": "prearm",
    "hit": null,
    "top3": null,
    "onset_check": null,
@@ -748,7 +748,7 @@
    ],
    "top_check": "ekf",
    "hit": false,
-   "top3": false,
+   "top3": true,
    "onset_check": "attitude",
    "false_criticals": [
     "ekf"
@@ -827,7 +827,7 @@
     "attitude",
     "motors"
    ],
-   "top_check": "compass",
+   "top_check": "prearm",
    "hit": false,
    "top3": false,
    "onset_check": "events",
