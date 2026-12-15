@@ -312,6 +312,11 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `timing`: **a logging gap the logger counted as dropped writes** is a note, not a warning.
+  When the logger's dropped-message count (DSF.Dp) rises across the gap, the log device fell behind and
+  the writes were discarded while the vehicle kept running; the finding gives the count. Forum log
+  127472 (15280 messages dropped over a 1.8 s gap, worst loop 30 ms) and two others lose 4 gap
+  warnings; benchmark scores are unchanged.
 - `rcin`, `firmware`, `events`: **an RC loss the vehicle flew on from** is a warning, not a
   critical finding. When the link came back (and the radio failsafe cleared) and the vehicle was
   still flying a minute later, the loss did not end the flight. Forum log 142836, whose flight

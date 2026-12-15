@@ -56,6 +56,18 @@ def test_att_gap_inserted_emits_warn():
     assert 1.9 <= f.evidence.samples["gap_start_s"] <= 2.0
 
 
+def test_a_gap_the_logger_counted_as_dropped_writes_is_a_note():
+    # Forum 127472_0: IMU stops for 1.8 s while DSF.Dp rises from 8 to 15288; PM shows one 30 ms loop.
+    recs = build_series(0.0, 50.0, Roll=[0.0] * 100) + build_series(4.0, 50.0, Roll=[0.0] * 100)
+    dsf = [{"TimeUS": 1_000_000, "Dp": 8}, {"TimeUS": 4_500_000, "Dp": 15288}]
+    (f,) = [
+        x for x in TimingCheck().run(make_flight_log({"ATT": recs, "DSF": dsf})) if "gap" in x.title.lower()
+    ]
+    assert f.severity == Severity.INFO
+    assert f.evidence.samples["dropped_messages"] == 15280
+    assert "15280 dropped messages" in f.explanation
+
+
 def test_multiple_gaps_capped_at_three():
     # Build four segments separated by 3 s offsets -> three gaps, all reported.
     recs: list[dict] = []

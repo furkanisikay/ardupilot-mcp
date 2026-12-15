@@ -123,19 +123,30 @@ class TimingCheck(Check):
         # Largest gaps first, then cap.
         gaps.sort(key=lambda g: g[0], reverse=True)
 
+        dsf_t, dsf_dp = log.series("DSF", "Dp")
         out: list[Finding] = []
         for gap_s, start_s, end_s in gaps[:MAX_GAP_FINDINGS]:
+            # DSF.Dp counts the messages the logger dropped (AP_Logger_Backend::Write_DSF): a rise
+            # across the gap means the log device fell behind while the vehicle ran on.
+            before, after = dsf_dp[dsf_t <= start_s], dsf_dp[dsf_t >= end_s]
+            dropped = int(after[0] - before[-1]) if before.size and after.size else 0
+            drop_txt = (
+                f" The logger counted {dropped} dropped messages over it (DSF.Dp): the log device fell "
+                "behind and the writes were discarded, so the vehicle kept running; only the record is missing."
+                if dropped > 0
+                else ""
+            )
             out.append(
                 make_finding(
                     self.id,
-                    Severity.WARN,
+                    Severity.INFO if dropped > 0 else Severity.WARN,
                     "Logging gap / possible main-loop stall",
                     (
                         f"A {gap_s:.2f} s gap in {mtype} logging starts at t={start_s:.2f} s "
                         f"(resumes at t={end_s:.2f} s). The nominal {mtype} spacing is "
                         f"{median_dt * 1000:.1f} ms, so this gap is {gap_s / median_dt:.0f}x the "
                         f"expected interval (threshold {threshold:.2f} s). This means logging was "
-                        "interrupted or the main loop stalled; data in that window is missing."
+                        "interrupted or the main loop stalled; data in that window is missing." + drop_txt
                     ),
                     recommendation=(
                         "Check SD-card write performance and CPU load (PM message); a stalled main "
@@ -149,6 +160,7 @@ class TimingCheck(Check):
                         "gap_start_s": round(start_s, 3),
                         "nominal_dt_s": round(median_dt, 4),
                         "threshold_s": round(threshold, 3),
+                        **({"dropped_messages": dropped} if dropped > 0 else {}),
                     },
                 )
             )
