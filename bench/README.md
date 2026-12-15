@@ -31,7 +31,8 @@ labelled flight. The runner never touches the network.
 ## What is scored
 
 For each log, `bench/scoring.py` takes the report's findings in report order: before the
-impact first, then the most severe.
+impact first, then the most severe, with a finding that another names as its explanation
+moved in front of it.
 
 - **top-1**: the first WARN/CRITICAL finding points at the labelled cause.
 - **top-3**: one of the first three does.
@@ -41,6 +42,14 @@ impact first, then the most severe.
   `not_a_fault` flight, every other CRITICAL finding is false.
 - `pilot_error`, `firmware_bug` and `not_a_fault` have no check that could name them, so they
   count only towards false criticals.
+- **strict (cause)**: an entry's `cause` lists the findings that state its labelled cause
+  itself, as `[check, title pattern]` pairs written from the label (the check id may be an
+  alternation, the pattern is a case-insensitive regex). The category score credits any finding
+  from a check that could name the cause; the strict score credits only the one that does. An
+  entry whose cause no finding could state from the log has no `cause` and is not scored strictly.
+
+An entry marked `unavailable` lost its source (the file was removed); it stays in the manifest
+for the record and is left out of every score.
 
 A finding points at a cause through its check (`CATEGORY_CHECKS`). For the `events`,
 `firmware` and `integrity` checks, which report many subsystems, the ERR subsystem, verdict

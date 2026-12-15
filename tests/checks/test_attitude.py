@@ -484,6 +484,7 @@ def test_plane_loss_of_control_above_airspeed_max_names_the_speed_and_surface_sc
     assert f and f[0].evidence.samples["airspeed_at_onset"] == 30.0
     assert f[0].evidence.samples["speed_scaler_at_onset"] == 0.5
     assert "above AIRSPEED_MAX (22 m/s)" in f[0].explanation
+    assert f[0].explained_by == ["Flew far above AIRSPEED_MAX"]
 
 
 def test_plane_speed_note_needs_a_flight_spent_above_airspeed_max():

@@ -13,6 +13,7 @@ have no check that could name them; they only count towards false criticals.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -94,6 +95,16 @@ class Score:
     onset_check: str | None
     false_criticals: list[str] = field(default_factory=list)
     false_criticals_before_impact: int = 0
+    cause_top1: bool | None = None  # None = no cause pattern for this entry
+    cause_top3: bool | None = None
+
+
+def names_cause(entry: dict, check_id: str, title: str) -> bool:
+    """True when a finding states the entry's labelled cause (its ``cause`` patterns)."""
+    return any(
+        re.fullmatch(check, check_id) and re.search(pattern, title, re.IGNORECASE)
+        for check, pattern in entry.get("cause", [])
+    )
 
 
 def score_report(entry: dict, report: DiagnosisReport) -> Score:
@@ -128,6 +139,12 @@ def score_report(entry: dict, report: DiagnosisReport) -> Score:
         onset_check=onset,
         false_criticals=false_crit,
         false_criticals_before_impact=sum(1 for f in false_findings if not f.after_impact),
+        cause_top1=names_cause(entry, ranked[0].check_id, ranked[0].title)
+        if "cause" in entry and ranked
+        else (False if "cause" in entry else None),
+        cause_top3=any(names_cause(entry, f.check_id, f.title) for f in ranked[:3])
+        if "cause" in entry
+        else None,
     )
 
 
@@ -143,4 +160,7 @@ def summarize(scores: list[Score]) -> dict:
         "false_criticals_total": sum(len(s.false_criticals) for s in scores),
         "false_criticals_by_check": dict(fc.most_common()),
         "false_criticals_before_impact": sum(s.false_criticals_before_impact for s in scores),
+        "cause_scored": sum(1 for s in scores if s.cause_top1 is not None),
+        "cause_top1": sum(1 for s in scores if s.cause_top1),
+        "cause_top3": sum(1 for s in scores if s.cause_top3),
     }

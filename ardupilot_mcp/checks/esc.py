@@ -97,7 +97,7 @@ class EscCheck(Check):
 
         low = np.flatnonzero(armed & (curr <= CUT_FLOOR_A))
         checked_until = -np.inf
-        for i in low:
+        for i in (int(k) for k in low):
             t = float(times[i])
             if t < checked_until:
                 continue

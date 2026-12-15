@@ -43,3 +43,22 @@ def test_other_checks_are_left_alone():
     gps = make_finding("gps", Severity.CRITICAL, "GPS lost 3D fix", "x", time_start_s=12.0)
     downgrade_rejections_after_loss_of_control([_att(10.0, 15.0), gps])
     assert gps.severity == Severity.CRITICAL
+
+
+def test_a_finding_named_as_the_explanation_is_listed_before_the_one_that_names_it():
+    from ardupilot_mcp.consequences import explanations_first
+
+    att = _att(10.0, 15.0)
+    att.explained_by = ["Flew far above AIRSPEED_MAX"]
+    cause = make_finding("param_audit", Severity.WARN, "Flew far above AIRSPEED_MAX", "x", time_start_s=9.0)
+    other = make_finding("gps", Severity.WARN, "Low GPS satellite count", "x", time_start_s=5.0)
+    assert explanations_first([att, other, cause]) == [cause, att, other]
+
+
+def test_an_explanation_missing_from_the_report_changes_nothing():
+    from ardupilot_mcp.consequences import explanations_first
+
+    att = _att(10.0, 15.0)
+    att.explained_by = ["Flew far above AIRSPEED_MAX"]
+    other = make_finding("gps", Severity.WARN, "Low GPS satellite count", "x")
+    assert explanations_first([att, other]) == [att, other]

@@ -16,7 +16,13 @@
    "confidence": "confirmed",
    "labelled_by": "karla",
    "label_post": "https://discuss.ardupilot.org/t/117787/4",
-   "rationale": "The V-tail MIXING_GAIN was left at 0.5, which gave too little elevator travel to climb after launch; the OP raised it to 0.85 and that fixed the problem."
+   "rationale": "The V-tail MIXING_GAIN was left at 0.5, which gave too little elevator travel to climb after launch; the OP raised it to 0.85 and that fixed the problem.",
+   "cause": [
+    [
+     "param_audit",
+     "MIXING_GAIN|elevator"
+    ]
+   ]
   },
   {
    "id": "117787_1",
@@ -32,7 +38,13 @@
    "confidence": "confirmed",
    "labelled_by": "karla",
    "label_post": "https://discuss.ardupilot.org/t/117787/4",
-   "rationale": "The V-tail MIXING_GAIN was left at 0.5, which gave too little elevator travel to climb after launch; the OP raised it to 0.85 and that fixed the problem."
+   "rationale": "The V-tail MIXING_GAIN was left at 0.5, which gave too little elevator travel to climb after launch; the OP raised it to 0.85 and that fixed the problem.",
+   "cause": [
+    [
+     "param_audit",
+     "MIXING_GAIN|elevator"
+    ]
+   ]
   },
   {
    "id": "128873_2",
@@ -51,7 +63,13 @@
    "confidence": "expert",
    "labelled_by": "xfacta",
    "label_post": "https://discuss.ardupilot.org/t/128873/7",
-   "rationale": "Twisted or misaligned motor mounts on a flexible frame gave a yaw bias that kept two motors at minimum and caused low-frequency noise; the OP agreed the arm fixings were poor."
+   "rationale": "Twisted or misaligned motor mounts on a flexible frame gave a yaw bias that kept two motors at minimum and caused low-frequency noise; the OP agreed the arm fixings were poor.",
+   "cause": [
+    [
+     "motors",
+     "yaw|imbalance|minimum|bias"
+    ]
+   ]
   },
   {
    "id": "132194_0",
@@ -69,7 +87,13 @@
    "confidence": "expert",
    "labelled_by": "Allister",
    "label_post": "https://discuss.ardupilot.org/t/132194/4",
-   "rationale": "The 4-in-1 ESC hit about 130 C in its enclosure and shut down thermally, so current and RPM went to zero mid-hover; oscillating outputs added heat, and the OP agreed."
+   "rationale": "The 4-in-1 ESC hit about 130 C in its enclosure and shut down thermally, so current and RPM went to zero mid-hover; oscillating outputs added heat, and the OP agreed.",
+   "cause": [
+    [
+     "esc",
+     "lost power|temperature|hot"
+    ]
+   ]
   },
   {
    "id": "137589_0",
@@ -89,7 +113,13 @@
    "confidence": "expert",
    "labelled_by": "Rolf",
    "label_post": "https://discuss.ardupilot.org/t/137589/6",
-   "rationale": "The flying wing ran far faster than its configured SCALING_SPEED/AIRSPEED_MAX and WP_RADIUS allowed, which cut surface authority and asked for impossible bank angles; poor EKF, compass and GPS health made it worse (the second flight crashed)."
+   "rationale": "The flying wing ran far faster than its configured SCALING_SPEED/AIRSPEED_MAX and WP_RADIUS allowed, which cut surface authority and asked for impossible bank angles; poor EKF, compass and GPS health made it worse (the second flight crashed).",
+   "cause": [
+    [
+     "param_audit",
+     "AIRSPEED_MAX|SCALING_SPEED|WP_RADIUS"
+    ]
+   ]
   },
   {
    "id": "137589_1",
@@ -109,7 +139,13 @@
    "confidence": "expert",
    "labelled_by": "Rolf",
    "label_post": "https://discuss.ardupilot.org/t/137589/6",
-   "rationale": "The flying wing ran far faster than its configured SCALING_SPEED/AIRSPEED_MAX and WP_RADIUS allowed, which cut surface authority and asked for impossible bank angles; poor EKF, compass and GPS health made it worse (the second flight crashed)."
+   "rationale": "The flying wing ran far faster than its configured SCALING_SPEED/AIRSPEED_MAX and WP_RADIUS allowed, which cut surface authority and asked for impossible bank angles; poor EKF, compass and GPS health made it worse (the second flight crashed).",
+   "cause": [
+    [
+     "param_audit",
+     "AIRSPEED_MAX|SCALING_SPEED|WP_RADIUS"
+    ]
+   ]
   },
   {
    "id": "138886_0",
@@ -127,7 +163,13 @@
    "confidence": "expert",
    "labelled_by": "rmackay9",
    "label_post": "https://discuss.ardupilot.org/t/138886/2",
-   "rationale": "An in-flight EKF3 yaw reset during compass-less flight with a wrong yaw source (EK3_SRC1_YAW should be GPS) produced a roughly 50 degree roll estimate jump that tilted the copter past 60 degrees."
+   "rationale": "An in-flight EKF3 yaw reset during compass-less flight with a wrong yaw source (EK3_SRC1_YAW should be GPS) produced a roughly 50 degree roll estimate jump that tilted the copter past 60 degrees.",
+   "cause": [
+    [
+     "param_audit",
+     "yaw source"
+    ]
+   ]
   },
   {
    "id": "139371_0",
@@ -146,7 +188,17 @@
    "confidence": "expert",
    "labelled_by": "Yuri_Rage",
    "label_post": "https://discuss.ardupilot.org/t/139371/7",
-   "rationale": "Being tethered to a line put an unexpected external force on the vehicle, so error built up in the EKF/compass learning (EK3_MAG_CAL=3) until compass variance and toilet-bowling appeared."
+   "rationale": "Being tethered to a line put an unexpected external force on the vehicle, so error built up in the EKF/compass learning (EK3_MAG_CAL=3) until compass variance and toilet-bowling appeared.",
+   "cause": [
+    [
+     "ekf",
+     "magnetometer"
+    ],
+    [
+     "circling",
+     ""
+    ]
+   ]
   },
   {
    "id": "140954_0",
@@ -165,7 +217,17 @@
    "confidence": "confirmed",
    "labelled_by": "Yuri_Rage",
    "label_post": "https://discuss.ardupilot.org/t/140954/14",
-   "rationale": "The pilot cancelled the battery failsafe RTL and kept flying until the 12S battery collapsed and the copter fell; the battery thresholds for 12S were also set wrong."
+   "rationale": "The pilot cancelled the battery failsafe RTL and kept flying until the 12S battery collapsed and the copter fell; the battery thresholds for 12S were also set wrong.",
+   "cause": [
+    [
+     "firmware|events",
+     "battery failsafe"
+    ],
+    [
+     "param_audit|power",
+     "BATT_|cell"
+    ]
+   ]
   },
   {
    "id": "141345_0",
@@ -184,7 +246,17 @@
    "confidence": "expert",
    "labelled_by": "AlexisMGL",
    "label_post": "https://discuss.ardupilot.org/t/141345/2",
-   "rationale": "GPS was the EKF altitude source and a sudden GPS glitch (satellite count collapsing) corrupted the height estimate, so during the EKF-failsafe land the copter descended hard and crashed; the OP accepted this and moved back to baro."
+   "rationale": "GPS was the EKF altitude source and a sudden GPS glitch (satellite count collapsing) corrupted the height estimate, so during the EKF-failsafe land the copter descended hard and crashed; the OP accepted this and moved back to baro.",
+   "cause": [
+    [
+     "gps",
+     "3D fix|satellite|glitch"
+    ],
+    [
+     "param_audit",
+     "height source"
+    ]
+   ]
   },
   {
    "id": "141676_0",
@@ -200,7 +272,13 @@
    "confidence": "confirmed",
    "labelled_by": "Yuri_Rage",
    "label_post": "https://discuss.ardupilot.org/t/141676/6",
-   "rationale": "The flaps deployed on RC failsafe because RC7 was reversed instead of SERVO7; the OP fixed the reversal and the problem went away."
+   "rationale": "The flaps deployed on RC failsafe because RC7 was reversed instead of SERVO7; the OP fixed the reversal and the problem went away.",
+   "cause": [
+    [
+     "config|param_audit|rcin",
+     "revers|flap|RC7|SERVO7"
+    ]
+   ]
   },
   {
    "id": "141734_0",
@@ -219,7 +297,13 @@
    "confidence": "expert",
    "labelled_by": "dkemxr",
    "label_post": "https://discuss.ardupilot.org/t/141734/2",
-   "rationale": "The RC outputs show a mechanical yaw bias and large oscillations on top of a messy, partly default parameter set, so the craft was not ready for notch setup; the OP asked how to fix the yaw bias."
+   "rationale": "The RC outputs show a mechanical yaw bias and large oscillations on top of a messy, partly default parameter set, so the craft was not ready for notch setup; the OP asked how to fix the yaw bias.",
+   "cause": [
+    [
+     "motors",
+     "yaw|imbalance|bias"
+    ]
+   ]
   },
   {
    "id": "141884_0",
@@ -255,7 +339,13 @@
    "confidence": "confirmed",
    "labelled_by": "Georacer",
    "label_post": "https://discuss.ardupilot.org/t/142129/7",
-   "rationale": "The flare started too low for the vehicle's pitch response, so the sink rate could not be arrested before touchdown; raising LAND_FLARE_ALT fixed it (the first log also had the known TECS flare-demand issue that was patched later)."
+   "rationale": "The flare started too low for the vehicle's pitch response, so the sink rate could not be arrested before touchdown; raising LAND_FLARE_ALT fixed it (the first log also had the known TECS flare-demand issue that was patched later).",
+   "cause": [
+    [
+     "landing",
+     "flare"
+    ]
+   ]
   },
   {
    "id": "142129_1",
@@ -273,7 +363,13 @@
    "confidence": "confirmed",
    "labelled_by": "Georacer",
    "label_post": "https://discuss.ardupilot.org/t/142129/7",
-   "rationale": "The flare started too low for the vehicle's pitch response, so the sink rate could not be arrested before touchdown; raising LAND_FLARE_ALT fixed it (the first log also had the known TECS flare-demand issue that was patched later)."
+   "rationale": "The flare started too low for the vehicle's pitch response, so the sink rate could not be arrested before touchdown; raising LAND_FLARE_ALT fixed it (the first log also had the known TECS flare-demand issue that was patched later).",
+   "cause": [
+    [
+     "landing",
+     "flare"
+    ]
+   ]
   },
   {
    "id": "142202_0",
@@ -289,7 +385,13 @@
    "confidence": "confirmed",
    "labelled_by": "amilcarlucas",
    "label_post": "https://discuss.ardupilot.org/t/142202/10",
-   "rationale": "A GNSS receiver tracking too many constellations dropped below a 5 Hz update rate, which caused the 'Unhealthy GPS' errors and Loiter/Auto drift; the fix is to limit GNSS_MODE."
+   "rationale": "A GNSS receiver tracking too many constellations dropped below a 5 Hz update rate, which caused the 'Unhealthy GPS' errors and Loiter/Auto drift; the fix is to limit GNSS_MODE.",
+   "cause": [
+    [
+     "gps",
+     "too slowly|update rate"
+    ]
+   ]
   },
   {
    "id": "142202_1",
@@ -305,7 +407,13 @@
    "confidence": "confirmed",
    "labelled_by": "amilcarlucas",
    "label_post": "https://discuss.ardupilot.org/t/142202/10",
-   "rationale": "A GNSS receiver tracking too many constellations dropped below a 5 Hz update rate, which caused the 'Unhealthy GPS' errors and Loiter/Auto drift; the fix is to limit GNSS_MODE."
+   "rationale": "A GNSS receiver tracking too many constellations dropped below a 5 Hz update rate, which caused the 'Unhealthy GPS' errors and Loiter/Auto drift; the fix is to limit GNSS_MODE.",
+   "cause": [
+    [
+     "gps",
+     "too slowly|update rate"
+    ]
+   ]
   },
   {
    "id": "142491_0",
@@ -321,7 +429,13 @@
    "confidence": "confirmed",
    "labelled_by": "Rolf",
    "label_post": "https://discuss.ardupilot.org/t/142491/8",
-   "rationale": "SCALING_SPEED and the airspeed parameters were far below the plane's real takeoff speed, so the elevator authority was scaled down and the plane nosed over; the OP raised SCALING_SPEED, adjusted takeoff settings and then launched successfully."
+   "rationale": "SCALING_SPEED and the airspeed parameters were far below the plane's real takeoff speed, so the elevator authority was scaled down and the plane nosed over; the OP raised SCALING_SPEED, adjusted takeoff settings and then launched successfully.",
+   "cause": [
+    [
+     "param_audit",
+     "AIRSPEED_MAX|SCALING_SPEED"
+    ]
+   ]
   },
   {
    "id": "142491_1",
@@ -337,7 +451,13 @@
    "confidence": "confirmed",
    "labelled_by": "Rolf",
    "label_post": "https://discuss.ardupilot.org/t/142491/8",
-   "rationale": "SCALING_SPEED and the airspeed parameters were far below the plane's real takeoff speed, so the elevator authority was scaled down and the plane nosed over; the OP raised SCALING_SPEED, adjusted takeoff settings and then launched successfully."
+   "rationale": "SCALING_SPEED and the airspeed parameters were far below the plane's real takeoff speed, so the elevator authority was scaled down and the plane nosed over; the OP raised SCALING_SPEED, adjusted takeoff settings and then launched successfully.",
+   "cause": [
+    [
+     "param_audit",
+     "AIRSPEED_MAX|SCALING_SPEED"
+    ]
+   ]
   },
   {
    "id": "142533_0",
@@ -385,7 +505,13 @@
    "confidence": "confirmed",
    "labelled_by": "geofrancis",
    "label_post": "https://discuss.ardupilot.org/t/143210/7",
-   "rationale": "The roll stick centre (about 1385 us) did not match RC1_TRIM (1495), so the quad always saw a left-roll input; recalibrating the radio fixed it."
+   "rationale": "The roll stick centre (about 1385 us) did not match RC1_TRIM (1495), so the quad always saw a left-roll input; recalibrating the radio fixed it.",
+   "cause": [
+    [
+     "config|rcin",
+     "trim|centre|center|dead.?zone"
+    ]
+   ]
   },
   {
    "id": "143223_0",
@@ -421,7 +547,13 @@
    "confidence": "expert",
    "labelled_by": "dkemxr",
    "label_post": "https://discuss.ardupilot.org/t/143837/8",
-   "rationale": "The quad is underpowered/overweight for its clone motors (hover thrust about 0.35) and its vertical acceleration gains are too high, which explains the hot motors; the OP accepted this and changed motors."
+   "rationale": "The quad is underpowered/overweight for its clone motors (hover thrust about 0.35) and its vertical acceleration gains are too high, which explains the hot motors; the OP accepted this and changed motors.",
+   "cause": [
+    [
+     "motors|power|param_audit",
+     "underpowered|hover|saturat"
+    ]
+   ]
   },
   {
    "id": "143955_0",
@@ -437,7 +569,13 @@
    "confidence": "confirmed",
    "labelled_by": "LupusTheCanine",
    "label_post": "https://discuss.ardupilot.org/t/143955/2",
-   "rationale": "A power short damaged the current sensor in the power module, so the logged current was nonsense and the throttle-gain compensation went wrong; swapping in a known-good sensor showed the old one was bad."
+   "rationale": "A power short damaged the current sensor in the power module, so the logged current was nonsense and the throttle-gain compensation went wrong; swapping in a known-good sensor showed the old one was bad.",
+   "cause": [
+    [
+     "power",
+     "current"
+    ]
+   ]
   },
   {
    "id": "144128_0",
@@ -456,7 +594,17 @@
    "confidence": "expert",
    "labelled_by": "rmackay9",
    "label_post": "https://discuss.ardupilot.org/t/144128/12",
-   "rationale": "Ground mag anomalies left the EKF yaw far from the DCM yaw, which drove the PosHold flyaway; the final impact came from the pilot losing orientation in Stabilize."
+   "rationale": "Ground mag anomalies left the EKF yaw far from the DCM yaw, which drove the PosHold flyaway; the final impact came from the pilot losing orientation in Stabilize.",
+   "cause": [
+    [
+     "ekf|compass",
+     "magnetometer|yaw|DCM|compass"
+    ],
+    [
+     "calibration",
+     "compass"
+    ]
+   ]
   },
   {
    "id": "144203_1",
@@ -472,7 +620,14 @@
    "confidence": "confirmed",
    "labelled_by": "Leonardthall",
    "label_post": "https://discuss.ardupilot.org/t/144203/9",
-   "rationale": "In the 4.8-dev log, LOIT_OPTIONS=1 turned on Loiter coordinated turns, which caused the drift after the sticks were centred; setting it to 0 fixed it (144203_0 is the normal 4.6 reference flight)."
+   "rationale": "In the 4.8-dev log, LOIT_OPTIONS=1 turned on Loiter coordinated turns, which caused the drift after the sticks were centred; setting it to 0 fixed it (144203_0 is the normal 4.6 reference flight).",
+   "cause": [
+    [
+     "param_audit|config",
+     "LOIT_OPTIONS"
+    ]
+   ],
+   "unavailable": "2026-12-15: source_url returns HTTP 404 (the file was removed from Google Drive)"
   },
   {
    "id": "144337_0",
@@ -491,7 +646,13 @@
    "confidence": "expert",
    "labelled_by": "dkemxr",
    "label_post": "https://discuss.ardupilot.org/t/144337/9",
-   "rationale": "The overweight EDF quad ran its outputs near saturation (repeated thrust-loss errors), and the 4-in-1 ESC most likely overheated or browned out and cut all motors together; the OP agreed."
+   "rationale": "The overweight EDF quad ran its outputs near saturation (repeated thrust-loss errors), and the 4-in-1 ESC most likely overheated or browned out and cut all motors together; the OP agreed.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors",
+     ""
+    ]
+   ]
   },
   {
    "id": "144420_0",
@@ -507,7 +668,17 @@
    "confidence": "confirmed",
    "labelled_by": "rmackay9",
    "label_post": "https://discuss.ardupilot.org/t/144420/24",
-   "rationale": "Logging stops abruptly in the air, which points to a sudden loss of power to the autopilot rather than tuning, GPS or a mode-change problem."
+   "rationale": "Logging stops abruptly in the air, which points to a sudden loss of power to the autopilot rather than tuning, GPS or a mode-change problem.",
+   "cause": [
+    [
+     "integrity",
+     "ended while armed"
+    ],
+    [
+     "power",
+     "Vcc|brown"
+    ]
+   ]
   },
   {
    "id": "144427_0",
@@ -523,7 +694,17 @@
    "confidence": "confirmed",
    "labelled_by": "dkemxr",
    "label_post": "https://discuss.ardupilot.org/t/144427/12",
-   "rationale": "Logging ended at about 35 m with Vcc only about 4.4 V, a flight-controller brownout; the OP then found loose power-module wiring (and ESC BECs feeding the servo rail)."
+   "rationale": "Logging ended at about 35 m with Vcc only about 4.4 V, a flight-controller brownout; the OP then found loose power-module wiring (and ESC BECs feeding the servo rail).",
+   "cause": [
+    [
+     "power",
+     "Vcc|brown"
+    ],
+    [
+     "integrity",
+     "ended while armed"
+    ]
+   ]
   },
   {
    "id": "144690_0",
@@ -541,7 +722,8 @@
    "confidence": "expert",
    "labelled_by": "dkemxr",
    "label_post": "https://discuss.ardupilot.org/t/144690/3",
-   "rationale": "Apart from too many harmonic-notch options enabled, the log shows nothing wrong, and a 10% hover throttle is normal for this build."
+   "rationale": "Apart from too many harmonic-notch options enabled, the log shows nothing wrong, and a 10% hover throttle is normal for this build.",
+   "unavailable": "2026-12-15: source_url returns HTTP 404 (the file was removed from Google Drive)"
   },
   {
    "id": "144952_0",
@@ -557,7 +739,13 @@
    "confidence": "confirmed",
    "labelled_by": "fl-horizon",
    "label_post": "https://discuss.ardupilot.org/t/144952/10",
-   "rationale": "The frame was built props-out (mirrored motor rotation), so FRAME_TYPE did not match and the yaw control was inverted; setting FRAME_TYPE=18 (BF-reversed X) stopped the yaw spin."
+   "rationale": "The frame was built props-out (mirrored motor rotation), so FRAME_TYPE did not match and the yaw control was inverted; setting FRAME_TYPE=18 (BF-reversed X) stopped the yaw spin.",
+   "cause": [
+    [
+     "motors|config|param_audit",
+     "FRAME_TYPE|revers|spin"
+    ]
+   ]
   },
   {
    "id": "145222_0",
@@ -575,7 +763,13 @@
    "confidence": "confirmed",
    "labelled_by": "amilcarlucas",
    "label_post": "https://discuss.ardupilot.org/t/145222/2",
-   "rationale": "The motor, ESC or prop on output 11 failed in hover and caused the crash; the dynamic notch was also badly misconfigured."
+   "rationale": "The motor, ESC or prop on output 11 failed in hover and caused the crash; the dynamic notch was also badly misconfigured.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors",
+     "motor"
+    ]
+   ]
   },
   {
    "id": "145232_0",
@@ -591,7 +785,13 @@
    "confidence": "expert",
    "labelled_by": "amilcarlucas",
    "label_post": "https://discuss.ardupilot.org/t/145232/6",
-   "rationale": "A yaw stick/trim offset beyond the RC4 deadzone (trim 1529 with the stick at about 1509) gave a constant yaw input, so the nose pointed away from the track during Auto legs."
+   "rationale": "A yaw stick/trim offset beyond the RC4 deadzone (trim 1529 with the stick at about 1509) gave a constant yaw input, so the nose pointed away from the track during Auto legs.",
+   "cause": [
+    [
+     "config|rcin",
+     "trim|dead.?zone"
+    ]
+   ]
   },
   {
    "id": "145352_0",
@@ -609,7 +809,13 @@
    "confidence": "expert",
    "labelled_by": "rmackay9",
    "label_post": "https://discuss.ardupilot.org/t/145352/10",
-   "rationale": "The indoor altitude swings come from the EKF height estimate drifting away from the rangefinder (vibration-affected accelerometer and too little rangefinder weighting), not from the altitude controller."
+   "rationale": "The indoor altitude swings come from the EKF height estimate drifting away from the rangefinder (vibration-affected accelerometer and too little rangefinder weighting), not from the altitude controller.",
+   "cause": [
+    [
+     "ekf|baro|sensors",
+     "rangefinder|height"
+    ]
+   ]
   },
   {
    "id": "145382_0",
@@ -625,7 +831,13 @@
    "confidence": "expert",
    "labelled_by": "Leonardthall",
    "label_post": "https://discuss.ardupilot.org/t/145382/9",
-   "rationale": "The commanded pitch/roll oscillations in AUTO come from the horizontal velocity PID loop, and relaxed PSC_NE gains plus lower WP_ACC/WP_JERK reduce them; the attitude tuning itself is fine."
+   "rationale": "The commanded pitch/roll oscillations in AUTO come from the horizontal velocity PID loop, and relaxed PSC_NE gains plus lower WP_ACC/WP_JERK reduce them; the attitude tuning itself is fine.",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "velocity|PSC|oscillat"
+    ]
+   ]
   },
   {
    "id": "145422_0",
@@ -641,7 +853,13 @@
    "confidence": "confirmed",
    "labelled_by": "Eugene_Forshter",
    "label_post": "https://discuss.ardupilot.org/t/145422/13",
-   "rationale": "A RemoteID module was passing GPS data to the FC with about 1 s of delay, so the altitude estimate lagged and caused the vertical oscillation; replacing it with a normal GPS fixed it."
+   "rationale": "A RemoteID module was passing GPS data to the FC with about 1 s of delay, so the altitude estimate lagged and caused the vertical oscillation; replacing it with a normal GPS fixed it.",
+   "cause": [
+    [
+     "gps",
+     "delay|lag"
+    ]
+   ]
   },
   {
    "id": "145429_0",
@@ -657,7 +875,13 @@
    "confidence": "expert",
    "labelled_by": "Adam_Borowski",
    "label_post": "https://discuss.ardupilot.org/t/145429/2",
-   "rationale": "Roll and yaw RC inputs sat outside TRIM plus or minus the deadzone, so Loiter saw constant stick input and drifted and yawed; recalibrating the radio stopped the drift, and the remaining yaw has the same cause."
+   "rationale": "Roll and yaw RC inputs sat outside TRIM plus or minus the deadzone, so Loiter saw constant stick input and drifted and yawed; recalibrating the radio stopped the drift, and the remaining yaw has the same cause.",
+   "cause": [
+    [
+     "config|rcin",
+     "trim|dead.?zone"
+    ]
+   ]
   },
   {
    "id": "145429_1",
@@ -673,7 +897,13 @@
    "confidence": "expert",
    "labelled_by": "Adam_Borowski",
    "label_post": "https://discuss.ardupilot.org/t/145429/2",
-   "rationale": "Roll and yaw RC inputs sat outside TRIM plus or minus the deadzone, so Loiter saw constant stick input and drifted and yawed; recalibrating the radio stopped the drift, and the remaining yaw has the same cause."
+   "rationale": "Roll and yaw RC inputs sat outside TRIM plus or minus the deadzone, so Loiter saw constant stick input and drifted and yawed; recalibrating the radio stopped the drift, and the remaining yaw has the same cause.",
+   "cause": [
+    [
+     "config|rcin",
+     "trim|dead.?zone"
+    ]
+   ]
   },
   {
    "id": "145480_0",
@@ -692,7 +922,13 @@
    "confidence": "confirmed",
    "labelled_by": "rmackay9",
    "label_post": "https://discuss.ardupilot.org/t/145480/5",
-   "rationale": "Duct airflow on this cinewhoop gave large thrust-dependent barometer errors that corrupted the EKF height and tripped vibration compensation, which then produced 0/100% throttle; the fixes are the 4.7 baro thrust-scale parameter and a later code fix."
+   "rationale": "Duct airflow on this cinewhoop gave large thrust-dependent barometer errors that corrupted the EKF height and tripped vibration compensation, which then produced 0/100% throttle; the fixes are the 4.7 baro thrust-scale parameter and a later code fix.",
+   "cause": [
+    [
+     "baro",
+     "throttle"
+    ]
+   ]
   },
   {
    "id": "145480_1",
@@ -711,7 +947,13 @@
    "confidence": "confirmed",
    "labelled_by": "rmackay9",
    "label_post": "https://discuss.ardupilot.org/t/145480/5",
-   "rationale": "Duct airflow on this cinewhoop gave large thrust-dependent barometer errors that corrupted the EKF height and tripped vibration compensation, which then produced 0/100% throttle; the fixes are the 4.7 baro thrust-scale parameter and a later code fix."
+   "rationale": "Duct airflow on this cinewhoop gave large thrust-dependent barometer errors that corrupted the EKF height and tripped vibration compensation, which then produced 0/100% throttle; the fixes are the 4.7 baro thrust-scale parameter and a later code fix.",
+   "cause": [
+    [
+     "baro",
+     "throttle"
+    ]
+   ]
   },
   {
    "id": "145571_0",
@@ -730,7 +972,13 @@
    "confidence": "expert",
    "labelled_by": "MaxBuzz",
    "label_post": "https://discuss.ardupilot.org/t/145571/2",
-   "rationale": "The 50 kg copter was barely tuned (default acceleration limits and filters for a small quad), so it overcorrected and went into a self-excited roll oscillation that crashed it."
+   "rationale": "The 50 kg copter was barely tuned (default acceleration limits and filters for a small quad), so it overcorrected and went into a self-excited roll oscillation that crashed it.",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "oscillat|ATC_"
+    ]
+   ]
   },
   {
    "id": "145616_0",
@@ -749,7 +997,13 @@
    "confidence": "expert",
    "labelled_by": "andyp1per",
    "label_post": "https://discuss.ardupilot.org/t/145616/10",
-   "rationale": "An accelerometer offset with motors running, together with ground-effect/touchdown logic latching and no vertical velocity source, made the EKF height run away on the baro source; the OP confirmed that andyp1per's EKF PRs fixed it."
+   "rationale": "An accelerometer offset with motors running, together with ground-effect/touchdown logic latching and no vertical velocity source, made the EKF height run away on the baro source; the OP confirmed that andyp1per's EKF PRs fixed it.",
+   "cause": [
+    [
+     "ekf",
+     "height"
+    ]
+   ]
   },
   {
    "id": "145616_1",
@@ -768,7 +1022,13 @@
    "confidence": "expert",
    "labelled_by": "andyp1per",
    "label_post": "https://discuss.ardupilot.org/t/145616/10",
-   "rationale": "An accelerometer offset with motors running, together with ground-effect/touchdown logic latching and no vertical velocity source, made the EKF height run away on the baro source; the OP confirmed that andyp1per's EKF PRs fixed it."
+   "rationale": "An accelerometer offset with motors running, together with ground-effect/touchdown logic latching and no vertical velocity source, made the EKF height run away on the baro source; the OP confirmed that andyp1per's EKF PRs fixed it.",
+   "cause": [
+    [
+     "ekf",
+     "height"
+    ]
+   ]
   },
   {
    "id": "145616_2",
@@ -787,7 +1047,13 @@
    "confidence": "expert",
    "labelled_by": "andyp1per",
    "label_post": "https://discuss.ardupilot.org/t/145616/10",
-   "rationale": "An accelerometer offset with motors running, together with ground-effect/touchdown logic latching and no vertical velocity source, made the EKF height run away on the baro source; the OP confirmed that andyp1per's EKF PRs fixed it."
+   "rationale": "An accelerometer offset with motors running, together with ground-effect/touchdown logic latching and no vertical velocity source, made the EKF height run away on the baro source; the OP confirmed that andyp1per's EKF PRs fixed it.",
+   "cause": [
+    [
+     "ekf",
+     "height"
+    ]
+   ]
   },
   {
    "id": "145617_0",
@@ -824,7 +1090,13 @@
    "confidence": "expert",
    "labelled_by": "xfacta",
    "label_post": "https://discuss.ardupilot.org/t/145667/11",
-   "rationale": "A frame resonance from a flexible frame and wobbly parts, plus too much filtering and odd yaw filter/PID settings, causes the in-flight shaking; stiffening the frame is the main fix and the OP is doing that."
+   "rationale": "A frame resonance from a flexible frame and wobbly parts, plus too much filtering and odd yaw filter/PID settings, causes the in-flight shaking; stiffening the frame is the main fix and the OP is doing that.",
+   "cause": [
+    [
+     "vibration|notch|motors",
+     "resonan|frame|vibration"
+    ]
+   ]
   },
   {
    "id": "145667_1",
@@ -843,7 +1115,13 @@
    "confidence": "expert",
    "labelled_by": "xfacta",
    "label_post": "https://discuss.ardupilot.org/t/145667/11",
-   "rationale": "A frame resonance from a flexible frame and wobbly parts, plus too much filtering and odd yaw filter/PID settings, causes the in-flight shaking; stiffening the frame is the main fix and the OP is doing that."
+   "rationale": "A frame resonance from a flexible frame and wobbly parts, plus too much filtering and odd yaw filter/PID settings, causes the in-flight shaking; stiffening the frame is the main fix and the OP is doing that.",
+   "cause": [
+    [
+     "vibration|notch|motors",
+     "resonan|frame|vibration"
+    ]
+   ]
   },
   {
    "id": "145754_0",

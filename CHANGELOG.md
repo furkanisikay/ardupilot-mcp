@@ -299,6 +299,20 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- **Report order: an explanation comes before what it explains.** A finding can now name other
+  findings as its explanation (`explained_by`), and the report lists each of those just in
+  front of it, whatever their severity. The first link: a Plane loss of control that began
+  above AIRSPEED_MAX on a flight that spent much of its time there names 'Flew far above
+  AIRSPEED_MAX', so the configuration that cut the surface authority is read before the
+  tracking failure it caused. Benchmark: top-1 14 -> 18 of 40, top-3 24 -> 27 (117787_0,
+  117787_1, 137589_0 and 142491_0 now lead with the airspeed finding; 137589_1 has it in the
+  top 3). No severity changes.
+- Benchmark: each entry now carries `cause`, the findings that state its labelled cause, and the
+  results add a strict score next to the category score: the finding that states the cause
+  itself is first on 12 of 41 logs and in the first three on 17 (10 and 14 before the order
+  change). The category score credits any finding from a check that could name the cause, so
+  it was the kinder number. 144203_1 and 144690_0 are marked `unavailable`: their Google Drive
+  files now return 404, so every score covers the other 47 logs.
 - `pymavlink>=2.4.50` (was 2.4.49). The compiled log indexer in 2.4.49 ends the whole process
   with exit status 1 when it meets an FMT record with an invalid length, so one corrupt log
   stopped the server; 2.4.50 reports it and stops reading instead (pymavlink commit 20774b3).

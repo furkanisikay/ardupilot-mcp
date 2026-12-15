@@ -83,6 +83,12 @@ class Finding(BaseModel):
         description="Other findings that recorded the same event (an ERR, a failsafe mode change, a "
         "firmware message), folded into this one so the event is reported once.",
     )
+    explained_by: list[str] = Field(
+        default_factory=list,
+        description="Titles of other findings in this report that this one names as its explanation "
+        "(a loss of control that began where a configuration finding says the aircraft was flying). "
+        "The report lists each of those before this one.",
+    )
 
 
 class CheckStatus(str, Enum):
@@ -199,7 +205,8 @@ class DiagnosisReport(BaseModel):
 
     log_summary: LogSummary
     findings: list[Finding] = Field(
-        default_factory=list, description="All findings, sorted by severity (most severe first)."
+        default_factory=list,
+        description="All findings: before the impact first, most severe first, and each finding that another names as its explanation just before it.",
     )
     results: list[CheckResult] = Field(
         default_factory=list, description="Per-check outcomes, including skipped/errored checks."

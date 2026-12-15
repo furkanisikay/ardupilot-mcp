@@ -69,6 +69,8 @@ def main(argv: list[str] | None = None) -> int:
     with open(MANIFEST, encoding="utf-8") as fh:
         entries = json.load(fh)["entries"]
     scores, skipped = [], []
+    unavailable = [e["id"] for e in entries if e.get("unavailable")]
+    entries = [e for e in entries if not e.get("unavailable")]
     for e in entries:
         path = os.path.join(args.logs, f"{e['id']}.bin")
         if not os.path.exists(path):
@@ -90,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{mark} {s.id:<12} {s.category:<22} top={s.top_check} onset={s.onset_check}{fc}")
     summary = summarize(scores)
     summary["measured_on"] = {"version": __version__, "revision": _revision()}
+    if unavailable:
+        summary["unavailable"] = unavailable  # their source is gone; not part of the score
     print(json.dumps(summary, indent=1))
     for sid, why in skipped:
         print(f"skipped {sid}: {why}", file=sys.stderr)

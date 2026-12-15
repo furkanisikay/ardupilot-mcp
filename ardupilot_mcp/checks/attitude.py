@@ -396,6 +396,7 @@ class AttitudeTrackingCheck(Check):
             )
 
         types = ["ATT", "RCOU"] if motors_saturated else ["ATT"]
+        explained_by: list[str] = []
         key = "lean" if rule == "lean" else axis
         samples: dict[str, float] = {
             f"peak_err_deg_{key}": round(peak_err, 1),
@@ -406,6 +407,7 @@ class AttitudeTrackingCheck(Check):
             if note is not None:
                 msg += note[0]
                 samples.update(note[1])
+                explained_by.append(note[2])
             held = _plane_integrator_note(log, axis, t0, t1)
             if held is not None:
                 msg += held[0]
@@ -419,7 +421,7 @@ class AttitudeTrackingCheck(Check):
         if motors_saturated:
             samples["motors_saturated"] = 1.0
 
-        return make_finding(
+        finding = make_finding(
             self.id,
             sev,
             title,
@@ -430,6 +432,8 @@ class AttitudeTrackingCheck(Check):
             message_types=types,
             samples=samples,
         )
+        finding.explained_by = explained_by
+        return finding
 
     def _motors_saturated(self, log: FlightLog, t0: float | None, t1: float | None) -> bool:
         """True if any RCOU motor channel (C1..C4) averaged above saturation in [t0, t1]."""
@@ -457,7 +461,7 @@ def _body_axes(roll: np.ndarray, pitch: np.ndarray, yaw: np.ndarray) -> tuple[np
     return x, z
 
 
-def _plane_speed_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]] | None:
+def _plane_speed_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
     """The airspeed a plane's loss of control began at, when the flight ran above AIRSPEED_MAX.
 
     Only for a flight that spent much of its time above AIRSPEED_MAX (the param_audit finding),
@@ -485,7 +489,8 @@ def _plane_speed_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, 
         scaler = float(speed_scaler(log, np.array([speed]))[0])
         text += f": with SCALING_SPEED {scaling:.0f} m/s the surfaces had {scaler:.2f}x the deflection they were tuned at"
         samples["speed_scaler_at_onset"] = round(scaler, 2)
-    return text + f" (see 'Flew far above {max_name}').", samples
+    cited = f"Flew far above {max_name}"  # the param_audit finding's title
+    return text + f" (see '{cited}').", samples, cited
 
 
 def _demand_step(

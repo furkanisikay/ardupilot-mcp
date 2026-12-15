@@ -420,7 +420,7 @@ class PowerCheck(Check):
         post_lo = np.searchsorted(times, times, side="right")
         post_hi = np.searchsorted(times, times + 1.0, side="right")
         worst_i = -1
-        for i in sorted(steps, key=lambda j: float(drops[j - 1]), reverse=True):
+        for i in sorted((int(j) for j in steps), key=lambda j: float(drops[j - 1]), reverse=True):
             lo, hi = int(post_lo[i]), int(post_hi[i])
             if hi > lo and float(np.max(volts[lo:hi])) >= float(volts[i - 1]) - drops[i - 1] / 2.0:
                 continue

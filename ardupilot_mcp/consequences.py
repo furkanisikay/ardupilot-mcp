@@ -47,3 +47,22 @@ def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[
         )
         f.evidence.samples["after_loss_of_control_s"] = round(t - onset, 1)
     return findings
+
+
+def explanations_first(findings: list[Finding]) -> list[Finding]:
+    """Move each finding another one names in ``explained_by`` to just before it.
+
+    Runs on the sorted list. Only titles present in the report move; a finding is moved once,
+    in front of the first finding that names it.
+    """
+    out = list(findings)
+    for f in findings:
+        for title in f.explained_by:
+            causes = [c for c in out if c.title == title and c is not f]
+            if not causes:
+                continue
+            cause = causes[0]
+            if out.index(cause) > out.index(f):
+                out.remove(cause)
+                out.insert(out.index(f), cause)
+    return out

@@ -2,7 +2,8 @@
 """Diagnosis orchestrator: run the check registry over a FlightLog.
 
 This is the reliable backbone. It runs every registered check (with skip/error
-isolation), aggregates findings, ranks them by severity then time, and produces
+isolation), aggregates findings, ranks them by severity then time (a finding another one names
+as its explanation goes in front of it), and produces
 a deterministic ``summary_text`` skeleton. The LLM enriches that summary; it
 never invents findings the engine did not produce.
 """
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 from . import ardupilot_docs as docs
 from .checks.base import Check, get_checks
-from .consequences import downgrade_rejections_after_loss_of_control
+from .consequences import downgrade_rejections_after_loss_of_control, explanations_first
 from .dedupe import merge_duplicates
 from .flight_log import FlightLog
 from .logging_advice import logging_advice
@@ -65,6 +66,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings.sort(key=_finding_sort_key)
+    # A finding another one names as its explanation is listed before it.
+    findings = explanations_first(findings)
     incident = None
     if timeline.onset_s is not None or timeline.impact_s is not None or timeline.conditions:
         incident = timeline.model_copy(update={"events": []})
