@@ -252,7 +252,12 @@ class FirmwareVerdictsCheck(Check):
             if end is None or end - t_back < FLEW_ON_S:
                 continue
             num = nxt[2]
-            name = mode_name(num) if isinstance(num, str) else mode_name(int(num), log.meta.vehicle_kind)
+            if isinstance(num, str):
+                name = mode_name(num)
+            elif isinstance(num, (int, float)):
+                name = mode_name(int(num), log.meta.vehicle_kind)
+            else:
+                name = "?"
             who = "pilot" if nxt[1] == 1 else "ground station"
             return [
                 make_finding(
