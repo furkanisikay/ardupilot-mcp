@@ -266,6 +266,13 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `firmware`, `events`: **a battery failsafe at the low level is a warning.** The "Battery
+  Failsafe" announcement and ERR FAILSAFE_BATT were always critical, but ArduPilot raises them for
+  both levels. The battery's own status line just before says which one fired ("Battery 1 is low"
+  or "is critical"); the low one, the planned land or return at the end of a pack, is now a
+  warning, while a critical line or no line keeps it critical. Benchmark logs 143837_0 and
+  145352_0, whose packs reached the low level after the flight had gone wrong for other reasons,
+  lose a false critical (25 to 23); 140954_0, which went on to the critical level, keeps its.
 - `vibration`: **a few seconds of flight ending in a crash is not critical vibration.** The "10%
   of the flight above 60 m/s^2" rule made a critical out of half a second of spikes when the
   flight lasted only a few seconds. The share now also needs 2 s above 60 m/s^2 in total, the same

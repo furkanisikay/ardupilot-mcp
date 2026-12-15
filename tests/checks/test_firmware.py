@@ -135,3 +135,14 @@ def test_every_firmware_verdict_gets_a_recommendation_for_its_own_subject():
         if rec.startswith("Check the sensors"):
             # Only estimator verdicts point at the sensors behind the estimate.
             assert any(k in v.title for k in ("EKF", "GPS", "dead reckoning")), v.title
+
+
+def test_a_battery_failsafe_at_the_low_level_is_a_warning():
+    # Benchmark logs 143837 and 145352: "Battery 1 is low" then the failsafe; the pack ran down.
+    low = _msgs((59.9, "Battery 1 is low 21.34V used 1682 mAh"), (60, "Battery Failsafe"))
+    f = [x for x in FirmwareVerdictsCheck().run(make_flight_log({"MSG": low})) if "battery" in x.title]
+    assert [x.severity for x in f] == [Severity.WARN]
+    # Benchmark log 140954: the low failsafe, then the critical one; the finding stays critical.
+    both = low + _msgs((119.9, "Battery 1 is critical 22.66V used 5982 mAh"), (120, "Battery Failsafe"))
+    f = [x for x in FirmwareVerdictsCheck().run(make_flight_log({"MSG": both})) if "battery" in x.title]
+    assert [x.severity for x in f] == [Severity.CRITICAL]

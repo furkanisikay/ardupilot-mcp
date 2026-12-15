@@ -41,6 +41,7 @@ from ..ardupilot_meta import (
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .firmware import low_battery_failsafe
 from .rcin import continued_auto
 from .util import make_finding
 from .vibration import trigger_note
@@ -48,6 +49,7 @@ from .vibration import trigger_note
 # LogErrorSubsystem::FAILSAFE_VIBE (AP_Logger.h): the vibration compensation switching on.
 ERR_FAILSAFE_VIBE = 29
 ERR_FAILSAFE_RADIO = 5
+ERR_FAILSAFE_BATT = 6
 
 # EV names that mark the key lifecycle of a flight (decoded via ev_name).
 # Verified against ArduPilot's LogEvent enum (AP_Logger.h, Copter-4.5.7): there is
@@ -199,6 +201,9 @@ class EventsCheck(Check):
                 subsys == ERR_FAILSAFE_RADIO and ecode != 0 and ts is not None and continued_auto(log, ts, ts)
             ):
                 # Copter flew the mission on (FS_OPTIONS continue in AUTO): the rcin check judges the loss.
+                sev = Severity.WARN
+            elif subsys == ERR_FAILSAFE_BATT and ts is not None and low_battery_failsafe(log, [ts]):
+                # The ECode does not say which level fired; the battery's status line does.
                 sev = Severity.WARN
             kind = "failsafe/critical fault" if critical else "subsystem error"
             detail = (

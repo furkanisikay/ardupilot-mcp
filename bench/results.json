@@ -4,23 +4,22 @@
   "scored": 40,
   "top1_hits": 25,
   "top3_hits": 33,
-  "logs_with_false_critical": 20,
-  "false_criticals_total": 25,
+  "logs_with_false_critical": 18,
+  "false_criticals_total": 23,
   "false_criticals_by_check": {
    "attitude": 14,
    "ekf": 5,
    "rcin": 2,
-   "power": 2,
    "events": 1,
    "gps": 1
   },
-  "false_criticals_before_impact": 20,
+  "false_criticals_before_impact": 18,
   "cause_scored": 41,
   "cause_top1": 22,
   "cause_top3": 30,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "43ffcc1-dirty"
+   "revision": "402ce48-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -465,14 +464,12 @@
     "motors",
     "thrust_loss"
    ],
-   "top_check": "power",
+   "top_check": "gps",
    "hit": false,
    "top3": false,
    "onset_check": "timing",
-   "false_criticals": [
-    "power"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -621,14 +618,12 @@
     "baro",
     "ekf"
    ],
-   "top_check": "power",
+   "top_check": "gps",
    "hit": false,
    "top3": false,
    "onset_check": "power",
-   "false_criticals": [
-    "power"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "cause_top1": false,
    "cause_top3": false
   },

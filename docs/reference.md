@@ -131,10 +131,10 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 | Check | Category | Vehicles | Logs | Needs | What it reports |
 |---|---|---|---|---|---|
 | `integrity` | integrity | all | `.bin` | — | Reports whether the log parsed cleanly, was truncated/partial, or stopped while armed. |
-| `rcin` | rc | all | `.bin`, `.tlog` | `RCIN` | Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels dropping to a low/no-pulse value together. |
 | `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE. |
-| `events` | events | all | `.bin`, `.tlog` | — | Errors, failsafes and the flight mode/event timeline from ERR/MODE/EV. |
 | `firmware` | events | all | `.bin`, `.tlog` | — | In-flight conclusions the autopilot logged itself: crash disarm, EKF failsafe, yaw imbalance, vibration compensation, and failsafe-driven mode changes (MODE.Rsn). |
+| `rcin` | rc | all | `.bin`, `.tlog` | `RCIN` | Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels dropping to a low/no-pulse value together. |
+| `events` | events | all | `.bin`, `.tlog` | — | Errors, failsafes and the flight mode/event timeline from ERR/MODE/EV. |
 | `ekf` | estimator | all | `.bin`, `.tlog` | — | EKF innovation/variance test ratios (XKF4/NKF4) per sensor. |
 | `power` | power | all | `.bin`, `.tlog` | — | Per-battery voltage vs failsafe thresholds, sudden brown-out drops and sag under load (BAT/CURR), plus flight-controller board voltage (POWR.Vcc). |
 | `gps` | gps | all | `.bin`, `.tlog` | `GPS` | GPS fix quality, satellite count and HDOP; update rate, reported accuracy and a vertical velocity lagging the altitude. |

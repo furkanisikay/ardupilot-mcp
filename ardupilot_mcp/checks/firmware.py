@@ -245,10 +245,13 @@ class FirmwareVerdictsCheck(Check):
                 # The captured number: a motor for thrust loss, a percentage for yaw imbalance.
                 samples["motor" if "Thrust Loss" in v.pattern.pattern else "value_pct"] = int(m.group(1))
             when = f" first at t={min(times):.1f}s" if times else ""
+            sev = v.severity
+            if v.title == "Firmware triggered a battery failsafe" and low_battery_failsafe(log, times):
+                sev = Severity.WARN
             out.append(
                 make_finding(
                     self.id,
-                    v.severity,
+                    sev,
                     v.title,
                     f'The autopilot logged "{first_text}"{when}'
                     + (f" ({len(seen)} times)" if len(seen) > 1 else "")
@@ -308,6 +311,36 @@ class FirmwareVerdictsCheck(Check):
                 )
             )
         return out
+
+
+# AP_BattMonitor::check_failsafes: "Battery %d is %s %.2fV used %.0f mAh", %s "low" or "critical",
+# sent just before the vehicle announces the failsafe and logs ERR FAILSAFE_BATT.
+_BATTERY_STATUS = re.compile(r"Battery \d+ is (low|critical)")
+BATTERY_STATUS_LOOKBACK_S = 1.0
+
+
+def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
+    """Whether every battery failsafe at ``times`` followed a "Battery N is low" line, none "is critical".
+
+    The low level's failsafe is the planned end of a pack (land or return), not an emergency. With
+    no status line, or no time, the level is unknown and the failsafe is not taken as the low one.
+    """
+    status: list[tuple[float, str]] = []
+    for r in log.get("MSG"):
+        text, ts = r.get("Message"), r.get("timestamp")
+        if (
+            isinstance(text, str)
+            and isinstance(ts, (int, float))
+            and (m := _BATTERY_STATUS.match(text.strip()))
+        ):
+            status.append((float(ts), m.group(1)))
+    if not times:
+        return False
+    for t in times:
+        near = {level for c, level in status if 0.0 <= t - c <= BATTERY_STATUS_LOOKBACK_S}
+        if near != {"low"}:
+            return False
+    return True
 
 
 def _recommendation(v: Verdict) -> str:

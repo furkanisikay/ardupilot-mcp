@@ -257,3 +257,15 @@ def test_a_failsafe_error_after_disarming_is_a_note():
     radio, batt = f["Error: RADIO (ECode 2)"], f["Error: FAILSAFE_BATT (ECode 1)"]
     assert radio.severity == Severity.INFO and "disarmed at the time" in radio.explanation
     assert batt.severity == Severity.CRITICAL  # the battery failsafe in flight stays critical
+
+
+def test_a_battery_failsafe_error_at_the_low_level_is_a_warning():
+    from tests.helpers import make_flight_log
+
+    ev = [{"TimeUS": 10_000_000, "Id": 10}]
+    err = [{"TimeUS": 50_000_000, "Subsys": 6, "ECode": 1}]
+    msg = [{"TimeUS": 50_000_000, "Message": "Battery 1 is low 10.58V used 3731 mAh"}]
+    f = [
+        x for x in EventsCheck().run(make_flight_log({"EV": ev, "ERR": err, "MSG": msg})) if "BATT" in x.title
+    ]
+    assert [x.severity for x in f] == [Severity.WARN]
