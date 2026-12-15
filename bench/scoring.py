@@ -67,6 +67,11 @@ _TITLE_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("ended while armed", "power_brownout"),
 )
 _TITLE_ROUTED = ("events", "firmware", "integrity")
+# Findings of other checks whose title names a cause beyond their check's categories.
+_TITLE_EXTRA: tuple[tuple[str, str, str], ...] = (
+    # motors: a yaw loop turning the wrong way is a frame type or motor direction set wrong.
+    ("motors", "against the controller", "configuration"),
+)
 # Events/firmware titles that mark the crash itself (ERR CRASH_CHECK, the crash-check
 # disarm, ModeReason 19). They name no cause, so they are never a false critical.
 _IMPACT_TITLES: tuple[str, ...] = ("CRASH_CHECK", "crash and disarmed", "crash failsafe")
@@ -76,7 +81,8 @@ def finding_categories(check_id: str, title: str) -> set[str]:
     """Label categories a finding points at."""
     if check_id in _TITLE_ROUTED:
         return {cat for key, cat in _TITLE_CATEGORIES if key.lower() in title.lower()}
-    return {cat for cat, checks in CATEGORY_CHECKS.items() if check_id in checks}
+    extra = {cat for check, key, cat in _TITLE_EXTRA if check == check_id and key.lower() in title.lower()}
+    return extra | {cat for cat, checks in CATEGORY_CHECKS.items() if check_id in checks}
 
 
 def is_impact_marker(check_id: str, title: str) -> bool:

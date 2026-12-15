@@ -53,6 +53,16 @@ def test_info_findings_do_not_count_as_the_top():
     assert s.hit
 
 
+def test_a_reversed_yaw_spin_names_a_configuration_cause():
+    title = "Yaw spin against the controller right after takeoff"
+    assert finding_categories("motors", title) == {
+        "configuration",
+        "thrust_loss_motor_esc",
+        "mechanical_frame",
+    }
+    assert "configuration" not in finding_categories("motors", "Motor 3 saturated")
+
+
 def test_events_finding_is_judged_by_its_subsystem():
     assert finding_categories("events", "Error: EKFCHECK (ECode 2)") == {"ekf"}
     assert finding_categories("events", "Error: FAILSAFE_RADIO (ECode 1)") == {"rc_failsafe_link"}

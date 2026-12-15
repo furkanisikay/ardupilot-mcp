@@ -30,7 +30,7 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import fraction_at_or_above, make_finding
+from .util import fraction_at_or_above, intervals_above, make_finding
 
 # Channels RCOU may carry; we only inspect the ones present and active.
 MOTOR_CHANNELS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8")
@@ -68,6 +68,20 @@ TRI_MOTOR_CHANNELS = ("C1", "C2", "C4")
 # same percentile stays within 0.07 of zero.
 YAW_BIAS_OUT = 0.15
 YAW_BIAS_SHARE = 0.90
+# Reversed yaw: with the props or motors turning the other way from what FRAME_TYPE says (a
+# props-out build on a props-in frame type, swapped motor directions), the yaw controller's
+# torque turns the copter the wrong way, so its correction feeds the error and the copter spins
+# up right after leaving the ground. Design choices: over YAW_REV_SMOOTH_S means of RATE, the
+# yaw rate and its demand point opposite ways, both beyond YAW_REV_MIN_DPS, with YOut on the
+# demand's side, for YAW_REV_MIN_S, starting within YAW_REV_TAKEOFF_S of takeoff, peaking at
+# YAW_REV_PEAK_DPS, in every flight of the log. Benchmark and 4 forum pools: 9 copter logs have
+# such stretches; only 144952_0 (props-out frame on FRAME_TYPE 1, both flights 1.1 s after
+# takeoff) has one within 2 s of takeoff, the next is 5.8 s after it and in one flight of two.
+YAW_REV_SMOOTH_S = 0.3
+YAW_REV_MIN_DPS = 30.0
+YAW_REV_MIN_S = 0.3
+YAW_REV_TAKEOFF_S = 2.0
+YAW_REV_PEAK_DPS = 90.0
 
 # Fraction of the flight a motor may spend saturated before it is a concern.
 SATURATION_WARN_FRACTION = 0.20
@@ -129,9 +143,9 @@ class MotorsCheck(Check):
         means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
         findings.extend(self._imbalance_findings(means))
         findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
-        yaw = _yaw_bias_finding(log)
-        if yaw is not None:
-            findings.append(yaw)
+        for yaw in (_yaw_reversed_finding(log), _yaw_bias_finding(log)):
+            if yaw is not None:
+                findings.append(yaw)
         return findings
 
     def _imbalance_findings(self, means: dict[str, float]) -> list[Finding]:
@@ -251,4 +265,80 @@ def _yaw_bias_finding(log: FlightLog) -> Finding | None:
         time_end_s=float(t[-1]),
         message_types=["RATE"],
         samples={"yaw_out_median": round(median, 3), "yaw_out_held": round(held, 3)},
+    )
+
+
+def _window_mean(t: np.ndarray, x: np.ndarray, width_s: float) -> np.ndarray:
+    """Mean of ``x`` over the ``width_s`` window centred on each sample."""
+    csum = np.concatenate(([0.0], np.cumsum(x)))
+    lo = np.searchsorted(t, t - width_s / 2, side="left")
+    hi = np.searchsorted(t, t + width_s / 2, side="right")
+    return (csum[hi] - csum[lo]) / np.maximum(hi - lo, 1)
+
+
+def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
+    """Every flight spinning up against the yaw demand right after takeoff."""
+    if not log.has("RATE"):
+        return None
+    t, rate = log.series("RATE", "Y")
+    _, demand = log.series("RATE", "YDes")
+    _, out = log.series("RATE", "YOut")
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 10:
+        return None
+    flights = intervals_above(t, flying.astype(float), 0.5)
+    rate_s = _window_mean(t, rate, YAW_REV_SMOOTH_S)
+    demand_s = _window_mean(t, demand, YAW_REV_SMOOTH_S)
+    out_s = _window_mean(t, out, YAW_REV_SMOOTH_S)
+    against = (
+        flying
+        & (rate_s * demand_s < 0)
+        & (np.abs(rate_s) >= YAW_REV_MIN_DPS)
+        & (np.abs(demand_s) >= YAW_REV_MIN_DPS)
+        & (np.sign(out_s) == np.sign(demand_s))
+    )
+    spins = []
+    for flight in flights:
+        hit = None
+        for iv in intervals_above(t, against.astype(float), 0.5, YAW_REV_MIN_S):
+            if flight.start_s <= iv.start_s <= flight.start_s + YAW_REV_TAKEOFF_S:
+                window = (t >= iv.start_s) & (t <= iv.end_s)
+                peak = float(np.max(np.abs(rate[window])))
+                if peak >= YAW_REV_PEAK_DPS:
+                    hit = (iv.start_s - flight.start_s, iv, peak)
+                    break
+        if hit is None:
+            return None
+        spins.append(hit)
+    if not spins:
+        return None
+    first = spins[0][1]
+    peak = max(s[2] for s in spins)
+    after = " and ".join(f"{s[0]:.1f} s" for s in spins)
+    frame_type = log.params.get("FRAME_TYPE")
+    frame_note = f" (FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
+    return make_finding(
+        "motors",
+        Severity.CRITICAL,
+        "Yaw spin against the controller right after takeoff",
+        f"{f'In each of the {len(spins)} flights' if len(spins) > 1 else 'In the flight'}, {after} after "
+        "leaving the ground, the copter yawed one way while the yaw demand and the yaw "
+        f"controller's output (RATE.YDes, RATE.YOut) pointed the other, up to {peak:.0f} deg/s. A yaw "
+        "correction that turns the copter the wrong way feeds its own error: the motors or props turn the "
+        f"opposite way from what the frame type{frame_note} assumes, for instance a props-out build on a "
+        "props-in frame type, or a motor spinning the wrong way.",
+        recommendation=(
+            "Before flying again, check each motor's spin direction and prop against the motor diagram for "
+            "FRAME_CLASS/FRAME_TYPE. A props-out build needs the matching reversed frame type (for X, FRAME_TYPE "
+            "18 'BetaFlightXReversed'); a single motor turning the wrong way is fixed by swapping two of its wires "
+            "or its ESC direction setting."
+        ),
+        time_start_s=float(first.start_s),
+        time_end_s=float(first.end_s),
+        message_types=["RATE"],
+        samples={
+            "flights": len(spins),
+            "peak_yaw_rate_dps": round(peak),
+            "after_takeoff_s": round(spins[0][0], 1),
+        },
     )

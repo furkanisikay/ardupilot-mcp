@@ -17,6 +17,16 @@ All notable changes to this project are documented here. The format is based on
   the recommendation with inspecting that motor. Every other copter lean finding in the benchmark
   and 29 forum logs shows the pattern for 0.2 s or less, or moving between corners, and gets no
   note; the benchmark is unchanged. The note never changes the severity.
+- `motors` (Copter): **a yaw spin against the controller right after takeoff** (CRITICAL). When,
+  in every flight of the log and within 2 s of leaving the ground, the copter yawed beyond 30 deg/s
+  one way for 0.3 s while the yaw demand and the yaw output (RATE.YDes, RATE.YOut) pointed the
+  other way, peaking at 90 deg/s or more, the yaw correction is feeding its own error: the motors
+  or props turn opposite to what FRAME_TYPE assumes. The recommendation names the reversed frame
+  types and the motor direction check. Benchmark log 144952_0 (a props-out build on FRAME_TYPE 1,
+  both flights spinning 1.1 s after takeoff, fixed with FRAME_TYPE 18) led with a pitch failure
+  and now leads with this. Across the benchmark and 4 forum pools (53 copter logs) no other log
+  fires; the nearest stretch starts 5.8 s after takeoff in one flight of two. The benchmark scorer
+  counts this title as naming a configuration cause as well as a motor one.
 - `gps`: **a receiver at the edge of 5 Hz whose late frames made it unhealthy** (WARN, timed).
   The slow-receiver warning needed the firmware's timing rule to fail for 10% of the armed time.
   Below that, a receiver is now reported when the rule failed at any moment (ArduPilot then shows

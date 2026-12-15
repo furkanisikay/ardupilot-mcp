@@ -221,3 +221,47 @@ def test_a_yaw_output_that_crosses_zero_is_balanced():
 
 def test_a_small_constant_yaw_output_is_balanced():
     assert not [x for x in MotorsCheck().run(_yaw_log([0.1] * 100)) if "Yaw imbalance" in x.title]
+
+
+def _spin_log(spin_at_s, flights=((0.0, 10.0),)):
+    # Benchmark log 144952_0: a props-out quad on FRAME_TYPE 1; 1.1 s after each takeoff the yaw
+    # demand and output went positive while the copter yawed negative, up to 193 deg/s.
+    t = [i * 0.02 for i in range(int(max(end for _, end in flights) / 0.02))]
+    y, yd, yo = [], [], []
+    for s in t:
+        spinning = any(
+            a <= s - start < a + 1.0 for start, a in zip((f[0] for f in flights), spin_at_s, strict=True)
+        )
+        y.append(-150.0 if spinning else 0.0)
+        yd.append(60.0 if spinning else 0.0)
+        yo.append(0.4 if spinning else 0.0)
+    rate = build_series(0.0, 50.0, Y=y, YDes=yd, YOut=yo)
+    rcou = build_series(0.0, 50.0, **{f"C{n}": [1500.0] * len(t) for n in range(1, 5)})
+    ev = []
+    for start, end in flights:
+        ev += [{"TimeUS": int(start * 1e6), "Id": 10}, {"TimeUS": int(end * 1e6) - 20_000, "Id": 11}]
+    return make_flight_log({"RCOU": rcou, "RATE": rate, "EV": ev}, params={"FRAME_CLASS": 1, "FRAME_TYPE": 1})
+
+
+def _spin(log):
+    return [
+        f for f in MotorsCheck().run(log) if f.title == "Yaw spin against the controller right after takeoff"
+    ]
+
+
+def test_a_yaw_spin_against_the_controller_at_takeoff_is_critical():
+    (f,) = _spin(_spin_log([1.0]))
+    assert f.severity == Severity.CRITICAL
+    assert f.evidence.time_start_s is not None and 0.9 <= f.evidence.time_start_s <= 1.2
+    assert f.evidence.samples["peak_yaw_rate_dps"] == 150
+    assert "FRAME_TYPE 1" in f.explanation
+
+
+def test_a_yaw_spin_later_in_flight_is_not_a_reversed_frame():
+    assert _spin(_spin_log([6.0])) == []
+
+
+def test_a_reversed_frame_spins_in_every_flight():
+    two = ((0.0, 5.0), (10.0, 15.0))
+    assert len(_spin(_spin_log([1.0, 1.0], two))) == 1
+    assert _spin(_spin_log([1.0, 3.5], two)) == []  # the second flight took off cleanly
