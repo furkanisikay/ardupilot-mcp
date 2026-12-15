@@ -52,6 +52,7 @@ CONTINUE_AUTO_SLACK_S = 1.5
 # Design choice: a loss after whose last window the vehicle kept flying this long did not end the
 # flight. Real logs: the RC losses that ended in a crash stopped 8.5-17 s before the log did; the
 # recovered ones flew on for 217-1065 s.
+MODE_REASON_RADIO_FAILSAFE = 3  # ModeReason::RADIO_FAILSAFE (AP_Vehicle/ModeReason.h)
 FLEW_ON_S = 60.0
 FLEW_ON_FRACTION = 0.9
 RECOVERED_TXT = (
@@ -290,7 +291,13 @@ def flew_on_after(log: FlightLog, end: float) -> bool:
     if after.size < 2 or after[-1] - end < FLEW_ON_S - 1.0:
         return False  # the log (or the attitude record) stopped too soon after
     flying = log.flying_mask(after)
-    return flying is not None and float(np.mean(flying)) >= FLEW_ON_FRACTION
+    if flying is None or float(np.mean(flying)) < FLEW_ON_FRACTION:
+        return False
+    # A flight the failsafe's own mode carried to its end was ended by the loss: Copter keeps that
+    # mode after the link returns until the pilot changes it (events.cpp failsafe_radio_off_event).
+    stop = next((b for a, b in log.armed_intervals() if a <= end <= b), np.inf)
+    modes = [r for r in log.get("MODE") if r.get("timestamp") is not None and float(r["timestamp"]) <= stop]
+    return not (modes and modes[-1].get("Rsn") == MODE_REASON_RADIO_FAILSAFE)
 
 
 def continued_auto(log: FlightLog, start_s: float, end_s: float) -> bool:

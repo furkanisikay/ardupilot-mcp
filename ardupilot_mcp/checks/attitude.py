@@ -31,6 +31,8 @@ additive.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..ardupilot_meta import mode_name
@@ -68,6 +70,19 @@ THRUST_ERROR_YAW_LIMIT_DEG = 30.0
 # Logged errors reach 45-48 deg at the cap (Euler angles of a leaning target), so from 44 deg on
 # the real heading was further off than the log shows.
 YAW_ERROR_CAP_DEG = 45.0
+# Before 4.5 the cap was AC_ATTITUDE_ACCEL_Y_CONTROLLER_MAX_RADSS / ATC_ANG_YAW_P, i.e. 120 deg / P.
+YAW_CAP_BEFORE_4_5_DEG = 120.0
+
+
+def yaw_error_cap(log: FlightLog) -> float:
+    """The largest lead (deg) the firmware lets the heading target keep over the actual heading."""
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    p = float(log.params.get("ATC_ANG_YAW_P", 0) or 0)
+    if m and (int(m[1]), int(m[2])) < (4, 5) and p > 0:
+        return YAW_CAP_BEFORE_4_5_DEG / p
+    return YAW_ERROR_CAP_DEG
+
+
 # Vehicles judged by that rule (Copter's crash_check runs for multirotors and helis alike).
 LEAN_KINDS = {"copter", "heli"}
 # Design choice: the airspeed note uses the last CTUN sample at most this old at the onset.
@@ -386,13 +401,14 @@ class AttitudeTrackingCheck(Check):
             worst = max(sustained_crit, key=lambda iv: (iv.peak, iv.duration_s))
             sev = Severity.WARN
             title = "Heading not held (yaw)"
+            cap = yaw_error_cap(log)
             msg = (
                 f"Yaw failed to track the demand for {worst.duration_s:.1f} s, error up to "
                 f"{worst.peak:.0f} deg"
                 + (
-                    f", the most the firmware lets its heading target lead the actual heading ({YAW_ERROR_CAP_DEG:.0f} "
+                    f", the most the firmware lets its heading target lead the actual heading ({cap:.0f} "
                     "deg): past it the target is dragged along, so the heading ran further off than this"
-                    if worst.peak >= YAW_ERROR_CAP_DEG - 1.0
+                    if worst.peak >= cap - 1.0
                     else ""
                 )
                 + ". A multirotor gives heading the lowest priority: the motor "

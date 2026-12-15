@@ -438,6 +438,16 @@ def test_a_heading_error_under_the_firmware_cap_is_quoted_as_it_is():
     assert "error up to 38 deg." in f[0].explanation
 
 
+def test_before_4_5_the_heading_cap_is_120_deg_over_the_yaw_angle_p():
+    # Copter-4.4.4 thrust_heading_rotation_angles: the cap is radians(120) / ATC_ANG_YAW_P.
+    yaw = [0.0] * 10 + [27.0] * 30 + [0.0] * 10
+    log = _copter(50, Yaw=yaw)
+    log.meta.firmware_version, log.params["ATC_ANG_YAW_P"] = "ArduCopter V4.4.4", 4.5
+    f = AttitudeTrackingCheck().run(log)
+    assert "lead the actual heading (27 deg)" in f[0].explanation
+    assert "error up to 27 deg." not in f[0].explanation
+
+
 def test_copter_near_90_deg_pitch_euler_differences_are_not_errors():
     # At -85 deg pitch, roll 30 / yaw -30 is within 3 deg of roll 0 / yaw 0: Euler roll and
     # yaw turn about nearly the same axis there, so their differences mean nothing.

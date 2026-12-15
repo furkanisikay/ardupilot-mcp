@@ -330,11 +330,13 @@ All notable changes to this project are documented here. The format is based on
   still flying a minute later, the loss did not end the flight. Forum log 142836, whose flight
   controller lost power 18 minutes after a 2.6 s loss, now leads with the recording that stopped
   in the air (benchmark: top finding 44 to 45, cause first 42 to 43 of 67, false criticals 37 to
-  35); RC losses that ended in a crash stopped 8.5-17 s before their logs did and stay critical.
-- `attitude`: **"Heading not held" at 45 degrees** no longer reads as the full error. The
-  firmware never lets its heading target lead the actual heading by more than 45 degrees and
-  drags the target along past that, so a logged error at the cap means the heading ran further
-  off. 11 of the 18 such findings on the forum logs sit at 45-48 degrees and now say so.
+  35); RC losses that ended in a crash stopped 8.5-17 s before their logs did and stay critical,
+  and so does a loss whose failsafe mode (RTL, LAND) was still flying the vehicle when it ended.
+- `attitude`: **"Heading not held" at the firmware's cap** no longer reads as the full error. The
+  firmware never lets its heading target lead the actual heading by more than 45 degrees (before
+  4.5, 120 degrees over ATC_ANG_YAW_P) and drags the target along past that, so a logged error at
+  the cap means the heading ran further off. 11 of the 18 such findings on the forum logs sit at
+  45-48 degrees and four older-firmware logs at their 27 or 33 degree cap; all now say so.
 - `flight_log`: **a log that opens already armed** after a refused arming is no longer read as
   armed from its first sample. When the log persists past a refused arming and the vehicle is
   armed later in that recording, the arm record can be missing; the armed span now starts at the

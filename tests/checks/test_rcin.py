@@ -183,7 +183,7 @@ def test_a_3_s_loss_with_a_failsafe_action_stays_critical():
     assert [x.severity for x in f] == [Severity.CRITICAL]
 
 
-def _recovered_loss(flown_s):
+def _recovered_loss(flown_s, modes=()):
     """The _flag_loss loss (10-13 s, radio failsafe raised and cleared), then ``flown_s`` of flight."""
     n = int((13.0 + flown_s) * 10)
     flags = [1.0 if not 100 <= i < 130 else 2.0 for i in range(n)]
@@ -196,6 +196,7 @@ def _recovered_loss(flown_s):
             "ERR": err,
             "MSG": msg,
             "EV": [{"TimeUS": 0, "Id": 10}],
+            "MODE": [{"TimeUS": int(t * 1e6), "Mode": m, "Rsn": r} for t, m, r in modes],
         },
         vehicle_kind="copter",
     )
@@ -216,3 +217,14 @@ def test_a_loss_the_vehicle_flew_on_from_for_minutes_is_a_warning():
     assert [x.severity for x in RCInputCheck().run(short_after)] == [Severity.CRITICAL]
     (fw,) = [x for x in FirmwareVerdictsCheck().run(short_after) if "radio failsafe" in x.title]
     assert fw.severity == Severity.CRITICAL
+
+
+def test_a_flight_the_failsafe_mode_carried_to_its_end_still_ended_on_the_loss():
+    # Copter stays in the failsafe's RTL after the link returns until the pilot changes mode.
+    rtl = [(10.0, 6, 3)]
+    stayed = _recovered_loss(90.0, rtl)
+    assert [x.severity for x in RCInputCheck().run(stayed)] == [Severity.CRITICAL]
+    (ev,) = [x for x in EventsCheck().run(stayed) if "FAILSAFE_RADIO (ECode 1)" in x.title]
+    assert ev.severity == Severity.CRITICAL
+    taken_back = _recovered_loss(90.0, [*rtl, (20.0, 5, 1)])
+    assert [x.severity for x in RCInputCheck().run(taken_back)] == [Severity.WARN]
