@@ -289,6 +289,23 @@ def test_a_pack_that_collapses_at_the_end_is_critical_before_the_timer_expires()
     assert len(crit) == 1 and crit[0].evidence.time_start_s == 30.0
 
 
+def test_a_load_sag_cut_short_by_the_end_of_the_log_is_not_a_low_battery():
+    # Forum log 143625: a full 4S pack sags 16.0 -> 13.4 V at 34 A in the last 6 s of a crash
+    # log, while the firmware's resting voltage stays at 15.1 V or more.
+    volts = [16.0] * 300 + [13.4] * 60
+    rest = [16.0] * 300 + [15.2] * 60
+    params = {"BATT_LOW_VOLT": 14.0, "BATT_CRT_VOLT": 13.0, "BATT_LOW_TIMER": 8.0}
+
+    def _threshold_findings(findings):
+        return [f for f in findings if f.title.startswith("Battery reached")]
+
+    bat = build_series(0.0, 10.0, Volt=volts, VoltR=rest, Curr=[34.0] * 360)
+    assert not _threshold_findings(PowerCheck().run(_log(bat, params=params)))
+    # A pack whose resting voltage fell too gave out before the timer expired.
+    bat = build_series(0.0, 10.0, Volt=volts, VoltR=[16.0] * 300 + [13.8] * 60, Curr=[34.0] * 360)
+    assert _threshold_findings(PowerCheck().run(_log(bat, params=params)))
+
+
 def test_a_low_run_does_not_span_a_disarmed_gap():
     # Each flight ends 3 s below BATT_LOW_VOLT; the 3 minutes between them are disarmed.
     volts = [16.0] * 270 + [13.8] * 30 + [13.8] * 1800 + [13.8] * 30 + [16.0] * 270

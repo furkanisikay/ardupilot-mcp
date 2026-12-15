@@ -291,6 +291,17 @@ class PowerCheck(Check):
         if log.never_armed:
             return []
         segments = log.armed_intervals() or [(-np.inf, np.inf)]
+        # The firmware's load-compensated resting voltage, when logged.
+        t_rest, (v_rest,) = (
+            log.series_many(src, ["VoltR"], inst) if "VoltR" in log.fields(src) else (None, (None,))
+        )
+
+        def rested_below(start: float, end: float, level: float) -> bool:
+            """Whether the resting voltage also reached ``level`` in the run (True when not logged)."""
+            if t_rest is None or v_rest is None:
+                return True
+            m = (t_rest >= start) & (t_rest <= end) & np.isfinite(v_rest)
+            return not m.any() or float(np.min(v_rest[m])) <= level
 
         def held_run(level: float) -> tuple[float, float, float] | None:
             """(start, time of the minimum, minimum) of the first run the failsafe would act on.
@@ -299,7 +310,9 @@ class PowerCheck(Check):
             BATT_LOW_TIMER seconds (AP_BattMonitor_Backend::update_failsafes), so a sag under
             load that recovers sooner does not count. A run of at least END_RUN_MIN_S that is
             still below the threshold when the armed period ends counts too: the pack gave
-            out before the timer could expire.
+            out before the timer could expire. That run needs the resting voltage (VoltR)
+            below the threshold as well when it is logged; otherwise it is a sag under load
+            cut short by the end of the log.
             """
             for a, b in segments:
                 inside = (times >= a) & (times <= b)
@@ -308,7 +321,11 @@ class PowerCheck(Check):
                     continue
                 for run in intervals_above(t, -v, -level - 1e-9):
                     held = run.duration_s >= timer
-                    at_end = float(t[-1]) - run.end_s < 1.0 and run.duration_s >= END_RUN_MIN_S
+                    at_end = (
+                        float(t[-1]) - run.end_s < 1.0
+                        and run.duration_s >= END_RUN_MIN_S
+                        and rested_below(run.start_s, run.end_s, level)
+                    )
                     if held or at_end:
                         in_run = (t >= run.start_s) & (t <= run.end_s)
                         i = int(np.argmin(np.where(in_run, v, np.inf)))

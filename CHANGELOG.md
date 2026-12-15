@@ -266,6 +266,13 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `power`: **a voltage sag under load cut short by the end of the log is not a low battery.** A
+  run below BATT_LOW_VOLT or BATT_CRT_VOLT that was still going when the log ended counted even
+  when the pack was full and only sagging under current. It now needs the firmware's resting
+  voltage (BAT.VoltR, when logged) below the threshold too. Forum log 143625_0 (a full 4S pack at
+  13.4 V under 34 A, resting voltage 15.1 V or more) loses its low-battery warning, so its
+  timeline now starts at the roll the ailerons could not hold; benchmark log 144952_0 loses one
+  as well. The benchmark numbers are unchanged.
 - `timeline`: **a vehicle that lay still and armed to the end of the log did not crash at the
   end.** The end of such a log was taken as the impact. When the first IMU and GPS show no motion
   for the last 5 s or more, the impact is the jolt of 40 m/s^2 or more in the 3 s before the
