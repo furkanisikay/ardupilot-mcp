@@ -38,6 +38,8 @@ to fix, not a loss of navigation. This only applies when GPS_AUTO_SWITCH != 0
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
@@ -67,6 +69,12 @@ HDOP_SENTINEL = 50.0
 # rides through on its inertial prediction. On the 48 benchmark crash logs every such run
 # in flight lasted either 0.2 s (one sample) or 4.4 s and more.
 LOSS_MIN_DURATION_S = 1.0
+
+# A pilot can switch the GPS off in flight with an aux switch (RCx_OPTION 65, GPS Disable).
+# The firmware announces every move as "RC%i: %s %s" (RC_Channel::read_aux), and while the
+# switch is HIGH AP_GPS::status() reports NO_FIX, which is what GPS.Status logs (Write_GPS).
+# Source: Copter-4.6.3 libraries/RC_Channel/RC_Channel.cpp, libraries/AP_GPS/AP_GPS.h.
+GPS_DISABLE_RE = re.compile(r"RC\d+: GPSDisable (HIGH|MIDDLE|LOW)$")
 
 
 # AP_GPS update-rate health (libraries/AP_GPS/AP_GPS.cpp, Copter-4.6.3): a frame more than
@@ -413,10 +421,33 @@ class GpsCheck(Check):
         first_fix_t = float(times[first_fix_i]) if first_fix_i < times.size else None
         post_times = times[first_fix_i:]
         post_status = status[first_fix_i:]
+        switched_off = _pilot_disabled(log, post_times)
+        post_status = np.where(switched_off, float(FIX_3D), post_status)
         # intervals_above on the *negated* status finds windows where Status < FIX_3D.
         loss_intervals = intervals_above(post_times, -post_status, float(-FIX_3D))
+        off_note = (
+            f" The pilot's GPS Disable switch had the receiver off for {_seconds(post_times, switched_off):.0f} s; "
+            "those windows are not counted."
+            if switched_off.any()
+            else ""
+        )
         if not loss_intervals:
-            return None
+            if not switched_off.any():
+                return None
+            off_times = post_times[switched_off]
+            return make_finding(
+                self.id,
+                Severity.INFO,
+                f"{label} switched off by the pilot in flight",
+                f"{label} reported no fix only while the pilot's GPS Disable switch (RCx_OPTION 65) was on, "
+                f"{_seconds(post_times, switched_off):.0f} s in all between t={off_times[0]:.1f}s and "
+                f"t={off_times[-1]:.1f}s. The firmware logs NO_FIX while that switch is high, whatever the "
+                "receiver sees, so this is a commanded GPS outage, not a receiver fault.",
+                time_start_s=float(off_times[0]),
+                time_end_s=float(off_times[-1]),
+                message_types=["GPS", "MSG"],
+                samples={"switched_off_s": round(_seconds(post_times, switched_off), 1)},
+            )
 
         min_after = safe_min(post_status) or 0.0
         t0 = loss_intervals[0].start_s
@@ -435,7 +466,8 @@ class GpsCheck(Check):
                 if lasting
                 else f"No dropout lasted {LOSS_MIN_DURATION_S:.0f} s; the EKF rides through a missing sample or "
                 "two on its inertial prediction."
-            ),
+            )
+            + off_note,
             recommendation="Investigate GPS dropout cause (interference, antenna, power) before relying on GPS modes again.",
             time_start_s=t0,
             time_end_s=t1,
@@ -570,3 +602,27 @@ class GpsCheck(Check):
                 "crit_threshold": HDOP_CRIT,
             },
         )
+
+
+def _pilot_disabled(log: FlightLog, times: np.ndarray) -> np.ndarray:
+    """Samples logged while a GPS Disable aux switch was HIGH, from the firmware's announcements."""
+    off = np.zeros(times.shape, dtype=bool)
+    since: float | None = None
+    for rec in log.get("MSG"):
+        text, ts = rec.get("Message"), rec.get("timestamp")
+        m = GPS_DISABLE_RE.match(text.strip()) if isinstance(text, str) else None
+        if m is None or ts is None:
+            continue
+        if m.group(1) == "HIGH":
+            since = float(ts) if since is None else since
+        elif since is not None:
+            off |= (times >= since) & (times < float(ts))
+            since = None
+    if since is not None:
+        off |= times >= since
+    return off
+
+
+def _seconds(times: np.ndarray, mask: np.ndarray) -> float:
+    """Total duration of the masked runs (sample spacing summed)."""
+    return sum(iv.duration_s for iv in intervals_above(times, mask.astype(float), 0.5))

@@ -393,3 +393,33 @@ def test_vertical_velocity_lag_is_judged_per_receiver():
     assert f.title == "GPS2 vertical velocity lags its altitude by 0.6 s"
     assert f.evidence.samples["in_use_share"] == 0.0
     assert "GPS2 was the receiver in use (GPS.U) for 0% of the flight" in f.explanation
+
+
+def _switched_log(msgs, status):
+    n = len(status)
+    recs = build_series(0.0, 5.0, Status=status, NSats=[12] * n, HDop=[0.8] * n)
+    return make_flight_log({"GPS": recs, "MSG": [{"TimeUS": int(t * 1e6), "Message": m} for t, m in msgs]})
+
+
+def test_gps_switched_off_by_the_pilot_is_not_a_fix_loss():
+    # GPS Disable aux switch HIGH at 4.0 s, LOW at 6.0 s; the firmware logs NO_FIX meanwhile.
+    log = _switched_log(
+        [(4.0, "RC14: GPSDisable HIGH"), (6.0, "RC14: GPSDisable LOW")], [3] * 20 + [1] * 10 + [3] * 20
+    )
+    findings = GpsCheck().run(log)
+    assert [f.severity for f in findings] == [Severity.INFO]
+    assert "switched off by the pilot" in findings[0].title
+    assert findings[0].evidence.time_start_s == 4.0
+    assert findings[0].evidence.samples["switched_off_s"] == 1.8  # samples 4.0 .. 5.8 s
+
+
+def test_a_fix_loss_outside_the_switch_window_stays_critical():
+    # Switched off 4-6 s, then a real loss 8-10 s with the switch LOW.
+    log = _switched_log(
+        [(4.0, "RC14: GPSDisable HIGH"), (6.0, "RC14: GPSDisable LOW")],
+        [3] * 20 + [1] * 10 + [3] * 10 + [1] * 10 + [3] * 10,
+    )
+    fix = [f for f in GpsCheck().run(log) if "lost 3D fix" in f.title]
+    assert fix and fix[0].severity == Severity.CRITICAL
+    assert fix[0].evidence.time_start_s == 8.0
+    assert "GPS Disable switch" in fix[0].explanation

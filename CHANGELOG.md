@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `gps`: **a GPS the pilot switched off is not a lost fix.** With a GPS Disable aux switch
+  (RCx_OPTION 65) high, ArduPilot logs GPS.Status as NO_FIX whatever the receiver sees, and it
+  announces every switch move ("RC14: GPSDisable HIGH"). Those windows no longer count as a fix
+  loss; when nothing else is left, an info finding says how long the pilot had the GPS off, and a
+  real loss outside them stays critical and says the switched-off time was left out. Forum log
+  146546 (a VIO copter flying with the GPS switched off for most of the flight) led with "GPS lost
+  3D fix" (critical, 398 s); it now leads with the roll failure the expert explained. No benchmark
+  log uses the switch, so the benchmark is unchanged.
 - `gps`: **a vertical velocity that lags the receiver's own altitude** (WARN, per receiver). In
   10 s windows of flight with vertical motion, the climb rate of GPS.Alt is lined up with GPS.VZ;
   when every window (at least three) needs VZ shifted 0.3 s or more later, the finding names the
