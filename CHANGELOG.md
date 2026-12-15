@@ -46,6 +46,20 @@ All notable changes to this project are documented here. The format is based on
   crashes and forum 128317's dive into the ground (sinking 5.1-13.2 m/s, jolts 71-92 m/s^2), and
   nothing else: a MANUAL glide-in with the throttle cut (2.4 m/s, 43 m/s^2) is not marked. The
   other crashes have no such stop in the log. Benchmark log 142491_1 now names its cause first.
+- Incident timeline (Plane): **a plane log that ends in a dive** has its impact at the end of the
+  recording. When the last second of an armed plane's log still shows the first GPS receiver, with
+  a 3D fix, at 8 m/s or more and sinking 4 m/s or more, the recording stopped within a fraction of
+  a second of the impact, before or after it (a caveat says so). Such logs carry no arm records at
+  all (LOG_DISARMED=0), so "log ended while armed" could not mark them. It marks 4 of the 5 labelled
+  plane crashes the stop rule misses (117787_0, 117787_1, 137589_1, 141884_0: 18.9-39.5 m/s,
+  sinking 6.5-67.2 m/s), so the timeline now has an impact for 7 of the 8 labelled crashes. The
+  other 13 benchmark and forum plane logs (and forum VTOL crash 146120_0) end at rest, at most
+  0.2 m/s on the 8 that did not crash and 0.9 m/s on any, so this rule leaves them alone; none of
+  them ends in normal flight, so that case is untested on real logs. 143223_0 stays unmarked: its
+  GPS had no fix during the 3 s flight and the IMU jolt was 39 m/s^2. Checked afterwards on 30
+  newer forum logs: it marks three plane crashes (143625, 143698 and 33501's nose dive) and no
+  other log. It leaves every benchmark score unchanged: the impact is the last moment of the log,
+  so only one finding (an EKF warning in 117787_0's last sample) starts after it.
 - `attitude` (Copter, heli): a lean warning or critical now says when it **began as an uncommanded
   oscillation**: at least four roll- or pitch-rate swings in alternating directions (RATE, averaged
   to 10 Hz, each above 30 deg/s) running into it while the attitude target moved less than 15 deg.

@@ -9,7 +9,8 @@ by ordering events in time. It never claims causation; it only says what came
 first and what came after.
 
 * **Impact**: the earliest of an ERR CRASH_CHECK onset (Subsys 12), the firmware's
-  "Crash: Disarming" message, or the log ending while still armed.
+  "Crash: Disarming" message, or the log ending while still armed; on a plane also a hard
+  touchdown after the flare, an abrupt stop from flying speed, or a log that ends mid-dive.
 * **Onset**: the earliest anomaly while armed and before the impact: a firmware
   verdict message, a failsafe-driven mode change (MODE.Rsn), an ERR onset, or the
   start of a WARN/CRITICAL finding.
@@ -25,6 +26,7 @@ import numpy as np
 
 from .ardupilot_meta import ERR_EKF_PRIMARY, err_subsystem_name, ev_name, mode_name
 from .checks.firmware import FAILSAFE_REASONS, verdict_for
+from .checks.gps import FIX_3D
 from .flight_log import FlightLog
 from .model import Finding, IncidentTimeline, Severity, TimelineEvent
 
@@ -52,6 +54,14 @@ STOP_WINDOW_S = 2.5
 STOP_JOLT_MS2 = 40.0
 STOP_SINK_MS = 4.0
 STOP_SINK_LOOKBACK_S = 3.0
+# Design choice: a plane log that stops while the plane is still flying and sinking stopped within
+# a fraction of a second of the impact (before or after it), so the end of the recording is the
+# impact: in its last END_DIVE_WINDOW_S the first GPS receiver, holding a 3D fix, read a ground
+# speed of STOP_FROM_MS or more and a descent of STOP_SINK_MS or more. Measured on the same Plane logs: 4 of the 5 labelled
+# crashes the stop rule misses end so (18.9-39.5 m/s, sinking 6.5-67.2 m/s); every other log ends
+# at rest (0.9 m/s at most), so no log that ends in normal flight was there to test against.
+END_DIVE_WINDOW_S = 1.0
+END_DIVE_LABEL = "log ended in a dive at flying speed"
 GRAVITY = 9.80665
 
 
@@ -184,6 +194,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     telemetry_cut = ended_armed and log.is_telemetry
     if ended_armed and not telemetry_cut and log.meta.duration_s is not None:
         impacts.append((float(log.meta.duration_s), "log ended while armed"))
+    elif (dive := _plane_ended_in_dive(log, armed, never_armed)) is not None:
+        impacts.append((dive, END_DIVE_LABEL))
 
     for f in findings:
         # A hard touchdown at the end of the log's last automatic landing (checks/landing.py).
@@ -238,7 +250,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             e.phase = "onset"
         else:
             e.phase = "after_onset"
-    if impact_label == "log ended while armed":
+    if impact_label in ("log ended while armed", END_DIVE_LABEL):
         events.append(TimelineEvent(time_s=impact_s, source="log", label=impact_label, phase="impact"))
     order = {"before_onset": 0, "onset": 1, "after_onset": 2, "impact": 3, "after_impact": 4, "unknown": 5}
     events.sort(key=lambda e: (e.time_s if e.time_s is not None else float("inf"), order[e.phase]))
@@ -254,6 +266,12 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         )
     if impact is not None and impact[1] == "log ended while armed":
         caveats.append("The impact time is the end of the recording; the real event may be slightly earlier.")
+    if impact is not None and impact[1] == END_DIVE_LABEL:
+        caveats.append(
+            "The recording stopped while the plane was still flying fast and descending, so the impact "
+            "time is the end of the recording; the plane hit the ground within a fraction of a second "
+            "of it, before or after."
+        )
     if telemetry_cut:
         caveats.append(
             "The telemetry stopped while the vehicle was armed; that is the radio link or the ground "
@@ -272,6 +290,22 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         events=events,
         caveats=caveats,
     )
+
+
+def _plane_ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never_armed: bool) -> float | None:
+    """The end of the log when an armed plane's recording stopped at flying speed while sinking."""
+    end = log.meta.duration_s
+    if log.meta.vehicle_kind != "plane" or log.is_telemetry or end is None or not log.has("GPS"):
+        return None
+    gps = log.instances("GPS")
+    t, (spd, vz, fix) = log.series_many("GPS", ["Spd", "VZ", "Status"], gps[0] if gps else None)
+    last = (t >= end - END_DIVE_WINDOW_S) & (fix >= FIX_3D)
+    # The armed check is on the log's end: the last GPS stamp can fall a little after it.
+    if not last.any() or not _in_armed(float(end), armed, never_armed):
+        return None
+    if float(np.max(spd[last])) >= STOP_FROM_MS and float(np.max(vz[last])) >= STOP_SINK_MS:
+        return float(end)
+    return None
 
 
 def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> float | None:

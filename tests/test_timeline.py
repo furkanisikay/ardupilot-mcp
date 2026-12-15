@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ardupilot_mcp.orchestrator import diagnose
-from ardupilot_mcp.timeline import build_timeline
+from ardupilot_mcp.timeline import END_DIVE_LABEL, build_timeline
 from tests.helpers import build_series, make_flight_log
 
 ARMED = [{"TimeUS": 5_000_000, "Id": 10}]
@@ -200,3 +200,53 @@ def test_second_gps_at_rest_is_not_a_stop():
     )
     tl = build_timeline(log, diagnose(log).findings)
     assert tl.impact_basis != "abrupt stop from flying speed"
+
+
+def _plane_dive_log(
+    spd_end: float = 25.0, sink_end: float = 7.0, fix: int = 3, gps_n: int = 300, ev: list[dict] | None = None
+):
+    # LOG_DISARMED=0 and no arm records, like the real crash logs: armed for the whole log.
+    n = 300  # 30 s at 10 Hz; the IMU runs to the end, the GPS for its first gps_n samples
+    spd = [15.0] * (gps_n - 10) + [spd_end] * 10
+    vz = [0.0] * (gps_n - 10) + [sink_end] * 10
+    return make_flight_log(
+        {
+            "GPS": build_series(0.0, 10.0, Spd=spd, VZ=vz, Status=[fix] * gps_n),
+            "IMU": build_series(0.0, 10.0, AccZ=[-9.8] * n),
+        }
+        | ({"EV": ev} if ev else {}),
+        params={"LOG_DISARMED": 0},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+        firmware_version="ArduPlane V4.5.7",
+    )
+
+
+def test_plane_log_ending_in_a_dive_is_the_impact():
+    tl = build_timeline(_plane_dive_log(), [])
+    assert tl.impact_basis == END_DIVE_LABEL
+    assert tl.impact_s is not None and abs(tl.impact_s - 29.9) < 1e-6
+    assert not tl.log_ended_armed  # no arm records: arming at the end is not known
+    assert any(e.label == END_DIVE_LABEL and e.phase == "impact" for e in tl.events)
+    assert any("still flying fast and descending" in c for c in tl.caveats)
+
+
+def test_plane_log_ending_at_rest_or_level_has_no_dive_impact():
+    assert build_timeline(_plane_dive_log(spd_end=0.2, sink_end=0.0), []).impact_s is None  # landed
+    assert build_timeline(_plane_dive_log(sink_end=0.5), []).impact_s is None  # level flight
+
+
+def test_plane_dive_needs_a_3d_fix_and_a_gps_to_the_end():
+    assert build_timeline(_plane_dive_log(fix=1), []).impact_s is None  # speeds without a fix
+    assert build_timeline(_plane_dive_log(gps_n=200), []).impact_s is None  # the receiver stopped at 20 s
+
+
+def test_telemetry_ending_in_a_dive_is_not_the_impact():
+    log = _plane_dive_log()
+    log.meta.source = "tlog"  # the radio link stopping, not the vehicle
+    assert build_timeline(log, []).impact_s is None
+
+
+def test_plane_dive_after_a_disarm_is_not_the_impact():
+    log = _plane_dive_log(ev=ARMED + [{"TimeUS": 28_000_000, "Id": 11}])  # disarmed at 28 s, end at 29.9 s
+    assert build_timeline(log, []).impact_s is None
