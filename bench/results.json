@@ -1,27 +1,29 @@
 {
  "summary": {
-  "logs": 65,
-  "scored": 58,
-  "top1_hits": 40,
-  "top3_hits": 51,
-  "logs_with_false_critical": 22,
-  "false_criticals_total": 29,
+  "logs": 74,
+  "scored": 66,
+  "top1_hits": 43,
+  "top3_hits": 55,
+  "logs_with_false_critical": 26,
+  "false_criticals_total": 37,
   "false_criticals_by_check": {
-   "attitude": 19,
-   "ekf": 4,
-   "rcin": 2,
+   "attitude": 20,
+   "ekf": 5,
+   "rcin": 3,
+   "vibration": 3,
+   "firmware": 2,
    "events": 1,
-   "firmware": 1,
-   "vibration": 1,
-   "motors": 1
+   "motors": 1,
+   "gps": 1,
+   "thrust_loss": 1
   },
-  "false_criticals_before_impact": 24,
-  "cause_scored": 59,
-  "cause_top1": 40,
-  "cause_top3": 47,
+  "false_criticals_before_impact": 32,
+  "cause_scored": 67,
+  "cause_top1": 41,
+  "cause_top3": 49,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "1942ad3-dirty"
+   "revision": "e682aef-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -1173,6 +1175,163 @@
    "false_criticals_before_impact": 0,
    "cause_top1": true,
    "cause_top3": true
+  },
+  {
+   "id": "143061_0",
+   "category": "tuning_oscillation",
+   "expected": [
+    "attitude"
+   ],
+   "top_check": "esc",
+   "hit": false,
+   "top3": false,
+   "onset_check": "ekf",
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "cause_top1": false,
+   "cause_top3": false
+  },
+  {
+   "id": "142836_0",
+   "category": "power_brownout",
+   "expected": [
+    "power"
+   ],
+   "top_check": "rcin",
+   "hit": false,
+   "top3": true,
+   "onset_check": "vibration",
+   "false_criticals": [
+    "rcin"
+   ],
+   "false_criticals_before_impact": 1,
+   "cause_top1": false,
+   "cause_top3": true
+  },
+  {
+   "id": "140907_0",
+   "category": "thrust_loss_motor_esc",
+   "expected": [
+    "esc",
+    "motors",
+    "thrust_loss"
+   ],
+   "top_check": "attitude",
+   "hit": false,
+   "top3": false,
+   "onset_check": "attitude",
+   "false_criticals": [
+    "firmware"
+   ],
+   "false_criticals_before_impact": 1,
+   "cause_top1": false,
+   "cause_top3": false
+  },
+  {
+   "id": "121336_0",
+   "category": "pilot_error",
+   "expected": [],
+   "top_check": "gps",
+   "hit": null,
+   "top3": null,
+   "onset_check": "gps",
+   "false_criticals": [
+    "gps",
+    "thrust_loss",
+    "ekf",
+    "vibration",
+    "vibration"
+   ],
+   "false_criticals_before_impact": 5,
+   "cause_top1": null,
+   "cause_top3": null
+  },
+  {
+   "id": "127472_0",
+   "category": "compass_interference",
+   "expected": [
+    "calibration",
+    "circling",
+    "compass"
+   ],
+   "top_check": "timing",
+   "hit": false,
+   "top3": false,
+   "onset_check": "timing",
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "cause_top1": false,
+   "cause_top3": false
+  },
+  {
+   "id": "135472_0",
+   "category": "thrust_loss_motor_esc",
+   "expected": [
+    "esc",
+    "motors",
+    "thrust_loss"
+   ],
+   "top_check": "thrust_loss",
+   "hit": true,
+   "top3": true,
+   "onset_check": "thrust_loss",
+   "false_criticals": [
+    "attitude"
+   ],
+   "false_criticals_before_impact": 1,
+   "cause_top1": true,
+   "cause_top3": true
+  },
+  {
+   "id": "139585_0",
+   "category": "configuration",
+   "expected": [
+    "calibration",
+    "config",
+    "landing",
+    "param_audit",
+    "prearm",
+    "sensors"
+   ],
+   "top_check": null,
+   "hit": false,
+   "top3": false,
+   "onset_check": null,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "cause_top1": false,
+   "cause_top3": false
+  },
+  {
+   "id": "135358_0",
+   "category": "tuning_oscillation",
+   "expected": [
+    "attitude"
+   ],
+   "top_check": "attitude",
+   "hit": true,
+   "top3": true,
+   "onset_check": "attitude",
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "cause_top1": false,
+   "cause_top3": false
+  },
+  {
+   "id": "101517_0",
+   "category": "mechanical_frame",
+   "expected": [
+    "attitude",
+    "motors"
+   ],
+   "top_check": "attitude",
+   "hit": true,
+   "top3": true,
+   "onset_check": "attitude",
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "cause_top1": false,
+   "cause_top3": false
   }
  ]
 }

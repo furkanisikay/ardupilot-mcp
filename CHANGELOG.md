@@ -607,6 +607,16 @@ All notable changes to this project are documented here. The format is based on
   in the first three on 6. Totals: 65 logs, cause first on 39 and in the top three on 43 of 59.
   A quadplane compass thread (139172) was left out: its pilot found the cause, not a helper
   reading the log.
+- `bench`: **nine more labelled flights** from nine forum threads: a copter whose oscillation on
+  default rate gains probably overheated its ESCs (143061_0), a flight controller that lost power
+  (142836_0), a quadplane motor that lost thrust (140907_0), a wall-contact copter brought down by
+  a pilot error on an under-tuned pitch axis (121336_0, scored for false criticals only), compass
+  interference behind EKF errors (127472_0), a motor failure (135472_0), a harmonic notch with the
+  wrong throttle reference (139585_0), a half-finished pitch tune (135358_0) and a motor mount that
+  lost its screw and turned in flight (101517_0). Scored as they stood, before any change for
+  them: the cause is first on 1 of the 8 scored and in the first three on 2. Totals: 74 logs,
+  cause first on 41 and in the top three on 49 of 67. A quadplane stall thread (140451) was left
+  out: the helper listed weight, balance, wind and the pitch tune as possible causes.
 - `param_audit` (Copter, heli): the compass-less yaw source finding is **critical when the heading
   jumped in flight**. The finding warns that without a yaw source the heading can jump once the
   EKF finds it; when the log shows that reset in flight (EV EKF_YAW_RESET), the finding is
