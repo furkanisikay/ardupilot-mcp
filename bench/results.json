@@ -2,24 +2,23 @@
  "summary": {
   "logs": 47,
   "scored": 40,
-  "top1_hits": 26,
+  "top1_hits": 27,
   "top3_hits": 33,
-  "logs_with_false_critical": 18,
-  "false_criticals_total": 23,
+  "logs_with_false_critical": 17,
+  "false_criticals_total": 22,
   "false_criticals_by_check": {
    "attitude": 14,
    "ekf": 5,
    "rcin": 2,
-   "events": 1,
-   "gps": 1
+   "events": 1
   },
-  "false_criticals_before_impact": 18,
+  "false_criticals_before_impact": 17,
   "cause_scored": 41,
-  "cause_top1": 23,
+  "cause_top1": 24,
   "cause_top3": 31,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "87aa7ea-dirty"
+   "revision": "4ae8843-dirty"
   },
   "unavailable": [
    "144203_1",
@@ -770,15 +769,13 @@
     "baro",
     "ekf"
    ],
-   "top_check": "gps",
-   "hit": false,
+   "top_check": "ekf",
+   "hit": true,
    "top3": true,
-   "onset_check": "gps",
-   "false_criticals": [
-    "gps"
-   ],
-   "false_criticals_before_impact": 1,
-   "cause_top1": false,
+   "onset_check": "ekf",
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "cause_top1": true,
    "cause_top3": true
   },
   {

@@ -77,14 +77,15 @@ LOSS_MIN_DURATION_S = 1.0
 # Source: Copter-4.6.3 libraries/RC_Channel/RC_Channel.cpp, libraries/AP_GPS/AP_GPS.h.
 GPS_DISABLE_RE = re.compile(r"RC\d+: GPSDisable (HIGH|MIDDLE|LOW)$")
 
-# The EKF announces when it starts navigating on a source other than GPS: "EKF3 IMU%u fusing
-# optical flow", "... is using external nav data", "... is using range beacons". A receiver
-# with no fix on such a vehicle (indoors, on flow) is not the position source it flew on.
+# The EKF announces the source it starts navigating on: "EKF3 IMU%u is using GPS", "... fusing
+# optical flow", "... is using external nav data", "... is using range beacons". When it named
+# another source and never the GPS (indoors, on flow), the GPS was not what the flight flew on.
 # Source: Copter-4.6.3 libraries/AP_NavEKF3/AP_NavEKF3_Control.cpp (setAidingMode) and
 # AP_NavEKF3_OptFlowFusion.cpp (FuseOptFlow).
 OTHER_AIDING_RE = re.compile(
     r"EKF3 IMU\d+ (fusing optical flow|is using external nav data|is using range beacons)"
 )
+USING_GPS_RE = re.compile(r"EKF3 IMU\d+ is using GPS")
 
 
 # AP_GPS update-rate health (libraries/AP_GPS/AP_GPS.cpp, Copter-4.6.3): a frame more than
@@ -235,6 +236,7 @@ class GpsCheck(Check):
         receivers = [i for i in insts if i < BLENDED_INSTANCE] or insts
         multi = len(receivers) > 1
         findings: list[Finding] = []
+        other = _other_aiding(log)
         for inst in receivers:
             label = f"GPS{inst + 1}" if multi else "GPS"
             for sub in (self._fix_finding, self._sats_finding, self._hdop_finding):
@@ -244,6 +246,12 @@ class GpsCheck(Check):
                 if multi:
                     f.evidence.samples["gps_instance"] = inst
                     self._downgrade_if_covered(log, f, inst, receivers)
+                if other:
+                    f.severity = Severity.INFO
+                    f.explanation += (
+                        f" The EKF navigated on {other} and never announced using the GPS, so the "
+                        "GPS was not the position source this flight relied on."
+                    )
                 findings.append(f)
             for extra in (
                 self._rate_finding(log, inst, label),
@@ -466,20 +474,13 @@ class GpsCheck(Check):
         if achieved.size == 0:
             # Never reached a 3D fix at all.
             worst = safe_max(status) or 0.0
-            other = _other_aiding(log)
             return make_finding(
                 self.id,
-                Severity.INFO if other else Severity.WARN,
+                Severity.WARN,
                 f"{label} never achieved a 3D fix",
                 f"{label} Status never reached {FIX_3D} (3D fix) across {status.size} samples; "
                 f"the best fix type seen was {int(worst)}. Without a 3D fix the GPS cannot "
-                "supply usable position to the EKF."
-                + (
-                    f" The EKF reported navigating on another source ({other}), so the GPS was not "
-                    "the position source this flight relied on."
-                    if other
-                    else ""
-                ),
+                "supply usable position to the EKF.",
                 recommendation="Check antenna placement and interference; allow more time/clear sky to acquire a fix before flying.",
                 time_start_s=float(times[0]) if times.size else None,
                 time_end_s=float(times[-1]) if times.size else None,
@@ -699,10 +700,12 @@ def _pilot_disabled(log: FlightLog, times: np.ndarray) -> np.ndarray:
 
 
 def _other_aiding(log: FlightLog) -> str | None:
-    """The non-GPS source the EKF announced it navigated on, if any."""
-    for rec in log.get("MSG"):
-        text = rec.get("Message")
-        m = OTHER_AIDING_RE.search(text) if isinstance(text, str) else None
+    """The non-GPS source the EKF announced it navigated on, unless it also announced the GPS."""
+    texts = [t for t in (rec.get("Message") for rec in log.get("MSG")) if isinstance(t, str)]
+    if any(USING_GPS_RE.search(t) for t in texts):
+        return None
+    for t in texts:
+        m = OTHER_AIDING_RE.search(t)
         if m:
             return m.group(1).removeprefix("fusing ").removeprefix("is using ")
     return None

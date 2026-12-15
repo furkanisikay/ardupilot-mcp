@@ -483,3 +483,15 @@ def test_no_fix_on_a_vehicle_navigating_on_optical_flow_is_info():
     assert [f.title for f in findings] == ["GPS never achieved a 3D fix"]
     assert findings[0].severity == Severity.INFO
     assert "optical flow" in findings[0].explanation
+
+
+def test_satellite_loss_on_a_vehicle_navigating_on_optical_flow_is_info():
+    # The EKF fused flow and never announced the GPS: a satellite drop is not a navigation fault.
+    recs = build_series(0.0, 5.0, Status=[3] * 25 + [1] * 25, NSats=[10] * 25 + [0] * 25, HDop=[1.0] * 50)
+    msg = [{"TimeUS": 1_000_000, "Message": "EKF3 IMU0 fusing optical flow"}]
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
+    assert findings and all(f.severity == Severity.INFO for f in findings)
+    # Once the EKF also said it used the GPS, the same loss is judged as before.
+    msg.append({"TimeUS": 2_000_000, "Message": "EKF3 IMU0 is using GPS"})
+    findings = GpsCheck().run(make_flight_log({"GPS": recs, "MSG": msg}))
+    assert any(f.severity == Severity.CRITICAL for f in findings)
