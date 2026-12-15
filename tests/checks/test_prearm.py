@@ -195,3 +195,29 @@ def test_an_arm_refusal_is_a_warning():
         _msg_log([(1_000_000, "Arm: Battery below minimum arming voltage")])
     )
     assert [f.severity for f in findings] == [Severity.WARN]
+
+
+def _armed_after(messages, arm_us, params=None):
+    recs = [{"TimeUS": t, "Message": m} for t, m in messages]
+    return make_flight_log({"MSG": recs, "EV": [{"TimeUS": arm_us, "Id": 10}]}, params=params)
+
+
+def test_an_arming_refusal_cleared_by_a_later_arm_is_a_note():
+    log = _armed_after([(1_000_000, "PreArm: GPS 1: Bad fix")], 5_000_000)
+    (f,) = StartupMessagesCheck().run(log)
+    assert f.severity == Severity.INFO
+    assert f.title == "Startup note: PreArm: GPS 1: Bad fix"
+    assert "armed at 4.0 s" in f.explanation  # times start at the first record (1 s)
+
+
+def test_an_arming_refusal_stays_a_warning_with_arming_checks_reduced():
+    # With some checks off the vehicle can arm while the refusal still holds.
+    log = _armed_after([(1_000_000, "PreArm: GPS 1: Bad fix")], 5_000_000, params={"ARMING_CHECK": 0})
+    (f,) = StartupMessagesCheck().run(log)
+    assert f.severity == Severity.WARN
+
+
+def test_an_arming_refusal_after_the_last_arm_stays_a_warning():
+    log = _armed_after([(9_000_000, "PreArm: Battery 1 below minimum arming voltage")], 5_000_000)
+    (f,) = StartupMessagesCheck().run(log)
+    assert f.severity == Severity.WARN

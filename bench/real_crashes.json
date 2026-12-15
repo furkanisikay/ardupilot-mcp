@@ -508,7 +508,7 @@
    "rationale": "The roll stick centre (about 1385 us) did not match RC1_TRIM (1495), so the quad always saw a left-roll input; recalibrating the radio fixed it.",
    "cause": [
     [
-     "config|rcin",
+     "config|rcin|calibration",
      "trim|centre|center|dead.?zone"
     ]
    ]
@@ -788,8 +788,8 @@
    "rationale": "A yaw stick/trim offset beyond the RC4 deadzone (trim 1529 with the stick at about 1509) gave a constant yaw input, so the nose pointed away from the track during Auto legs.",
    "cause": [
     [
-     "config|rcin",
-     "trim|dead.?zone"
+     "config|rcin|calibration",
+     "trim|centre|center|dead.?zone"
     ]
    ]
   },
@@ -878,8 +878,8 @@
    "rationale": "Roll and yaw RC inputs sat outside TRIM plus or minus the deadzone, so Loiter saw constant stick input and drifted and yawed; recalibrating the radio stopped the drift, and the remaining yaw has the same cause.",
    "cause": [
     [
-     "config|rcin",
-     "trim|dead.?zone"
+     "config|rcin|calibration",
+     "trim|centre|center|dead.?zone"
     ]
    ]
   },
@@ -900,8 +900,8 @@
    "rationale": "Roll and yaw RC inputs sat outside TRIM plus or minus the deadzone, so Loiter saw constant stick input and drifted and yawed; recalibrating the radio stopped the drift, and the remaining yaw has the same cause.",
    "cause": [
     [
-     "config|rcin",
-     "trim|dead.?zone"
+     "config|rcin|calibration",
+     "trim|centre|center|dead.?zone"
     ]
    ]
   },

@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `calibration` (Copter, heli): **a stick that rests outside its trim deadzone**. ArduPilot reads
+  no input while a stick is within RCn_TRIM +/- RCn_DZ; a resting stick outside that band is a
+  constant roll, pitch or yaw command, so Loiter drifts and the nose turns away in Auto. The
+  finding names each channel, where it rests and for how much of the armed time. It is the
+  labelled cause of four benchmark logs (143210_0, 145232_0, 145429_0, 145429_1) and appears on
+  no other benchmark log.
 - `attitude` (Plane): a critical now says when the **rate controller's integrator held the surface
   against the demand**. The roll and pitch controllers command the aileron and elevator as the sum
   of their P, I, D and FF terms (PIDR / PIDP); when the I term pointed the other way and outweighed
@@ -299,6 +305,11 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- A pre-arm refusal ("PreArm: ...", "Arm: ...") followed by a successful arm, with every
+  arming check enabled, is now an INFO note: the firmware armed only once the check passed, so
+  it says nothing about the flight. Such lines topped the report of logs whose real cause came
+  later (145232_0, 143955_0). With ARMING_CHECK other than 1, or after the last arm, it stays
+  a warning.
 - **Report order: an explanation comes before what it explains.** A finding can now name other
   findings as its explanation (`explained_by`), and the report lists each of those just in
   front of it, whatever their severity. The first link: a Plane loss of control that began

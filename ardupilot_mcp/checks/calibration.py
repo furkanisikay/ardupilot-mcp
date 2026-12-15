@@ -25,6 +25,14 @@ milligauss) is a direct quality signal:
 A compass instance ``n`` is only considered when at least one of its OFS params
 is present in the log and neither ``COMPASS_USE{n}`` nor ``COMPASS_ENABLE`` is 0.
 
+Radio stick centres (Copter, heli)
+----------------------------------
+A stick the pilot is not touching rests at its centre. ArduPilot reads no input while the stick
+is within RCn_TRIM +/- RCn_DZ (``RC_Channel::pwm_to_angle_dz_trim``); outside it, the stick
+commands roll, pitch or yaw. A centre outside that band (a radio calibrated with its trims
+elsewhere, or trims moved on the transmitter later) is a constant input: Loiter drifts, the
+nose turns away during Auto legs. Flagged WARN, see :data:`STICK_REST_SHARE`.
+
 Accelerometer (INFO only)
 -------------------------
 If INS_ACCSCAL_X/Y/Z are all exactly 1.0 and INS_ACCOFFS_X/Y/Z are all exactly
@@ -35,6 +43,8 @@ Informational, because the vehicle can still fly; just worth noting.
 from __future__ import annotations
 
 import math
+
+import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
@@ -48,6 +58,22 @@ LARGE_OFFSET_MGAUSS = 600.0
 # Accelerometer factory-default sentinels: scale exactly 1.0, offset exactly 0.0.
 ACC_DEFAULT_SCALE = 1.0
 ACC_DEFAULT_OFFSET = 0.0
+
+# Copter's default RCn_DZ for the roll, pitch and yaw channels (Copter::default_dead_zones,
+# ArduCopter/radio.cpp, Copter-4.6.3); a helicopter's yaw default is 15.
+STICK_DZ_DEFAULT = {"roll": 20, "pitch": 20, "yaw": 20}
+HELI_YAW_DZ_DEFAULT = 15
+# Design choice: the stick is "at rest" within this many microseconds of its most common armed
+# value (receiver jitter); a rest more than STICK_REST_MAX_OFFSET_US from the trim is a held
+# deflection, not a centre.
+STICK_REST_JITTER_US = 5
+STICK_REST_MAX_OFFSET_US = 150
+# Design choice: the stick rested outside TRIM +/- DZ for at least this share of the armed time.
+# Benchmark: the four logs labelled with a trim/centre mismatch (143210_0, 145232_0, 145429_0,
+# 145429_1) score 0.05-0.86 on the labelled channel; no other benchmark log has a channel
+# above 0.
+STICK_REST_SHARE = 0.05
+_STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
 # (instance number, OFS prefix, USE param, DEV_ID param)
@@ -70,6 +96,9 @@ class CalibrationCheck(Check):
         findings: list[Finding] = []
         findings.extend(self._compass_findings(log))
         findings.extend(self._accel_findings(log))
+        stick = _stick_rest_finding(log)
+        if stick is not None:
+            findings.append(stick)
         return findings
 
     # -- compass offsets -----------------------------------------------------
@@ -198,3 +227,58 @@ class CalibrationCheck(Check):
                 samples={"acc_scale_x": 1.0, "acc_offset_x": 0.0},
             )
         ]
+
+
+def _stick_rest_finding(log: FlightLog) -> Finding | None:
+    """A Copter or heli whose roll, pitch or yaw stick rested outside RCn_TRIM +/- RCn_DZ."""
+    kind = log.meta.vehicle_kind
+    if kind not in ("copter", "heli") or not log.has("RCIN"):
+        return None
+    p = log.params
+    off: list[str] = []
+    samples: dict[str, float] = {}
+    first: float | None = None
+    for axis, rcmap, default_ch in _STICKS:
+        ch = int(p.get(rcmap, default_ch))
+        trim = p.get(f"RC{ch}_TRIM")
+        t, v = log.series("RCIN", f"C{ch}")
+        armed = log.armed_mask(t) if t.size else None
+        if trim is None or armed is None or not armed.any():
+            continue
+        t, v = t[armed], v[armed]
+        default_dz = HELI_YAW_DZ_DEFAULT if kind == "heli" and axis == "yaw" else STICK_DZ_DEFAULT[axis]
+        dz = p.get(f"RC{ch}_DZ", default_dz)
+        values, counts = np.unique(np.round(v), return_counts=True)
+        rest = float(values[np.argmax(counts)])
+        if abs(rest - trim) > STICK_REST_MAX_OFFSET_US:
+            continue
+        outside = (np.abs(v - rest) <= STICK_REST_JITTER_US) & ((v < trim - dz) | (v > trim + dz))
+        share = float(np.mean(outside))
+        if share < STICK_REST_SHARE:
+            continue
+        off.append(
+            f"{axis} (RC{ch}: rests at {rest:.0f} us, RC{ch}_TRIM {trim:.0f} +/- RC{ch}_DZ {dz:.0f}, "
+            f"{share * 100:.0f}% of the armed time)"
+        )
+        samples[f"{axis}_rest_us"] = rest
+        samples[f"{axis}_trim_us"] = float(trim)
+        samples[f"{axis}_rest_outside_share"] = round(share, 2)
+        t0 = float(t[np.argmax(outside)])
+        first = t0 if first is None else min(first, t0)
+    if not off:
+        return None
+    axes = ", ".join(o.split(" ")[0] for o in off)
+    return make_finding(
+        "calibration",
+        Severity.WARN,
+        f"Stick rests outside its trim deadzone ({axes})",
+        "With the stick released, ArduPilot reads no input only within RCn_TRIM +/- RCn_DZ. "
+        + "; ".join(o[0].upper() + o[1:] for o in off)
+        + ". Outside that band the resting stick is a constant input: the vehicle drifts or turns "
+        "in modes that take stick input, and Auto takes yaw from it.",
+        recommendation="Recalibrate the radio (with the transmitter trims centred) so RCn_TRIM matches where "
+        "each stick rests, or centre the transmitter trims.",
+        time_start_s=first,
+        message_types=["RCIN", "PARM"],
+        samples=samples,
+    )

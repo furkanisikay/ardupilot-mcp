@@ -139,13 +139,20 @@ class StartupMessagesCheck(Check):
         total = len(notable)
         capped = notable[:MAX_FINDINGS]
         findings: list[Finding] = []
+        arms = _arm_times(log)
         for idx, (text, ts, sev) in enumerate(capped):
             label = self._label(text)
+            cleared = _cleared_by(text, ts, arms, log)
+            if cleared is not None:
+                sev = Severity.INFO
             kind = "warning" if sev is Severity.WARN else "note"
             explanation = f'The firmware logged: "{text}". ' + (
                 "This is a pre-arm / configuration / health message the autopilot "
                 "emitted itself; review it before flying."
                 if sev is Severity.WARN
+                else f"The vehicle armed at {cleared:.1f} s with every arming check enabled, so the "
+                "condition had cleared by then; it says nothing about the flight that followed."
+                if cleared is not None
                 else "This is a status note the autopilot emitted; usually informational "
                 "(an anomaly it auto-corrected, a reset, or an info-level event)."
             )
@@ -220,3 +227,23 @@ class StartupMessagesCheck(Check):
         clean = text.strip().replace("\r", " ").replace("\n", " ")
         clean = " ".join(clean.split())
         return clean if len(clean) <= 80 else clean[:77] + "..."
+
+
+def _arm_times(log: FlightLog) -> list[float]:
+    """When the vehicle armed, from the armed intervals."""
+    return [a for a, _ in log.armed_intervals()]
+
+
+def _cleared_by(text: str, ts: float | None, arms: list[float], log: FlightLog) -> float | None:
+    """The arming time that cleared an arming refusal logged before it, else None.
+
+    With every arming check enabled (ARMING_CHECK 1, the default) the firmware arms only
+    once each check passes (AP_Arming::arm), so a "PreArm:"/"Arm:" refusal followed by an
+    arm had cleared. With some checks off (any other value) the refusal may still hold.
+    """
+    if ts is None or not _is_arming_failure(text.strip().lower()):
+        return None
+    if log.params.get("ARMING_CHECK", 1) != 1:
+        return None
+    later = [a for a in arms if a > ts]
+    return later[0] if later else None

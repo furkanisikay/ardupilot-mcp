@@ -257,3 +257,56 @@ def test_an_unused_compass_is_not_judged():
         }
     )
     assert findings == []
+
+
+def _sticks(roll, yaw, params, kind="copter"):
+    from tests.helpers import build_series
+
+    n = len(roll)
+    rcin = build_series(0.0, 10.0, C1=roll, C2=[1500.0] * n, C3=[1300.0] * n, C4=yaw)
+    return make_flight_log(
+        {"RCIN": rcin, "EV": [{"TimeUS": 0, "Id": 10}]},
+        params=params,
+        vehicle_type="ArduCopter",
+        vehicle_kind=kind,
+    )
+
+
+_TRIMS = {"RC1_TRIM": 1500.0, "RC2_TRIM": 1500.0, "RC4_TRIM": 1500.0}
+
+
+def test_a_stick_resting_outside_its_trim_deadzone_is_a_warning():
+    roll = [1470.0] * 80 + [1300.0] * 20  # rests 30 us below the trim, beyond RC1_DZ 20
+    f = [x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, _TRIMS)) if "Stick" in x.title]
+    assert [x.title for x in f] == ["Stick rests outside its trim deadzone (roll)"]
+    assert f[0].severity == Severity.WARN
+    assert f[0].evidence.samples["roll_rest_us"] == 1470.0
+    assert f[0].evidence.samples["roll_rest_outside_share"] == 0.8
+
+
+def test_a_stick_resting_inside_its_deadzone_is_clean():
+    roll = [1485.0] * 100  # 15 us off, inside RC1_DZ 20
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, _TRIMS)) if "Stick" in x.title
+    ]
+
+
+def test_a_set_deadzone_param_is_used():
+    roll = [1470.0] * 100
+    params = {**_TRIMS, "RC1_DZ": 40.0}
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, params)) if "Stick" in x.title
+    ]
+
+
+def test_a_held_full_deflection_is_not_a_centre():
+    roll = [1900.0] * 100  # 400 us from the trim: a held stick, not a centre
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, _TRIMS)) if "Stick" in x.title
+    ]
+
+
+def test_planes_are_not_judged_for_stick_centres():
+    roll = [1470.0] * 100
+    log = _sticks(roll, [1500.0] * 100, _TRIMS, kind="plane")
+    assert not [x for x in CalibrationCheck().run(log) if "Stick" in x.title]
