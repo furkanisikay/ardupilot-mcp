@@ -18,10 +18,10 @@
   "false_criticals_before_impact": 22,
   "cause_scored": 41,
   "cause_top1": 18,
-  "cause_top3": 24,
+  "cause_top3": 25,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "f88eba6"
+   "revision": "5d989d9"
   },
   "unavailable": [
    "144203_1",
@@ -755,7 +755,7 @@
    ],
    "false_criticals_before_impact": 1,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "145616_0",
