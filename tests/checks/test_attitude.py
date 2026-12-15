@@ -753,3 +753,71 @@ def test_copter_corner_pattern_right_after_take_off_is_not_a_thrust_loss():
     f = AttitudeTrackingCheck().run(_corner_copter(arm_s=4.0))
     assert f and "corner_motor" not in f[0].evidence.samples
     assert "lost thrust" not in f[0].title
+
+
+def _plane_log(*, flat_s=6.0, ail=0.0, mode=5, ss=0.001, gps_spd=18.0, params=None):
+    # 2 s level, then roll diverges 40 deg from DesRoll for flat_s, then 2 s level again.
+    n_div = int(flat_s * 10)
+    roll = [0.0] * 20 + [40.0] * n_div + [0.0] * 20
+    n = len(roll)
+    zeros = [0.0] * n
+    att = build_series(
+        0.0, 10.0, DesRoll=zeros, Roll=roll, DesPitch=zeros, Pitch=zeros, DesYaw=zeros, Yaw=zeros
+    )
+    aetr = build_series(0.0, 10.0, Ail=[0.0] * 20 + [ail] * n_div + [0.0] * 20, SS=[ss] * n)
+    messages = {
+        "ATT": att,
+        "AETR": aetr,
+        "CTUN": build_series(0.0, 10.0, As=zeros),
+        "GPS": build_series(0.0, 5.0, Spd=[gps_spd] * (n // 2)),
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+    }
+    return make_flight_log(
+        messages,
+        params={"AIRSPEED_MIN": 9.0} if params is None else params,
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+
+
+def _roll(log):
+    return next(f for f in AttitudeTrackingCheck().run(log) if "(roll)" in f.title)
+
+
+def test_plane_flat_ailerons_with_speed_scaler_floor_are_named():
+    # 146120_0: FBWA, AETR.Ail ~0 and AETR.SS = 0.001 while the GPS speed was 18 m/s.
+    f = _roll(_plane_log())
+    assert f.severity == Severity.CRITICAL
+    assert f.evidence.samples["roll_surfaces_flat_s"] >= 5.0
+    assert f.evidence.samples["speed_scaler"] == 0.001
+    assert f.evidence.samples["gps_speed_mps"] == 18.0
+    assert "AETR" in f.evidence.message_types
+    assert "speed scaler" in f.explanation
+
+
+def test_plane_flat_ailerons_without_scaler_floor_are_reported_alone():
+    f = _roll(_plane_log(ss=1.0))
+    assert f.evidence.samples["roll_surfaces_flat_s"] >= 5.0
+    assert "speed_scaler" not in f.evidence.samples
+
+
+def test_plane_scaler_floor_at_low_ground_speed_is_not_named():
+    # A low-speed VTOL-assisted hover: the floor is the firmware working as designed.
+    f = _roll(_plane_log(gps_spd=3.0))
+    assert "roll_surfaces_flat_s" not in f.evidence.samples
+
+
+def test_plane_moving_ailerons_are_not_flagged():
+    f = _roll(_plane_log(ail=-4500.0))
+    assert "roll_surfaces_flat_s" not in f.evidence.samples
+
+
+def test_plane_flat_ailerons_in_vtol_modes_are_not_flagged():
+    # QSTABILIZE flies on the VTOL motors and holds the surfaces at low airspeed by design.
+    f = _roll(_plane_log(mode=17))
+    assert "roll_surfaces_flat_s" not in f.evidence.samples
+
+
+def test_plane_brief_flat_ailerons_are_not_flagged():
+    f = _roll(_plane_log(flat_s=2.0))
+    assert "roll_surfaces_flat_s" not in f.evidence.samples

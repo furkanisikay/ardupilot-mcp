@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (Plane): a roll critical now says when **the roll surfaces were not correcting**:
+  the aileron output (`AETR.Ail`, before the flaperon/elevon mixers) stayed within 5% of neutral
+  for 3 s or more while roll was over 15 deg off its target in a fixed-wing mode. When the speed
+  scaler (`AETR.SS`) sat at its 0.001 floor while the GPS ground speed was above `AIRSPEED_MIN`,
+  it names that too: ArduPlane holds the surfaces in VTOL-assisted flight when the airspeed
+  estimate is low, and the estimate (`CTUN.As`) was near 0. Forum log 146120 (a Y3 tilt-rotor
+  with no airspeed sensor that rolled in 12 s after switching to FBWA) now says so, with the
+  estimate at 0.0 m/s and the ground speed at 17 m/s; its flaperons only reproduced the flat
+  aileron. On the other 28 plane logs of the benchmark and pools the longest such run was
+  0.3 s. The note never changes the severity; the benchmark is unchanged.
 - `attitude` (Copter, heli): a lean warning or critical now **names the motor that lost thrust**
   when one corner fell at full output: just before the lean error passed 30 deg, that motor was
   at full output and the opposite one at minimum for at least 0.3 s, yet the body kept turning

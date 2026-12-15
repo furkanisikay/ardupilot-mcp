@@ -23,7 +23,10 @@ heading is the first thing a saturated or failing motor gives up.
 
 Enrichment: if ``RCOU`` motor outputs were saturated (any of C1..C4 averaging
 above ~1950 us) during the worst divergence window, the craft was likely simply
-underpowered for the demand, and we say so. This is deterministic and additive.
+underpowered for the demand, and we say so. On a plane, an aileron output (``AETR.Ail``)
+held near neutral while roll was off target is named, with the speed scaler (``AETR.SS``)
+when it sat at its floor at a ground speed above AIRSPEED_MIN. This is deterministic and
+additive.
 """
 
 from __future__ import annotations
@@ -112,6 +115,23 @@ PLANE_Q_MODES = {17, 18, 19, 20, 21, 22, 23, 25}  # QSTABILIZE..QACRO, LOITER_AL
 # not pull out, and the benchmark's 117787_0 and 137589_1), and in no flight that ended normally.
 INTEGRATOR_WINDOW_S = 1.5
 INTEGRATOR_HELD_FRACTION = 0.75
+# AETR.Ail is the aileron output in centidegrees, constrained to +-4500 before the flaperon
+# and elevon mixers (ArduPlane/servos.cpp flaperon_update, Plane-4.7.0). Design choice: an
+# aileron within AILERON_FLAT_FRACTION of full travel for SURFACES_FLAT_MIN_S, while roll is
+# more than WARN_DEG off target in a mode where the fixed-wing controller tracks it, is a
+# roll surface that is not correcting. Validation on all 29 plane logs of the benchmark and
+# pools: the longest such run on a working aircraft was 0.3 s; on forum 146120 (a tilt-rotor
+# whose flaperons stayed at trim in FBWA until it rolled in) 7.5 s.
+AILERON_FULL_SCALE = 4500.0
+AILERON_FLAT_FRACTION = 0.05
+SURFACES_FLAT_MIN_S = 3.0
+# Plane::calc_speed_scaler (ArduPlane/Attitude.cpp, same in Plane-4.6.3 and 4.7.0) drops the
+# speed scaler towards 0.001 at zero airspeed in VTOL modes and VTOL-assisted flight when the
+# airspeed estimate is below AIRSPEED_MIN / 2, which holds the surfaces near neutral. A logged
+# AETR.SS at or below SPEED_SCALER_FLOOR is that floor. Design choice: it is named only when
+# the GPS ground speed was above AIRSPEED_MIN, where a near-zero airspeed estimate is wrong;
+# at hover speed the floor is the firmware working as designed, and nothing is said.
+SPEED_SCALER_FLOOR = 0.01
 # A copter lean finding that starts as roll or pitch rate swinging back and forth while the attitude
 # target stays put was not a demand the aircraft failed to follow: the controller was overcorrecting
 # (too much gain or too little filtering for the airframe, or a flexible frame feeding back into the
@@ -450,6 +470,12 @@ class AttitudeTrackingCheck(Check):
                 msg += held[0]
                 samples.update(held[1])
                 types.append("PIDR" if axis == "roll" else "PIDP")
+            flat = _plane_surfaces_note(log, axis, t0, t1)
+            if flat is not None:
+                msg += flat[0]
+                samples.update(flat[1])
+                rec += flat[2]
+                types += [m for m in flat[3] if m not in types]
         if axis_errs is not None and worst is not None:
             win = (times >= worst.start_s) & (times <= worst.end_s)
             for name, e in axis_errs.items():
@@ -764,6 +790,78 @@ def _plane_integrator_note(
         "other_terms_toward_deg": round(rest_deg, 1),
         "integrator_held_fraction": round(frac, 2),
     }
+
+
+def _plane_surfaces_note(
+    log: FlightLog, axis: str, t0: float | None, t1: float | None
+) -> tuple[str, dict[str, float], str, list[str]] | None:
+    """Text, samples, advice and message types when a plane's aileron stayed flat while roll was off target."""
+    if axis != "roll" or t0 is None or t1 is None or "Ail" not in log.fields("AETR"):
+        return None
+    times, (des, act) = log.series_many("ATT", ["DesRoll", "Roll"])
+    win = (times >= t0) & (times <= t1)
+    times, err = times[win], np.abs(act[win] - des[win])
+    flat = (
+        (err > WARN_DEG)
+        & (np.abs(_held(log, "AETR", "Ail", times)) < AILERON_FLAT_FRACTION * AILERON_FULL_SCALE)
+        & ~log.mode_mask(times, PLANE_NO_TARGET_MODES | PLANE_Q_MODES)
+    )
+    flying = log.flying_mask(times)
+    if flying is not None:
+        flat &= flying
+    runs = intervals_above(times, flat.astype(float), 0.5, min_duration_s=SURFACES_FLAT_MIN_S)
+    if not runs:
+        return None
+    run = max(runs, key=lambda iv: iv.duration_s)
+    text = (
+        f" The aileron output (AETR.Ail) stayed within {AILERON_FLAT_FRACTION * 100:.0f}% of full travel for "
+        f"{run.duration_s:.1f} s while roll was more than {WARN_DEG:.0f} deg off its target: the roll surfaces "
+        "were not correcting."
+    )
+    samples = {"roll_surfaces_flat_s": round(run.duration_s, 1)}
+    rec = " Check on the ground that the ailerons follow the roll stick in FBWA."
+    types = ["AETR"]
+    inside = times[(times >= run.start_s) & (times <= run.end_s)]
+    gps = log.instances("GPS")
+    scaler = _median(_held(log, "AETR", "SS", inside))
+    aspd = _median(_held(log, "CTUN", "As", inside))
+    gspd = _median(_held(log, "GPS", "Spd", inside, gps[0] if gps else None))
+    vmin = log.params.get("AIRSPEED_MIN", log.params.get("ARSPD_FBW_MIN"))  # renamed in Plane 4.5
+    if scaler is None:
+        return None
+    if scaler > SPEED_SCALER_FLOOR:
+        return text, samples, rec, types
+    if aspd is None or gspd is None or vmin is None or gspd <= vmin:
+        return None  # the floor at hover speed is the firmware holding the surfaces by design
+    text += (
+        f" The speed scaler (AETR.SS) sat at its floor ({scaler:.3f}), which the firmware applies in VTOL "
+        "modes and VTOL-assisted flight when the airspeed estimate is below half AIRSPEED_MIN: the estimate "
+        f"(CTUN.As) was {aspd:.1f} m/s while the GPS ground speed was {gspd:.1f} m/s."
+    )
+    samples.update(
+        speed_scaler=round(scaler, 4), airspeed_est_mps=round(aspd, 1), gps_speed_mps=round(gspd, 1)
+    )
+    rec = (
+        " An airspeed estimate far below the ground speed held the surfaces: fit an airspeed sensor or find "
+        "why the synthetic estimate stayed low, then confirm the surfaces move in a VTOL-assisted transition."
+    )
+    return text, samples, rec, types + ["CTUN", "GPS"]
+
+
+def _held(
+    log: FlightLog, mtype: str, field: str, times: np.ndarray, instance: int | None = None
+) -> np.ndarray:
+    """``field`` as last logged at or before each of ``times`` (NaN before its first sample)."""
+    src_t, src_v = log.series(mtype, field, instance)
+    if src_t.size == 0:
+        return np.full(times.shape, np.nan)
+    idx = np.searchsorted(src_t, times, side="right") - 1
+    return np.where(idx >= 0, src_v[np.maximum(idx, 0)], np.nan)
+
+
+def _median(values: np.ndarray) -> float | None:
+    values = values[np.isfinite(values)]
+    return float(np.median(values)) if values.size else None
 
 
 def _lag_time_s(log: FlightLog, axis: str, step: float, gap: float) -> float:
