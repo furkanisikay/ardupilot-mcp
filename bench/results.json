@@ -18,10 +18,10 @@
   "false_criticals_before_impact": 25,
   "cause_scored": 41,
   "cause_top1": 15,
-  "cause_top3": 21,
+  "cause_top3": 23,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "982a141"
+   "revision": "e30220d"
   },
   "unavailable": [
    "144203_1",
@@ -83,11 +83,11 @@
    "top_check": "attitude",
    "hit": true,
    "top3": true,
-   "onset_check": "ekf",
+   "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "132194_0",
@@ -253,7 +253,7 @@
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "141884_0",
