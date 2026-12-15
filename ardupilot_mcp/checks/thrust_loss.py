@@ -24,6 +24,12 @@ requires holds for at least ``THRUST_LOSS_CHECK_TRIGGER_SEC``:
 * the vehicle is flying (land detector / armed), so spool-up and a crashed airframe
   are not judged.
 
+The firmware's check needs the throttle at 90% or more, so on a copter with power to spare a
+motor that quits brings it down before the check can fire. When neither the firmware nor the
+gated signature saw it, the same motor pattern (without the throttle, descent and attitude
+gates) followed within ``LOST_AFTER_S`` by a lean error past ``CRASH_CHECK_ANGLE_DEVIATION_DEG``
+is reported CRITICAL, naming the first motor that showed it.
+
 Sources (Copter-4.6.3): ArduCopter/crash_check.cpp (thrust_loss_check and its
 constants), libraries/AP_Motors/AP_MotorsMatrix.cpp (frame geometry,
 check_for_failed_motor), libraries/AP_Motors/AP_MotorsMulticopter.cpp (MOTB
@@ -175,7 +181,8 @@ class ThrustLossCheck(Check):
     vehicles = {"copter", "heli"}
     description = (
         "Firmware thrust-loss detection (message, ERR, MOTB thrust boost) and the same signature in the "
-        "motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle."
+        "motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle, or "
+        "the same outputs followed by a loss of attitude below the firmware's throttle gate."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:

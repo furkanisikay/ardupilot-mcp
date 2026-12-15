@@ -99,7 +99,10 @@ class MotorsCheck(Check):
     # they are control surfaces, on a rover throttle/steering — "motor balance"
     # is meaningless there and would be a false positive.
     vehicles = {"copter"}
-    description = "Per-motor PWM output balance and saturation from RCOU (multirotor only)."
+    description = (
+        "Per-motor PWM output balance and saturation from RCOU, a constant yaw correction, a yaw loop "
+        "reversed at takeoff, and a hover throttle above the usual range (multirotor only)."
+    )
 
     @staticmethod
     def _motor_channels(log: FlightLog) -> tuple[list[str], bool]:
