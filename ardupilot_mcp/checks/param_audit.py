@@ -95,7 +95,7 @@ def _p(params: dict[str, float], name: str) -> float | None:
     return float(v) if v is not None else None
 
 
-def _throttle_notch_reference(p: dict[str, float]) -> list[Finding]:
+def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
     """A throttle-tracking harmonic notch whose reference throttle is far above the hover throttle.
 
     AP_Vehicle::update_throttle_notch sets the notch to FREQ * sqrt(throttle / REF), and the
@@ -103,13 +103,21 @@ def _throttle_notch_reference(p: dict[str, float]) -> list[Finding]:
     With REF at twice the hover throttle or more (1, its default, is the usual case), the notch
     sits at its lowest frequency through hover and ordinary flight instead of following the motors.
     """
+    p = log.params
     hover = _p(p, "MOT_THST_HOVER")
+    # MOT_THST_HOVER is stale when learning is off: the throttle actually flown must agree.
+    times, tho = log.series("CTUN", "ThO")
+    flying = log.flying_mask(times)
+    if flying is not None:
+        tho = tho[flying]
+    tho = tho[np.isfinite(tho)]
+    flown = float(np.median(tho)) if tho.size else None
     out: list[Finding] = []
     for pre in ("INS_HNTCH_", "INS_HNTC2_"):
         ref = _p(p, pre + "REF")
         if not _p(p, pre + "ENABLE") or _p(p, pre + "MODE") != NOTCH_MODE_THROTTLE or not ref or not hover:
             continue
-        if ref < NOTCH_REF_HOVER_RATIO * hover:
+        if ref < NOTCH_REF_HOVER_RATIO * hover or (flown is not None and ref < NOTCH_REF_HOVER_RATIO * flown):
             continue
         out.append(
             make_finding(
@@ -146,6 +154,7 @@ class ParamAuditCheck(Check):
             if log.meta.vehicle_kind != "heli":
                 out.extend(self._rate_gains(p))
         out.extend(self._contradictions(p, multirotor))
+        out.extend(_throttle_notch_reference(log) if multirotor else [])
         if log.meta.vehicle_kind in ("copter", None):
             out.extend(self._voltage_compensation(log))
         if log.meta.vehicle_kind == "copter":
@@ -593,7 +602,6 @@ class ParamAuditCheck(Check):
                     samples={"ins_hntch_freq": 0.0},
                 )
             )
-        out.extend(_throttle_notch_reference(p) if multirotor else [])
         if _p(p, "FENCE_ENABLE"):
             amax = _p(p, "FENCE_ALT_MAX")
             rad = _p(p, "FENCE_RADIUS")

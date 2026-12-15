@@ -21,6 +21,8 @@ Watched parameters:
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..ardupilot_meta import (
@@ -31,6 +33,7 @@ from ..ardupilot_meta import (
     RC_OPTIONS_ALLOW_SWITCH_REV,
     RC_PWM_INVALID_HIGH,
     RC_PWM_INVALID_LOW,
+    RC_PWM_INVALID_LOW_BEFORE_4_3,
     stick_arm_switch,
 )
 from ..flight_log import FlightLog
@@ -71,6 +74,12 @@ SWITCH_READ_S = 0.5
 RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
 
 
+def _pwm_invalid_low(log: FlightLog) -> float:
+    """The lowest pulse the firmware still reads as a switch position: 900 us before 4.3."""
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    return RC_PWM_INVALID_LOW_BEFORE_4_3 if m and (int(m[1]), int(m[2])) < (4, 3) else RC_PWM_INVALID_LOW
+
+
 def _switch_at_disarm(
     log: FlightLog, switches: list[tuple[int, str, str]], t: float
 ) -> tuple[int, float] | None:
@@ -78,7 +87,7 @@ def _switch_at_disarm(
     for ch, _, pos in switches:
         ts, pwm = log.series("RCIN", f"C{ch}")
         near = pwm[(ts >= t - SWITCH_READ_S) & (ts <= t + SWITCH_READ_S)]
-        near = near[(near > RC_PWM_INVALID_LOW) & (near < RC_PWM_INVALID_HIGH)]
+        near = near[(near > _pwm_invalid_low(log)) & (near < RC_PWM_INVALID_HIGH)]
         if int(log.params.get(f"RC{ch}_REVERSED", 0) or 0) and (
             int(log.params.get("RC_OPTIONS", 0) or 0) & RC_OPTIONS_ALLOW_SWITCH_REV
         ):

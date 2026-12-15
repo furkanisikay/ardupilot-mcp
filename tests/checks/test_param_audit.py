@@ -310,3 +310,16 @@ def test_a_throttle_notch_with_its_reference_far_above_hover_does_not_track():
     # REF 0 is a static notch by design; an ESC-RPM notch (MODE 3) uses REF 1 as a multiplier.
     assert not [x for x in _run({**notch, "INS_HNTCH_REF": 0.0}) if "notch" in x.title]
     assert not [x for x in _run({**notch, "INS_HNTCH_MODE": 3, "INS_HNTCH_REF": 1.0}) if "notch" in x.title]
+
+
+def test_a_stale_hover_throttle_does_not_make_a_good_notch_reference_look_wrong():
+    # MOT_HOVER_LEARN 0 leaves MOT_THST_HOVER as set; the copter flew at 0.45 throttle, REF 0.45.
+    params = {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 1, "INS_HNTCH_FREQ": 96, "INS_HNTCH_REF": 0.45}
+    params |= {"MOT_THST_HOVER": 0.20, "MOT_HOVER_LEARN": 0}
+    ctun = build_series(0.0, 10.0, ThO=[0.45] * 100)
+    log = make_flight_log({"CTUN": ctun}, params=params, vehicle_kind="copter")
+    assert not [x for x in ParamAuditCheck().run(log) if "notch" in x.title]
+    log = make_flight_log(
+        {"CTUN": build_series(0.0, 10.0, ThO=[0.2] * 100)}, params=params, vehicle_kind="copter"
+    )
+    assert [x for x in ParamAuditCheck().run(log) if "notch" in x.title]

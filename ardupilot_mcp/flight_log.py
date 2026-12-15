@@ -34,6 +34,7 @@ Record = dict[str, float | int | str]
 # pause in the attitude record at least this long, before the first AUTO_ARMED (15) or NOT_LANDED
 # (28) event of a log that opens disarmed, is that wait, and the arming is at its end.
 ARM_PERSIST_GAP_S = 5.0
+ARM_RESUME_GAP_S, ARM_MODE_TOL_S = 0.5, 0.3  # Copter: a pause that ends at the MODE record written on arming
 
 #: Field that carries the sensor/core instance for multi-instance messages. Modern
 #: firmware logs every instance under ONE message name (e.g. all IMUs as ``VIBE``),
@@ -659,7 +660,15 @@ class FlightLog:
         if not flight:
             return 0.0
         t = self.times("ATT")
-        gaps = np.flatnonzero((np.diff(t) >= ARM_PERSIST_GAP_S) & (t[:-1] < min(flight)))
+        modes = self.times("MODE")
+        if self.meta.vehicle_kind == "copter" and modes.size:
+            # Copter writes a MODE record on every arm (AP_Arming_Copter::arm), so a pause in the
+            # record that ends at one is the arm, however short; a pause without one is not.
+            cand = np.flatnonzero((np.diff(t) >= ARM_RESUME_GAP_S) & (t[:-1] < min(flight)))
+            ends_at_mode = [bool(np.any(np.abs(modes - t[int(i) + 1]) <= ARM_MODE_TOL_S)) for i in cand]
+            gaps = cand[np.array(ends_at_mode, dtype=bool)]
+        else:
+            gaps = np.flatnonzero((np.diff(t) >= ARM_PERSIST_GAP_S) & (t[:-1] < min(flight)))
         # An "Arm:" refusal proves the vehicle was disarmed then (AP_Arming::arm returns at once
         # when armed), so the arm came after the last one before the flight.
         refused = [

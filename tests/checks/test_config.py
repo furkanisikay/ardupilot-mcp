@@ -153,7 +153,7 @@ def test_a_reversed_flap_input_that_put_the_flaps_out_is_a_warning():
     assert not [x for x in ConfigSafetyCheck().run(_flap_log(0)) if "Flap input" in x.title]
 
 
-def _rc_return_log(clear_s, params=None, rcin=None):
+def _rc_return_log(clear_s, params=None, rcin=None, fw="ArduCopter V4.5.7"):
     ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 2_000_000, "Id": 28}]
     arm = [{"TimeUS": 30_000_000, "ArmState": 0, "Method": 2}]  # AUXSWITCH
     err = [
@@ -163,7 +163,9 @@ def _rc_return_log(clear_s, params=None, rcin=None):
     msgs = {"EV": ev, "ARM": arm, "ERR": err}
     if rcin:
         msgs["RCIN"] = rcin
-    return make_flight_log(msgs, params=params or {"RC9_OPTION": 154}, vehicle_kind="copter")
+    return make_flight_log(
+        msgs, params=params or {"RC9_OPTION": 154}, vehicle_kind="copter", firmware_version=fw
+    )
 
 
 def _rc_return(log):
@@ -190,9 +192,9 @@ def test_the_switch_rcin_shows_in_its_disarm_position_is_the_one_named():
     assert "RC9 at 1055 us" in f.explanation and "RC6" not in f.explanation and "RC7" not in f.explanation
 
 
-def _rcin_shows_rc7(params, c7):
+def _rcin_shows_rc7(params, c7, fw="ArduCopter V4.5.7"):
     rcin = [{"TimeUS": int(t * 1e6), "C7": c7} for t in (29.9, 30.1)]
-    (f,) = _rc_return(_rc_return_log(29.8, params, rcin))
+    (f,) = _rc_return(_rc_return_log(29.8, params, rcin, fw))
     return "RCIN shows RC7" in f.explanation
 
 
@@ -208,6 +210,9 @@ def test_an_out_of_range_pulse_is_not_a_switch_position():
     # read_3pos_switch ignores pulses at or below 800 us (no signal) and at or above 2200 us.
     assert not _rcin_shows_rc7({"RC7_OPTION": 153}, 0.0)
     assert _rcin_shows_rc7({"RC7_OPTION": 153}, 1000.0)
+    # RC_MIN_LIMIT_PWM was 900 us up to 4.2.
+    assert _rcin_shows_rc7({"RC7_OPTION": 153}, 850.0)
+    assert not _rcin_shows_rc7({"RC7_OPTION": 153}, 850.0, "ArduCopter V4.2.3")
 
 
 def test_an_emergency_stop_switch_alone_does_not_explain_a_disarm():

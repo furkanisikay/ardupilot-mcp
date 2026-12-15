@@ -317,6 +317,17 @@ All notable changes to this project are documented here. The format is based on
   the writes were discarded while the vehicle kept running; the finding gives the count. Forum log
   127472 (15280 messages dropped over a 1.8 s gap, worst loop 30 ms) and two others lose 4 gap
   warnings; benchmark scores are unchanged.
+- `power`: with BATT_FS_VOLTSRC 1 the check judges the larger of the logged voltage and resting
+  voltage, as the failsafe does. Firmware 4.1 and later log the raw resting estimate, which stays at
+  0 V without a current sensor, so a healthy pack could be reported as having reached critical
+  voltage.
+- Copter logs that open with an arming refusal: the arm is placed at the MODE record Copter writes
+  on arming, at the end of the logger's pause, rather than at the refusal. Forum log 146609 now arms
+  at 17.3 s and loses a logging-gap warning at the pause.
+- `config`: on firmware before 4.3 a pulse of 900 us or less is not read as a switch position
+  (RC_MIN_LIMIT_PWM was 900 us then, 800 us from 4.3).
+- `param_audit`: the throttle-notch reference is not called wrong when the throttle actually flown
+  agrees with it; with MOT_HOVER_LEARN 0 a hand-set MOT_THST_HOVER can be stale.
 - `rcin`, `firmware`, `events`: **an RC loss the vehicle flew on from** is a warning, not a
   critical finding. When the link came back (and the radio failsafe cleared) and the vehicle was
   still flying a minute later, the loss did not end the flight. Forum log 142836, whose flight

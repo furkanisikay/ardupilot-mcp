@@ -291,6 +291,7 @@ DISARMING_AUX = {81: ("Disarm", "high"), 153: ("ArmDisarm", "low"), 154: ("ArmDi
 AUX_SWITCH_PWM_LOW, AUX_SWITCH_PWM_HIGH = 1200.0, 1800.0
 # RC_Channel.h RC_MIN_LIMIT_PWM / RC_MAX_LIMIT_PWM: read_3pos_switch ignores a pulse at or past these.
 RC_PWM_INVALID_LOW, RC_PWM_INVALID_HIGH = 800.0, 2200.0
+RC_PWM_INVALID_LOW_BEFORE_4_3 = 900.0  # RC_MIN_LIMIT_PWM up to 4.2 (4.0 hard-coded in <= 900)
 # RC_Channels::Option::ALLOW_SWITCH_REV: only with this RC_OPTIONS bit does RCn_REVERSED flip a switch.
 RC_OPTIONS_ALLOW_SWITCH_REV = 1 << 7
 # The stick channels (RCMAP_*; default 1-4) and what they fly.

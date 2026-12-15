@@ -294,9 +294,12 @@ class PowerCheck(Check):
             return []
         segments = log.armed_intervals() or [(-np.inf, np.inf)]
         # The firmware's load-compensated resting voltage, when logged.
-        t_rest, (v_rest,) = (
-            log.series_many(src, ["VoltR"], inst) if "VoltR" in log.fields(src) else (None, (None,))
-        )
+        # The failsafe uses MAX(Volt, VoltR) (voltage_resting_estimate()); 4.1+ logs the raw estimate,
+        # which stays 0 without a current sensor.
+        t_rest, v_rest = None, None
+        if "VoltR" in log.fields(src):
+            t_rest, (v_raw, v_r) = log.series_many(src, ["Volt", "VoltR"], inst)
+            v_rest = np.fmax(v_raw, v_r)
 
         # BATT_FS_VOLTSRC 1: the failsafe judges the sag-compensated resting voltage, not the raw one
         # (AP_BattMonitor_Backend::update_failsafes).

@@ -436,3 +436,12 @@ def test_one_vcc_dip_at_impact_is_not_a_brownout():
     assert [(x.title, x.severity) for x in f] == [
         ("Flight-controller board voltage (Vcc) below 4.6 V", Severity.WARN)
     ]
+
+
+def test_a_resting_voltage_of_zero_without_a_current_sensor_is_not_a_low_battery():
+    # 4.1+ logs the raw resting estimate, which stays 0 without a current sensor; the failsafe
+    # judges MAX(Volt, VoltR), so a healthy 16 V pack is no failsafe.
+    bat = build_series(0.0, 10.0, Volt=[16.0] * 100, VoltR=[0.0] * 100, Curr=[0.0] * 100)
+    params = {"BATT_LOW_VOLT": 14.0, "BATT_CRT_VOLT": 13.2, "BATT_FS_VOLTSRC": 1}
+    findings = PowerCheck().run(_log(bat, params=params))
+    assert not [f for f in findings if f.title.startswith("Battery reached")]
