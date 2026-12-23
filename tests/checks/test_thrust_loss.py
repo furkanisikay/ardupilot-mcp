@@ -372,3 +372,88 @@ def test_a_thrust_loss_message_under_the_emergency_stop_is_not_a_motor_failure()
 
     assert found(67.1) == []
     assert found(70.0) == [Severity.CRITICAL]
+
+
+def _calm_fall(roll=(3.0, 13.0, 50.0, 129.0), hover_err=0.5, rate=(60.0, 200.0, 290.0, 410.0), peak=1935.0):
+    """Quad X at 10 Hz: calm hover to 8.0 s, then a fall to the right and forward onto motor 1 within 0.4 s."""
+    n, fall = 100, 80
+
+    def col(before, during, after):
+        return [before] * fall + list(during) + [after] * (n - fall - len(during))
+
+    att = build_series(
+        0.0, 10.0, DesRoll=[0.0] * n, Roll=col(hover_err, roll, roll[-1]), DesPitch=[0.0] * n,
+        Pitch=col(0.0, [-0.8 * x for x in roll], 0.0),
+    )  # fmt: skip
+    rates = build_series(
+        0.0, 10.0, R=col(0.0, rate, rate[-1]), RDes=[0.0] * n, ROut=col(0.0, (-0.2, -0.5, -0.6, -0.6), 0.0),
+        P=col(0.0, [-0.8 * x for x in rate], 0.0), PDes=[0.0] * n, POut=col(0.0, (0.2, 0.4, 0.5, 0.5), 0.0),
+    )  # fmt: skip
+    out = build_series(
+        0.0, 10.0, C1=col(1280.0, (1405.0, 1555.0, 1719.0, peak), 1500.0), C2=[1250.0] * n,
+        C3=[1400.0] * n, C4=[1300.0] * n,
+    )  # fmt: skip
+    params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+    msgs = {
+        "ATT": att,
+        "RATE": rates,
+        "RCOU": out,
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "CTUN": build_series(0.0, 10.0, ThO=[0.4] * n),
+    }
+    return make_flight_log(msgs, params=params, vehicle_kind="copter")
+
+
+def test_a_calm_hover_that_falls_straight_at_a_motor_names_it():
+    # Forum log 42527_0: over in 0.4 s, too fast for the corner pattern.
+    (f,) = ThrustLossCheck().run(_calm_fall())
+    assert (f.severity, f.title) == (Severity.CRITICAL, "Thrust loss on motor 1")
+    assert f.evidence.samples["fall_direction_cos"] > 0.95 and "out of a calm hover" in f.explanation
+    assert ThrustLossCheck().run(_calm_fall(hover_err=4.0)) == []  # not calm
+    assert ThrustLossCheck().run(_calm_fall(peak=1800.0)) == []  # the motor was not driven to full output
+    # Forum log 140808_0 hit a tree: the motor stopped the turn before the craft was over.
+    hit = _calm_fall(roll=(10.0, 25.0, 38.0, 40.0), rate=(130.0, 200.0, 60.0, 20.0))
+    assert ThrustLossCheck().run(hit) == []
+
+
+def test_a_heli_message_names_no_motor_and_a_rotor_without_drive_is_no_thrust_loss():
+    msg = [{"TimeUS": 25_000_000, "Message": "Potential Thrust Loss (1)"}]
+    ev = [{"TimeUS": 0, "Id": 10}]
+    heli = {"params": {"FRAME_CLASS": 6}, "vehicle_kind": "heli"}
+    [f] = ThrustLossCheck().run(make_flight_log({"MSG": msg, "EV": ev}, **heli))
+    assert f.title == "Thrust loss" and "names nothing" in f.explanation and "motor" not in f.evidence.samples
+    # The interlock came back on at 20 s and the rotor needs H_RSC_RUNUP_TIME (10 s) to run up.
+    ev += [
+        {"TimeUS": 18_000_000, "Id": 56},
+        {"TimeUS": 20_000_000, "Id": 57},
+        {"TimeUS": 60_000_000, "Id": 11},
+    ]
+    assert ThrustLossCheck().run(make_flight_log({"MSG": msg, "EV": ev}, **heli)) == []
+
+
+def test_a_detection_in_a_descent_that_even_motors_were_ending_is_a_warning():
+    # Forum log 104106_0: 8.0 to 2.3 m/s within the second before the message, all outputs near full.
+    def run(outputs, slows):
+        log = _flight(outputs, msgs=[(12.0, "Potential Thrust Loss (1)")], params={"MOT_PWM_MIN": 1000})
+        ctun = log.get("CTUN")
+        for r in ctun[200:]:
+            r["CRt"] = -800.0 + slows * (r["timestamp"] - 10.0)
+        msgs = {m: log.get(m) for m in ("RCOU", "ATT", "EV", "MSG")}
+        [f] = ThrustLossCheck().run(
+            make_flight_log({**msgs, "CTUN": ctun}, params=log.params, vehicle_kind="copter")
+        )
+        return f
+
+    even = (1900.0, 1880.0, 1900.0, 1890.0)
+    f = run(even, 300.0)
+    assert f.severity == Severity.WARN and "from 5.0 to 2.0 m/s" in f.explanation
+    assert run(even, 50.0).severity == Severity.CRITICAL  # still falling: not enough thrust
+    assert run(LOST_2, 300.0).severity == Severity.CRITICAL  # one motor far above the rest
+
+
+def test_a_calm_fall_is_judged_at_the_loss_of_attitude():
+    from ardupilot_mcp.checks.thrust_loss import _calm_fall_note
+
+    log = _calm_fall()
+    assert _calm_fall_note(log, 8.2) is not None
+    assert _calm_fall_note(log, 9.5) is None  # another event, later in the flight

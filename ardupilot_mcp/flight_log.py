@@ -36,6 +36,8 @@ Record = dict[str, float | int | str]
 ARM_PERSIST_GAP_S = 5.0
 # ArduPlane/is_flying.cpp: isFlying falls 3.0 s after movement ends; 1.5 m/s of ground speed is movement.
 IS_FLYING_LAG_S, GPS_MOVING_MS = 3.0, 1.5
+# Events the firmware writes in one step (EV 54 or 11 with 56) carry timestamps this close.
+SAME_EVENT_S = 0.5
 # Design choice: a fixed-wing that never reached this GPS speed while the flag read 1 was carried or taxied.
 NEVER_FLEW_MS = 5.0
 ARM_RESUME_GAP_S, ARM_MODE_TOL_S = 0.5, 0.3  # Copter: a pause that ends at the MODE record written on arming
@@ -773,6 +775,22 @@ class FlightLog:
                 flying |= (times >= last) & (times < t)
             state, last = airborne, t
         return armed & flying
+
+    def interlock_stops(self) -> list[tuple[float, float]]:
+        """(start, end) of every motor interlock switched off while armed: EV 56 to the next 57, or to the disarm.
+
+        The firmware also logs EV 56 with a disarm and with the emergency stop (EV 54); those are left out.
+        """
+        ev = [(float(r["timestamp"]), r.get("Id")) for r in self.get("EV") if "timestamp" in r]
+        others = [t for t, i in ev if i in (11, 54)] + [b for _, b in self.armed_intervals()]
+        out: list[tuple[float, float]] = []
+        for t, i in ev:
+            if i != 56 or any(abs(t - o) <= SAME_EVENT_S for o in others):
+                continue
+            end = next((b for a, b in self.armed_intervals() if a <= t < b), None)
+            if end is not None and not (out and t < out[-1][1]):
+                out.append((t, min((u for u, j in ev if j == 57 and u > t), default=end)))
+        return out
 
     def motor_stops(self) -> list[tuple[float, float]]:
         """(start, end) of every motor emergency stop: EV 54 to its clearing (55), or to the end of the log.

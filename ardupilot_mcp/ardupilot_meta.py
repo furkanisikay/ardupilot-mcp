@@ -306,13 +306,15 @@ _STICK_MAPS = (
 )
 
 
-def stick_arm_switch(params: dict[str, float]) -> tuple[int, str, str] | None:
-    """(channel, stick, function) when an arm/disarm aux function sits on a stick channel."""
+def stick_arm_switch(
+    params: dict[str, float], functions: dict[int, str] = ARM_DISARM_AUX
+) -> tuple[int, str, str] | None:
+    """(channel, stick, function) when one of the aux ``functions`` (arm/disarm) sits on a stick channel."""
     for name, default, stick in _STICK_MAPS:
         ch = int(params.get(name, default) or default)
         option = params.get(f"RC{ch}_OPTION")
-        if option is not None and int(option) in ARM_DISARM_AUX:
-            return ch, stick, ARM_DISARM_AUX[int(option)]
+        if option is not None and int(option) in functions:
+            return ch, stick, functions[int(option)]
     return None
 
 

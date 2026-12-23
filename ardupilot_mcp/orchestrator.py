@@ -28,6 +28,7 @@ from .consequences import (
     link_disarm_to_stick_switch,
     link_faults_to_stopped_unit,
     link_position_rejections_to_late_gps,
+    link_power_loss_to_tumble,
     link_recording_end_to_loss_of_control,
     link_rejections_to_earlier_compass,
     link_rejections_to_gps_height,
@@ -126,6 +127,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = note_oscillation_on_power_loss(findings)
     # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
     findings = link_attitude_loss_to_thrust_loss(findings)
+    # The motors' power went only after the craft had tipped over.
+    findings = link_power_loss_to_tumble(findings)
     # Vibration that starts with a motor's thrust loss is its effect.
     findings = downgrade_vibration_from_thrust_loss(findings)
     # An attitude loss inside a running battery, RC, yaw-spin or attitude fault is its consequence.

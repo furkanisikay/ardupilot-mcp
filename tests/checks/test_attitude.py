@@ -1121,3 +1121,31 @@ def test_slow_flight_that_is_not_a_stall():
         assert not _stalls(_stall_log(mode=10, qtun=0.5, qfield=field))  # a VTOL phase of AUTO
     assert not _stalls(_stall_log(cruise=8.0))  # AIRSPEED_MIN does not describe this plane (107732_0)
     assert not _stalls(_stall_log(params={"AIRSPEED_MIN": 0.0}))
+
+
+def _slow_corner_copter(turn, peak=1800.0, opposite=1150.0):
+    log = _corner_copter(opposite=opposite)
+    rate, out = log.get("RATE"), log.get("RCOU")
+    for i, speed in enumerate(turn):
+        rate[50 + i]["R"] = speed
+        out[50 + i]["C1"] = peak
+    return make_flight_log(
+        {m: log.get(m) for m in ("ATT", "EV", "CTUN")} | {"RATE": rate, "RCOU": out},
+        params={"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0},
+        vehicle_kind="copter",
+    )
+
+
+def test_a_dead_motor_below_full_output_with_the_opposite_one_at_minimum_is_named():
+    # Forum log 128352_0: the mixer lowers the opposite motor first, so the dead one stood at 80%.
+    turn = [90.0, 150.0, 200.0, 250.0, 300.0, 350.0]
+    f = AttitudeTrackingCheck().run(_slow_corner_copter(turn))
+    assert f[0].title.endswith("as motor 1 lost thrust") and "up to 80% output" in f[0].explanation
+    # Neither end of the range reached: a strong correction only.
+    assert "motor" not in AttitudeTrackingCheck().run(_slow_corner_copter(turn, opposite=1250.0))[0].title
+
+
+def test_a_turn_that_the_correction_slowed_is_not_a_dead_motor():
+    # Forum log 88482_0: 257 deg/s, 85, then 277 and on.
+    f = AttitudeTrackingCheck().run(_slow_corner_copter([257.0, 85.0, 277.0, 298.0, 354.0, 360.0]))
+    assert "motor" not in f[0].title
