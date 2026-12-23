@@ -737,6 +737,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `esc`: no **loss of motor power** is reported for a craft that is still in the air half a minute later: a current that reads zero for a
+  moment at low throttle, or a monitor that does not see the lift motors (forum logs 91678, 20763).
 - `motors`: **a tip-over at takeoff against the controller** is also found in a slow log whose last sample comes after the tumble (forum log 9118).
 - `calibration` (heli): "Collective works backwards" is judged on flight by hand alone, against the collective since arming. In Loiter the
   log holds what the controller asks for, not what the swashplate gets, and a collective pulled up for the lift-off is not at rest
@@ -1301,6 +1303,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 - `rcin` (Copter): the titles of a switch with the throttle stick at zero, or up on the ground, name the modes (**Stabilize or Acro**).
+- **A passing fault that the vehicle flew on from for a minute is a warning**: an EKF rejection, the firmware's EKF variance message, a
+  fence breach, a battery at its critical level or a climb with the throttle closed that was over 60 s or more before a flight in which
+  nothing was lost and no crash followed. The finding says when it was over, how long the flight went on and that its cause is still there
+  (forum logs 9711, 14862, 31031, 73128, 96221, 101722, 104226, 113381, 130076).
+- `power`: a battery whose **critical level is set above 3.3 V per cell** is judged by its cells when the flight it served ended well
+  (forum log 101722).
 - `attitude` (QuadPlane): the search for **a hard shake in roll or pitch that lasts only seconds** also covers the flight on the lift
   motors, and names the Q_A_RAT_ gains (forum log 48108).
 - `rcin` (Plane): **a radio failsafe shorter than FS_LONG_TIMEOUT** is reported when the flight or its record ended soon after it (forum

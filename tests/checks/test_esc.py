@@ -239,6 +239,24 @@ def test_a_craft_that_does_not_fall_kept_its_motors():
         assert len(EscCheck().run(make_flight_log(msgs, params=PARAMS, vehicle_kind="copter"))) == expected
 
 
+def test_a_craft_still_in_the_air_half_a_minute_later_kept_its_motors():
+    # Forum logs 91678_1 (a dip of the current while it was thrown about, then 138 s of hover) and 20763_0; a wreck that
+    # lies armed for a minute (142142_0) fell and does not come down any further.
+    n, cut = 1000, 150
+    msgs = {
+        "BAT": build_series(0.0, 10.0, Volt=[14.9] * n, Curr=[8.5] * cut + [0.2] * (n - cut)),
+        "RCOU": build_series(0.0, 10.0, C1=[1300] * n, C2=[1300] * n, C3=[1300] * n, C4=[1300] * n),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "CTUN": build_series(0.0, 10.0, CRt=[0.0] * cut + [-3.0] * 30 + [-0.2] * (n - cut - 30)),
+    }
+    for later, landed, expected in ((12.0, 6.0, 0), (0.0, 0.0, 1), (1.0, 0.0, 1)):
+        alt = [15.0] * cut + [later] * (n - cut - 100) + [landed] * 100
+        log = make_flight_log(
+            msgs | {"BARO": build_series(0.0, 10.0, Alt=alt)}, params=PARAMS, vehicle_kind="copter"
+        )
+        assert len(EscCheck().run(log)) == expected
+
+
 def test_power_lost_after_the_craft_tipped_over_is_a_warning():
     # Forum logs 42527_0 and 49427_0: the tumble came first.
     log = _flight([8.5] * 150 + [0.2] * 150, [14.9] * N, [1300] * N)

@@ -11,6 +11,7 @@ from ardupilot_mcp.consequences import (
     airspeed_sensor_before_its_limits,
     downgrade_after_impact,
     downgrade_critical_battery_flown_out,
+    downgrade_flown_out,
     downgrade_losses_after_hit,
     downgrade_rc_loss_after_loss_of_control,
     downgrade_recovered_attitude_loss,
@@ -1643,7 +1644,7 @@ def test_a_critical_pack_that_carried_the_flight_home_is_a_warning():
     assert severity(_crit("thrust_loss", "Thrust loss on motor 1", 70.0, 72.0)) == kept
     assert severity(_att(20.0, 22.0)) == kept  # the same flight had lost control already
     assert severity(cell=2.7) == kept
-    assert severity(volts=9.0) == kept
+    assert severity(volts=9.0, cell=2.9) == kept
     assert severity(impact=80.0) == kept
     assert severity(hits=(85.0,)) == kept  # it came down hard
     flown_on = _crit("thrust_loss", "Thrust loss on motor 1, flown on the other motors", 20.0, 80.0)
@@ -1656,6 +1657,101 @@ def test_a_critical_pack_that_carried_the_flight_home_is_a_warning():
     stopped = _crit("integrity", "Recording ended while armed", 65.0, 65.0)
     stopped.severity = Severity.WARN
     assert severity(stopped) == kept
+
+
+def test_a_passing_fault_flown_on_from_for_a_minute_is_a_warning_that_says_so():
+    # Forum logs 9711_0, 96221_0, 104226_0, 14862_0 and 130076_0: over long before a flight that ended well.
+    def passing(disarm=100.0, *others, check="ekf", title="EKF velocity variance (SV)", kind="copter", **kw):
+        samples = {"min_volt": 12.42, "crit_volt": 13.2, "min_cell_volt": 3.1} if check == "power" else {}
+        f = make_finding(
+            check, Severity.CRITICAL, title, "x.", time_start_s=10.0, time_end_s=15.0, samples=samples
+        )
+        zero = [0.0] * 1200
+        log = make_flight_log(
+            {
+                "EV": [{"TimeUS": int(at * 1e6), "Id": k} for at, k in ((0, 10), (1, 28), (disarm, 11))],
+                "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero, DesPitch=zero, Pitch=zero),
+                "ERR": kw.get("err", []),
+            },
+            vehicle_kind=kind,
+        )
+        downgrade_flown_out([f, *others], log, kw.get("impact"), kw.get("hits", ()))
+        return f
+
+    f = passing()
+    assert f.severity == Severity.WARN
+    assert "It was over by 15.0s and the vehicle flew on for 85 s" in f.explanation
+    assert "find it before the next flight" in f.explanation
+    for check, title in (
+        ("firmware", "Firmware reported EKF variance"),
+        ("events", "Error: FAILSAFE_FENCE (ECode 1)"),
+        ("power", "Battery reached critical voltage"),
+        ("motors", ZERO_CLIMB_TITLE),
+    ):
+        assert passing(check=check, title=title).severity == Severity.WARN
+    # A dead sensor or a motor without power stays one however the flight went.
+    assert passing(check="sensors", title="Gyro failed in flight (IMU2)").severity == Severity.CRITICAL
+    assert passing(check="esc", title="Motors lost power while still commanded").severity == Severity.CRITICAL
+
+    kept = [
+        passing(70.0),  # the flight ended 55 s after it: it may have ended it
+        passing(100.0, _att(80.0, 82.0)),  # control was lost later in that flight
+        passing(100.0, _crit("events", "Disarmed in flight (RC switch)", 90.0, 90.0)),
+        passing(impact=95.0),
+        passing(err=[{"TimeUS": 95_000_000, "Subsys": 12, "ECode": 1}]),
+        passing(hits=(60.0,)),
+        passing(kind="rover"),
+    ]
+    assert [f.severity for f in kept] == [Severity.CRITICAL] * len(kept)
+    assert passing(120.0, hits=(20.0,)).severity == Severity.WARN  # a jolt it flew on from for 100 s
+
+    again = make_finding("ekf", Severity.CRITICAL, "EKF velocity variance (SV)", "x.", time_start_s=80.0)
+    assert (
+        passing(100.0, again).severity == again.severity == Severity.CRITICAL
+    )  # its last time was not flown through
+
+
+def test_a_recording_cut_under_control_ends_the_flight_except_for_the_pack():
+    from ardupilot_mcp.checks.integrity import CUT_UNDER_CONTROL_TITLE
+
+    zero = [0.0] * 1000
+    log = make_flight_log(
+        {
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}],
+            "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero, DesPitch=zero, Pitch=zero),
+        },
+        vehicle_kind="copter",
+    )
+    end = log.meta.duration_s = 99.9
+    ekf, pack = _ekf(10.0), _crit("power", "Battery reached critical voltage", 10.0, 15.0)
+    pack.evidence.samples.update({"min_volt": 13.0, "crit_volt": 13.2, "min_cell_volt": 3.25})
+    downgrade_flown_out([ekf, pack], log, end)
+    assert ekf.severity == Severity.CRITICAL  # nobody knows how it ended
+    downgrade_flown_out([ekf, pack, _crit("integrity", CUT_UNDER_CONTROL_TITLE, end, end)], log, end)
+    assert ekf.severity == Severity.WARN
+    assert pack.severity == Severity.CRITICAL  # forum log 145846_0: it may be what stopped the recording
+
+
+def test_a_pack_is_judged_by_its_cells_when_its_critical_level_is_set_above_them():
+    from ardupilot_mcp.consequences import _battery_held
+
+    def held(volts, crit, cell=None):
+        f = _crit("power", "Battery reached critical voltage", 10.0, 15.0)
+        f.evidence.samples.update(
+            {"min_volt": volts, "crit_volt": crit} | ({"min_cell_volt": cell} if cell else {})
+        )
+        return _battery_held(f, by_cells=True)
+
+    assert held(12.38, 14.0, 3.1)  # forum log 101722_3: a 4S pack at 3.1 V per cell, the level set to 3.5
+    assert not held(12.38, 14.0)  # the cells are not known
+    assert not held(11.0, 14.0, 2.75)
+    assert not held(11.6, 13.2, 2.9)  # the usual level: 0.88 of it
+    pack = _crit("power", "Battery reached critical voltage", 10.0, 15.0)
+    pack.evidence.samples.update({"min_volt": 12.38, "crit_volt": 14.0, "min_cell_volt": 3.1})
+    downgrade_critical_battery_flown_out([pack], [(0.0, 90.0)], None)
+    assert pack.severity == Severity.WARN
+    assert "3.10 V per cell: the configured level is above 3.3 V" in pack.explanation
+    assert "no margin" not in pack.explanation
 
 
 def test_a_climb_at_zero_throttle_names_the_oscillation_running_then():
