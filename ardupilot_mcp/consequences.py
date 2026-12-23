@@ -75,7 +75,7 @@ from .checks.param_audit import (
 from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE
 from .checks.rcin import DROP_TITLE, IDLE_IN_AIR_TITLE, PLANE_FAILSAFE_TITLE, THROTTLE_CUT_TITLE
 from .checks.sensors import GYRO_TITLE
-from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG, DROPPED_CORNER_TITLE
+from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG, DROPPED_CORNER_TITLE, corner_geometry
 from .checks.util import flown_after, wrap_180
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .flight_log import FlightLog
@@ -94,6 +94,15 @@ THRUST_LOSS_HELD_S = 60.0
 # The controller saturates a dead motor in answer to the lean it causes, so the attitude error can
 # pass its limit one 10 Hz sample earlier; the jolt of the failure shakes the IMU before either.
 THRUST_LOSS_LEAD_S, THRUST_LOSS_SHAKE_S = 0.1, 0.5
+# Design choice: a craft falls toward a motor when the lean is within 45 deg of its direction (0.92 and 0.87 on 129381_0 and
+# 61014_1).
+TOWARD_CORNER = 0.7
+# VIBE is what is left of the accelerometer above a 5 Hz filter: AP_INERTIAL_SENSOR_ACCEL_VIBE_FLOOR_FILT_HZ,
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_InertialSensor/AP_InertialSensor.h
+VIBE_FLOOR_HZ = 5.0
+# Design choice: the swing explains the vibration when it runs through this much of it (0.96 or more on the three forum logs
+# labelled with the oscillation, 0.63 or less on the five labelled with something else or not at all).
+SWING_COVERS = 0.9
 # Design choice: a navigation fault that ended this long before the loss of control, or had been
 # running this long before it, was flown through.
 SURVIVED_GAP_S, SURVIVED_RUN_S = 10.0, 60.0
@@ -878,6 +887,37 @@ def link_shaking_stop_to_oscillation(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+def link_vibration_to_oscillation(findings: list[Finding]) -> list[Finding]:
+    """A vibration WARN that lasted no longer than the body swung at VIBE_FLOOR_HZ or faster names the oscillation.
+
+    A roll moves an IMU off the axis sideways and up and down, a pitch forward and up and down, never along the axis.
+    """
+    for axis, across in (("roll", "Y"), ("pitch", "X")):
+        swing = next((f for f in findings if f.title == TONE_TITLE.format(axis)), None)
+        if swing is None or swing.evidence.samples.get(f"{axis}_osc_hz", 0.0) < VIBE_FLOOR_HZ:
+            continue
+        hz = swing.evidence.samples[f"{axis}_osc_hz"]
+        s0, s1 = swing.evidence.time_start_s, swing.evidence.time_end_s
+        for f in findings:
+            v0, v1 = f.evidence.time_start_s, f.evidence.time_end_s
+            if f.check_id != "vibration" or f.severity != Severity.WARN or f.explained_by:
+                continue
+            if not f.title.startswith((f"Elevated Vibe{across}", "Elevated VibeZ")):
+                continue
+            if s0 is None or s1 is None or v0 is None or v1 is None or v1 <= v0:
+                continue
+            share = (min(s1, v1) - max(s0, v0)) / (v1 - v0)
+            if share < SWING_COVERS:
+                continue
+            f.explained_by.append(swing.title)
+            f.explanation += (
+                f" For {share:.0%} of the time it lasted the body swung in {axis} at {hz:.0f} Hz (see that finding). VIBE leaves out what is "
+                f"slower than {VIBE_FLOOR_HZ:.0f} Hz, so a swing this fast is part of the reading: stop the oscillation first, "
+                "then measure the vibration again."
+            )
+    return findings
+
+
 def link_attitude_loss_to_plane_failsafe(findings: list[Finding]) -> list[Finding]:
     """A plane lost while its radio failsafe was still on: nobody could take over, and it was flying where the failsafe sent it."""
     off = next((f for f in findings if f.check_id == "rcin" and f.title == PLANE_FAILSAFE_TITLE), None)
@@ -930,8 +970,29 @@ def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding
     return findings
 
 
-def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
-    """An attitude or yaw loss that starts during a thrust loss already under way names it."""
+def _fell_toward(log: FlightLog, motor: int, start: float, end: float) -> bool:
+    """Whether the largest lean error from ``start`` to ``end`` points to that motor's corner."""
+    geo = corner_geometry(log)
+    if geo is None or not 1 <= motor <= len(geo) or not log.has("ATT"):
+        return False
+    t, a = log.aligned("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    now = (t >= start) & (t <= end)
+    roll, pitch = wrap_180(a["Roll"] - a["DesRoll"])[now], (a["Pitch"] - a["DesPitch"])[now]
+    if not roll.size:
+        return False
+    k = int(np.argmax(np.hypot(roll, pitch)))
+    x, y = geo[motor - 1]
+    size = float(np.hypot(x, y) * np.hypot(roll[k], pitch[k]))
+    # The factors are positive where more thrust turns the craft to positive roll or pitch, so it falls to the other sign.
+    return size > 0 and -(roll[k] * x + pitch[k] * y) / size >= TOWARD_CORNER
+
+
+def link_attitude_loss_to_thrust_loss(findings: list[Finding], log: FlightLog | None = None) -> list[Finding]:
+    """An attitude or yaw loss that starts during a thrust loss already under way names it.
+
+    So does a lean toward the one motor the thrust loss names, when it began up to the end of that lean: Copter's check
+    counts its second only while the attitude error is under 30 deg, so it can start no earlier.
+    """
     losses = [
         f
         for f in findings
@@ -964,6 +1025,26 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             # Held level against the weak motor to the end, and lost as that ended (83521_0, 72610_0): one failure.
             held_to_the_end = abs(t - m1) <= SLACK_S and 0 < t - m0 <= THRUST_LOSS_HELD_S
             during = m0 - THRUST_LOSS_LEAD_S <= t <= last or held_to_the_end
+            motor, t1 = m.evidence.samples.get("motor"), f.evidence.time_end_s
+            if (
+                not during
+                and not same_motor
+                and log is not None
+                and f.check_id == "attitude"
+                and motor is not None
+                and t1 is not None
+                and "messages" in m.evidence.samples  # the firmware reported it
+                and m.title == f"Thrust loss on motor {motor:.0f}"
+                and t < m0 <= min(t1 + THRUST_LOSS_LEAD_S, t + THRUST_LOSS_ATTITUDE_S)
+                and _fell_toward(log, int(motor), t, t1)
+            ):
+                f.explained_by.append(m.title)
+                f.explanation += (
+                    f" It leaned toward motor {motor:.0f}, the motor of the thrust loss that began {m0 - t:.1f} s later (see that "
+                    "finding). The firmware's thrust-loss check waits until the attitude error is under 30 deg and then for "
+                    "another second, so it reports a motor that failed this suddenly late: check that motor first."
+                )
+                continue
             if not during and not same_motor:
                 continue
             f.explained_by.append(m.title)

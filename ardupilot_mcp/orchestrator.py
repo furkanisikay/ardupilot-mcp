@@ -62,6 +62,7 @@ from .consequences import (
     link_to_running_cause,
     link_velocity_rejections_to_gps_loss,
     link_velocity_rejections_to_late_vz,
+    link_vibration_to_oscillation,
     note_oscillation_on_power_loss,
     recovered_loss_first,
     survived_faults_last,
@@ -107,13 +108,18 @@ _SYMPTOMS: tuple[tuple[str, str], ...] = (
     ("config", "Arming safety checks disabled"),
     ("power", "Battery monitor reads"),
     ("timing", ""),
+    ("events", "Flight "),  # the mode timeline and the event summary: notes on what happened, not faults
+    ("firmware", "Firmware reported"),
 )
+# What the firmware itself reported, and not what it measured: these wait among the critical findings too. Of the 551 labelled
+# forum logs 127 carry an ERR code and 53 such a report; where one fits the label (65365_4), a measured finding says the same.
+_REPORTS: tuple[tuple[str, str], ...] = (("events", "Error: "), ("firmware", "Firmware reported"))
 
 
-def _is_symptom(f: Finding) -> bool:
+def _is_symptom(f: Finding, kinds: tuple[tuple[str, str], ...] = _SYMPTOMS) -> bool:
     # One that names its explanation keeps its place in time: it brings that finding forward with it.
     return not f.explained_by and any(
-        f.check_id == check and f.title.startswith(title) for check, title in _SYMPTOMS
+        f.check_id == check and f.title.startswith(title) for check, title in kinds
     )
 
 
@@ -131,7 +137,8 @@ def _finding_sort_key(
         t = float("-inf")
     later = f.check_id == "prearm" or _is_symptom(f) or not critical.isdisjoint(f.explained_by)
     later = later or f.title in flown or (plane and f.title.startswith(NOISE_TITLE))
-    return (f.after_impact, -f.severity.rank, later and f.severity != Severity.CRITICAL, t)
+    later = later and (f.severity != Severity.CRITICAL or _is_symptom(f, _REPORTS))
+    return (f.after_impact, -f.severity.rank, later, t)
 
 
 def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisReport:
@@ -191,11 +198,13 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # ESCs that cut out after an oscillating output had been heated by it.
     findings = note_oscillation_on_power_loss(findings)
     # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
-    findings = link_attitude_loss_to_thrust_loss(findings)
+    findings = link_attitude_loss_to_thrust_loss(findings, log)
     # The motors' power went only after the craft had tipped over.
     findings = link_power_loss_to_tumble(findings)
     # Vibration that starts with a motor's thrust loss is its effect.
     findings = downgrade_vibration_from_loss(findings, log)
+    # A body that swings faster than the vibration filter's cutoff is in the vibration reading.
+    findings = link_vibration_to_oscillation(findings)
     # An attitude loss inside a running battery, RC, yaw-spin or attitude fault is its consequence.
     findings = link_attitude_loss_to_running_fault(findings, log)
     # A plane lost while its radio failsafe was still on names it.

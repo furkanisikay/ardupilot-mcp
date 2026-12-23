@@ -21,6 +21,7 @@ from ardupilot_mcp.consequences import (
     link_faults_to_stopped_unit,
     link_to_running_cause,
     link_velocity_rejections_to_late_vz,
+    link_vibration_to_oscillation,
     note_oscillation_on_power_loss,
 )
 from ardupilot_mcp.model import Severity
@@ -1730,3 +1731,74 @@ def test_a_sensor_that_reads_too_low_comes_before_the_minimum_airspeed():
         "Airspeed sensor 1 reads about 16% too low (see"
     )
     assert advice("Airspeed sensor 1 reads about 16% too high") == "lower it"
+
+
+def test_a_lean_toward_the_motor_the_thrust_loss_names_a_moment_later_names_it():
+    # Forum logs 129381_0 and 61014_1: Copter's check waits until the attitude error is under 30 deg, then for 1 s.
+    def linked(
+        roll: float,
+        pitch: float,
+        title: str = "Thrust loss on motor 2",
+        found: float = 6.0,
+        reported: bool = True,
+    ) -> bool:
+        n = 100
+        lean = [0.0] * 50 + [1.0] * 10 + [0.0] * 40  # 10 Hz: leans from 5.0 to 5.9 s
+        att = build_series(
+            0.0,
+            10.0,
+            Roll=[roll * x for x in lean],
+            DesRoll=[0.0] * n,
+            Pitch=[pitch * x for x in lean],
+            DesPitch=[0.0] * n,
+        )
+        log = make_flight_log(
+            {"ATT": att}, params={"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0}, vehicle_kind="copter"
+        )
+        lost = _att(5.0, 6.0)
+        motor = make_finding(
+            "thrust_loss",
+            Severity.CRITICAL,
+            title,
+            "x.",
+            time_start_s=found,
+            time_end_s=found + 2.7,
+            samples={"motor": 2.0, **({"messages": 1.0} if reported else {})},
+        )
+        link_attitude_loss_to_thrust_loss([lost, motor], log)
+        assert ("check that motor first" in lost.explanation) == bool(lost.explained_by)
+        return lost.explained_by == [motor.title]
+
+    assert linked(-74.0, 29.0)  # back and left, where motor 2 of a quad X sits
+    assert not linked(74.0, -29.0)  # away from it: the motor at its maximum was answering the lean
+    assert not linked(74.0, 29.0)  # toward motor 4
+    assert not linked(-74.0, 29.0, title="Thrust loss on motor 2, 4")  # no single motor
+    assert not linked(
+        -74.0, 29.0, reported=False
+    )  # read from the outputs: the firmware reported nothing late
+    assert not linked(-74.0, 29.0, found=7.4)  # back on its target for longer than the check needs
+
+
+def test_vibration_that_lasts_as_long_as_a_fast_body_swing_names_it():
+    # Forum logs 20039_0, 58380_0 and 93323_2 (a match); 143932_0 and 144503_0 (vibration that went on without the swing).
+    def linked(title: str, start: float, end: float, hz: float = 10.0, severity: Severity = Severity.WARN):
+        swing = make_finding(
+            "attitude",
+            Severity.WARN,
+            "Uncommanded roll oscillation",
+            "x.",
+            time_start_s=25.0,
+            time_end_s=40.0,
+            samples={"roll_osc_hz": hz},
+        )
+        shake = make_finding("vibration", severity, title, "x.", time_start_s=start, time_end_s=end)
+        link_vibration_to_oscillation([shake, swing])
+        assert ("10 Hz" in shake.explanation) == bool(shake.explained_by)
+        return shake.explained_by == [swing.title]
+
+    assert linked("Elevated VibeZ vibration", 24.4, 39.3)
+    assert linked("Elevated VibeY vibration (IMU0)", 27.0, 39.0)
+    assert not linked("Elevated VibeX vibration", 24.4, 39.3)  # along the roll axis
+    assert not linked("Elevated VibeZ vibration", 14.6, 189.8)  # it shook without the swing too
+    assert not linked("Elevated VibeZ vibration", 24.4, 39.3, hz=3.5)  # the filter takes it out
+    assert not linked("Elevated VibeZ vibration", 24.4, 39.3, severity=Severity.CRITICAL)
