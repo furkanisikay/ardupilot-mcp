@@ -278,7 +278,8 @@ class EventsCheck(Check):
                 and bool(log.armed_intervals() or log.arming_complete)
                 and not log.was_armed_at(ts)
             )
-            if disarmed:
+            motors_stopped = ts is not None and any(a <= ts < b for a, b in log.motor_stops())
+            if disarmed or (subsys == ERR_THRUST_LOSS and motors_stopped):
                 sev = Severity.INFO
             elif (
                 subsys == ERR_FAILSAFE_RADIO and ecode != 0 and ts is not None and continued_auto(log, ts, ts)

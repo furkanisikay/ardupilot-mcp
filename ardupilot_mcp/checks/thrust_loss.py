@@ -311,6 +311,13 @@ class ThrustLossCheck(Check):
 
     @staticmethod
     def _firmware_evidence(log: FlightLog) -> dict | None:
+        """The detection as the log records it. The check still runs while an emergency stop holds the motors, and
+        a craft falling at full demand passes it: what comes then says nothing about a motor."""
+        stops = log.motor_stops()
+
+        def stopped(t: object) -> bool:
+            return isinstance(t, (int, float)) and any(a <= t < b for a, b in stops)
+
         times: list[float] = []
         motors: list[int] = []
         texts: list[str] = []
@@ -319,7 +326,7 @@ class ThrustLossCheck(Check):
             if not isinstance(text, str):
                 continue
             m = THRUST_LOSS_MSG.match(text.strip())
-            if m:
+            if m and not stopped(rec.get("timestamp")):
                 motors.append(int(m.group(1)))
                 texts.append(text.strip())
                 if isinstance(rec.get("timestamp"), (int, float)):
@@ -330,12 +337,15 @@ class ThrustLossCheck(Check):
             if r.get("Subsys") == ERR_THRUST_LOSS_CHECK
             and r.get("ECode")
             and isinstance(t := r.get("timestamp"), (int, float))
+            and not stopped(t)
         ]
         t_mb, flags = log.series("MOTB", "FailFlags")
         boost = (flags.astype(int) & MOTB_THRUST_BOOST) > 0
         armed = log.armed_mask(t_mb)
         if armed is not None:
             boost &= armed
+        for a, b in stops:
+            boost &= (t_mb < a) | (t_mb >= b)
         boost_s = float(np.sum(np.diff(t_mb)[boost[:-1]])) if t_mb.size > 1 else 0.0
         if not texts and not errs and not boost.any():
             return None

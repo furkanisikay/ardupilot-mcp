@@ -359,3 +359,16 @@ def test_a_level_copter_spinning_at_full_throttle_lost_a_motor():
     assert run(1.0) == [("Thrust loss on motor 2: yaw spin at full throttle", Severity.CRITICAL)]
     assert run(0.4) == []  # a yaw fault, not a missing motor
     assert run(1.0, yaw=150.0) == []  # turning the way it was told to
+
+
+def test_a_thrust_loss_message_under_the_emergency_stop_is_not_a_motor_failure():
+    # Forum log 93198_0: the pilot hit the stop at 67.1 s; the check fired as the copter fell.
+    def found(stop_s):
+        ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": int(stop_s * 1e6), "Id": 54}]
+        msg = [{"TimeUS": 68_300_000, "Message": "Potential Thrust Loss (1)"}]
+        err = [{"TimeUS": 68_300_000, "Subsys": 25, "ECode": 1}]
+        log = make_flight_log({"EV": ev, "MSG": msg, "ERR": err}, vehicle_kind="copter")
+        return [f.severity for f in ThrustLossCheck().run(log)]
+
+    assert found(67.1) == []
+    assert found(70.0) == [Severity.CRITICAL]
