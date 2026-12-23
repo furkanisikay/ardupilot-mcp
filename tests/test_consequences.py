@@ -1746,6 +1746,12 @@ def test_a_pack_is_judged_by_its_cells_when_its_critical_level_is_set_above_them
     assert not held(12.38, 14.0)  # the cells are not known
     assert not held(11.0, 14.0, 2.75)
     assert not held(11.6, 13.2, 2.9)  # the usual level: 0.88 of it
+    pack = _crit("power", "Battery reached critical voltage", 10.0, 15.0)
+    pack.evidence.samples.update({"min_volt": 12.38, "crit_volt": 14.0, "min_cell_volt": 3.1})
+    downgrade_critical_battery_flown_out([pack], [(0.0, 90.0)], None)
+    assert pack.severity == Severity.WARN
+    assert "3.10 V per cell: the configured level is above 3.3 V" in pack.explanation
+    assert "no margin" not in pack.explanation
 
 
 def test_a_climb_at_zero_throttle_names_the_oscillation_running_then():

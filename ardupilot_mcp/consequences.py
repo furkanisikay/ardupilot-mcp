@@ -1921,8 +1921,15 @@ def downgrade_critical_battery_flown_out(
         f.severity = Severity.WARN
         f.explanation += (
             " Nothing gave way in that flight: no motor lost its thrust, the attitude held and no impact followed, so the "
-            "pack carried the vehicle to the end of the flight with no margin left."
+            "pack carried the vehicle to the end of the flight"
         )
+        if f in packs and not _battery_held(f):
+            f.explanation += (
+                f". It still held {f.evidence.samples['min_cell_volt']:.2f} V per cell: the configured level is above "
+                f"{PER_CELL_CRIT_V:.1f} V per cell for this pack, so check the level and the cell count it was set for."
+            )
+        else:
+            f.explanation += " with no margin left."
     return findings
 
 
