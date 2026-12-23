@@ -15,10 +15,13 @@ All notable changes to this project are documented here. The format is based on
   at that moment and what to check (forum log 140403).
 - `vibration` (heli): **the collective swings from end to end while the height is held** (CRITICAL), with the vertical vibration before and
   during it: a rotor head that has come loose or broken, or vertical gains too high. The attitude loss names it (forum log 145101).
+- `rcin` (Copter): **switched to Stabilize or Acro in flight with the throttle stick at zero**, after which the copter fell (forum logs
+  104106, 141295).
 - `param_audit` (Copter, QuadPlane): **MOT_SPIN_MIN set to what ArduPilot calls high (0.25 or more)** is named when a motor sat on that
   floor in flight and could not be slowed further (forum log 83840).
 - `motors`: a tip-over or yaw spin at takeoff **names the frame type the log is set to** ("FRAME_TYPE 4, V-Tail"), so a wrong one shows
-  at a glance (forum log 142574).
+  at a glance (forum log 142574). Benchmark, with the entries above: the labelled cause is first in 189 of 269 flights (183 before) and
+  in the first three in 208 (202), logs with a false critical 92 (93).
 - `thrust_loss`: **a motor at its maximum that never turns the craft back is named**, also when the other motors run near full output or
   the opposite one is not the lowest (forum logs 129529, 132001, 132570, 133605, 29310). While the battery is below its critical
   voltage it is a warning that names the battery (140954). Benchmark, with the two `esc` rules below: the labelled cause is

@@ -95,6 +95,7 @@ def _collective_swing_finding(log: FlightLog) -> Finding | None:
     middle = (during.min() + during.max()) / 2
     a = float(t[(t >= a) & (np.abs(out - middle) > COLLECTIVE_SWING / 2)][0])
     tv, vibe = log.series("VIBE", "VibeZ", primary_imu(log, log.instances("VIBE")))
+    tv, vibe = tv[np.isfinite(vibe)], vibe[np.isfinite(vibe)]
     before, now = vibe[(tv >= a - COLLECTIVE_BEFORE_S) & (tv < a)], vibe[(tv >= a) & (tv <= b)]
     samples = {
         "collective_low": round(float(during.min()), 2),

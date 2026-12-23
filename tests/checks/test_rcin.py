@@ -292,3 +292,31 @@ def test_the_failsafe_parameter_is_the_vehicles_own():
     (copter,) = RCInputCheck().run(_flag_loss([]))
     assert "THR_FAILSAFE" in plane.recommendation and "FS_THR_ENABLE" not in plane.recommendation
     assert "FS_THR_ENABLE" in copter.recommendation and "RC_FS_TIMEOUT" not in copter.recommendation
+
+
+def test_a_switch_to_stabilize_with_the_throttle_down_that_drops_the_copter():
+    def found(stick=985.0, before=5, after=0, fall_to=0.5, others=1500.0):
+        n = 200
+        log = make_flight_log(
+            {
+                "RCIN": build_series(
+                    0.0, 10.0, C1=[1500.0] * 100 + [others] * 100, C2=[1500.0] * 100 + [others] * 100,
+                    C3=[1500.0] * 60 + [1400.0, 1250.0, 1100.0] + [stick] * 137, C4=[1500.0] * 100 + [others] * 100,
+                ),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [8.0] * 100 + [fall_to] * (n - 110)),
+                "MODE": [{"TimeUS": 0, "ModeNum": before}, {"TimeUS": 10_000_000, "ModeNum": after}],
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            params={"RC3_MIN": 957.0, "RC3_MAX": 2028.0},
+            vehicle_kind="copter",
+        )  # fmt: skip
+        return [(f.severity, f.title) for f in RCInputCheck().run(log)]
+
+    title = "Switched to a manual throttle mode with the throttle stick at zero"
+    assert found() == [(Severity.CRITICAL, title)]  # forum log 104106_0
+    assert found(fall_to=3.0) == [(Severity.WARN, title)]  # caught in time
+    assert found(fall_to=7.0) == []  # it hardly sank
+    assert found(fall_to=float("nan")) == []  # the barometer dropped out
+    assert found(stick=1450.0) == []
+    assert found(before=0) == [] and found(after=2) == []  # no switch to the stick
+    assert title not in [t for _, t in found(stick=875.0, others=875.0)]  # the link was lost
