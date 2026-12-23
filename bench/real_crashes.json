@@ -2305,7 +2305,7 @@
    "id": "98076_0",
    "topic_url": "https://discuss.ardupilot.org/t/98076",
    "title": "EKF3 Yaw alignment on V4.4 dev brought my plane down",
-   "source_url": "http://uav.tridgell.net/GSF-failures/00000071.BIN",
+   "source_url": "https://uav.tridgell.net/GSF-failures/00000071.BIN",
    "sha256": "1291152ff29b763e498a692cb9fdca4bd755fc3de1143094798289a3918e2786",
    "bytes": 1568768,
    "vehicle": "plane",
