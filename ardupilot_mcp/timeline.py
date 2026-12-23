@@ -743,6 +743,13 @@ def _crash_check_hit(log: FlightLog, t: float, label: str) -> tuple[float, str]:
     strong = near[jolt[near] >= max(FALL_JOLT_MS2, float(np.max(jolt[near], initial=0.0)) / 2)]
     if strong.size:
         return float(at[strong[0]]), f"{HIT_LABEL}, then {label} at {t:.1f} s"
+    # No jolt that strong (soft ground, a slow or filtered IMU record): the fast descent that stopped.
+    gps = log.instances("GPS")
+    tg, (sink, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
+    near = np.flatnonzero((tg >= t - CRASH_CHECK_LAG_S) & (tg <= t) & (fix >= FIX_3D))
+    fast = near[sink[near] >= STOP_SINK_MS]
+    if fast.size and (after := near[near > fast[-1]]).size and sink[after[0]] < STOP_SINK_MS / 2:
+        return float(tg[after[0]]), f"fast descent that stopped, then {label} at {t:.1f} s"
     return t, label
 
 

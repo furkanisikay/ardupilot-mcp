@@ -31,6 +31,8 @@ All notable changes to this project are documented here. The format is based on
 - `events`: an **arming by force**, which skips the arming checks, as a note.
 - `rcin`: **the RC receiver read as another protocol in flight**, critical when the attitude was lost right after it; the attitude finding then
   names it (forum log 70766).
+- `rcin`: **RC channels that jump to other values and back**, again and again in flight: damaged frames or a second source. Critical when the flight
+  mode jumped along (forum logs 33507, 37984).
 - `prearm`: what the firmware gives up or takes over in flight (SmartRTL, parachute, precision landing, landing sequence, engine, QuickTune) is
   told, and a long list of startup messages leaves room for the messages in flight.
 - `sensors`: **readings no craft can produce**, with what they did to the flight. A warning when the autopilot answered them, otherwise a note:

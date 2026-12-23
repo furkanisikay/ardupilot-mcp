@@ -960,7 +960,7 @@ class AttitudeTrackingCheck(Check):
                 if log.mode_mask(np.array([first]), {COPTER_AUTOTUNE})[0]:
                     t0 = first
             if worst is not None and t0 < worst.start_s:
-                msg += f" It first went past that line at {t0:.1f} s; the figures are from the worst excursion, at {worst.start_s:.1f} s."
+                msg += f" It first left its target at {t0:.1f} s; the figures are from the worst excursion, at {worst.start_s:.1f} s."
         t1 = worst.end_s if worst is not None else None
         worst_dur = round(worst.duration_s, 2) if worst is not None else 0.0
 

@@ -633,7 +633,7 @@ class PowerCheck(Check):
                         Severity.WARN,
                         "Battery sagged below the critical voltage under load",
                         f"{what} fell to {vmin:.2f} V under load, below the critical-voltage level ({crt:.2f} V, {source}), then "
-                        f"came back above {low:.2f} V and stayed there for {recovered:.0f} s of the same flight. The pack was "
+                        f"came back above {low:.2f} V and stayed there for {recovered:.0f} s. The pack was "
                         "not empty: it cannot hold its voltage at that current.",
                         recommendation="Use a pack with a higher discharge rating or more capacity, warm it before the flight, and "
                         "check the resistance of its cells and connectors. Set BATT_LOW_VOLT and BATT_CRT_VOLT for this pack; "

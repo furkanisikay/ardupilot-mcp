@@ -489,7 +489,7 @@ def downgrade_voltage_drop_after_loss_of_control(findings: list[Finding]) -> lis
     for f in findings:
         t = f.evidence.time_start_s
         if f.check_id == "power" and f.severity == Severity.CRITICAL and t is not None:
-            first = min(((a, u) for a, u in upsets if a < t), key=lambda h: h[0], default=None)
+            first = max(((a, u) for a, u in upsets if a < t), key=lambda h: h[0], default=None)
             if first and f.evidence.samples.get("lean_error_before_deg", 0.0) > DROP_TILT_DEG:
                 f.severity = Severity.WARN
                 f.explanation += (

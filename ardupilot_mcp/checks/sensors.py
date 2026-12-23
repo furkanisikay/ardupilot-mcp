@@ -187,6 +187,18 @@ class SensorsCheck(Check):
         gps_type = self._configured_type(log, GPS_TYPE_PARAMS)
         if gps_type is None:
             return []  # not configured -> nothing to check
+        if log.merged_legacy.get(GPS_MESSAGE) == ["GPS2"]:
+            return [
+                make_finding(
+                    self.id,
+                    Severity.INFO,
+                    "Only the second GPS logged data",
+                    "The log has GPS2 records and no GPS records: the first receiver sent nothing, and the vehicle flew on the "
+                    "second one. All GPS values in this report are the second receiver's.",
+                    recommendation="If two receivers are fitted, check the first one's cable and port.",
+                    message_types=["GPS2"],
+                )
+            ]
         if log.has(GPS_MESSAGE):
             return []  # configured and logged data -> healthy
         if logging_disabled(log, GPS_MESSAGE):

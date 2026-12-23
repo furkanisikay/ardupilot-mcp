@@ -146,7 +146,8 @@ def _is_routine(low: str) -> bool:
 
 
 def _in_flight(log: FlightLog, text: str, ts: float | None) -> bool:
-    airborne = log.flying_mask(np.array([ts])) if ts is not None else None
+    # Without a take-off record every armed moment would count as flight (forum log 65562_0 never took off).
+    airborne = log.flying_mask(np.array([ts])) if ts is not None and log.flight_state_logged else None
     return airborne is not None and bool(airborne[0]) and not _is_arming_failure(text.strip().lower())
 
 
@@ -192,6 +193,7 @@ class StartupMessagesCheck(Check):
             return []
 
         total = len(notable)
+        armed = log.armed_intervals()
         # A long list of startup lines must not push out what the firmware gave up in the air.
         up = [_in_flight(log, text, ts) for text, ts, _ in notable]
         gave_up = [i for i, (text, _, _) in enumerate(notable) if up[i] and _gives_up(text.lower())]
@@ -228,6 +230,7 @@ class StartupMessagesCheck(Check):
                 else "This is a status note the autopilot emitted; usually informational "
                 "(an anomaly it auto-corrected, a reset, or an info-level event)."
             )
+            landed = not in_flight and ts is not None and bool(armed) and ts > armed[-1][1]
             samples: dict[str, float] = {"notable_messages": total}
             is_last = idx == len(capped) - 1
             if is_last and total > len(capped):
@@ -239,7 +242,7 @@ class StartupMessagesCheck(Check):
                 make_finding(
                     self.id,
                     sev,
-                    f"{'In-flight' if in_flight else 'Startup'} {kind}: {label}",
+                    f"{'In-flight' if in_flight else 'After-flight' if landed else 'Startup'} {kind}: {label}",
                     explanation,
                     time_start_s=ts,
                     message_types=["MSG"],

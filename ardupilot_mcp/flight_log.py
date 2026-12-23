@@ -311,6 +311,10 @@ class FlightLog:
         merged: dict[str, list[str]] = {}
         for base, (field_name, members) in LEGACY_INSTANCES.items():
             present = [(i, m) for i, m in enumerate(members) if m in self._tables and self._tables[m].n > 0]
+            if base == "GPS" and present and present[0][1] != base:
+                # Only the second receiver sent data (forum log 73128_1): it is the GPS the vehicle flew on.
+                self._tables["GPS"] = self._tables[present[0][1]]
+                merged["GPS"] = [present[0][1]]
             if len(present) < 2 or present[0][1] != base:
                 continue
             names = set(self._tables[base].cols)

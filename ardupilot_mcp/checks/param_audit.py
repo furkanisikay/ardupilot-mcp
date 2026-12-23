@@ -1797,6 +1797,11 @@ def _weak_pitch_control(log: FlightLog) -> list[Finding]:
     if flying is not None:
         lost &= flying
     times, err = times[lost], err[lost]
+    if times.size:
+        # The longest stretch with the nose off to one side: the two halves of a swing would average to nothing asked.
+        parts = np.split(np.arange(times.size), np.flatnonzero(np.diff(np.sign(err))) + 1)
+        longest = max(parts, key=lambda i: float(times[i[-1]] - times[i[0]]))
+        times, err, t0 = times[longest], err[longest], float(times[longest[0]])
     toward = np.sign(err)
     used, asked, got, speed, scaler = (
         float(np.nanmedian(v)) if np.isfinite(v).any() else float("nan")

@@ -80,6 +80,11 @@ THROTTLE_CUT_STILL_US, THROTTLE_CUT_HEIGHT_M = 4.0, 1.0
 # Design choice: a receiver glitch puts one value under GLITCH_US, below every calibrated stick range, on two or more
 # stick channels at once; it counts from the second one on. Two forum logs do this, 69107_0 (879 us) and 145881_0 (875).
 GLITCH_US, GLITCH_MIN = 900.0, 2
+# Design choice: no pilot moves three channels by JUMP_US from one record to the next and puts them back within JUMP_BACK_US of
+# where they were in under JUMP_AWAY_S. Of 783 forum logs, six do it JUMP_MIN times or more: two of them were labelled as receiver
+# faults, two list one as a second cause, one lost its receiver's protocol, one flew a damaged frame decoder (86431_0). Three others do it once or twice.
+JUMP_US, JUMP_BACK_US, JUMP_AWAY_S, JUMP_MIN, JUMP_CHANNELS = 150.0, 40.0, 1.0, 3, 3
+JUMP_TITLE = "RC glitches: channels jump to other values and back"
 # Copter counts a throttle stick at its bottom for THROTTLE_ZERO_DEBOUNCE_TIME_MS (400 ms, ArduCopter/radio.cpp) in a mode with
 # manual throttle as "not flying" and clears auto_armed (update_auto_armed, ArduCopter/system.cpp). Until the stick is raised
 # every other mode then holds the motors at ground idle (Mode::is_disarmed_or_landed, ArduCopter/mode.cpp). Design choice:
@@ -155,7 +160,11 @@ class RCInputCheck(Check):
             ):
                 found.append(drop)
         leap = _switched_with_throttle_up(log)
-        return found + ([leap] if leap else []) + _protocol_changed(log)
+        protocol = _protocol_changed(log)
+        jumps = None if protocol else _channel_jumps(log)
+        if jumps is not None:
+            found = [jumps] + [f for f in found if not f.title.startswith("RC glitches")]
+        return found + ([leap] if leap else []) + protocol
 
     def _link_findings(self, log: FlightLog) -> list[Finding]:
         if log.has("RCI2"):
@@ -744,6 +753,56 @@ def _switched_with_throttle_up(log: FlightLog) -> Finding | None:
             samples={"throttle_out": round(thrust, 2), "climb_ms": round(fastest, 1)},
         )
     return None
+
+
+def _channel_jumps(log: FlightLog) -> Finding | None:
+    """Several channels that leave for other values and come back at once, again and again: damaged or foreign RC frames."""
+    names = [f"C{n}" for n in range(1, 9)]
+    t, cols = log.series_many("RCIN", names)
+    if t.size < 3:
+        return None
+    ch = np.vstack(cols)
+    jumped = np.abs(np.diff(ch, axis=1)) > JUMP_US
+    flying = log.flying_mask(t)
+    start = np.flatnonzero((jumped.sum(axis=0) >= JUMP_CHANNELS) & (True if flying is None else flying[1:]))
+    away: list[tuple[float, float]] = []
+    for n in start:
+        if away and t[n + 1] <= away[-1][1]:
+            continue
+        for m in range(int(n) + 2, min(int(n) + 5, t.size)):
+            back = jumped[:, n] & (np.abs(ch[:, m] - ch[:, n]) <= JUMP_BACK_US)
+            if t[m] - t[n] <= JUMP_AWAY_S and back.sum() >= JUMP_CHANNELS:
+                away.append((float(t[n + 1]), float(t[m])))
+                break
+    if len(away) < JUMP_MIN:
+        return None
+    modes = np.array([float(r["timestamp"]) for r in log.get("MODE") if "timestamp" in r])
+    switched = sum(bool(((modes >= a - 0.1) & (modes <= b + 0.5)).any()) for a, b in away)
+    first = int(np.searchsorted(t, away[0][0]))
+    example = ", ".join(
+        f"{names[c]} {ch[c, first - 1]:.0f} -> {ch[c, first]:.0f}"
+        for c in np.flatnonzero(jumped[:, first - 1])[:3]
+    )
+    return make_finding(
+        RCInputCheck.id,
+        Severity.CRITICAL if switched >= JUMP_MIN else Severity.WARN,
+        JUMP_TITLE,
+        f"{len(away)} times in flight, first at t={away[0][0]:.1f}s and last at t={away[-1][0]:.1f}s, three or more RC channels "
+        f"jumped at once and were back within {JUMP_AWAY_S:.0f} s (first: {example} us). No pilot moves the sticks and switches like "
+        "that: the autopilot took in damaged frames, or frames from a second source, and flew them as real inputs."
+        + (
+            f" The flight mode changed with {switched} of the jumps, because the mode channel jumped too."
+            if switched
+            else ""
+        ),
+        recommendation="Do not fly before the RC input is clean. Check the receiver's signal wire, its supply and its firmware, that "
+        "only one receiver or RC source is connected, and keep the receiver away from video and telemetry transmitters. Where "
+        "the firmware has RC_PROTOCOLS, set it to the one protocol the receiver sends.",
+        time_start_s=away[0][0],
+        time_end_s=away[-1][1],
+        message_types=["RCIN", "MODE"],
+        samples={"jumps": len(away), "mode_changes_with_them": switched},
+    )
 
 
 def _glitches(

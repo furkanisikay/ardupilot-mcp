@@ -123,7 +123,7 @@ VERDICTS: tuple[Verdict, ...] = (
         Severity.CRITICAL,
         "Firmware triggered a radio failsafe",
         "the autopilot lost valid RC input for longer than the failsafe timeout and took the action "
-        "after the dash (FS_THR_ENABLE)",
+        "the message names after a dash, if it names one (FS_THR_ENABLE)",
         armed_only=True,
     ),
     Verdict(
@@ -131,7 +131,7 @@ VERDICTS: tuple[Verdict, ...] = (
         Severity.CRITICAL,
         BATTERY_FAILSAFE_TITLE,
         "a battery stayed below its low or critical threshold for BATT_LOW_TIMER and the autopilot "
-        "took the action after the dash (BATT_FS_LOW_ACT / BATT_FS_CRT_ACT)",
+        "took the action the message names after a dash; without one it only warned (BATT_FS_LOW_ACT / BATT_FS_CRT_ACT)",
         armed_only=True,
     ),
     Verdict(

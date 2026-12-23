@@ -276,7 +276,7 @@ class EKFCheck(Check):
                 cols = {k: v[flying] for k, v in cols.items()}
             for field, sensor in SENSOR_FIELDS:
                 vals = cols[field]
-                f = self._field_finding(mtype, field, sensor, times, vals, primary)
+                f = self._field_finding(mtype, field, sensor, times, vals, primary, ekf_check_acted(log))
                 if f is None:
                     continue
                 onset = f.evidence.time_start_s or 0.0
@@ -313,6 +313,7 @@ class EKFCheck(Check):
         times: np.ndarray,
         vals: np.ndarray,
         primary: np.ndarray,
+        acted: list[float],
     ) -> Finding | None:
         ok = np.isfinite(vals) & np.isfinite(times)
         p_ok = ok & primary
@@ -339,8 +340,13 @@ class EKFCheck(Check):
             msg = (
                 f"EKF {sensor} variance peaked at {vmax:.2f} in {mtype}.{field}, above the "
                 f"{CRIT_RATIO:.1f} rejection boundary for at most {longest_run_above(t_sel, v_sel, CRIT_RATIO):.1f} s. "
-                f"The firmware's EKF failsafe acts only after {CRIT_MIN_DURATION_S:.0f} s, so this was a brief "
-                f"rejection of {sensor} data, not a lasting loss of trust."
+                + (
+                    f"But the firmware's EKF check acted at {', '.join(f'{t:.1f}' for t in acted[:3])} s (ERR), so the EKF as a "
+                    "whole did lose trust."
+                    if acted
+                    else f"The firmware's EKF failsafe acts only after {CRIT_MIN_DURATION_S:.0f} s, so this was a brief "
+                    f"rejection of {sensor} data, not a lasting loss of trust."
+                )
             )
             rec = (
                 f"Check what the {sensor} sensor was doing at that moment (a manoeuvre, a glitch, an impact)."
@@ -433,7 +439,7 @@ class EKFCheck(Check):
                 Severity.WARN if by_baro else Severity.INFO,
                 LANE_BARO_TITLE if by_baro else "EKF primary core changed (lane switch)",
                 f"The primary EKF core changed {changes.size} time(s); first at t={t:.1f}s "
-                f"(core {int(pi[changes[0] - 1])} -> {int(pi[changes[0]])}). EKF3 switches lanes when the "
+                f"(core {int(pi[changes[0] - 1])} -> {int(pi[changes[0]])}). The EKF switches lanes when the "
                 "active core's sensors look worse than another's"
                 + (
                     f". Each of the {len(height)} switches in flight came while the height error was what counted: in the 10 s "
@@ -701,6 +707,16 @@ def _height_away(log: FlightLog, mtype: str) -> list[Finding]:
     return findings
 
 
+def ekf_check_acted(log: FlightLog) -> list[float]:
+    """When the firmware's EKF check or EKF failsafe reported a fault while the vehicle was armed."""
+    acted = [
+        float(r["timestamp"])
+        for r in log.get("ERR")
+        if r.get("Subsys") in EKF_CHECK_SUBSYS and r.get("ECode") and "timestamp" in r
+    ]
+    return [t for t in acted if any(a <= t <= b for a, b in log.armed_intervals())]
+
+
 def _flown_on(
     log: FlightLog, f: Finding, times: np.ndarray, cols: dict, primary: np.ndarray, field: str
 ) -> None:
@@ -713,11 +729,7 @@ def _flown_on(
     runs = intervals_above(times[primary], cols[field][primary], CRIT_RATIO, min_duration_s=shortest)
     if not runs or _firmware_check(log, times, cols, primary) is not None:
         return
-    acted = [
-        float(r["timestamp"])
-        for r in log.get("ERR")
-        if r.get("Subsys") in EKF_CHECK_SUBSYS and r.get("ECode")
-    ]
+    acted = ekf_check_acted(log)
     left = []
     for run in runs:
         if any(run.start_s <= t <= run.end_s + EKF_CHECK_LAG_S for t in acted):
@@ -761,8 +773,11 @@ def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, pr
             if checked
             else ""
         )
-        + "so navigation carried on from GPS and the IMU: a compass problem to fix, not an "
-        "estimator failure."
+        + (
+            f"but it did act at {acted[0]:.1f} s (ERR): see what else was rejected then."
+            if (acted := ekf_check_acted(log))
+            else "so navigation carried on from GPS and the IMU: a compass problem to fix, not an estimator failure."
+        )
     )
 
 

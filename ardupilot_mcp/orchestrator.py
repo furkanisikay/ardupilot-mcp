@@ -371,6 +371,8 @@ def _build_summary(
             f"Log integrity: {s.integrity.value} ({s.integrity_detail or 'see log_integrity finding'})."
         )
 
+    if len(stretches) > 3:
+        lines.append(f"{len(stretches)} armed stretches, all in `flights`; the last ones:")
     crashed = flight_of_impact(stretches, incident.impact_s if incident else None) + 1
     for n, x in enumerate(stretches, 1):
         if n <= len(stretches) - 3 and n != crashed:
@@ -386,7 +388,7 @@ def _build_summary(
         if incident.conditions:
             more = f" (+{len(incident.conditions) - 3} more)" if len(incident.conditions) > 3 else ""
             lines.append(
-                "Present throughout (context, not the onset): "
+                "Settings, statistics and notes (context, not the onset): "
                 + "; ".join(incident.conditions[:3])
                 + more
                 + "."

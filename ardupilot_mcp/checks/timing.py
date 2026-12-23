@@ -198,7 +198,7 @@ class TimingCheck(Check):
         sev = (
             Severity.WARN if (max_pct > PM_FAIL_PCT or slow_records > PM_FAIL_SLOW_RECORDS) else Severity.INFO
         )
-        worst = int(np.argmax(pct))
+        first_slow = int(np.argmax(pct > PM_SLOW_PCT))
         _, extra = log.series("PM", "Ex")
         max_ex = float(np.max(extra)) if extra.size else 0.0
         ex_txt = (
@@ -229,7 +229,7 @@ class TimingCheck(Check):
                     "Reduce CPU load: lower logging/notch/EKF rates or disable unused features; "
                     "check for a fast loop rate set too high for the board."
                 ),
-                time_start_s=float(times[worst]),
+                time_start_s=float(times[first_slow]),
                 time_end_s=float(times[-1]),
                 message_types=["PM"],
                 samples=samples,

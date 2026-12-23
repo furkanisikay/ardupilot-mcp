@@ -59,6 +59,7 @@ from .ekf import (
 from .rcin import FLEW_ON_S, flew_on_after
 from .sensors import GPS_MODES
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
+from .vibration import flies_on_ekf2
 
 # LogErrorSubsystem: a radio, battery or ground station failsafe and a refused flight mode (AP_Logger.h).
 GPS_WANTED_ERR = {5, 6, 8, 10}
@@ -290,6 +291,16 @@ RTK_FLOAT_SHARE = 0.5
 NO_POSITION_MODES = {0, 1, 2, 13, 14, 20, 25, 26}
 POSZ_GPS = 3  # AP_NavEKF_Source::SourceZ::GPS
 EK2_ALT_GPS = 2  # EK2_ALT_SOURCE: 0 Baro, 1 rangefinder, 2 GPS
+
+
+def _held_low(times: np.ndarray, nsats: np.ndarray) -> tuple[float, float] | None:
+    """The longest row of records with too few satellites for a fix, when it lasted LOSS_MIN_DURATION_S although records are missing."""
+    low = np.flatnonzero(nsats < SATS_CRIT)
+    rows = np.split(low, np.flatnonzero(np.diff(low) > 1) + 1)
+    first, last = max(
+        ((float(times[r[0]]), float(times[r[-1]])) for r in rows if r.size), key=lambda s: s[1] - s[0]
+    )
+    return (first, last) if last - first >= LOSS_MIN_DURATION_S else None
 
 
 def _not_flown_on(log: FlightLog, f: Finding) -> None:
@@ -684,6 +695,7 @@ class GpsCheck(Check):
             "window_s": ALT_RUNAWAY_WINDOW_S,
             "height_source": int(fused),
         }
+        ekf = "EKF2" if flies_on_ekf2(log) else "EKF3"
         if worst is None or stepped >= GPS_STEP_M:
             samples["position_step_m"] = round(stepped, 1)
         if worst is not None:
@@ -698,7 +710,7 @@ class GpsCheck(Check):
             + (
                 "most likely the receiver's solution was wrong, because in that time "
                 + (
-                    f"it rated its own speed accuracy at {worst:.1f} m/s (GPA.SAcc; EKF3 calls it bad above "
+                    f"it rated its own speed accuracy at {worst:.1f} m/s (GPA.SAcc; {ekf} calls it bad above "
                     f"{ALT_DOUBT_SACC:.1f})"
                     if rated_bad
                     else f"its position stepped {stepped:.0f} m further than its own speed allows"
@@ -707,7 +719,7 @@ class GpsCheck(Check):
                 if doubted
                 else (
                     f"one of them was wrong, and the log does not say which. The receiver rated its own speed accuracy at "
-                    f"{worst:.1f} m/s or better all that time (GPA.SAcc; EKF3 calls it bad above {ALT_DOUBT_SACC:.1f}), so the "
+                    f"{worst:.1f} m/s or better all that time (GPA.SAcc; {ekf} calls it bad above {ALT_DOUBT_SACC:.1f}), so the "
                     "receiver saw nothing wrong with itself: look at the barometer first. "
                     if worst is not None
                     else "one of them was wrong, and the log does not say which, because it holds no accuracy from the receiver. "
@@ -717,7 +729,7 @@ class GpsCheck(Check):
                 "EK3_SRC1_POSZ is 3 (GPS), so EKF3 took its height from this receiver"
                 + (" and any height-controlled mode followed the error." if doubted else ".")
                 if fused
-                else "EKF3 took its height from another source"
+                else f"{ekf} took its height from another source"
                 + (", but GPS velocity and position came from the same solution." if doubted else ".")
             ),
             recommendation=(
@@ -1013,6 +1025,13 @@ class GpsCheck(Check):
                 "Treat GPS position as unreliable. Before GPS-dependent flight check the receiver's cable and supply, the electronics "
                 "near it (video transmitters, radar or other radio modules, ESCs) and the antenna's view of the sky."
             )
+        elif nmin < SATS_CRIT and (held := _held_low(times, nsats)) is not None:
+            sev = Severity.WARN
+            msg = (
+                f"{label} satellite count was below {SATS_CRIT} in every record from {held[0]:.1f} to {held[1]:.1f} s, with gaps "
+                "between the records: the receiver had no usable reception for that long."
+            )
+            rec = "Check the GPS receiver's cable and supply, its antenna and interference sources."
         elif nmin < SATS_CRIT:
             sev = Severity.WARN
             msg = (

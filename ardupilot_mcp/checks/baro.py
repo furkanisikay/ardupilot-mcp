@@ -251,10 +251,12 @@ def _airspeed_findings(log: FlightLog) -> list[Finding]:
     slow, flying = speed < SLOW_MS, (speed > FLYING_MS) & (np.abs(climb) < LEVEL_CLIMB_MS)
     dt = float(np.median(np.diff(t)))
     ta, air = log.series("ARSP", "Airspeed", _first(log, "ARSP"))
-    steps = []
+    steps: list[tuple[float, float, float, float]] = []
     for k in np.flatnonzero(np.diff((speed > FLYING_MS).astype(int)) == 1):
         before = slow & (t > t[k] - STEP_WINDOW_S) & (t <= t[k])
         after = flying & (t > t[k]) & (t < t[k] + STEP_WINDOW_S)
+        if steps and not (slow & (t > steps[-1][3]) & (t <= t[k])).any():
+            continue  # still the same take-off: the speed only passed the line again
         if min(before.sum(), after.sum()) * dt < STEP_MIN_S:
             continue
         step, v = float(np.median(error[after]) - np.median(error[before])), float(np.median(speed[after]))

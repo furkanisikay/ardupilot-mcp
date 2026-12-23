@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ardupilot_mcp.checks.events import EventsCheck
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
 from ardupilot_mcp.checks.rcin import RCInputCheck, continued_auto
@@ -539,3 +541,19 @@ def test_the_receiver_read_as_another_protocol_in_flight():
     assert found(name="SBUS(2)", first="SBUS(1)") == []  # the same protocol on another port
     assert len(found(name="SBUS(1)", first="CRSF(1)")) == 1
     assert found(signal=0.0) == []  # nothing was received before
+
+
+@pytest.mark.parametrize(
+    ("back", "switches", "severity"), [(True, False, "WARN"), (True, True, "CRITICAL"), (False, False, None)]
+)
+def test_channels_that_jump_away_and_back_are_damaged_frames(back, switches, severity):
+    # Forum log 33507_0: two sets of values take turns; a pilot's quick move stays where it went.
+    n = 300
+    ch = {f"C{i}": [1500.0] * n for i in range(1, 9)}
+    for k in (50, 100, 150):
+        for i in (1, 2, 3, 5):
+            ch[f"C{i}"][k : k + 1 if back else n] = [1800.0 + 2 * k] * (1 if back else n - k)
+    modes = [{"TimeUS": int(k * 1e5), "Mode": 5, "ModeNum": 5} for k in (50, 100, 150)] if switches else []
+    log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "MODE": modes})
+    found = [f for f in RCInputCheck().run(log) if "jump to other values" in f.title]
+    assert [f.severity.name for f in found] == ([severity] if severity else [])
