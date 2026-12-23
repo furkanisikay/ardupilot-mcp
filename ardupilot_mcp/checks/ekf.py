@@ -49,6 +49,18 @@ WARN_RATIO = 0.8
 # A rejection is critical when it lasts that long; a shorter one is a warning.
 CRIT_MIN_DURATION_S = 1.0
 
+# EV ids (AP_Logger LogEvent): MOTORS_INTERLOCK_ENABLED as the motors start, NOT_LANDED at takeoff.
+EV_MOTORS_ON, EV_NOT_LANDED = 57, 28
+# Design choices on the 62 forum copters with a measurable spin-up: the time the motors idled before the
+# throttle rose over SPIN_IDLE_THROTTLE must be SPIN_MIN_S or more; the vertical acceleration of every IMU
+# shifts SPIN_SHIFT_MSS or more, and the EKF's vertical speed on the ground moves SPIN_CLIMB_MS or more the
+# matching way. The four flights whose height ran away (145352_0, 145616_0/1/2) shift 0.09-0.19 and move
+# 0.20-0.48 m/s; the other flights without a vertical-velocity source shift 0.01 at most.
+SPIN_IDLE_THROTTLE = 0.02
+SPIN_MIN_S = 1.6
+SPIN_SHIFT_MSS = 0.08
+SPIN_CLIMB_MS = 0.15
+
 # EKF3 message preferred; EKF2 (NKF4) is the legacy fallback. Same field layout.
 PREFERRED_MSG = "XKF4"
 FALLBACK_MSG = "NKF4"
@@ -113,6 +125,7 @@ class EKFCheck(Check):
                     f.evidence.samples["ekf_core"] = core
                 findings.append(f)
         findings.extend(self._lane_switch(log, mtype))
+        findings.extend(self._spin_up_height_drift(log, mtype))
         return findings
 
     def _field_finding(
@@ -215,6 +228,74 @@ class EKFCheck(Check):
                 samples={"lane_switches": int(changes.size)},
             )
         ]
+
+    def _spin_up_height_drift(self, log: FlightLog, mtype: str) -> list[Finding]:
+        """Copter: the accelerometer's vertical reading shifts as the motors spin up, and no vertical velocity corrects it.
+
+        EKF3 integrates the vertical acceleration into its vertical velocity (UpdateStrapdownEquationsNED);
+        with EK3_SRCn_VELZ=0 only the slow height fusion pulls an accelerometer error back out.
+        """
+        if log.meta.vehicle_kind != "copter" or mtype != PREFERRED_MSG or not log.has_all("IMU", "ATT", "EV"):
+            return []
+        _, pi = log.series(mtype, "PI")
+        core = int(pi[0]) if pi.size else 0
+        t_vel, vd = log.series("XKF1", "VD", core)
+        t_thr, throttle = log.series("CTUN", "ThO")
+        t_set, source_set = log.series("XKFS", "SS", core)
+        t_att, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+        if t_vel.size < 2 or t_att.size < 2:
+            return []
+        events = [(float(r["timestamp"]), r.get("Id")) for r in log.get("EV")]
+        for armed, disarmed in log.armed_intervals():
+            spin = next((t for t, i in events if i == EV_MOTORS_ON and armed - 0.5 <= t <= disarmed), None)
+            lift = next(
+                (t for t, i in events if i == EV_NOT_LANDED and spin is not None and spin < t <= disarmed),
+                None,
+            )
+            if spin is None or lift is None:
+                continue
+            raised = t_thr[(t_thr > spin) & (t_thr <= lift) & (throttle > SPIN_IDLE_THROTTLE)]
+            lift = min(lift, float(raised[0])) if raised.size else lift
+            n = int(source_set[max(int(np.searchsorted(t_set, lift)) - 1, 0)]) + 1 if t_set.size else 1
+            if lift - spin < SPIN_MIN_S or log.params.get(f"EK3_SRC{n}_VELZ") != 0:
+                continue
+            shifts = []
+            for inst in log.instances("IMU"):
+                t, (ax, ay, az) = log.series_many("IMU", ["AccX", "AccY", "AccZ"], inst)
+                r, p = np.radians(np.interp(t, t_att, roll)), np.radians(np.interp(t, t_att, pitch))
+                down = -np.sin(p) * ax + np.cos(p) * (np.sin(r) * ay + np.cos(r) * az)
+                off = (t > max(armed, spin) - 5.0) & (t < spin - 0.1)
+                on = (t > spin + 0.6) & (t < lift - 0.1)
+                if min(off.sum(), on.sum()) >= 20:
+                    shifts.append(float(down[on].mean() - down[off].mean()))
+            climb = -float(np.interp(lift, t_vel, vd) - np.interp(spin, t_vel, vd))
+            if not shifts:
+                continue
+            shift = min(shifts, key=abs)
+            if abs(shift) < SPIN_SHIFT_MSS or abs(climb) < SPIN_CLIMB_MS or np.sign(climb) == np.sign(shift):
+                continue
+            return [
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    "EKF height drifts once the motors spin (accelerometer shift)",
+                    f"As the motors spun up at t={spin:.1f}s the vertical accelerometer reading shifted by {shift:+.2f} "
+                    f"m/s^2 on every IMU, and by takeoff at t={lift:.1f}s the EKF believed the craft, still on the "
+                    f"ground, was moving {'up' if climb > 0 else 'down'} at {abs(climb):.2f} m/s. The EKF builds its "
+                    f"vertical speed from the accelerometers and EK3_SRC{n}_VELZ is 0, so no vertical-velocity sensor "
+                    "corrects it: the height estimate runs away from the real height after takeoff, and the "
+                    "altitude controller follows it.",
+                    recommendation="Reduce the vibration reaching the flight controller (soft mount, balanced propellers), "
+                    f"since vibration is what shifts an accelerometer's average. Give the EKF a vertical velocity where one "
+                    f"is available (EK3_SRC{n}_VELZ=3 with a good GPS outdoors), and compare the EKF height with the "
+                    "barometer or rangefinder in a low hover before flying on.",
+                    time_start_s=spin,
+                    time_end_s=lift,
+                    message_types=["IMU", "ATT", "XKF1", "EV", "PARM"],
+                    samples={"accel_shift_ms2": round(shift, 3), "ekf_climb_on_ground_ms": round(climb, 2)},
+                )
+            ]
+        return []
 
 
 # Copter's and Plane's EKF check count the compass only alongside velocity or position: the

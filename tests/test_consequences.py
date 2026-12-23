@@ -379,14 +379,23 @@ def test_attitude_losses_after_a_steep_launch_name_it():
 
 
 def test_the_first_attitude_loss_names_a_switched_off_integrator():
-    from ardupilot_mcp.consequences import link_attitude_loss_to_dead_integrator
+    from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
 
     dead = make_finding(
         "param_audit", Severity.WARN, "Rate integrator switched off: Q_A_RAT_PIT_IMAX is 0", "x."
     )
     first, second = _att(374.4, 376.0), _att(375.1, 376.0)
-    link_attitude_loss_to_dead_integrator([second, dead, first])
+    link_attitude_loss_to_control_setup([second, dead, first])
     assert first.explained_by == [dead.title] and second.explained_by == []
+
+
+def test_the_first_attitude_loss_names_a_reversed_rudder():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
+
+    rudder = _crit("calibration", "Rudder works backwards", 26.6, 1111.5)  # forum log 107732_0
+    loss = _att(1109.9, 1111.5)
+    link_attitude_loss_to_control_setup([rudder, loss])
+    assert loss.explained_by == [rudder.title] and "wrong way" in loss.explanation
 
 
 def test_a_navigation_fault_the_vehicle_flew_through_is_listed_after_the_loss_of_control():

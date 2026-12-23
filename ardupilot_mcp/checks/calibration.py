@@ -89,6 +89,29 @@ ORIENT_MIN_BANK_DEG = 20.0
 ORIENT_MIN_TURN_DPS = 5.0
 ORIENT_MIN_SAMPLES = 100
 ORIENT_WRONG_SHARE = 0.9
+# Compass::consistent (AP_Compass.h AP_COMPASS_MAX_XY_ANG_DIFF): the firmware refuses to arm when two
+# compasses in use point more than this apart in the horizontal plane.
+COMPASS_MAX_ANGLE_DEG = 60.0
+# Design choice: disarmed, before the last takeoff, the angle must hold within this for 90% of at least
+# COMPASS_PAIR_SAMPLES samples (a wrong orientation is constant; interference and moving the craft are not).
+COMPASS_PAIR_SPREAD_DEG = 10.0
+COMPASS_PAIR_SAMPLES = 20
+# Design choice: as the craft tilts in flight, the vertical field of a compass mounted as configured stays
+# constant. The compass whose vertical field varies COMPASS_TURN_GAIN times less once turned by a multiple
+# of 45 deg, the turn that also closes the angle to the other compass, is the one set wrong.
+COMPASS_TURN_GAIN = 2.0
+# Plane rudder direction: positive AETR.Rudd turns the nose right. Over RUDDER_MIN_FLIGHT_S of flight above
+# RUDDER_MIN_SPEED_MS, the yaw acceleration RUDDER_LAG_S after a change in rudder demand correlates with
+# it at RUDDER_AGAINST or less, and still opposes it once the roll and pitch demands (adverse yaw) and the
+# yaw rate being damped are accounted for (standardised RUDDER_AGAINST_ALONE or less). Design choices on
+# the 18 forum planes with enough flight: 107732_0 -0.32 and -0.17, every other rudder -0.08 or above.
+RUDDER_MIN_FLIGHT_S = 60.0
+RUDDER_MIN_SPEED_MS = 8.0
+RUDDER_LAG_S = 0.05
+RUDDER_AGAINST = -0.2
+RUDDER_AGAINST_ALONE = -0.1
+RUDDER_FUNCTIONS = {21, 79, 80}  # SRV_Channel: rudder, V-tail left and right
+RUDDER_REVERSED_TITLE = "Rudder works backwards"
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
@@ -108,14 +131,20 @@ class CalibrationCheck(Check):
     requires: set[str] = set()  # always runs; reads params, guarded internally
     description = (
         "Compass offset magnitudes and accelerometer calibration from parameters; radio stick centres; a plane "
-        "attitude mirrored against the GPS motion (board orientation)."
+        "attitude mirrored against the GPS motion (board orientation) or a rudder that yaws it backwards; "
+        "compasses that point different ways (compass orientation)."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
         findings.extend(self._compass_findings(log))
         findings.extend(self._accel_findings(log))
-        for extra in (_stick_rest_finding(log), _plane_orientation_finding(log)):
+        for extra in (
+            _stick_rest_finding(log),
+            _plane_orientation_finding(log),
+            _compass_orientation_finding(log),
+            _rudder_reversed_finding(log),
+        ):
             if extra is not None:
                 findings.append(extra)
         return findings
@@ -357,4 +386,156 @@ def _plane_orientation_finding(log: FlightLog) -> Finding | None:
             "turn_samples": float(int(turning.sum())),
             "pitch_path_correlation": round(corr, 2),
         },
+    )
+
+
+def _earth_field(log: FlightLog, inst: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(times, body field 3xN, body-to-down unit rows 3xN) of one compass, by ATT roll and pitch."""
+    t, field = log.series_many("MAG", ["MagX", "MagY", "MagZ"], inst)
+    ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    r, p = np.radians(np.interp(t, ta, roll)), np.radians(np.interp(t, ta, pitch))
+    return t, np.vstack(field), np.vstack([-np.sin(p), np.cos(p) * np.sin(r), np.cos(p) * np.cos(r)])
+
+
+def _level_field(body: np.ndarray, down: np.ndarray) -> np.ndarray:
+    """The horizontal field as a complex number: forward + 1j * right, tilt removed."""
+    p = np.arcsin(-down[0])
+    r = np.arctan2(down[1], down[2])
+    x, y, z = body
+    return x * np.cos(p) + (y * np.sin(r) + z * np.cos(r)) * np.sin(p) + 1j * (y * np.cos(r) - z * np.sin(r))
+
+
+def _turned(body: np.ndarray, deg: float) -> np.ndarray:
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return np.vstack([c * body[0] - s * body[1], s * body[0] + c * body[1], body[2]])
+
+
+def _best_turn(body: np.ndarray, down: np.ndarray) -> tuple[int, float]:
+    """(turn about the vertical axis that keeps the vertical field steadiest, gain over no turn)."""
+    spread = {a: float(np.std(np.sum(down * _turned(body, a), axis=0))) for a in range(0, 360, 45)}
+    best = min(spread, key=lambda a: spread[a])
+    return best, spread[0] / max(spread[best], 1e-6)
+
+
+def _compass_orientation_finding(log: FlightLog) -> Finding | None:
+    """Two compasses in use that point different ways, steadily, on the ground before a flight."""
+    if not log.has("ATT") or log.times("ATT").size < 2:
+        return None
+    use = [log.params.get(key) for _, _, key, _ in _COMPASS_INSTANCES]
+    insts = [i for i in log.instances("MAG") if i < len(use) and use[i] == 1]
+    if len(insts) < 2:
+        return None
+    t, body_a, down_a = _earth_field(log, insts[0])
+    flying, armed, intervals = log.flying_mask(t), log.armed_mask(t), log.armed_intervals()
+    if armed is None or not intervals:
+        return None
+    waiting = ~armed & (t < intervals[-1][0])
+    level_a = _level_field(body_a, down_a)
+    for inst in insts[1:]:
+        tb, body_b, down_b = _earth_field(log, inst)
+        if tb.size < COMPASS_PAIR_SAMPLES:
+            continue
+        level_b = _level_field(body_b, down_b)
+        apart = (np.interp(t, tb, level_b.real) + 1j * np.interp(t, tb, level_b.imag)) * np.conj(level_a)
+        ground = waiting & (np.abs(apart) > 0)
+        if int(ground.sum()) < COMPASS_PAIR_SAMPLES:
+            continue
+        unit = apart[ground] / np.abs(apart[ground])
+        angle = float(np.degrees(np.angle(np.mean(unit))))
+        off = np.abs(np.degrees(np.angle(unit * np.exp(-1j * math.radians(angle)))))
+        if abs(angle) <= COMPASS_MAX_ANGLE_DEG or float(np.percentile(off, 90)) > COMPASS_PAIR_SPREAD_DEG:
+            continue
+        a, b = insts[0] + 1, inst + 1
+        wrong = ""
+        flying_b = log.flying_mask(tb)
+        for n, body, down, mask, sign in (
+            (a, body_a, down_a, flying, -1),
+            (b, body_b, down_b, flying_b, 1),
+        ):
+            if mask is None or not mask.any():
+                continue
+            turn, gain = _best_turn(body[:, mask], down[:, mask])
+            left = (angle + sign * turn + 180.0) % 360.0 - 180.0
+            if gain >= COMPASS_TURN_GAIN and abs(left) < 45.0:
+                wrong = (
+                    f" Compass {n} is the one set wrong: as the vehicle tilted in flight, its vertical field held "
+                    f"{gain:.1f} times steadier once turned by a further {turn} deg of yaw, and that turn also brings "
+                    f"it within {abs(left):.0f} deg of the other compass."
+                )
+        return make_finding(
+            "calibration",
+            Severity.CRITICAL,
+            f"Compass orientation: compasses {a} and {b} point {abs(angle):.0f} deg apart",
+            f"Disarmed on the ground, compasses {a} and {b}, both in use, gave headings a steady "
+            f"{abs(angle):.0f} deg apart. The firmware refuses to arm above {COMPASS_MAX_ANGLE_DEG:.0f} deg when its "
+            "compass check is on. An error this large and this steady is an orientation parameter that does not match "
+            "how a compass is mounted, not interference. The EKF then flies on a heading that can be far off: the "
+            "vehicle twitches in yaw, circles in Loiter or flies away." + wrong,
+            recommendation="Set the external compass's COMPASS_ORIENT (COMPASS_ORIENT2, COMPASS_ORIENT3) to the way it is "
+            "mounted (Yaw 90 is 2, Yaw 180 is 4, Yaw 270 is 6), or let the onboard compass calibration find it "
+            "(COMPASS_AUTO_ROT), then calibrate and compare both headings against a known direction before flying.",
+            time_start_s=float(t[ground][0]),
+            time_end_s=float(t[ground][-1]),
+            message_types=["MAG", "ATT", "PARM"],
+            samples={"heading_difference_deg": round(angle, 0)},
+        )
+    return None
+
+
+def _rudder_reversed_finding(log: FlightLog) -> Finding | None:
+    """Plane: the yaw acceleration opposes the rudder demand all flight."""
+    p = log.params
+    has_rudder = any(
+        k.startswith("SERVO") and k.endswith("_FUNCTION") and v in RUDDER_FUNCTIONS for k, v in p.items()
+    )
+    if log.meta.vehicle_kind != "plane" or not has_rudder or not log.has("GPS"):
+        return None
+    ta, (ail, elev, rudd) = log.series_many("AETR", ["Ail", "Elev", "Rudd"])
+    imu, gps = log.instances("IMU"), log.instances("GPS")
+    ti, gyro_z = log.series("IMU", "GyrZ", imu[0] if imu else None)
+    tg, speed = log.series("GPS", "Spd", gps[0] if gps else None)
+    if min(ta.size, ti.size, tg.size) < 2:
+        return None
+    t = np.arange(max(ta[0], ti[0]), min(ta[-1], ti[-1]), RUDDER_LAG_S)
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 3:
+        return None
+    flying = flying & (np.interp(t, tg, speed) > RUDDER_MIN_SPEED_MS)
+    use = flying[:-1] & flying[1:]
+    if int(use.sum()) * RUDDER_LAG_S < RUDDER_MIN_FLIGHT_S:
+        return None
+
+    def fast(v: np.ndarray) -> np.ndarray:
+        """The part of a signal between 0.15 s and 2 s."""
+        v = np.convolve(v, np.ones(3) / 3, "same")
+        return v - np.convolve(v, np.ones(41) / 41, "same")
+
+    rate = np.interp(t, ti, gyro_z)
+    accel = fast(np.gradient(rate, RUDDER_LAG_S))[1:][use]
+    demand, *others = (fast(np.interp(t, ta, v))[:-1][use] for v in (rudd, ail, elev))
+    others.append(fast(rate)[:-1][use])
+    if demand.std() == 0 or accel.std() == 0:
+        return None
+    corr = float(np.corrcoef(demand, accel)[0, 1])
+    design = np.vstack([demand, *others, np.ones(demand.size)]).T
+    coef = np.linalg.lstsq(design, accel, rcond=None)[0]
+    alone = float(coef[0] * demand.std() / accel.std())
+    if corr > RUDDER_AGAINST or alone > RUDDER_AGAINST_ALONE:
+        return None
+    return make_finding(
+        "calibration",
+        Severity.CRITICAL,
+        RUDDER_REVERSED_TITLE,
+        f"Over {use.sum() * RUDDER_LAG_S:.0f} s of flight the nose accelerated away from the side the autopilot asked the "
+        f"rudder for (correlation {corr:+.2f} at {RUDDER_LAG_S * 1000:.0f} ms, {alone:+.2f} with the aileron, elevator and "
+        "yaw-rate effects removed; a rudder that works is positive). Every coordination and yaw-damping command then "
+        "pushes the nose the wrong way: turns tighten or slip and can end in a roll the ailerons cannot stop.",
+        recommendation="On the ground, hold right rudder in MANUAL and then the roll stick right in FBWA (with "
+        "KFF_RDDRMIX above 0): the rudder's trailing edge must move right both times. If it moves left, flip "
+        "SERVOn_REVERSED on the rudder output (on a V-tail, both ruddervators must deflect the right way for elevator "
+        "and for rudder); the transmitter's channel reverse only hides it in MANUAL.",
+        time_start_s=float(t[:-1][use][0]),
+        time_end_s=float(t[:-1][use][-1]),
+        message_types=["AETR", "IMU", "GPS", "PARM"],
+        samples={"rudder_yaw_correlation": round(corr, 2), "rudder_yaw_effect": round(alone, 2)},
     )

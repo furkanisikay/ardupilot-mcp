@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.calibration import LARGE_OFFSET_MGAUSS, CalibrationCheck
+import numpy as np
+import pytest
+
+from ardupilot_mcp.checks.calibration import LARGE_OFFSET_MGAUSS, RUDDER_REVERSED_TITLE, CalibrationCheck
 from ardupilot_mcp.model import CheckStatus, Severity
-from tests.helpers import make_flight_log
+from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
 def _run(params):
@@ -359,3 +362,95 @@ def test_a_plane_attitude_mirrored_against_gps_turns_is_critical():
     assert f.evidence.samples["pitch_path_correlation"] < -0.9
     assert "AHRS_ORIENTATION 4" in f.explanation
     assert _turning_plane(mirrored=False) == []
+
+
+# -- compass orientation ---------------------------------------------------------
+
+
+def _two_compasses(error_deg, use2=1.0, spread=0.0):
+    """20 s disarmed then 40 s flying with tilt; compass 2 logs the field turned by -error_deg."""
+    n, rng = 600, np.random.default_rng(1)
+    t = np.arange(n) / 10.0
+    roll = np.where(t > 20, 20 * np.sin(t), 0.0)
+    pitch = np.where(t > 20, 15 * np.cos(0.7 * t), 0.0)
+    r, p = np.radians(roll), np.radians(pitch)
+    north, down = 220.0, 420.0  # level heading north
+    x = north * np.cos(p) - down * np.sin(p)
+    y = north * np.sin(p) * np.sin(r) + down * np.cos(p) * np.sin(r)
+    z = north * np.sin(p) * np.cos(r) + down * np.cos(p) * np.cos(r)
+    a = np.radians(-error_deg + spread * rng.standard_normal(n))
+    streams = {
+        0: build_series(0.0, 10.0, MagX=x, MagY=y, MagZ=z),
+        1: build_series(
+            0.0, 10.0, MagX=np.cos(a) * x - np.sin(a) * y, MagY=np.sin(a) * x + np.cos(a) * y, MagZ=z
+        ),
+    }
+    msgs = {
+        "MAG": interleave_instances("I", streams),
+        "ATT": build_series(0.0, 10.0, Roll=roll, Pitch=pitch),
+        "ARM": [{"TimeUS": 20_000_000, "ArmState": 1}],
+        "EV": [{"TimeUS": 20_000_000, "Id": 10}],
+    }
+    return make_flight_log(msgs, params={"COMPASS_USE": 1.0, "COMPASS_USE2": use2}, vehicle_kind="copter")
+
+
+def test_a_compass_mounted_270_degrees_off_is_named():
+    # Forum log 135496_0: COMPASS_ORIENT2 0 on a compass mounted for Yaw 270.
+    (f,) = [f for f in CalibrationCheck().run(_two_compasses(270)) if "orientation" in f.title]
+    assert f.severity == Severity.CRITICAL
+    assert f.title == "Compass orientation: compasses 1 and 2 point 90 deg apart"
+    assert "Compass 2 is the one set wrong" in f.explanation and "a further 270 deg" in f.explanation
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        _two_compasses(0),
+        _two_compasses(45),  # inside the firmware's 60 deg limit
+        _two_compasses(270, use2=0.0),  # switched off: the EKF never reads it
+        _two_compasses(270, spread=30.0),  # not steady: interference or a moving craft
+    ],
+)
+def test_compasses_that_agree_or_are_unused_or_unsteady_are_not_an_orientation_error(log):
+    assert not [f for f in CalibrationCheck().run(log) if "orientation" in f.title]
+
+
+# -- rudder direction --------------------------------------------------------------
+
+
+def _plane_with_rudder(effect, *, seconds=100, function=21.0, adverse=0.0):
+    """Yaw acceleration = effect x rudder demand + adverse x aileron demand - damping."""
+    n, rng = seconds * 50, np.random.default_rng(2)
+    smooth = np.ones(10) / 10
+    ail = np.convolve(rng.standard_normal(n) * 60, smooth, "same")
+    rudd = 0.5 * ail + np.convolve(rng.standard_normal(n) * 60, smooth, "same")
+    rate = np.zeros(n)
+    for i in range(1, n):
+        rate[i] = rate[i - 1] + 0.02 * (effect * rudd[i - 1] + adverse * ail[i - 1] - 2 * rate[i - 1])
+    msgs = {
+        "AETR": build_series(0.0, 50.0, Ail=ail, Elev=np.zeros(n), Rudd=rudd),
+        "IMU": build_series(0.0, 50.0, GyrZ=rate),
+        "GPS": build_series(0.0, 5.0, Spd=[15.0] * (seconds * 5), Status=[3] * (seconds * 5)),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    return make_flight_log(msgs, params={"SERVO4_FUNCTION": function}, vehicle_kind="plane")
+
+
+def test_a_rudder_that_yaws_the_plane_the_wrong_way_is_critical():
+    # Forum log 107732_0: SERVO4_REVERSED set on a V-tail; 806 s of flight before the crash.
+    (f,) = CalibrationCheck().run(_plane_with_rudder(-0.05))
+    assert (f.title, f.severity) == (RUDDER_REVERSED_TITLE, Severity.CRITICAL)
+    assert f.evidence.samples["rudder_yaw_correlation"] < -0.2
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        _plane_with_rudder(0.05),
+        _plane_with_rudder(-0.05, seconds=40),  # too little flight to judge
+        _plane_with_rudder(-0.05, function=4.0),  # no rudder output
+        _plane_with_rudder(0.0, adverse=-0.05),  # adverse yaw from the ailerons the rudder is mixed with
+    ],
+)
+def test_a_working_or_absent_rudder_is_not_reversed(log):
+    assert CalibrationCheck().run(log) == []

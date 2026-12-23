@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `calibration`: **two compasses in use that point different ways** (CRITICAL). When they differ by
+  more than the firmware's own 60 degree limit, steadily and with the craft disarmed on the ground,
+  an orientation parameter is wrong. The finding names the compass and the missing turn when the
+  flight shows it: as the craft tilts, a compass read the right way round has a constant vertical
+  field. Forum log 135496 (compass 2 needed Yaw 270) now leads with it.
+- `calibration` (Plane): **a rudder that works backwards** (CRITICAL), measured from flight: the nose
+  accelerates away from the side the rudder was asked for. The effects of aileron, elevator and yaw
+  damping are removed first. An attitude loss on such a plane names it. Forum log 107732, 806 s of
+  flight that ended in a roll, now leads with it.
+- `ekf` (Copter): **an EKF height that drifts once the motors spin** (WARNING). The vertical
+  accelerometer reading shifts on every IMU as the motors start, no vertical-velocity source is
+  configured, and the EKF believes the craft is moving while it stands on the ground. Forum logs
+  145352 and 145616 (three flights) get it.
 - `events`: **a mission item that disarmed the vehicle in flight** (CRITICAL). A DO_AUX_FUNCTION
   item that disarms runs as soon as the item before it is done and does not wait for a landing. The
   finding reads who gave the command from AUXF.source; a pilot's own disarm switch stays a note.

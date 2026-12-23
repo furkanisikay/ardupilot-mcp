@@ -17,7 +17,7 @@ from .consequences import (
     downgrade_rejections_after_loss_of_control,
     downgrade_vibration_from_thrust_loss,
     explanations_first,
-    link_attitude_loss_to_dead_integrator,
+    link_attitude_loss_to_control_setup,
     link_attitude_loss_to_running_fault,
     link_attitude_loss_to_steep_launch,
     link_attitude_loss_to_thrust_loss,
@@ -93,8 +93,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_vibration_from_thrust_loss(findings)
     # An attitude loss inside a running battery, RC, yaw-spin or attitude fault is its consequence.
     findings = link_attitude_loss_to_running_fault(findings)
-    # An attitude loss on a vehicle whose parameters switched a rate integrator off names that.
-    findings = link_attitude_loss_to_dead_integrator(findings)
+    # An attitude loss on a vehicle with a dead rate integrator or a reversed rudder names that.
+    findings = link_attitude_loss_to_control_setup(findings)
     # An attitude loss after a launch too steep to fly is the stall that launch caused.
     findings = link_attitude_loss_to_steep_launch(findings)
     # The in-flight disarm a switch made as the RC link returned names that finding.

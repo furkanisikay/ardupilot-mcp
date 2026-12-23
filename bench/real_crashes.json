@@ -2174,7 +2174,13 @@
    "confidence": "expert",
    "labelled_by": "hatnac",
    "label_post": "https://discuss.ardupilot.org/t/107732/10",
-   "rationale": "The rudder output was reversed (SERVO4_REVERSED=1), so in FBWA it yawed the V-tail plane against the turn and rolled it into the ground; the OP agreed and said he may have reversed the wrong channel."
+   "rationale": "The rudder output was reversed (SERVO4_REVERSED=1), so in FBWA it yawed the V-tail plane against the turn and rolled it into the ground; the OP agreed and said he may have reversed the wrong channel.",
+   "cause": [
+    [
+     "calibration",
+     "rudder"
+    ]
+   ]
   }
  ]
 }

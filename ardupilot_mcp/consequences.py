@@ -22,6 +22,7 @@ oscillation crosses zero every swing).
 from __future__ import annotations
 
 from .checks.attitude import LEAN_CRIT_DEG
+from .checks.calibration import RUDDER_REVERSED_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.gps import LATE_EKF_FOLLOW_S
 from .checks.motors import UNDERPOWERED_TITLE
@@ -301,9 +302,17 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
     return findings
 
 
-def link_attitude_loss_to_dead_integrator(findings: list[Finding]) -> list[Finding]:
-    """The first attitude CRITICAL names a rate integrator that the parameters switched off."""
-    dead = next((f for f in findings if f.title.startswith(DEAD_INTEGRATOR_TITLE)), None)
+def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding]:
+    """The first attitude CRITICAL names a control path set up wrong: a dead rate integrator, a reversed rudder."""
+    texts = {
+        DEAD_INTEGRATOR_TITLE: "with a rate integrator switched off (see the parameter finding): it could not trim out "
+        "a steady disturbance",
+        RUDDER_REVERSED_TITLE: "with a rudder that works backwards (see that finding): every rudder command turned the "
+        "nose the wrong way",
+    }
+    wrong = next(
+        ((f, text) for f in findings for title, text in texts.items() if f.title.startswith(title)), None
+    )
     losses = [
         f
         for f in findings
@@ -311,14 +320,11 @@ def link_attitude_loss_to_dead_integrator(findings: list[Finding]) -> list[Findi
         and f.severity == Severity.CRITICAL
         and f.evidence.time_start_s is not None
     ]
-    if dead is None or not losses:
+    if wrong is None or not losses:
         return findings
     first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
-    first.explained_by.append(dead.title)
-    first.explanation += (
-        " This vehicle flew with a rate integrator switched off (see the parameter finding): it could not trim "
-        "out a steady disturbance, so correct that parameter before looking further."
-    )
+    first.explained_by.append(wrong[0].title)
+    first.explanation += f" This vehicle flew {wrong[1]}, so correct that before looking further."
     return findings
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from ardupilot_mcp.checks.ekf import EKFCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
@@ -184,3 +186,34 @@ def test_compass_rejected_with_velocity_stays_critical():
     recs = build_series(0.0, 10.0, SV=sv, SP=[0.2] * n, SH=[0.1] * n, SM=sm)
     f = [x for x in EKFCheck().run(_xkf4(recs)) if "SM" in x.title]
     assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def _spin_up(shift, climb, velz=0.0, idle_s=5.0):
+    """Disarmed-still, motors on at 10 s, takeoff idle_s later; the EKF climbs on the ground."""
+    n, lift = 300, 10.0 + idle_s
+    t = np.arange(n) / 10.0
+    accel = -9.81 + np.where(t > 10.0, shift, 0.0)
+    vd = -climb * np.clip((t - 10.0) / idle_s, 0.0, 1.0)
+    msgs = {
+        "XKF4": build_series(0.0, 10.0, SV=[0.1] * n, SP=[0.1] * n, SH=[0.1] * n, SM=[0.1] * n, PI=[0] * n),
+        "XKF1": build_series(0.0, 10.0, VD=vd, C=[0] * n),
+        "IMU": build_series(0.0, 10.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=accel),
+        "ATT": build_series(0.0, 10.0, Roll=[0.0] * n, Pitch=[0.0] * n),
+        "CTUN": build_series(0.0, 10.0, ThO=np.where(t >= lift, 0.3, 0.0)),
+        "EV": [{"TimeUS": int(s * 1e6), "Id": i} for s, i in ((9.9, 10), (10.0, 57), (lift + 0.5, 28))],
+    }
+    return make_flight_log(msgs, params={"EK3_SRC1_VELZ": velz}, vehicle_kind="copter")
+
+
+def test_an_accelerometer_that_shifts_at_spin_up_with_no_vertical_velocity_source():
+    # Forum logs 145616_0/1/2 and 145352_0: the EKF climbed at 0.3 m/s with the craft on the ground.
+    (f,) = EKFCheck().run(_spin_up(-0.13, 0.4))
+    assert f.severity == Severity.WARN and f.title.startswith("EKF height drifts once the motors spin")
+    assert f.evidence.samples == {"accel_shift_ms2": -0.13, "ekf_climb_on_ground_ms": 0.4}
+
+
+def test_a_small_corrected_or_unrelated_spin_up_shift_is_not_reported():
+    assert EKFCheck().run(_spin_up(-0.05, 0.4)) == []
+    assert EKFCheck().run(_spin_up(-0.13, 0.05)) == []
+    assert EKFCheck().run(_spin_up(-0.13, -0.4)) == []  # the EKF moved against the shift
+    assert EKFCheck().run(_spin_up(-0.13, 0.4, velz=3.0)) == []  # GPS vertical velocity corrects it
