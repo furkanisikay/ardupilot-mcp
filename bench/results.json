@@ -2,10 +2,10 @@
  "summary": {
   "logs": 341,
   "scored": 301,
-  "top1_hits": 227,
+  "top1_hits": 228,
   "top3_hits": 250,
-  "logs_with_false_critical": 99,
-  "false_criticals_total": 145,
+  "logs_with_false_critical": 98,
+  "false_criticals_total": 143,
   "false_criticals_by_check": {
    "attitude": 85,
    "ekf": 23,
@@ -14,20 +14,20 @@
    "firmware": 5,
    "thrust_loss": 5,
    "vibration": 5,
-   "power": 5,
+   "power": 3,
    "gps": 1,
    "rcin": 1,
    "compass": 1,
    "esc": 1
   },
-  "false_criticals_before_impact": 143,
+  "false_criticals_before_impact": 141,
   "false_criticals_explained": 102,
   "cause_scored": 307,
-  "cause_top1": 226,
-  "cause_top3": 247,
+  "cause_top1": 227,
+  "cause_top3": 249,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "b7e346b"
+   "revision": "d814adb"
   },
   "unavailable": [
    "144203_1",
@@ -5536,15 +5536,15 @@
    "expected": [
     "attitude"
    ],
-   "top_check": "firmware",
-   "hit": false,
+   "top_check": "attitude",
+   "hit": true,
    "top3": true,
-   "onset_check": "firmware",
+   "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "134163_1",
@@ -6087,7 +6087,7 @@
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "27180_0",
@@ -6134,15 +6134,12 @@
    "expected": [
     "attitude"
    ],
-   "top_check": "power",
+   "top_check": "ekf",
    "hit": false,
    "top3": false,
-   "onset_check": "power",
-   "false_criticals": [
-    "power",
-    "power"
-   ],
-   "false_criticals_before_impact": 2,
+   "onset_check": "ekf",
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
