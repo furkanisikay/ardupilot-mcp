@@ -44,12 +44,14 @@ def _max_voltage(log: FlightLog) -> float | None:
 
 def _hover_throttle(log: FlightLog) -> tuple[float | None, bool]:
     """(hover throttle 0..1, estimated?). Prefers the learned MOT_THST_HOVER."""
+    if log.meta.vehicle_kind == "heli":
+        return None, False  # its throttle output is collective pitch, no share of the available thrust
     h = log.params.get("MOT_THST_HOVER")
     if h is not None and 0.0 < float(h) <= 1.0:
         return float(h), False
     # Fallback: median throttle-out while clearly flying (rough). Only a multirotor hovers:
     # a plane's cruise throttle is no hover throttle, and its CTUN.ThO is a percentage.
-    if log.meta.vehicle_kind not in ("copter", "heli", None):
+    if log.meta.vehicle_kind not in ("copter", None):
         return None, False
     if log.has("CTUN"):
         _, tho = log.series("CTUN", "ThO")
@@ -86,12 +88,14 @@ def build_profile(log: FlightLog) -> VehicleProfile:
             desc += f", {motor_count} motors"
         assessment.append(f"Airframe: {desc}.")
     if cells:
-        bat = f"{cells}S battery (~{nominal_v:.1f} V nominal, peak {max_v:.1f} V)"
+        monitors = log.instances(_battery_source(log) or "BAT")
+        which = f"Battery {monitors[0] + 1} of {len(monitors)}: " if len(monitors) > 1 else ""
+        bat = f"{which}{cells}S battery (~{nominal_v:.1f} V nominal, peak {max_v:.1f} V)"
         if capacity:
             bat += f", {float(capacity):.0f} mAh"
         assessment.append(bat + ".")
 
-    if hover is not None and kind in ("copter", "heli"):
+    if hover is not None and kind == "copter":
         pct = hover * 100.0
         src = " (estimated from throttle, no MOT_THST_HOVER)" if hover_estimated else ""
         if hover >= HOVER_UNDERPOWERED:
