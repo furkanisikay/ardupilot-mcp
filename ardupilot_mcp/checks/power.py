@@ -696,7 +696,7 @@ class PowerCheck(Check):
                 samples={
                     "drop_volt": round(worst_drop, 2),
                     **_load_step(log, src, inst, worst_t0),
-                    "lean_error_before_deg": round(_lean_error_before(log, worst_t0)),
+                    "lean_error_before_deg": round(lean_error_before(log, worst_t0)),
                     "drop_dt_s": round(worst_dt, 4),
                     "drop_threshold_volt": DROP_WARN_V,
                     "load_compensated": 1.0 if rest is not None else 0.0,
@@ -726,7 +726,7 @@ class PowerCheck(Check):
                 "drop_volt": round(v0 - v1, 2),
                 "current_before_a": round(a0, 1),
                 "current_after_a": round(a1, 1),
-                "lean_error_before_deg": round(_lean_error_before(log, cut)),
+                "lean_error_before_deg": round(lean_error_before(log, cut)),
             },
         )
 
@@ -879,7 +879,7 @@ def _packs_fell_together(findings: list[Finding]) -> None:
         )
 
 
-def _lean_error_before(log: FlightLog, t0: float) -> float:
+def lean_error_before(log: FlightLog, t0: float) -> float:
     """The largest roll or pitch error (deg) in the DROP_TILT_S before ``t0``; 0 when not logged."""
     if not log.has("ATT"):
         return 0.0

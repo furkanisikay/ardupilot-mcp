@@ -33,16 +33,19 @@ from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
 from .checks.ekf import EXTNAV_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, INTERLOCK_TITLE, MOTOR_STOP_TITLE
+from .checks.firmware import BATTERY_FAILSAFE_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, STOPPED_TITLE, VZ_LAG_TITLE
 from .checks.health import FROZEN_TITLE
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE, ZERO_CLIMB_TITLE
 from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
     DEAD_INTEGRATOR_TITLE,
+    LOW_MAH_TITLE,
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
 )
 from .checks.power import DROP_TILT_DEG
+from .checks.rcin import THROTTLE_CUT_TITLE
 from .checks.vibration import SECONDARY_NOTE
 from .model import Finding, Severity
 
@@ -423,7 +426,8 @@ def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
 
 
 def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Finding]:
-    """An EKF compass rejection names motor interference on a compass in use, past CompassMot's limit."""
+    """An EKF compass rejection, or a rejection after the EKF took its heading from that compass on the way up, names
+    motor interference on a compass in use, past CompassMot's limit."""
     for cause in findings:
         if not cause.title.startswith(INTERFERENCE_TITLE) or cause.severity == Severity.INFO:
             continue
@@ -437,6 +441,15 @@ def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Find
                 f.explanation += (
                     f" The motor current moves this vehicle's compass by {cause.evidence.samples['interference_pct']:.0f}% "
                     "of its field (see that finding), which is what the EKF then rejects."
+                )
+            turned = f.evidence.samples.get("yaw_realigned_s_before")
+            if f.check_id == "ekf" and turned is not None and f.severity != Severity.INFO:
+                f.explained_by.append(cause.title)
+                f.explanation += (
+                    f" {turned:.1f} s before, the EKF had turned its heading to a compass that no longer agreed with the gyro "
+                    '("ground mag anomaly, yaw re-aligned"), and the motor current moves that compass by '
+                    f"{cause.evidence.samples['interference_pct']:.0f}% of its field (see that finding). With a wrong "
+                    "heading the predicted velocity points the wrong way and the GPS seems to be at fault."
                 )
     return findings
 
@@ -951,6 +964,52 @@ def note_oscillation_on_power_loss(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+def link_disarm_to_battery_failsafe(findings: list[Finding]) -> list[Finding]:
+    """An in-flight disarm soon after a battery failsafe took the vehicle over names it, and the setting behind it."""
+    failsafe = next(
+        (f for f in findings if f.check_id == "firmware" and f.title == BATTERY_FAILSAFE_TITLE), None
+    )
+    start = failsafe.evidence.time_start_s if failsafe is not None else None
+    if failsafe is None or start is None:
+        return findings
+    early = [f.title for f in findings if f.check_id == "param_audit" and f.title == LOW_MAH_TITLE]
+    failsafe.explained_by.extend(early)
+    for f in findings:
+        t = f.evidence.time_start_s
+        if (
+            f.check_id == "events"
+            and f.severity == Severity.CRITICAL
+            and f.title.startswith(DISARMED_TITLE)
+            and t is not None
+            and start < t <= start + TAKEN_OVER_S
+        ):
+            f.explained_by.extend([*early, failsafe.title])
+            f.explanation += (
+                f" The battery failsafe had changed the flight {t - start:.0f} s before: the vehicle was no longer doing "
+                "what the pilot asked, so find out first why the failsafe fired."
+            )
+    return findings
+
+
+def link_attitude_loss_to_throttle_cut(findings: list[Finding]) -> list[Finding]:
+    """An attitude CRITICAL that begins after the throttle input was cut off, and while it still is, names the cut."""
+    cut = next((f for f in findings if f.check_id == "rcin" and f.title == THROTTLE_CUT_TITLE), None)
+    if cut is None:
+        return findings
+    t0, t1 = cut.evidence.time_start_s, cut.evidence.time_end_s
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id != "attitude" or f.severity != Severity.CRITICAL or None in (t, t0, t1):
+            continue
+        if t0 < t <= t1:  # type: ignore[operator]
+            f.explained_by.append(cut.title)
+            f.explanation += (
+                f" The throttle input had been cut off {t - t0:.1f} s before and stayed at the bottom: "  # type: ignore[operator]
+                "the copter was sent down as fast as it goes and tips over on the first thing it touches."
+            )
+    return findings
+
+
 def link_disarm_to_stick_switch(findings: list[Finding]) -> list[Finding]:
     """A flight stick that disarmed the vehicle in the air: the switch on its channel is the cause, and CRITICAL."""
     setup = next((f for f in findings if f.check_id == "config" and f.title == STICK_ARM_TITLE), None)
@@ -967,6 +1026,9 @@ def link_disarm_to_stick_switch(findings: list[Finding]) -> list[Finding]:
         f.explained_by.append(STICK_ARM_TITLE)
     return findings
 
+
+# Design choice: a disarm in flight this soon after a battery failsafe belongs to the flight it changed (120807_0: 11 s).
+TAKEN_OVER_S = 30.0
 
 # Design choice: the velocity the EKF rejects goes bad up to this long before the receiver reports the lost fix
 # (140808_0: 1.0 s).

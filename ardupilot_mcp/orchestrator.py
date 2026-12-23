@@ -25,9 +25,11 @@ from .consequences import (
     link_attitude_loss_to_control_setup,
     link_attitude_loss_to_running_fault,
     link_attitude_loss_to_steep_launch,
+    link_attitude_loss_to_throttle_cut,
     link_attitude_loss_to_thrust_loss,
     link_attitude_loss_to_yaw_imbalance,
     link_compass_rejection_to_interference,
+    link_disarm_to_battery_failsafe,
     link_disarm_to_rc_return,
     link_disarm_to_stick_switch,
     link_faults_to_stopped_unit,
@@ -150,6 +152,10 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = advise_on_named_setting(findings)
     # The in-flight disarm a switch made as the RC link returned names that finding.
     findings = link_disarm_to_rc_return(findings)
+    # One that followed a battery failsafe names it.
+    findings = link_disarm_to_battery_failsafe(findings)
+    # An attitude loss while the throttle input is cut off names the cut.
+    findings = link_attitude_loss_to_throttle_cut(findings)
     # One made by a flight stick names the switch on that stick's channel.
     findings = link_disarm_to_stick_switch(findings)
     # An RC loss the failsafe flew through until that disarm did not bring the vehicle down.

@@ -171,7 +171,11 @@ def test_a_compass_rejection_names_motor_interference_on_a_compass_in_use():
             samples={"interference_pct": 80.0},
         )
         reject = make_finding("ekf", Severity.WARN, "EKF magnetometer variance (SM)", "x", time_start_s=10.0)
-        link_compass_rejection_to_interference([field, reject])
+        plain, turned = _ekf(20.0), _ekf(20.0)
+        turned.evidence.samples["yaw_realigned_s_before"] = 3.0
+        link_compass_rejection_to_interference([field, reject, plain, turned])
+        assert not plain.explained_by
+        assert turned.explained_by == reject.explained_by
         return field.title in reject.explained_by
 
     assert pair(Severity.WARN)
@@ -951,3 +955,41 @@ def test_an_attitude_loss_it_recovered_from_comes_before_sensor_warnings():
     assert recovered_loss_first([mag, setting, lost]) == [setting, lost, mag]
     lost.explained_by.append(mag.title)
     assert recovered_loss_first([mag, setting, lost]) == [mag, setting, lost]
+
+
+def test_a_disarm_soon_after_a_battery_failsafe_names_it_and_the_setting():
+    from ardupilot_mcp.checks.param_audit import LOW_MAH_TITLE
+    from ardupilot_mcp.consequences import link_disarm_to_battery_failsafe
+
+    def named(at, early=True):
+        title = "Firmware triggered a battery failsafe"
+        failsafe = make_finding("firmware", Severity.WARN, title, "x", time_start_s=80.0)
+        setting = make_finding("param_audit", Severity.WARN, LOW_MAH_TITLE, "x")
+        disarm = make_finding(
+            "events", Severity.CRITICAL, "Disarmed in flight (unknown)", "x", time_start_s=at
+        )
+        link_disarm_to_battery_failsafe([disarm, failsafe] + [setting] * early)
+        return disarm.explained_by, failsafe.explained_by
+
+    title = "Firmware triggered a battery failsafe"
+    assert named(91.0) == ([LOW_MAH_TITLE, title], [LOW_MAH_TITLE])  # 120807_0
+    assert named(91.0, early=False) == ([title], [])
+    assert named(79.0)[0] == named(200.0)[0] == []
+
+
+def test_an_attitude_loss_while_the_throttle_input_is_cut_names_the_cut():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_throttle_cut
+
+    title = "Throttle input cut off in one step"
+
+    def named(at):
+        cut = make_finding("rcin", Severity.WARN, title, "x", time_start_s=662.3, time_end_s=669.9)
+        loss = make_finding(
+            "attitude", Severity.CRITICAL, "Attitude tracking failure (roll)", "x", time_start_s=at
+        )
+        link_attitude_loss_to_throttle_cut([loss, cut])
+        return loss.explained_by
+
+    assert named(666.2) == [title]  # 141437_0
+    assert named(660.0) == []  # the pilot cut the throttle because control was lost
+    assert named(700.0) == []

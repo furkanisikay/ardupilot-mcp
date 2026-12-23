@@ -13,6 +13,13 @@ All notable changes to this project are documented here. The format is based on
   when its load goes (forum log 97012, a burnt switch).
 - `power`: a pack held **below MOT_BAT_VOLT_MIN** is critical although the battery failsafe is set lower: the firmware no longer makes up
   for the falling voltage. A thrust loss that begins then names it (forum log 103338).
+- `ekf`: **lane switches driven by the barometer height**: three or more in flight, each with the height error on top of the EKF's own error
+  score in both cores, point to the barometer and not to one IMU (forum log 102980, an autopilot in a sealed body).
+- An EKF velocity or position rejection soon after "ground mag anomaly, yaw re-aligned" names **motor interference on the compass** the
+  heading was taken from (forum log 90510). An unstable compass the EKF never used no longer leads by its time.
+- `events`: **a disarm in flight is found without the ARM message** (Copter up to 4.0) when it dropped a craft that was under control. A
+  disarm soon after a battery failsafe names the failsafe and a BATT_LOW_MAH set as the charge used (forum log 120807).
+- An attitude loss while the throttle input is cut off names the cut (forum log 141437).
 - `thrust_loss`: **a motor at its maximum that never turns the craft back is named**, also when the other motors run near full output or
   the opposite one is not the lowest (forum logs 129529, 132001, 132570, 133605, 29310). While the battery is below its critical
   voltage it is a warning that names the battery (140954). Benchmark, with the two `esc` rules below: the labelled cause is

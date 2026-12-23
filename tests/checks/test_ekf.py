@@ -338,3 +338,50 @@ def test_a_plane_without_the_ekf_check_is_not_told_about_it():
     assert old.severity == new.severity == Severity.WARN
     assert "FS_EKF_THRESH" not in old.explanation and "EKF check" not in old.explanation
     assert "FS_EKF_THRESH 0.80" in new.explanation
+
+
+def _lanes(sh, sv=0.1, *, at=(20, 40, 60), armed=(0, 100), lean=0.0, **params):
+    """Two cores for 100 s whose primary changes at ``at``; the height ratio is ``sh`` in the 5 s before each change."""
+    n = 1000
+    pi = [float(sum(i >= 10 * a for a in at) % 2) for i in range(n)]
+    near = [any(10 * a - 50 < i <= 10 * a for a in at) for i in range(n)]
+    core = build_series(
+        0.0, 10.0, SV=[sv] * n, SP=[0.1] * n, SH=[sh if x else 0.05 for x in near], SM=[0.05] * n, PI=pi
+    )
+    ev = [{"TimeUS": int(armed[0] * 1e6), "Id": 10}, {"TimeUS": int(armed[1] * 1e6), "Id": 11}]
+    zero = [0.0] * n
+    att = build_series(0.0, 10.0, DesRoll=zero, Roll=[lean] * n, DesPitch=zero, Pitch=zero)
+    messages = {"XKF4": interleave_instances("C", {0: core, 1: core}), "EV": ev, "ATT": att}
+    log = make_flight_log(messages, params=params)
+    return [(f.severity, f.title) for f in EKFCheck().run(log) if "lane switch" in f.title]
+
+
+def test_lane_switches_after_a_height_error_name_the_barometer():
+    # 102980_0: the autopilot in a sealed body; four switches, each with the height error on top.
+    baro = [(Severity.WARN, "EKF lane switches driven by the barometer height")]
+    other = [(Severity.INFO, "EKF primary core changed (lane switch)")]
+    assert _lanes(0.55) == baro
+    assert _lanes(0.55, sv=0.6) == other  # the GPS velocity counts as much
+    assert _lanes(0.3) == other  # no height error to speak of
+    assert _lanes(0.55, at=(20, 40)) == other  # too few to call it a pattern
+    assert _lanes(0.55, armed=(80, 100)) == other  # on the ground
+    assert _lanes(0.55, lean=50.0) == other  # 116493_0: a stalled plane upsets every sensor
+    assert _lanes(0.55, EK3_SRC1_POSZ=2.0) == other  # a rangefinder is the height source
+    assert _lanes(float("nan")) == other
+
+
+def test_a_velocity_rejection_after_the_heading_was_taken_from_the_compass_says_so():
+    # 90510_0: the motors moved the compass at takeoff and the EKF turned its heading to it.
+    def since(message, core=0):
+        rec = build_series(0.0, 10.0, SV=[0.1] * 150 + [0.95] * 50)
+        streams = {0: rec, 1: rec} if core else {0: rec}
+        log = make_flight_log(
+            {"XKF4": interleave_instances("C", streams), "MSG": [{"TimeUS": 10_000_000, "Message": message}]}
+        )
+        found = [f for f in EKFCheck().run(log) if "(SV)" in f.title]
+        return found[core].evidence.samples.get("yaw_realigned_s_before")
+
+    assert since("EKF3 IMU0 MAG0 ground mag anomaly, yaw re-aligned") == 5.0
+    assert since("EKF3 IMU1 MAG0 ground mag anomaly, yaw re-aligned", core=1) == 5.0
+    assert since("EKF3 IMU1 MAG0 ground mag anomaly, yaw re-aligned") is None  # another core
+    assert since("EKF3 IMU0 MAG0 in-flight yaw alignment complete") is None  # every flight does this

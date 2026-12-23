@@ -56,6 +56,9 @@ ERR_EKF = (16, 17)  # EKFCHECK, FAILSAFE_EKFINAV
 ERR_FAILSAFE_BATT = 6
 ERR_FAILSAFE_FENCE = 9
 ERR_THRUST_LOSS = 25
+ERR_CRASH_CHECK = 12
+EV_DISARMED = 11
+ARM_METHOD_UNKNOWN = 100  # AP_Arming::Method::UNKNOWN (AP_Arming.h)
 
 # EV names that mark the key lifecycle of a flight (decoded via ev_name).
 # Verified against ArduPilot's LogEvent enum (AP_Logger.h, Copter-4.5.7): there is
@@ -265,10 +268,15 @@ class EventsCheck(Check):
             on_stick = (
                 stick_arm_switch(log.params) if method == ARM_METHOD_AUXSWITCH and not mission else None
             )
-            commanded = method in ARM_METHODS_COMMANDED and on_stick is None and not mission
+            commanded = (
+                method in ARM_METHODS_COMMANDED | {ARM_METHOD_UNKNOWN} and on_stick is None and not mission
+            )
             dropped = _dropped_from_control(log, t)
+            by = f"by {name} (ARM.Method {method})"
+            if not log.has("ARM"):
+                by = "(EV 11; this firmware does not log who did it)"
             msg = (
-                f"The vehicle was disarmed by {name} (ARM.Method {method}) at t={t:.1f}s while it was still "
+                f"The vehicle was disarmed {by} at t={t:.1f}s while it was still "
                 "flying (the land detector had not reported a landing), so the motors stopped in the air."
             )
             if on_stick is not None:
@@ -313,7 +321,8 @@ class EventsCheck(Check):
                     msg,
                     time_start_s=t,
                     time_end_s=t if dropped is None else dropped[1],
-                    message_types=["ARM"] + ([] if dropped is None else ["BARO", "ATT"]),
+                    message_types=["ARM" if log.has("ARM") else "EV"]
+                    + ([] if dropped is None else ["BARO", "ATT"]),
                     samples={"arm_method": float(method)}
                     | ({} if dropped is None else {"height_m": round(dropped[0], 1)}),
                 )
@@ -606,7 +615,21 @@ def _airborne_at(log: FlightLog, t: float) -> bool:
 
 
 def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:
-    """(time s, ARM.Method) of every disarm the land detector had not cleared (crash disarms excluded)."""
+    """(time s, ARM.Method) of every disarm the land detector had not cleared (crash disarms excluded).
+
+    Firmware without the ARM message (Copter up to 4.0) says only when it disarmed, not who did it: such a disarm counts
+    when it dropped a vehicle flying under control.
+    """
+    if not log.has("ARM"):
+        crashed = [float(r["timestamp"]) for r in log.get("ERR") if r.get("Subsys") == ERR_CRASH_CHECK]
+        ends = [float(r["timestamp"]) for r in log.get("EV") if r.get("Id") == EV_DISARMED]
+        return [
+            (t, ARM_METHOD_UNKNOWN)
+            for t in ends
+            if _airborne_at(log, t)
+            and _dropped_from_control(log, t) is not None
+            and all(abs(t - c) > 1.0 for c in crashed)
+        ]
     out: list[tuple[float, int]] = []
     for rec in log.get("ARM"):
         state, m_raw, ts = rec.get("ArmState"), rec.get("Method"), rec.get("timestamp")

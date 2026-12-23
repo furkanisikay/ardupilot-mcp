@@ -64,6 +64,7 @@ class Verdict:
     disarmed_only_after_air_disarm: bool = False
 
 
+BATTERY_FAILSAFE_TITLE = "Firmware triggered a battery failsafe"
 ALT_ASSIST_TITLE = "VTOL motors assisted: altitude too low"
 # Matched against the start of each MSG line (case-sensitive, as the firmware writes it).
 VERDICTS: tuple[Verdict, ...] = (
@@ -111,7 +112,7 @@ VERDICTS: tuple[Verdict, ...] = (
     Verdict(
         re.compile(r"Battery Failsafe"),
         Severity.CRITICAL,
-        "Firmware triggered a battery failsafe",
+        BATTERY_FAILSAFE_TITLE,
         "a battery stayed below its low or critical threshold for BATT_LOW_TIMER and the autopilot "
         "took the action after the dash (BATT_FS_LOW_ACT / BATT_FS_CRT_ACT)",
         armed_only=True,
@@ -346,9 +347,7 @@ class FirmwareVerdictsCheck(Check):
                 samples["motor" if "Thrust Loss" in v.pattern.pattern else "value_pct"] = int(m.group(1))
             when = f" first at t={min(times):.1f}s" if times else ""
             sev = v.severity
-            low_level = v.title == "Firmware triggered a battery failsafe" and low_battery_failsafe(
-                log, times
-            )
+            low_level = v.title == BATTERY_FAILSAFE_TITLE and low_battery_failsafe(log, times)
             if low_level:
                 sev = Severity.WARN
             recovered = (
