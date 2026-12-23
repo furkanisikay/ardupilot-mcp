@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from ardupilot_mcp.checks.attitude import NOISE_TITLE, AttitudeTrackingCheck
+from ardupilot_mcp.checks.attitude import NOISE_TITLE, THROTTLE_NOISE_TITLE, AttitudeTrackingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, make_flight_log
@@ -1121,3 +1121,23 @@ def test_slow_flight_that_is_not_a_stall():
         assert not _stalls(_stall_log(mode=10, qtun=0.5, qfield=field))  # a VTOL phase of AUTO
     assert not _stalls(_stall_log(cruise=8.0))  # AIRSPEED_MIN does not describe this plane (107732_0)
     assert not _stalls(_stall_log(params={"AIRSPEED_MIN": 0.0}))
+
+
+def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning():
+    def found(jump, mode=2, seconds=40):
+        n = seconds * 10
+        flat = dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * n)
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=[0.13 + jump * (1 if i % 2 else -1) for i in range(n)]),
+            "ATT": build_series(0.0, 10.0, **flat),
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params={"PSC_ACCZ_P": 0.5, "PSC_ACCZ_I": 1.0}, vehicle_kind="copter")
+        return [f for f in AttitudeTrackingCheck().run(log) if f.title == THROTTLE_NOISE_TITLE]
+
+    # Forum log 113149_0: 0.096 on a quad that hovers at 0.13 with the default vertical gains.
+    (f,) = found(0.07)
+    assert f.severity == Severity.WARN and "PSC_ACCZ_P 0.5" in f.explanation
+    assert found(0.03) == [] and found(0.07, seconds=15) == []
+    assert found(0.07, mode=0) == []  # Stabilize: the pilot's own throttle

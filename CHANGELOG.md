@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (Copter): **a throttle output that oscillates while holding altitude**, which vertical acceleration gains too
+  high for a powerful copter cause.
 - `param_audit` (Copter): **a hover throttle set too high**, MOT_THST_HOVER at twice the flown hover throttle or more. Every
   altitude-holding mode then starts with too much thrust and the copter shoots up.
 - `param_audit`: a **low-battery reserve of half the pack or more** (BATT_LOW_MAH) and an **angle gain below its

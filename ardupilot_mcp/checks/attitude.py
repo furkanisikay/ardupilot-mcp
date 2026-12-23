@@ -197,6 +197,11 @@ NOISE_WINDOW_S = 5.0
 NOISE_MIN_S = 20.0
 NOISE_WARN = 0.06
 NOISE_TITLE = "Rate controller output oscillates"
+# The same measure and limits on the throttle output (CTUN.ThO) in Copter's modes with altitude control: AltHold, Auto,
+# Guided, Loiter, RTL, Circle, Land, PosHold, Brake, SmartRTL, Auto RTL. Of 125 forum copters with NOISE_MIN_S of them,
+# 113149_0 has 0.096 (its owner cured it with lower PSC_ACCZ_P and I), the next 0.045 and every other one 0.022 or less.
+THROTTLE_NOISE_TITLE = "Throttle output oscillates while holding altitude"
+ALTITUDE_MODES = {2, 3, 4, 5, 6, 7, 9, 16, 17, 21, 27}
 # A corner that lost its thrust: the mixer drives that motor (group) to full output, CORNER_LEAD or more above
 # the opposite one, and the body still rotates toward that corner, against the rate the controller asks for.
 # Copter's own thrust-loss check never sees it, because it stops judging once the attitude error passes 30 deg,
@@ -314,6 +319,7 @@ class AttitudeTrackingCheck(Check):
             self._judge(log, "yaw", times, heading_err, rule="heading"),
             _velocity_loop_finding(log, self.id),
             _output_noise_finding(log, self.id),
+            _throttle_noise_finding(log, self.id),
         ]
         return [f for f in findings if f is not None]
 
@@ -731,6 +737,54 @@ def _swings(log: FlightLog, field: str, t0: float) -> list[tuple[float, float, f
     return runs
 
 
+def _jump_level(t: np.ndarray, out: np.ndarray) -> float | None:
+    """Rms jump of an output from one NOISE_STEP_S to the next, median over its windows (NOISE_*); None if too short."""
+    if t.size < 2:
+        return None
+    keep = np.unique(np.searchsorted(t, np.arange(t[0], t[-1], NOISE_STEP_S)))
+    t, out = t[keep], out[keep]
+    close = np.diff(t) < 3 * NOISE_STEP_S
+    jumps, window = np.diff(out)[close] ** 2 / 2, ((t[1:] - t[0]) // NOISE_WINDOW_S)[close]
+    full = [w for w in np.unique(window) if np.sum(window == w) >= NOISE_WINDOW_S / NOISE_STEP_S / 2]
+    if len(full) * NOISE_WINDOW_S < NOISE_MIN_S:
+        return None
+    return float(np.median([np.sqrt(np.mean(jumps[window == w])) for w in full]))
+
+
+def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
+    """Copter: a throttle output that oscillates while the autopilot holds the altitude."""
+    if log.meta.vehicle_kind != "copter":
+        return None
+    t, out = log.series("CTUN", "ThO")
+    flying = log.flying_mask(t)
+    if flying is None:
+        return None
+    held = flying & log.mode_mask(t, ALTITUDE_MODES)
+    level = _jump_level(t[held], out[held])
+    if level is None or level < NOISE_WARN:
+        return None
+    hover, prm = float(np.median(out[held])), log.params
+    old = "PSC_ACCZ_P" in prm or "PSC_D_ACC_P" not in prm
+    names = ("PSC_ACCZ_P", "PSC_ACCZ_I") if old else ("PSC_D_ACC_P", "PSC_D_ACC_I")
+    gain = hover * (1.0 if old else 0.1)  # 4.7 renamed these gains and scaled them down 10 times
+    shown = " and ".join(f"{n} {prm[n]:g}" if n in prm else n for n in names)
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        THROTTLE_NOISE_TITLE,
+        f"While the autopilot held the altitude, the throttle output jumped by {level:.0%} of full output (rms) between one "
+        f"moment and the next, around a median of {hover:.0%} (CTUN.ThO). All motors follow it together, so the copter "
+        "pumps up and down and the motors and ESCs run hot. The vertical acceleration loop is overcorrecting: "
+        f"its gains ({shown}) are too high for this thrust-to-weight ratio, or vibration reaches it through the accelerometers.",
+        recommendation=f"Fly in Stabilize until this is fixed. ArduPilot's initial tuning flight sets {names[0]} from the hover "
+        f"throttle and {names[1]} to twice that: here {gain:.2g} and {2 * gain:.2g}. Check the vibration levels too.",
+        time_start_s=float(t[held][0]),
+        time_end_s=float(t[held][-1]),
+        message_types=["CTUN", "MODE"],
+        samples={"throttle_output_rms": round(level, 3), "hover_throttle": round(hover, 3)},
+    )
+
+
 def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
     """A roll or pitch controller output that oscillates through the whole flight."""
     if log.meta.vehicle_kind == "heli":
@@ -743,14 +797,10 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         if flying is None or int(flying.sum()) < 2:
             return None
         t, out = t[flying], out[flying]
-        keep = np.unique(np.searchsorted(t, np.arange(t[0], t[-1], NOISE_STEP_S)))
-        t, out = t[keep], out[keep]
-        close = np.diff(t) < 3 * NOISE_STEP_S
-        jumps, window = np.diff(out)[close] ** 2 / 2, ((t[1:] - t[0]) // NOISE_WINDOW_S)[close]
-        full = [w for w in np.unique(window) if np.sum(window == w) >= NOISE_WINDOW_S / NOISE_STEP_S / 2]
-        if len(full) * NOISE_WINDOW_S < NOISE_MIN_S:
+        level = _jump_level(t, out)
+        if level is None:
             return None
-        levels[axis] = float(np.median([np.sqrt(np.mean(jumps[window == w])) for w in full]))
+        levels[axis] = level
         span = float(t[0]), float(t[-1])
     loud = [axis for axis, level in levels.items() if level >= NOISE_WARN]
     if not loud or span is None:
