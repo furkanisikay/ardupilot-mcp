@@ -97,6 +97,9 @@ HIT_LABEL = "hard hit that ended the flight"
 # copter that brakes a fast descent into a calm hover, or a glider in smooth air, has no such jolt.
 FALL_REST_S, LIE_S, FALL_JOLT_MS2 = 3.0, 3.0, STOP_JOLT_MS2 / 2
 FALL_LABEL = "fell and then lay still"
+# Design choice: the largest jolt this long before a crash check is the hit it saw. Of 46 forum logs with one, 27 have a jolt of
+# FALL_JOLT_MS2 or more in that time, 2.0 to 7.3 s before it (median 2.8 s).
+CRASH_CHECK_LAG_S = 8.0
 # An onset this long before the impact was flown on from: the anomaly nearest to the impact is named beside it.
 FLOWN_ON_S = 30.0
 # Falling at the end of the log, whatever the ground speed: no ArduPilot mode sinks a copter this fast by default.
@@ -320,7 +323,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         label = text.strip()
         events.append(TimelineEvent(time_s=t, source="firmware", label=label, severity=v.severity, phase=""))
         if label.startswith("Crash: Disarming"):
-            impacts.append((t, f'firmware "{label}"'))
+            impacts.append(_crash_check_hit(log, t, f'firmware "{label}"'))
         elif _in_armed(t, armed, never_armed):
             anomalies.append((t, "firmware", label))
 
@@ -339,7 +342,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         label = f"ERR {err_subsystem_name(int(sub))} (ECode {int(code)})"
         events.append(TimelineEvent(time_s=t, source="err", label=label, severity=Severity.WARN, phase=""))
         if int(sub) == ERR_CRASH_CHECK and int(code) == ERR_CRASH_CODE_CRASH:
-            impacts.append((t, label))
+            impacts.append(_crash_check_hit(log, t, label))
         elif _in_armed(t, armed, never_armed):
             anomalies.append((t, "err", label))
 
@@ -419,7 +422,9 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     impact = min((i for i in impacts if i[0] >= crashed), default=None)
     impact_s = impact[0] if impact else None
 
-    upset = impact is not None and impact[1] in (HIT_LABEL, FALL_LABEL) and _upset_before(log, impact[0])
+    upset = (
+        impact is not None and impact[1].startswith((HIT_LABEL, FALL_LABEL)) and _upset_before(log, impact[0])
+    )
     again = flew_again(log, impact_s) if impact_s is not None else None
     armed_total = sum(b - a for a, b in armed) if armed else (log.meta.duration_s or 0.0)
     conditions: list[str] = []
@@ -700,6 +705,8 @@ def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> floa
         if float(np.max(jolt)) < STOP_JOLT_MS2:
             continue
         hit = float(ti[near][int(np.argmax(jolt))])  # the impact is the jolt itself
+        if (v[(t > hit + STOP_WINDOW_S) & (t <= hit + HIT_DOWN_S)] >= STOP_FROM_MS).any():
+            continue  # a pull-out: it flew on (forum log 108827_0)
         before = (tz >= hit - STOP_SINK_LOOKBACK_S) & (tz < hit) & np.isfinite(vz)
         if before.any() and float(np.max(vz[before])) >= STOP_SINK_MS:
             return hit
@@ -720,6 +727,21 @@ def _left_ground(log: FlightLog, start_s: float) -> bool:
         return True
     # Neither sensor logged: no evidence either way, so keep the end of the log as the impact.
     return not alt.size and not spd.size
+
+
+def crashes(log: FlightLog) -> list[float]:
+    """Every hard hit or fall that ended a flight, in order; not the ones the vehicle flew on from."""
+    hits = [h for h in hard_hits(log) if _ended_the_flight(log, h)] + _falls_to_rest(log)
+    return sorted(h for h in hits if flew_again(log, h) is None)
+
+
+def _crash_check_hit(log: FlightLog, t: float, label: str) -> tuple[float, str]:
+    """The hit the crash check of ``t`` answered: it waits until the craft has been out of control or still for a while."""
+    at, jolt, _ = _jolts(log)
+    near = np.flatnonzero((at >= t - CRASH_CHECK_LAG_S) & (at <= t))
+    if near.size and jolt[k := near[np.argmax(jolt[near])]] >= FALL_JOLT_MS2:
+        return float(at[k]), f"{HIT_LABEL}, then {label} at {t:.1f} s"
+    return t, label
 
 
 def flew_again(log: FlightLog, impact_s: float) -> float | None:

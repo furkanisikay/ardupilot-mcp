@@ -22,6 +22,7 @@ import numpy as np
 from . import __version__
 from .checks.thrust_loss import motor_channel
 from .flight_log import FlightLog
+from .flights import flight_of_impact
 from .model import CheckStatus, DiagnosisReport, Finding, IncidentTimeline, Severity
 from .profile import build_profile
 
@@ -224,7 +225,9 @@ def build_forum_report(
     else:
         out.append("- No in-flight anomaly or crash was found in this log.")
     if report.flights:
-        out.append(f"- **Last flight:** {report.flights[-1].ended}")
+        n = flight_of_impact(report.flights, timeline.impact_s if timeline else None)
+        which = "Last flight" if n == len(report.flights) - 1 else f"Flight {n + 1} of {len(report.flights)}"
+        out.append(f"- **{which}:** {report.flights[n].ended}")
     out.append("")
 
     ranked = [f for f in report.findings if f.severity != Severity.INFO and not f.after_impact]

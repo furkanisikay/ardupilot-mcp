@@ -16,6 +16,7 @@ from .timeline import (
     FIX_3D,
     STOP_FROM_MS,
     STOP_SINK_MS,
+    crashes,
     flew_again,
 )
 
@@ -23,6 +24,41 @@ from .timeline import (
 # a disarm came in the air when it then fell another DROP_M within DROP_S or was sinking at STOP_SINK_MS.
 FLEW_M, FLEW_MS = 1.5, 5.0
 DROP_M, DROP_S = 2.0, 5.0
+# A barometer that read this much more than twice the GPS climb jumped (forum log 126100_0: 5150 m on a flight of 51 m).
+BARO_BEYOND_GPS_M = 100.0
+
+
+def flight_of_impact(stretches: list[Flight], impact_s: float | None) -> int:
+    """Which of the stretches the impact ended, else the last one."""
+    last = len(stretches) - 1
+    if impact_s is None:
+        return last
+    return next(
+        (n for n, x in enumerate(stretches) if x.armed_s - 0.1 <= impact_s <= x.disarmed_s + DROP_S), last
+    )
+
+
+def _disarm_logged(log: FlightLog, end: float) -> bool:
+    """A record says that it was disarmed at ``end``, at most half a second before the log stopped."""
+    late = [
+        r
+        for m in ("EV", "ARM", "MSG")
+        for r in log.get(m)
+        if "timestamp" in r and float(r["timestamp"]) >= end - 0.5
+    ]
+    return any(
+        r.get("Id") == 11 or r.get("ArmState") == 0 or r.get("Message") == "Throttle disarmed" for r in late
+    )
+
+
+def _where(off: float | None) -> str:
+    if off is None:
+        return ""
+    return (
+        ", at the height where it armed"
+        if abs(off) < 0.5
+        else f", {abs(off):.0f} m {'above' if off > 0 else 'below'} where it armed"
+    )
 
 
 def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) -> list[Flight]:
@@ -38,22 +74,32 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         lean = np.zeros(ta.size)  # it stands on its tail
     end_of_log = log.meta.duration_s
     again = flew_again(log, impact_s) if impact_s is not None else None
+    hits = crashes(log)
+    ts, (gps_alt, alt_fix) = log.series_many("GPS", ["Alt", "Status"], gps[0] if gps else None)
+    ts, gps_alt = ts[alt_fix >= FIX_3D], gps_alt[alt_fix >= FIX_3D]
     out = []
     for start, end in log.armed_intervals():
         up = tb[(tb >= start) & (tb <= end)]
         height = alt[(tb >= start) & (tb <= end)]
-        ground = float(np.median(height[up <= start + 1.0])) if (up <= start + 1.0).any() else None
+        ground = float(np.median(height[up <= up[0] + 1.0])) if up.size else None
         top = float(np.nanmax(height)) - ground if ground is not None else None
+        climbed = gps_alt[(ts >= start) & (ts <= end)]
+        if (
+            top is not None
+            and climbed.size
+            and top > 2 * (rise := float(np.ptp(climbed))) + BARO_BEYOND_GPS_M
+        ):
+            top = rise
         moved = speed[(tg >= start) & (tg <= end)]
         fast = bool(np.nanmax(moved, initial=0.0) >= FLEW_MS)
-        flew = None if top is None and not moved.size else bool((top or 0.0) >= FLEW_M or fast)
+        flew = None if top is None and not fast else bool((top or 0.0) >= FLEW_M or fast)
         seconds = np.arange(start, end, 1.0)
         mask = log.flying_mask(seconds)
         air = seconds[mask] if mask is not None and flew is not False else np.empty(0)
         landed = float(air[-1]) + 1.0 if air.size and air[-1] < end - 2.0 else None
         after = alt[(tb > end) & (tb <= end + DROP_S)]
         last = height[up >= end - 0.5]
-        where = f"{last[-1] - ground:.0f} m above where it armed" if last.size and ground is not None else ""
+        off = float(np.median(last[-3:])) - ground if last.size and ground is not None else None
         pace = float(np.nanmax(speed[(tg >= end - 0.5) & (tg <= end + 0.3)], initial=0.0))
         # The barometer jumps when the props stop and Plane zeroes it at the disarm, so the GPS decides where it had a fix.
         then = sink[(tg >= end - 0.5) & (tg <= end + DROP_S)]
@@ -62,34 +108,56 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             if np.isfinite(then).any()
             else (after.size and last.size and last[-1] - np.nanmin(after) >= DROP_M)
         )
-        cut = end_of_log is not None and end >= end_of_log - 0.5
+        cut = end_of_log is not None and end >= end_of_log - 0.5 and not _disarm_logged(log, end)
         hit = impact_s is not None and start <= impact_s <= end + DROP_S
-        # At the disarm and just after; one that was armed lying over is a wreck or a craft on the bench.
+        own = next((h for h in hits if start <= h <= end + DROP_S), None)
+        # Where it came to rest after the disarm; one that was armed lying over is a wreck or a craft on the bench.
+        rest = (ta > end + 1.0) & (ta <= end + 3.0)
+        rest = rest if rest.any() else (ta >= end - 0.5) & (ta <= end + 1.0)
         lay, lay_first = (
-            float(np.median(lean[w])) if w.any() else 0.0
-            for w in ((ta >= end - 0.5) & (ta <= end + 1.0), (ta >= start) & (ta <= start + 1.0))
+            float(np.median(lean[w])) if w.any() else 0.0 for w in (rest, (ta >= start) & (ta <= start + 1.0))
         )
         falling = hit and impact_basis in (END_DIVE_LABEL, END_FALL_LABEL)
         bad = True
         if falling:
-            ended = "the recording stops in a fast descent" + (f", {where}" if where else "")
+            ended = "the recording stops in a fast descent" + _where(off)
+        elif hit and str(impact_basis).startswith(
+            ("firmware ", "ERR ")
+        ):  # a crash check without a jolt before it
+            ended = f"the crash check disarmed it at {impact_s:.1f} s" + (
+                _where(off) if (off or 0.0) >= FLEW_M else ""
+            )
         elif hit and impact_basis != END_ARMED_LABEL:
             ended = f"hit the ground at {impact_s:.1f} s"
             if again is not None and again < end:
                 ended += f" and took off again at about {again:.0f} s"
+        elif own is not None and not hit:
+            ended = f"hit the ground at {own:.1f} s"
         elif flew is False and lay_first >= FELL_OVER_DEG:
             ended, bad = f"armed while it lay over (lean {lay_first:.0f} deg)", False
-        elif lay >= FELL_OVER_DEG and (flew is False or landed is not None or not fell):
+        elif (
+            lay >= FELL_OVER_DEG
+            and (flew is False or landed is not None or not fell)
+            and not (cut and pace >= STOP_FROM_MS)  # the recording stops in a roll
+        ):
             ended = "tipped over on the ground" if flew is False else "came down and lay over"
             ended += f" (lean {lay:.0f} deg)"
         elif flew is False:
             ended, bad = "never left the ground", False
         elif cut:
-            bad = hit
-            ended = "the recording stops" + (f", {where}" if where else "")
+            bad = hit or (landed is None and (off or 0.0) >= FLEW_M)
+            ended = (
+                f"landed at about {landed:.0f} s; the recording stops armed"
+                if landed
+                else "the recording stops" + _where(off)
+            )
         elif landed is None and (fell or pace >= STOP_FROM_MS):
             how = f"at {pace:.0f} m/s" if pace >= STOP_FROM_MS else "in the air and fell"
-            ended = f"disarmed {how}" + (f", {where}" if where else "")
+            ended = f"disarmed {how}" + _where(off)
+        elif log.flight_state_logged and not air.size and not fast:
+            ended, bad = "never left the ground", False
+        elif flew is None and not log.flight_state_logged:
+            ended, bad = "disarmed; the log does not show whether it flew", False
         else:
             ended, bad = "landed" + (f" at about {landed:.0f} s" if landed else "") + " and disarmed", False
         out.append(

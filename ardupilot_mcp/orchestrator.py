@@ -71,7 +71,7 @@ from .consequences import (
 )
 from .dedupe import join_repeats, merge_duplicates
 from .flight_log import FlightLog
-from .flights import flights
+from .flights import flight_of_impact, flights
 from .logging_advice import logging_advice
 from .model import (
     CheckStatus,
@@ -371,7 +371,10 @@ def _build_summary(
             f"Log integrity: {s.integrity.value} ({s.integrity_detail or 'see log_integrity finding'})."
         )
 
-    for n, x in list(enumerate(stretches, 1))[-3:]:
+    crashed = flight_of_impact(stretches, incident.impact_s if incident else None) + 1
+    for n, x in enumerate(stretches, 1):
+        if n <= len(stretches) - 3 and n != crashed:
+            continue
         top_m = f", up to {x.max_height_m:.0f} m" if x.max_height_m is not None else ""
         lines.append(
             f"Flight {n} of {len(stretches)} (armed {x.armed_s:.0f}-{x.disarmed_s:.0f}s{top_m}): {x.ended}."

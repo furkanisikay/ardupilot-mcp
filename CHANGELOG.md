@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format is based on
 - **The impact is found without a crash check too**: a hard hit after which the craft lay over, or that came fast or out of control, and a
   fall that ends in stillness (forum logs 138573, 40649, 70766). With several flights, the last one that ended in an impact counts. When it took off again
   after the impact, that later flight is no consequence of it.
+- **The impact of a flight that the crash check ended is the hit itself**, not the crash check, which fires 2 to 7 s later (forum log 78702).
 - `incident_timeline` counts and folds what repeats within a phase (forum log 37984: 342 events to 32).
 - Repeated ERR notes and startup messages that differ in a number only are one finding with its times (forum log 73859: 46 findings to 28).
 - The timeline says when the vehicle flew on for 30 s or more after the onset, and names the last anomaly before the impact.

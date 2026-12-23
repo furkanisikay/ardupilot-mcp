@@ -1,8 +1,8 @@
 import pytest
 
 from ardupilot_mcp import server
-from ardupilot_mcp.flights import flights
-from ardupilot_mcp.model import Evidence, Finding, Severity
+from ardupilot_mcp.flights import flight_of_impact, flights
+from ardupilot_mcp.model import Evidence, Finding, Flight, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.timeline import END_ARMED_LABEL, END_DIVE_LABEL, HIT_LABEL, build_timeline
 from tests.helpers import build_series, make_flight_log
@@ -46,8 +46,10 @@ def test_a_flight_with_an_impact_or_cut_off():
     assert hit.ended == "hit the ground at 12.0 s" and hit.ended_badly
     (cut,) = flights(log, log.meta.duration_s, END_ARMED_LABEL)
     assert cut.ended == "the recording stops, 20 m above where it armed" and cut.ended_badly
-    (landed,) = flights(log, None, None)  # the timeline saw no impact in it
-    assert landed.ended.startswith("the recording stops") and not landed.ended_badly
+    (cut,) = flights(log, None, None)  # the timeline saw no impact in it
+    assert cut.ended.startswith("the recording stops") and cut.ended_badly
+    (checked,) = flights(log, 12.0, "ERR CRASH_CHECK (ECode 1)")  # no jolt went before the crash check
+    assert checked.ended == "the crash check disarmed it at 12.0 s, 20 m above where it armed"
 
 
 def test_the_report_and_its_summary_say_how_the_flight_ended():
@@ -190,3 +192,52 @@ def test_a_craft_that_lies_over_did_not_land(alt, first, last, tail, ended, bad)
     log.params["Q_TAILSIT_ENABLE"] = tail
     flight = flights(log, None, None)[0]
     assert (flight.ended, flight.ended_badly) == (ended, bad)
+
+
+def test_a_disarm_in_the_last_half_second_or_a_landing_before_it_is_no_cut_recording():
+    n = 100
+    log = _log(UP[:80] + [0.0] * 20, [0.5] * n, [0.0] * n, disarm_s=19.7)
+    assert flights(log, None, None)[0].ended == "landed and disarmed"
+    ev = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in ((0, 10), (1, 28), (16, 18))]
+    down = _log(UP[:80] + [0.0] * 20, [0.5] * n, [0.0] * n, EV=ev)
+    (flight,) = flights(down, None, None)
+    assert flight.ended == "landed at about 16 s; the recording stops armed" and not flight.ended_badly
+
+
+def test_a_height_needs_no_barometer_sample_in_the_first_second():
+    log = _log([20.0] * 5 + UP + [0.0] * 30, [0.5] * 125, [1.0] * 125)
+    late = build_series(3.0, 5.0, Alt=[0.0] * 10 + [15.0] * 40 + [0.0] * 30)
+    log = make_flight_log(
+        {"EV": log.get("EV"), "GPS": log.get("GPS"), "BARO": late, "IMU": _imu(9.0, 0.0, 0.0, 1200)}
+    )
+    (flight,) = flights(log, None, None)
+    assert flight.max_height_m == 15.0 and flight.ended == "landed and disarmed"
+    log = make_flight_log({"EV": log.get("EV"), "GPS": log.get("GPS")})
+    assert flights(log, None, None)[0].ended == "disarmed; the log does not show whether it flew"
+
+
+def test_a_barometer_that_jumped_does_not_give_the_height():
+    # Forum log 126100_0: 5150 m on a flight of 51 m.
+    n = 120
+    gps = build_series(
+        0.0, 5.0, Spd=[1.0] * n, VZ=[0.0] * n, Status=[3] * n, Alt=[100.0 + a for a in UP + [0.0] * 30]
+    )
+    log = _log(UP[:50] + [5150.0] + UP[51:] + [0.0] * 30, [0.0] * n, [1.0] * n, GPS=gps)
+    assert flights(log, None, None)[0].max_height_m == 20.0
+
+
+def test_a_crash_check_names_the_time_of_the_hit_before_it():
+    # The firmware writes it once the craft has lain still or out of control for 2 s (forum log 78702_0).
+    err = [{"TimeUS": 15_000_000, "Subsys": 12, "ECode": 1}]
+    log = _log(UP + [0.0] * 30, [0.5] * 120, [1.0] * 120, IMU=_imu(12.0, 30.0, 0.0, 1200), ERR=err)
+    timeline = build_timeline(log, [])
+    assert timeline.impact_s == pytest.approx(12.0) and "at 15.0 s" in (timeline.impact_basis or "")
+    assert flights(log, timeline.impact_s, timeline.impact_basis)[0].ended == "hit the ground at 12.0 s"
+
+
+def test_the_flight_of_the_impact_is_the_one_shown():
+    a, b, c = (
+        Flight(armed_s=t, disarmed_s=t + 10, in_the_air_s=5, ended="x", ended_badly=False)
+        for t in (0, 20, 40)
+    )
+    assert [flight_of_impact([a, b, c], t) for t in (None, 5.0, 31.0, 38.0)] == [2, 0, 1, 2]
