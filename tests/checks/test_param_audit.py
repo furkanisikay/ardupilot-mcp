@@ -339,3 +339,18 @@ def test_a_rate_integrator_limited_to_zero_is_reported():
     assert title not in _titles(_run(p | {"Q_A_RAT_PIT_IMAX": 0.5}, "plane"))
     assert title not in _titles(_run(p | {"Q_A_RAT_PIT_I": 0}, "plane"))  # no integrator was asked for
     assert title not in _titles(_run(p | {"Q_ENABLE": 0}, "plane"))  # VTOL gains unused
+
+
+def test_a_collective_range_past_the_servo_travel_leaves_no_cyclic():
+    # Forum log 138795_0: H_COL_MIN 1300, H_COL_MAX 2100; it tipped over at takeoff.
+    def titles(low, high, swash=3.0):
+        params = {"H_COL_MIN": low, "H_COL_MAX": high, "H_SW_TYPE": swash}
+        log = make_flight_log({}, params=params, vehicle_kind="heli")
+        return [(f.title, f.severity) for f in ParamAuditCheck().run(log) if "Collective" in f.title]
+
+    assert titles(1300.0, 2100.0) == [
+        ("Collective range leaves the swashplate no cyclic travel: H_COL_MAX is 2100", Severity.CRITICAL)
+    ]
+    assert titles(1000.0, 1700.0)[0][1] == Severity.WARN
+    assert titles(1250.0, 1750.0) == []
+    assert titles(1300.0, 2100.0, swash=1.0) == []  # H1: the collective has its own servo

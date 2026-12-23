@@ -16,6 +16,10 @@ All notable changes to this project are documented here. The format is based on
   accelerates away from the side the rudder was asked for. The effects of aileron, elevator and yaw
   damping are removed first. An attitude loss on such a plane names it. Forum log 107732, 806 s of
   flight that ended in a roll, now leads with it.
+- `param_audit` (heli): **a collective range that leaves the swashplate no cyclic travel**
+  (WARNING at the end of the 1000-2000 us servo travel, CRITICAL past it). H_COL_MIN or H_COL_MAX
+  there takes the servos to their end on collective alone. Forum log 138795 (H_COL_MAX 2100), which
+  tipped over at takeoff, now leads with it.
 - `ekf` (Copter): **an EKF height that drifts once the motors spin** (WARNING). The vertical
   accelerometer reading shifts on every IMU as the motors start, no vertical-velocity source is
   configured, and the EKF believes the craft is moving while it stands on the ground. Forum logs

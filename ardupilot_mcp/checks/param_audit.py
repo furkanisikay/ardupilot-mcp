@@ -90,6 +90,11 @@ EKF_YAW_RESET_EV = 62
 YAW_JUMP_WINDOW_S = 1.0
 
 DEAD_INTEGRATOR_TITLE = "Rate integrator switched off"
+COLLECTIVE_RANGE_TITLE = "Collective range leaves the swashplate no cyclic travel"
+# AP_MotorsHeli scales the collective from H_COL_MIN..H_COL_MAX onto the servos' 1000-2000 us, adds the
+# cyclic on top and holds the sum inside that travel. H_SW_TYPE 1 (H1) drives the collective on its own servo.
+SWASH_PWM_MIN, SWASH_PWM_MAX = 1000.0, 2000.0
+H_SW_TYPE_H1 = 1
 
 
 def _p(params: dict[str, float], name: str) -> float | None:
@@ -166,6 +171,8 @@ class ParamAuditCheck(Check):
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))
         out.extend(self._dead_integrators(log))
+        if log.meta.vehicle_kind == "heli":
+            out.extend(self._collective_range(p))
         out.extend(self._height_source(p))
         if log.meta.vehicle_kind in ("copter", "heli"):
             out.extend(self._compassless_yaw_source(p, log))
@@ -393,6 +400,33 @@ class ParamAuditCheck(Check):
                 recommendation="Set it back to the firmware's default for this vehicle (0.5 on multicopters and "
                 "QuadPlanes) and check how it came to be 0 (a parameter file, a slip while editing) before flying.",
                 samples={"integrators_off": float(len(dead))},
+            )
+        ]
+
+    def _collective_range(self, p: dict[str, float]) -> list[Finding]:
+        """Helicopter: a collective range that takes the swashplate servos to the end of their travel."""
+        low, high = p.get("H_COL_MIN"), p.get("H_COL_MAX")
+        if p.get("H_SW_TYPE") == H_SW_TYPE_H1 or low is None or high is None:
+            return []
+        ends = [f"H_COL_MIN is {low:.0f}"] if low <= SWASH_PWM_MIN else []
+        ends += [f"H_COL_MAX is {high:.0f}"] if high >= SWASH_PWM_MAX else []
+        if not ends:
+            return []
+        # Past the travel, not just at its end: a whole stretch of the collective has no cyclic.
+        past = low < SWASH_PWM_MIN or high > SWASH_PWM_MAX
+        return [
+            make_finding(
+                self.id,
+                Severity.CRITICAL if past else Severity.WARN,
+                f"{COLLECTIVE_RANGE_TITLE}: {', '.join(ends)}",
+                f"H_COL_MIN {low:.0f} to H_COL_MAX {high:.0f} us takes the swashplate servos to the end of their "
+                f"{SWASH_PWM_MIN:.0f}-{SWASH_PWM_MAX:.0f} us travel on collective alone. Roll and pitch are added to the "
+                "same servos, so near that end they cannot move further and the helicopter loses cyclic control, "
+                "typically as the collective comes up at takeoff.",
+                recommendation="Set H_COL_MIN and H_COL_MAX to the servo positions that give the wanted blade pitch "
+                "(the firmware's defaults are 1250 and 1750), shorten or lengthen the servo arms if the pitch range then "
+                "falls short, and check on the bench that full cyclic still moves every servo at both collective ends.",
+                samples={"h_col_min": low, "h_col_max": high},
             )
         ]
 

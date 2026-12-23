@@ -2070,7 +2070,13 @@
    "confidence": "confirmed",
    "labelled_by": "bnsgeyer",
    "label_post": "https://discuss.ardupilot.org/t/138795/4",
-   "rationale": "The collective range (H_COL_MIN to H_COL_MAX) was set too wide, leaving the swashplate servos no travel for cyclic, so the helicopter tipped over at takeoff; correcting the range solved it."
+   "rationale": "The collective range (H_COL_MIN to H_COL_MAX) was set too wide, leaving the swashplate servos no travel for cyclic, so the helicopter tipped over at takeoff; correcting the range solved it.",
+   "cause": [
+    [
+     "param_audit",
+     "collective"
+    ]
+   ]
   },
   {
    "id": "144295_0",
