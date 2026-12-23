@@ -7,6 +7,20 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `param_audit` (Copter): **a climb that stops because a height limit cuts it**, with the setting that does: the altitude fence (FENCE_ALT_MAX
+  less FENCE_MARGIN) or the height limit of optical flow navigation (0.7 times the rangefinder's maximum less 1 m). A warning when the
+  throttle stick asked for a climb and the height stood still at that limit (forum logs 71734, 26834, 133582).
+- `param_audit` (Copter, heli): **a mission speed the lean limit does not let the vehicle reach** (ANGLE_MAX or PSC_ANGLE_MAX; forum log 132302).
+- `param_audit` (Copter, heli): **mission corners flown wide** because WPNAV_ACCEL is far too low for WPNAV_SPEED (forum log 48069).
+- `param_audit` (Copter): **a stick input in LAND that switched precision landing off** (LAND_REPOSITION; forum log 61267).
+- `param_audit` (Copter): **a tumble in Stabilize with the throttle closed**, where the mixer has next to nothing to steer with
+  (ATC_THR_MIX_MAN; forum log 118260).
+- `param_audit` (Copter): **a lean target that hardly follows the stick** because ATC_INPUT_TC is far too long, critical (forum log 56806).
+- `param_audit` (Plane): **a roll limit of a few degrees that the plane sat at**, critical (LIM_ROLL_CD, ROLL_LIMIT_DEG; forum log 18167).
+- `param_audit` (Plane): **one half of a servo pair without an output** (tilt servos, elevons, V-tail, twin throttles): a note, and a warning when the
+  other half moved (forum log 70796).
+- `param_audit`: one note names up to three **flight settings far outside their documented range**, most often a slip of the unit or the decimal point.
+- `calibration` (Plane): **a stick centre set at the end of its travel** is reported for planes too (forum log 119353).
 - `baro` (Copter): **a barometer altitude that jumps as the propellers spin up**: at take-off it moves 6 m or more while the GPS altitude
   stays. A warning when the height the autopilot flies on follows, else a note (forum logs 133891, 133889, 142695).
 - `config`: **settings the firmware's own arming checks refuse, found on a craft that flew with them**, as notes: one switch function on two
@@ -681,6 +695,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `motors`: **a tip-over at takeoff against the controller** is also found in a slow log whose last sample comes after the tumble (forum log 9118).
 - `gps`: **a GPS altitude and a barometer that move apart no longer put the blame on the GPS** unless the receiver doubted itself in that
   time (speed accuracy worse than 1.5 m/s, EKF3's limit) or, without that figure in the log, its position jumped. Otherwise the finding is called "altitude and the barometer moved apart", says
   that the log does not tell which one was wrong, and sends you to the barometer first (forum logs 85880, 134825). It is critical only when

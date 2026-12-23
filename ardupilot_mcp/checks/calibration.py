@@ -97,7 +97,7 @@ STICK_REST_SHARE = 0.02
 PLANE_REST_INPUT = 0.10
 # A trim within the deadzone of RCn_MIN or RCn_MAX leaves the stick travel on one side only (RC_Channel::pwm_to_angle_dz_trim),
 # so a released stick commands about half of the full lean. The arming check only refuses a trim beyond them (AP_Arming.cpp,
-# rc_in_calibration_check). Two of 209 forum copters have it: 116994_0 and 122589_0.
+# rc_in_calibration_check). Of the forum logs two copters have it, 116994_0 and 122589_0, and one plane, 119353_0.
 TRIM_AT_END_TITLE = "Stick centre set at the end of its travel"
 # Plane attitude against GPS motion. In a coordinated turn a plane banks into the turn, so the
 # sign of ATT.Roll matches the sign of the GPS course's rate of change; and its pitch follows the
@@ -477,8 +477,8 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
 
 
 def _trim_at_end_finding(log: FlightLog) -> Finding | None:
-    """A Copter or heli whose roll, pitch or yaw trim is the channel's minimum or maximum, with the stick resting elsewhere."""
-    if log.meta.vehicle_kind not in ("copter", "heli") or not log.has("RCIN"):
+    """A Copter, heli or plane whose roll, pitch or yaw trim is the channel's minimum or maximum, with the stick resting elsewhere."""
+    if log.meta.vehicle_kind not in ("copter", "heli", "plane") or not log.has("RCIN"):
         return None
     p = log.params
     bad: list[str] = []
@@ -524,7 +524,7 @@ def _trim_at_end_finding(log: FlightLog) -> Finding | None:
         + ". RCn_TRIM is where the firmware takes the stick as released, so with the stick let go it reads "
         f"{max(v for k, v in samples.items() if k.endswith('_rest_input')) * 100:.0f}% of full travel to one side."
         + (f" The median demand while armed was {' and '.join(leans)} (ATT)." if leans else "")
-        + " In every mode that takes the sticks the copter leans or turns that way as soon as it has thrust. The arming check "
+        + " In every mode that takes the sticks the vehicle leans or turns that way as soon as it can. The arming check "
         "does not catch it: it refuses only a trim beyond the minimum or maximum.",
         recommendation="Recalibrate the radio in the ground station and leave all sticks centred (throttle down) when it "
         "stores the trims. Then check that the roll, pitch and yaw bars sit in the middle with the sticks released.",
