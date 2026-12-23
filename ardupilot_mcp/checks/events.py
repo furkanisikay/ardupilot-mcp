@@ -83,6 +83,8 @@ DISARM_FALL_M, DISARM_FALL_S = 5.0, 3.0
 # 2.5 m/s defaults of WPNAV_SPEED_DN and PILOT_SPEED_UP) or turned half a circle more than asked within CONTROLLED_S.
 SINK_MS, SINK_WINDOW_S, SPUN_DEG = 3.0, 1.0, 180.0
 DISARMED_TITLE, MOTOR_STOP_TITLE = "Disarmed in flight", "Motors stopped in flight (emergency stop switch)"
+INTERLOCK_TITLE = "Motor interlock switched off in flight"
+INTERLOCK_AUX = {32: "Motor Interlock"}  # RC_Channel::AUX_FUNC::MOTOR_INTERLOCK
 # Records written by the disarm itself share its timestamp to within a scheduler tick.
 SAME_INSTANT_S = 0.05
 
@@ -135,6 +137,7 @@ class EventsCheck(Check):
         findings.extend(self._event_finding(log))
         findings.extend(self._inflight_disarms(log))
         findings.extend(self._inflight_motor_stops(log))
+        findings.extend(self._inflight_interlock(log))
         return findings
 
     # -- ARM: a disarm while still flying -------------------------------------
@@ -170,6 +173,55 @@ class EventsCheck(Check):
                 )
             )
         return out
+
+    def _inflight_interlock(self, log: FlightLog) -> list[Finding]:
+        """The motor interlock switched off in the air: a helicopter's rotor (or a copter's motors) loses its drive."""
+        from .thrust_loss import H_RSC_RUNUP_DEFAULT_S  # imported late: the import order sets the check order
+
+        stops = [(a, b) for a, b in log.interlock_stops() if _airborne_at(log, a)]
+        if not stops:
+            return []
+        drops = [(t, d) for t, _ in stops if (d := _dropped_from_control(log, t)) is not None]
+        on_stick = stick_arm_switch(log.params, INTERLOCK_AUX)
+        heli = log.meta.vehicle_kind == "heli"
+        msg = (
+            f"The motor interlock went off at t={', '.join(f'{a:.1f}' for a, _ in stops)}s (EV "
+            "MOTORS_INTERLOCK_DISABLED) while the vehicle was armed and flying, so the "
+            + ("rotor lost its drive" if heli else "motors stopped")
+            + " in the air."
+        )
+        if heli:
+            ramp = float(log.params.get("H_RSC_RUNUP_TIME", H_RSC_RUNUP_DEFAULT_S))
+            msg += (
+                f" Switching it back on does not bring the rotor back at once: the firmware ramps the throttle up "
+                f"and allows {ramp:.0f} s for it (H_RSC_RUNUP_TIME)."
+            )
+        if on_stick is not None:
+            ch, stick, func = on_stick
+            msg += (
+                f" The interlock is on the {stick} stick: RC{ch}_OPTION is {int(log.params[f'RC{ch}_OPTION'])} "
+                f"({func}), so flying the vehicle switched it off. Move it to a switch of its own."
+            )
+        elif drops:
+            msg += (
+                f" It was {drops[0][1][0]:.0f} m above the place it armed at and under control, so this brought it down. "
+                "If it was deliberate (an autorotation), look at what led to it; if not, check the switch and what the "
+                "receiver outputs on that channel when the link drops."
+            )
+        else:
+            msg += " It can be a deliberate autorotation or the answer to a loss of control; if not, check the switch."
+        return [
+            make_finding(
+                self.id,
+                Severity.CRITICAL if on_stick is not None or drops else Severity.INFO,
+                INTERLOCK_TITLE,
+                msg,
+                time_start_s=stops[0][0],
+                time_end_s=drops[0][1][1] if drops else stops[-1][1],
+                message_types=["EV"] + (["BARO", "ATT"] if drops else []),
+                samples={"interlock_off_times": float(len(stops))},
+            )
+        ]
 
     def _inflight_disarms(self, log: FlightLog) -> list[Finding]:
         """A disarm the land detector had not cleared: the motors stopped in the air.
@@ -250,6 +302,8 @@ class EventsCheck(Check):
     # -- ERR: one finding per error onset (ECode != 0) -----------------------
 
     def _err_findings(self, log: FlightLog) -> list[Finding]:
+        from .thrust_loss import slowing_descent, undriven_spans  # late, as in _inflight_interlock
+
         out: list[Finding] = []
         if not log.has("ERR"):
             return out
@@ -278,7 +332,7 @@ class EventsCheck(Check):
                 and bool(log.armed_intervals() or log.arming_complete)
                 and not log.was_armed_at(ts)
             )
-            motors_stopped = ts is not None and any(a <= ts < b for a, b in log.motor_stops())
+            motors_stopped = ts is not None and any(a <= ts < b for a, b in undriven_spans(log))
             if disarmed or (subsys == ERR_THRUST_LOSS and motors_stopped):
                 sev = Severity.INFO
             elif (
@@ -300,7 +354,11 @@ class EventsCheck(Check):
             elif subsys == ERR_FAILSAFE_FENCE and ts is not None and fence_breach_landed(log, ts):
                 # The fence did its job: the vehicle came back inside and landed.
                 sev = Severity.WARN
-            elif subsys == ERR_THRUST_LOSS and ts is not None and vtol_climbed(log, ts):
+            elif (
+                subsys == ERR_THRUST_LOSS
+                and ts is not None
+                and (vtol_climbed(log, ts) or slowing_descent(log, ts) is not None)
+            ):
                 sev = Severity.WARN
             kind = "failsafe/critical fault" if critical else "subsystem error"
             detail = (

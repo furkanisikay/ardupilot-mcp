@@ -206,3 +206,45 @@ def test_power_lost_after_the_craft_tipped_over_is_a_warning():
         assert f.severity == severity and ("tumbled_at_s" in f.evidence.samples) == (
             severity == Severity.WARN
         )
+
+
+def test_a_helicopter_motor_that_stops_while_its_output_is_held():
+    # Forum log 143932_0: 17 A to 0.4 A with the rotor speed output held; the rotor carried it for two seconds.
+    n, cut = 300, 150
+    msgs = {
+        "BAT": build_series(0.0, 10.0, Volt=[42.3] * cut + [43.7] * cut, Curr=[17.0] * cut + [0.5] * cut),
+        "RCOU": build_series(0.0, 10.0, C1=[1400.0] * n, C8=[1660.0] * n),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "CTUN": build_series(0.0, 10.0, CRt=[0.0] * (cut + 25) + [-400.0] * (cut - 25)),
+    }
+    params = {
+        "FRAME_CLASS": 6,
+        "SERVO1_FUNCTION": 33,
+        "SERVO8_FUNCTION": 31,
+        "SERVO8_MIN": 1100,
+        "SERVO8_MAX": 1900,
+    }
+    (f,) = EscCheck().run(make_flight_log(msgs, params=params, vehicle_kind="heli"))
+    assert f.severity == Severity.CRITICAL and f.evidence.time_start_s == 15.0
+    assert "stored energy" in f.explanation
+    # Throttle hold (the output goes to its minimum) is an autorotation, not a failure.
+    msgs["RCOU"] = build_series(0.0, 10.0, C1=[1400.0] * n, C8=[1660.0] * cut + [1100.0] * cut)
+    assert EscCheck().run(make_flight_log(msgs, params=params, vehicle_kind="heli")) == []
+
+
+def test_full_throttle_without_lift_off_or_current_is_reported():
+    # Forum log 139328_0: an ESC power limit held low-kV motors back; 2.3 A at 90 % throttle.
+    def run(amps, climb=0.0):
+        thr = [0.0] * 100 + [0.9] * 20 + [0.0] * 30
+        alt = [0.1] * 100 + [0.1 + climb] * 50
+        msgs = {
+            "BAT": build_series(0.0, 10.0, Volt=[23.4] * 150, Curr=[1.3] * 100 + [amps] * 20 + [1.3] * 30),
+            "CTUN": build_series(0.0, 10.0, ThO=thr, Alt=alt),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        return EscCheck().run(make_flight_log(msgs, params=PARAMS, vehicle_kind="copter"))
+
+    (f,) = run(2.3)
+    assert f.severity == Severity.WARN and f.title.startswith("No lift-off at high throttle")
+    assert run(35.0) == []  # the motors turn: too heavy, or a weak battery
+    assert run(2.3, climb=3.0) == []

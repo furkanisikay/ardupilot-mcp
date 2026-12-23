@@ -27,7 +27,7 @@ from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.ekf import EXTNAV_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
-from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
+from .checks.events import DISARMED_TITLE, INTERLOCK_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, STOPPED_TITLE, VZ_LAG_TITLE
 from .checks.health import FROZEN_TITLE
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
@@ -121,6 +121,11 @@ RUNNING_CAUSES = (
         ("gps", "lost 3D fix"),
         "into the loss of the GPS fix: without a position the EKF failsafe is the expected answer, so fix the GPS.",
     ),
+    (
+        ("thrust_loss", "Thrust loss"),
+        ("esc", "Motors lost power"),
+        "after the motors lost their power (see that finding): the same failure, seen from the lift that went.",
+    ),
     # The IO processor drives the outputs and decodes the RC receiver (AP_IOMCU).
     (
         ("esc", "Motors lost power"),
@@ -169,7 +174,9 @@ def _loss_of_control(findings: list[Finding]) -> list[tuple[float, float, str, F
         for f in findings
         if f.check_id in LOSS_OF_CONTROL_CHECKS
         and f.severity == Severity.CRITICAL
-        and (f.check_id != "events" or f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE)))
+        and (
+            f.check_id != "events" or f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE, INTERLOCK_TITLE))
+        )
         and f.title != FORWARD_POWER_LOSS_TITLE
         and f.evidence.time_start_s is not None
     ]
@@ -729,7 +736,7 @@ def link_power_loss_to_tumble(findings: list[Finding]) -> list[Finding]:
         tumbled = f.evidence.samples.get("tumbled_at_s")
         if f.check_id != "esc" or tumbled is None:
             continue
-        for m in findings:
+        for m in sorted(findings, key=lambda m: m.check_id != "thrust_loss"):  # the motor before the attitude
             t = m.evidence.time_start_s
             lost = m.check_id in ("thrust_loss", "attitude") and m.severity == Severity.CRITICAL
             if lost and t is not None and tumbled - SLACK_S <= t <= (f.evidence.time_start_s or 0.0):
@@ -760,7 +767,7 @@ def link_disarm_to_rc_return(findings: list[Finding]) -> list[Finding]:
         for f in findings:
             if (
                 f.check_id == "events"
-                and f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE))
+                and f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE, INTERLOCK_TITLE))
                 and t is not None
                 and f.evidence.time_start_s == t
                 and cause.title not in f.explained_by
@@ -819,7 +826,7 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
         for f in findings
         if (
             f.check_id in ("attitude", "esc", "thrust_loss")
-            or f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE))
+            or f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE, INTERLOCK_TITLE))
         )
         and f.severity == Severity.CRITICAL
         and not f.after_impact

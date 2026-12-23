@@ -691,7 +691,7 @@ def test_power_lost_in_a_tumble_names_the_loss_of_control():
     link_power_loss_to_tumble([motor, _att(64.4, 65.0), power])
     assert power.explained_by == []  # the power went first
     power.evidence.samples["tumbled_at_s"] = 64.5
-    link_power_loss_to_tumble([motor, _att(64.4, 65.0), power])
+    link_power_loss_to_tumble([_att(64.4, 65.0), motor, power])
     assert power.explained_by == [motor.title]
 
 
@@ -703,3 +703,10 @@ def test_vibration_a_motor_outlived_is_listed_after_its_failure():
     assert survived_faults_last([clip, motor]) == [motor, clip]
     late = _crit("vibration", "Accelerometer clipping (IMU0)", 2480.0, 2494.0)
     assert survived_faults_last([late, motor]) == [late, motor]
+
+
+def test_a_thrust_loss_after_the_motors_lost_power_names_it():
+    power = _crit("esc", "Motors lost power while still commanded", 189.8, 194.1)  # forum log 143932_0
+    thrust = _crit("thrust_loss", "Thrust loss", 191.7, 192.7)
+    link_to_running_cause([thrust, power])
+    assert thrust.explained_by == [power.title] and power.explained_by == []

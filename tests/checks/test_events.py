@@ -365,3 +365,31 @@ def test_a_battery_failsafe_error_at_the_low_level_is_a_warning():
         x for x in EventsCheck().run(make_flight_log({"EV": ev, "ERR": err, "MSG": msg})) if "BATT" in x.title
     ]
     assert [x.severity for x in f] == [Severity.WARN]
+
+
+def _interlock_log(events, *, kind="heli", params=None, **kw):
+    log = _aloft_disarm_log(**kw)
+    ev = [e for e in log.get("EV") if e["Id"] != 11]
+    ev += [{"TimeUS": int(t * 1e6), "timestamp": t, "Id": i} for t, i in events]
+    return make_flight_log(
+        {"EV": ev, "BARO": log.get("BARO"), "ATT": log.get("ATT")}, params=params or {}, vehicle_kind=kind
+    )
+
+
+def test_the_motor_interlock_switched_off_in_flight():
+    # Forum log 119050_0: RC3_OPTION 32 put the interlock on the throttle stick of a helicopter.
+    def found(log):
+        return [f for f in EventsCheck().run(log) if f.title == "Motor interlock switched off in flight"]
+
+    params = {"RC3_OPTION": 32.0, "RCMAP_THROTTLE": 3.0, "H_RSC_RUNUP_TIME": 26.0}
+    (f,) = found(_interlock_log([(20.0, 56), (21.0, 57)], params=params))
+    assert f.severity == Severity.CRITICAL and "RC3_OPTION is 32" in f.explanation and "26 s" in f.explanation
+    (f,) = found(
+        _interlock_log([(20.0, 56)])
+    )  # on a switch of its own, under control and well above the ground
+    assert f.severity == Severity.CRITICAL and "RC3" not in f.explanation
+    (f,) = found(_interlock_log([(20.0, 56), (21.0, 57)], falls=False))  # a practice autorotation
+    assert f.severity == Severity.INFO
+    # The firmware logs EV 56 with the emergency stop and with every disarm as well.
+    assert found(_interlock_log([(20.0, 54), (20.0, 56)])) == []
+    assert found(_interlock_log([(20.0, 56), (20.0, 11)])) == []

@@ -92,6 +92,12 @@ SPIN_MIN_MARGIN = 0.03
 # SPIN_DPS or more against a yaw output past SPIN_OUT for SPIN_S, and the throttle output passes the firmware's
 # minimum for the thrust-loss check. Three forum copters under control until then did so, all with a dead motor.
 SPIN_DPS, SPIN_OUT, SPIN_S = 60.0, 0.4, 0.5
+# H_RSC_RUNUP_TIME's default (AP_MotorsHeli_RSC.h, AP_MOTORS_HELI_RSC_RUNUP_TIME).
+H_RSC_RUNUP_DEFAULT_S = 10.0
+# AP_MotorsMatrix::check_for_failed_motor calls the thrust balanced while the highest output is at most BALANCED times
+# the mean. Design choice: with that, a sink that shrank by SLOWING_MS in the second before the detection shows more
+# thrust than weight: 104106_0 went from 8.0 to 2.3 m/s; at the other detections it shrank by 1.2 m/s at most.
+BALANCED, SLOWING_MS = 1.25, 2.0
 # Design choice: a fall out of a calm hover straight at one motor (CALM_COS), whose output had risen by CALM_RISE to
 # CALM_FULL while the rate controller pushed the other way (CALM_OUT), when CALM_FROM_S to CALM_TO_S before the tilt
 # error passed CALM_TILT_DEG it was under CALM_ERR_DEG and the rate output moved by CALM_SWING at most. It is for the
@@ -196,6 +202,35 @@ def pwm_range(log: FlightLog) -> tuple[float, float]:
     if rmin is not None and rmax is not None and 1 <= float(rmin) < float(rmax):
         return float(rmin), float(rmax)
     return PWM_MIN_DEFAULT, PWM_MAX_DEFAULT
+
+
+def undriven_spans(log: FlightLog) -> list[tuple[float, float]]:
+    """When a switch held the motors: the emergency stop, or the interlock and a helicopter's run-up after it."""
+    heli = log.meta.vehicle_kind == "heli"
+    runup = float(log.params.get("H_RSC_RUNUP_TIME", H_RSC_RUNUP_DEFAULT_S)) if heli else 0.0
+    return log.motor_stops() + [(a, b + runup) for a, b in log.interlock_stops()]
+
+
+def slowing_descent(log: FlightLog, ts: float) -> tuple[float, float, float] | None:
+    """(sink before, sink then, thrust balance) when the thrust at a detection at ``ts`` was even and beat the weight.
+
+    The firmware's check asks only whether the craft sinks, not whether the sink grows.
+    """
+    n = len(frame_geometry(log) or [])
+    tc, climb = log.series("CTUN", "CRt")
+    if not n or tc.size < 2 or not tc[0] <= ts - 1.0 or not log.has("RCOU"):
+        return None
+    was, now = (-float(np.interp(x, tc, climb)) / 100.0 for x in (ts - 1.0, ts))
+    pmin, pmax = pwm_range(log)
+    out = []
+    for motor in range(1, n + 1):
+        t, pwm = log.series("RCOU", motor_channel(log, motor))
+        last = pwm[(t >= ts - 1.0) & (t <= ts)]
+        if not last.size:
+            return None
+        out.append(float(np.mean(last - pmin)) / (pmax - pmin))
+    balance = max(out) / max(float(np.mean(out)), 1e-6)
+    return (was, now, balance) if was - now >= SLOWING_MS and balance <= BALANCED else None
 
 
 def configured_channel(log: FlightLog, motor: int) -> str | None:
@@ -391,7 +426,7 @@ class ThrustLossCheck(Check):
     def _firmware_evidence(log: FlightLog) -> dict | None:
         """The detection as the log records it. The check still runs while an emergency stop holds the motors, and
         a craft falling at full demand passes it: what comes then says nothing about a motor."""
-        stops = log.motor_stops()
+        stops = undriven_spans(log)
 
         def stopped(t: object) -> bool:
             return isinstance(t, (int, float)) and any(a <= t < b for a, b in stops)
@@ -431,6 +466,7 @@ class ThrustLossCheck(Check):
         return {
             "start": min(all_t) if all_t else None,
             "end": float(t_mb[boost][-1]) if boost.any() else (max(all_t) if all_t else None),
+            "times": sorted(set(times + errs)),
             "motors": sorted(set(motors)),
             "text": texts[0] if texts else None,
             "messages": len(texts),
@@ -439,7 +475,10 @@ class ThrustLossCheck(Check):
         }
 
     def _firmware_finding(self, log: FlightLog, fw: dict, sig: dict | None) -> Finding:
-        named = fw["motors"]
+        heli = log.meta.vehicle_kind == "heli"
+        named = [] if heli else fw["motors"]
+        slowing = [s for t in fw["times"] if (s := slowing_descent(log, t)) is not None]
+        even = bool(slowing) and len(slowing) == len(fw["times"])
         motor_txt = f" on motor {', '.join(str(m) for m in named)}" if named else ""
         wired = {m: configured_channel(log, m) for m in named}
         outputs = ", ".join(f"motor {m} = output {c}" for m, c in wired.items() if c)
@@ -457,8 +496,18 @@ class ThrustLossCheck(Check):
         explanation = (
             f"The autopilot's thrust-loss check fired{when}: it {', '.join(parts)}. It fires when the vehicle "
             f"sinks for {THRUST_LOSS_CHECK_TRIGGER_SEC:.0f} s with the throttle at "
-            f"{THRUST_LOSS_CHECK_MINIMUM_THROTTLE:.0%} or more, near level and still under control: one motor "
-            "is no longer producing its share of thrust."
+            f"{THRUST_LOSS_CHECK_MINIMUM_THROTTLE:.0%} or more, near level and still under control: "
+            + (
+                "the rotor gave less lift than asked. The motor number in the message is always 1 on a helicopter and "
+                "names nothing; look at the rotor's drive (motor, ESC, engine, belt), the rotor speed and the collective."
+                if heli
+                else "one motor is no longer producing its share of thrust."
+                if not even
+                else "the check does not ask whether the sink grows. Here it was shrinking, from "
+                f"{slowing[0][0]:.1f} to {slowing[0][1]:.1f} m/s within the second before (CTUN.CRt), with the outputs "
+                f"even (the highest {slowing[0][2]:.2f} times the mean; the firmware calls up to {BALANCED} balanced). The "
+                "motors gave more than the craft's weight, so this is no failed motor: look at what made it fall."
+            )
             + (f" Wiring from SERVOn_FUNCTION: {outputs}." if outputs else "")
             + (
                 f" No SERVOn_FUNCTION maps it, so the default output is assumed: {assumed}."
@@ -484,10 +533,14 @@ class ThrustLossCheck(Check):
             samples["signature_s"] = round(sig["duration"], 2)
         return make_finding(
             self.id,
-            Severity.CRITICAL,
-            f"Thrust loss{motor_txt}",
+            Severity.WARN if even else Severity.CRITICAL,
+            "Thrust-loss warning in a descent, no failed motor" if even else f"Thrust loss{motor_txt}",
             explanation,
-            recommendation=(
+            recommendation="Find what stopped the rotor's drive or its collective before flying again."
+            if heli
+            else "Find what made the craft fall; no motor needs to be replaced for this message."
+            if even
+            else (
                 "Inspect that motor, its ESC, propeller (cracked, loose, wrong pitch) and wiring, and check the "
                 "craft is not overweight for its motors. Confirm the motor order matches the frame type."
             ),

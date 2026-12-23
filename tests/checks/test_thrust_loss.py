@@ -414,3 +414,38 @@ def test_a_calm_hover_that_falls_straight_at_a_motor_names_it():
     # Forum log 140808_0 hit a tree: the motor stopped the turn before the craft was over.
     hit = _calm_fall(roll=(10.0, 25.0, 38.0, 40.0), rate=(130.0, 200.0, 60.0, 20.0))
     assert ThrustLossCheck().run(hit) == []
+
+
+def test_a_heli_message_names_no_motor_and_a_rotor_without_drive_is_no_thrust_loss():
+    msg = [{"TimeUS": 25_000_000, "Message": "Potential Thrust Loss (1)"}]
+    ev = [{"TimeUS": 0, "Id": 10}]
+    heli = {"params": {"FRAME_CLASS": 6}, "vehicle_kind": "heli"}
+    [f] = ThrustLossCheck().run(make_flight_log({"MSG": msg, "EV": ev}, **heli))
+    assert f.title == "Thrust loss" and "names nothing" in f.explanation and "motor" not in f.evidence.samples
+    # The interlock came back on at 20 s and the rotor needs H_RSC_RUNUP_TIME (10 s) to run up.
+    ev += [
+        {"TimeUS": 18_000_000, "Id": 56},
+        {"TimeUS": 20_000_000, "Id": 57},
+        {"TimeUS": 60_000_000, "Id": 11},
+    ]
+    assert ThrustLossCheck().run(make_flight_log({"MSG": msg, "EV": ev}, **heli)) == []
+
+
+def test_a_detection_in_a_descent_that_even_motors_were_ending_is_a_warning():
+    # Forum log 104106_0: 8.0 to 2.3 m/s within the second before the message, all outputs near full.
+    def run(outputs, slows):
+        log = _flight(outputs, msgs=[(12.0, "Potential Thrust Loss (1)")], params={"MOT_PWM_MIN": 1000})
+        ctun = log.get("CTUN")
+        for r in ctun[200:]:
+            r["CRt"] = -800.0 + slows * (r["timestamp"] - 10.0)
+        msgs = {m: log.get(m) for m in ("RCOU", "ATT", "EV", "MSG")}
+        [f] = ThrustLossCheck().run(
+            make_flight_log({**msgs, "CTUN": ctun}, params=log.params, vehicle_kind="copter")
+        )
+        return f
+
+    even = (1900.0, 1880.0, 1900.0, 1890.0)
+    f = run(even, 300.0)
+    assert f.severity == Severity.WARN and "from 5.0 to 2.0 m/s" in f.explanation
+    assert run(even, 50.0).severity == Severity.CRITICAL  # still falling: not enough thrust
+    assert run(LOST_2, 300.0).severity == Severity.CRITICAL  # one motor far above the rest

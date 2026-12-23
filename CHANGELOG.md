@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format is based on
   0.4 s (42527). A turn that the correction had already slowed is no longer read as a dead motor.
 - `esc`: a loss of motor power is reported only when the craft falls, and is a warning that names the loss of control when the
   craft had tipped over first. Vibration that a motor outlived by a minute is listed after that motor's failure.
+- `esc`: **full throttle without lift-off or current** (Copter, WARN): an ESC limit, a protocol mismatch or no propellers
+  (forum log 139328). The loss of motor power is now judged on helicopters too, from the rotor speed output (143932).
+- `events`: **the motor interlock switched off in flight**, with the stick it sits on when it does (forum log 119050). A
+  thrust-loss message while the rotor runs up again is no longer a fault, and on a helicopter it names no motor.
+- `thrust_loss`: a firmware detection while even motors were already ending the descent is a warning (forum log 104106).
 - `rcin` (Copter): **throttle input cut off in one step**: a failsafe preset or a throttle-cut switch flown as a real
   command. `motors`: **overpowered**, a hover throttle below what the firmware can learn. `gps`: **no date** (GPS week 0).
 - `gps`: a receiver that **falls silent** is measured from its last frame to its next one. The firmware logs one NO_FIX record

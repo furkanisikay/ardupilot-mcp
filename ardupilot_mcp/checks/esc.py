@@ -28,7 +28,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import longest_run_above, make_finding
+from .util import intervals_above, longest_run_above, make_finding
 
 # --- power cut -----------------------------------------------------------------
 # Design choice: the current before the cut is the median of this window...
@@ -57,6 +57,13 @@ LYING_GYRO_RADS = 0.1
 # carried the load and the battery idled at 0-8 A in a hover (sinking at 0.5 m/s at most); on the other 13 forum
 # logs with a cut the sink rate passes 1.2 m/s within the two seconds.
 FALL_MS, FALL_S = 1.0, 2.0
+# A helicopter's rotor carries it on its stored energy at first: 143932_0 sank at 1 m/s 2.2 s after its motor stopped.
+HELI_FALL_S = 5.0
+HELI_RSC = 31  # SRV_Channel::k_heli_rsc, the main rotor's speed output
+# Design choice: throttle held at NO_LIFT_THROTTLE for NO_LIFT_S lifts any craft that can fly (0.2-0.6 is the usual
+# hover range); one that stays within NO_LIFT_CLIMB_M of where it armed and draws under NO_LIFT_CURRENT_A has motors
+# that do not take the load. Of the 227 forum logs 139328_0 (2.3 A) is the only one; 57299_0 drew 35 A.
+NO_LIFT_THROTTLE, NO_LIFT_S, NO_LIFT_CLIMB_M, NO_LIFT_CURRENT_A = 0.6, 0.7, 0.7, 10.0
 # Past this tilt error the craft had tipped over before the current went: broken or stopped props, a pack thrown out
 # of its plug or an ESC giving up in the tumble. On 11 of the 14 logs the cut came first, or without a tumble.
 TUMBLED_DEG, TUMBLED_LOOKBACK_S = 50.0, 5.0
@@ -96,7 +103,8 @@ class EscCheck(Check):
     title = "ESC power & temperature"
     category = "motors"
     requires: set[str] = set()  # BAT+RCOU for the power cut, ESC for temperature
-    vehicles = {"copter", "plane"}  # plane: the forward motor, and a QuadPlane's VTOL motors (Q_ENABLE)
+    # Plane: the forward motor, and a QuadPlane's VTOL motors (Q_ENABLE); heli: the rotor's drive.
+    vehicles = {"copter", "plane", "heli"}
     description = (
         "Motors losing power while still commanded (battery current collapses, voltage holds, the log "
         "continues), a plane's forward motor included, and ESC temperatures against the ESC firmware's thermal-protection range."
@@ -107,6 +115,8 @@ class EscCheck(Check):
         cut = self.power_cut(log)
         if cut is not None:
             findings.append(cut)
+        if log.meta.vehicle_kind == "copter":
+            findings.extend(_no_lift(log))
         if log.meta.vehicle_kind == "plane":
             forward = _forward_motor_cut(log)
             if forward is not None:
@@ -241,7 +251,14 @@ class EscCheck(Check):
             f"{np.mean(outs):.0f} us). The pack voltage held ({v_before:.1f} V before, {v_after:.1f} V after) "
             "and the log kept running, so the battery and the flight controller stayed powered: the ESCs "
             "stopped driving the motors. That is an ESC shutting down (thermal or another protection, a "
-            "desync it did not recover from) or the ESCs' power feed failing." + temp_txt + after,
+            "desync it did not recover from) or the ESCs' power feed failing."
+            + (
+                " The main rotor then ran down on its stored energy."
+                if log.meta.vehicle_kind == "heli"
+                else ""
+            )
+            + temp_txt
+            + after,
             recommendation=(
                 "Check the ESC power leads and connectors, the ESC protection settings and temperatures, "
                 "and whether the ESCs are rated for the current this craft draws."
@@ -367,11 +384,12 @@ def _lying_still(log: FlightLog, t: float) -> bool:
 
 
 def _held_up(log: FlightLog, t: float) -> bool:
-    """Whether the vehicle never fell in the FALL_S after ``t`` (False when no climb rate is logged)."""
+    """Whether the vehicle never fell in the FALL_S (HELI_FALL_S) after ``t`` (False when no climb rate is logged)."""
     # QTUN logs m/s (ArduPlane/quadplane.cpp), Copter's CTUN cm/s (ArduCopter/Log.cpp).
     name, per_ms = ("QTUN", 1.0) if log.meta.vehicle_kind == "plane" else ("CTUN", 100.0)
     tc, climb = log.series(name, "CRt")
-    after = climb[(tc >= t) & (tc <= t + FALL_S)]
+    window = HELI_FALL_S if log.meta.vehicle_kind == "heli" else FALL_S
+    after = climb[(tc >= t) & (tc <= t + window)]
     return after.size > 0 and float(after.min()) > -FALL_MS * per_ms
 
 
@@ -386,6 +404,50 @@ def _tumbled_at(log: FlightLog, t: float) -> float | None:
     return float(past[0]) if past.size else None
 
 
+def _no_lift(log: FlightLog) -> list[Finding]:
+    """Copter: the throttle was opened wide, the craft stayed on the ground and the motors drew almost nothing."""
+    src = "BAT" if log.has("BAT") else "CURR"
+    tb, curr = log.series(src, "Curr", min(log.instances(src), default=None))
+    t, (thr, alt) = log.series_many("CTUN", ["ThO", "Alt"])
+    if not tb.size or not t.size or not np.nanmax(curr) > 0:
+        return []  # no current sensor
+    for a, b in log.armed_intervals():
+        armed = (t >= a) & (t <= b)
+        if not armed.any() or np.ptp(alt[armed]) >= NO_LIFT_CLIMB_M:
+            continue
+        for iv in intervals_above(t[armed], thr[armed], NO_LIFT_THROTTLE, NO_LIFT_S):
+            drawn = curr[(tb >= iv.start_s) & (tb <= iv.end_s)]
+            if not drawn.size or float(np.max(drawn)) >= NO_LIFT_CURRENT_A:
+                continue
+            peak = float(np.max(thr[(t >= iv.start_s) & (t <= iv.end_s)]))
+            return [
+                make_finding(
+                    "esc",
+                    Severity.WARN,
+                    "No lift-off at high throttle: the motors drew almost no current",
+                    f"From t={iv.start_s:.1f}s the throttle output stayed above {NO_LIFT_THROTTLE:.0%} for "
+                    f"{iv.end_s - iv.start_s:.1f} s and reached {peak:.0%} (CTUN.ThO), yet the copter never left the "
+                    f"ground and the battery gave {float(np.max(drawn)):.1f} A at most. Motors that turn their propellers at "
+                    "that throttle draw far more, so they were not spinning up: an ESC setting that limits power "
+                    "(low-RPM power protection on low-kV motors, a power or current limit), an ESC protocol or "
+                    "endpoint mismatch, or no propellers fitted. A wrong current scale (BATT_AMP_PERVLT) would hide a "
+                    "real load.",
+                    recommendation=(
+                        "Compare the ESC settings with the motors (low-RPM power protection, current limit, protocol, "
+                        "throttle calibration) and run a motor test with the propellers off."
+                    ),
+                    time_start_s=iv.start_s,
+                    time_end_s=iv.end_s,
+                    message_types=["CTUN", src],
+                    samples={
+                        "throttle_peak": round(peak, 2),
+                        "current_max_a": round(float(np.max(drawn)), 1),
+                    },
+                )
+            ]
+    return []
+
+
 def _motor_setup(log: FlightLog) -> tuple[list[str], float, float, float] | None:
     """(motor RCOU channels, PWM min, PWM max, spin-min share) for a copter or a QuadPlane.
 
@@ -396,6 +458,14 @@ def _motor_setup(log: FlightLog) -> tuple[list[str], float, float, float] | None
     from .motors import MOTOR_FUNCTIONS, MotorsCheck
     from .thrust_loss import PWM_MAX_DEFAULT, PWM_MIN_DEFAULT, pwm_range
 
+    if log.meta.vehicle_kind == "heli":
+        n = next((n for n in range(1, 33) if int(log.params.get(f"SERVO{n}_FUNCTION", -1)) == HELI_RSC), None)
+        if n is None or log.params.get(f"SERVO{n}_REVERSED"):
+            return None
+        low, high = (float(log.params.get(f"SERVO{n}_{k}", v)) for k, v in (("MIN", 1100.0), ("MAX", 1900.0)))
+        return (
+            ([f"C{n}"], low, high, float(log.params.get("H_RSC_IDLE", 0.0)) / 100.0) if low < high else None
+        )
     channels, by_config = MotorsCheck._motor_channels(log)
     if log.meta.vehicle_kind != "plane":
         pmin, pmax = pwm_range(log)
