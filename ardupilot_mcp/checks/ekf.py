@@ -283,7 +283,11 @@ class EKFCheck(Check):
             time_start_s=ivs[0].start_s if ivs else None,
             time_end_s=ivs[-1].end_s if ivs else None,
             message_types=[mtype],
-            samples={f"max_{field}": round(vmax, 3), "threshold": threshold},
+            samples={
+                f"max_{field}": round(vmax, 3),
+                "threshold": threshold,
+                "peak_at_s": round(float(t_sel[np.argmax(v_sel)]), 1),
+            },
         )
 
     def _lane_switch(self, log: FlightLog, mtype: str) -> list[Finding]:

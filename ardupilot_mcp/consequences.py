@@ -44,7 +44,7 @@ from .checks.calibration import (
 )
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
-from .checks.ekf import EXTNAV_TITLE
+from .checks.ekf import EXTNAV_TITLE, LANE_BARO_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, INTERLOCK_TITLE, MOTOR_STOP_TITLE
 from .checks.firmware import BATTERY_FAILSAFE_TITLE
@@ -1467,7 +1467,8 @@ GPS_LEAD_S = 2.0
 
 
 def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Finding]:
-    """EKF velocity/position CRITICALs that begin as the GPS fix is lost, in controlled flight, name the loss."""
+    """EKF velocity/position CRITICALs that begin, or are at their worst, as the GPS fix is lost, in controlled flight,
+    name the loss."""
     upsets = [a for a, _, _, _ in _loss_of_control(findings)]
     for gps in findings:
         lost = gps.evidence.time_start_s
@@ -1489,14 +1490,45 @@ def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Findin
                 or gps.title in f.explained_by
             ):
                 continue
-            if ("(SV)" in f.title or "(SP)" in f.title) and lost - GPS_LEAD_S <= t <= (
-                gps.evidence.time_end_s or lost
-            ):
+            if "(SV)" not in f.title and "(SP)" not in f.title:
+                continue
+            worst = f.evidence.samples.get("peak_at_s", t)
+            begins, peaks = (lost - GPS_LEAD_S <= x <= (gps.evidence.time_end_s or lost) for x in (t, worst))
+            if begins or peaks:
                 f.explained_by.append(gps.title)
                 f.explanation += (
-                    f" The receiver lost its fix at t={lost:.1f}s, around the same moment: the velocities and positions it "
-                    "gives as it loses the satellites are wrong, so look at the GPS first."
+                    f" The receiver lost its fix at t={lost:.1f}s, "
+                    + (
+                        "around the same moment"
+                        if begins
+                        else f"and the rejection was worst then (t={worst:.1f}s)"
+                    )
+                    + ": the velocities and positions it gives as it loses the satellites are wrong, so look at the GPS first."
                 )
+    return findings
+
+
+def link_height_rejections_to_barometer(findings: list[Finding]) -> list[Finding]:
+    """EKF height rejections during lane switches that the barometer height set off name that finding."""
+    baro = next((f for f in findings if f.check_id == "ekf" and f.title == LANE_BARO_TITLE), None)
+    if baro is None or baro.evidence.time_start_s is None or baro.evidence.time_end_s is None:
+        return findings
+    for f in findings:
+        t, end = f.evidence.time_start_s, f.evidence.time_end_s
+        if (
+            f.check_id != "ekf"
+            or "(SH)" not in f.title
+            or f.severity == Severity.INFO
+            or t is None
+            or end is None
+        ):
+            continue
+        if t <= baro.evidence.time_end_s and end >= baro.evidence.time_start_s:
+            f.explained_by.append(baro.title)
+            f.explanation += (
+                " The lane switches of this flight came from the same height error, in all cores at once: they share the "
+                "barometer, so look at its reading first (see that finding)."
+            )
     return findings
 
 

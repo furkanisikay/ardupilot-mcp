@@ -626,6 +626,10 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- An EKF velocity or position rejection that is at its worst while the GPS has no fix now names the lost fix, also when shorter rejections
+  came before it (forum log 103657). Until now only one that began with the loss did.
+- EKF height rejections in a flight whose lane switches came from the barometer height name that finding: all cores share the barometer
+  (forum logs 146571, 145480).
 - `motors` (QuadPlane): a lift motor at its maximum on an aircraft that already lies on its back or side is no longer named as the overloaded
   corner (forum log 145153).
 - A hard touchdown a plane went around from is no longer taken for the impact, which turned every later critical into a warning.

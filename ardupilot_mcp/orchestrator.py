@@ -42,6 +42,7 @@ from .consequences import (
     link_disarm_to_rc_return,
     link_disarm_to_stick_switch,
     link_faults_to_stopped_unit,
+    link_height_rejections_to_barometer,
     link_loss_to_blind_flight,
     link_position_rejections_to_late_gps,
     link_power_loss_to_tumble,
@@ -152,6 +153,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_rejections_to_gps_height(findings)
     # So do rejections of a receiver that was about to lose its fix.
     findings = link_velocity_rejections_to_gps_loss(findings)
+    # Height rejections during lane switches that the barometer set off name them.
+    findings = link_height_rejections_to_barometer(findings)
     # Velocity rejections with a receiver whose vertical velocity comes late are its effect.
     findings = link_velocity_rejections_to_late_vz(findings)
     # EKF rejections that begin during critical vibration name it.

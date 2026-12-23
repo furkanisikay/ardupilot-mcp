@@ -882,6 +882,49 @@ def test_rejections_as_the_gps_fix_is_lost_name_the_gps():
     assert not explained(75.3, tumble)
 
 
+def test_a_rejection_at_its_worst_as_the_gps_fix_is_lost_names_the_gps():
+    # Forum log 103657_1: brief rejections from 26 s on, the 14 s one while the fix was gone (337 to 352 s).
+    from ardupilot_mcp.consequences import link_velocity_rejections_to_gps_loss
+
+    def explained(title, peak):
+        gps = make_finding(
+            "gps",
+            Severity.CRITICAL,
+            "GPS lost 3D fix during the flight",
+            "x",
+            time_start_s=337.5,
+            time_end_s=352.1,
+        )
+        ekf = make_finding(
+            "ekf", Severity.CRITICAL, title, "x.", time_start_s=26.2, samples={"peak_at_s": peak}
+        )
+        link_velocity_rejections_to_gps_loss([ekf, gps])
+        return ekf.explained_by
+
+    assert explained("EKF velocity variance (SV)", 349.0) == ["GPS lost 3D fix during the flight"]
+    assert not explained("EKF velocity variance (SV)", 186.0)  # the worst one was another event
+    assert not explained("EKF height variance (SH)", 349.0)
+
+
+def test_height_rejections_in_barometer_lane_switches_name_the_barometer():
+    # Forum logs 146571_0, 145480_0 and 145480_1.
+    from ardupilot_mcp.checks.ekf import LANE_BARO_TITLE
+    from ardupilot_mcp.consequences import link_height_rejections_to_barometer
+
+    def explained(title, start, end, cause=LANE_BARO_TITLE):
+        lanes = make_finding("ekf", Severity.WARN, cause, "x.", time_start_s=44.0, time_end_s=429.0)
+        f = make_finding("ekf", Severity.CRITICAL, title, "x.", time_start_s=start, time_end_s=end)
+        link_height_rejections_to_barometer([f, lanes])
+        return f.explained_by
+
+    assert explained("EKF height variance (SH) (core 1)", 47.0, 176.0) == [LANE_BARO_TITLE]
+    assert not explained("EKF height variance (SH) (core 1)", 440.0, 450.0)
+    assert not explained("EKF velocity variance (SV) (core 1)", 47.0, 176.0)
+    assert not explained(
+        "EKF height variance (SH) (core 1)", 47.0, 176.0, "EKF primary core changed (lane switch)"
+    )
+
+
 def test_a_flight_stick_that_disarmed_the_vehicle_puts_its_switch_first():
     # Forum log 144992_0: RC4_OPTION 153 on the yaw stick.
     from ardupilot_mcp.checks.config import STICK_ARM_TITLE
