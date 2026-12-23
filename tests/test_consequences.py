@@ -1370,3 +1370,33 @@ def test_a_critical_pack_that_carried_the_flight_home_is_a_warning():
     stopped = _crit("integrity", "Recording ended while armed", 65.0, 65.0)
     stopped.severity = Severity.WARN
     assert severity(stopped) == kept
+
+
+def test_a_climb_at_zero_throttle_names_the_oscillation_that_drives_the_mixer():
+    from ardupilot_mcp.consequences import link_to_running_cause
+
+    shaking = _crit("attitude", "Rate controller output oscillates (roll and pitch)", 40.0, 160.0)
+    shaking.severity = Severity.WARN
+    during, later = (
+        _crit("motors", ZERO_CLIMB_TITLE, 144.0, 154.7),
+        _crit("motors", ZERO_CLIMB_TITLE, 180.0, 190.0),
+    )
+    link_to_running_cause([shaking, during, later])
+    assert during.explained_by == [shaking.title] and during.severity == Severity.CRITICAL
+    assert later.explained_by == []
+
+
+def test_a_loss_of_control_in_the_mode_the_ekf_failsafe_chose_names_the_navigation_fault():
+    from ardupilot_mcp.consequences import link_loss_to_blind_flight
+
+    def loss(reason, at, kind="copter"):
+        modes = [{"TimeUS": 0, "ModeNum": 5, "Rsn": 1}, {"TimeUS": 50_000_000, "ModeNum": 9, "Rsn": reason}]
+        gps, att = _crit("gps", "GPS lost 3D fix during the flight", 45.0, 80.0), _att(at, at + 2.0)
+        link_loss_to_blind_flight([gps, att], make_flight_log({"MODE": modes}, vehicle_kind=kind))
+        assert att.severity == Severity.CRITICAL
+        return att.explained_by
+
+    assert loss(6, 60.0) == ["GPS lost 3D fix during the flight"]  # 140808_0, 49427_0
+    assert loss(1, 60.0) == []  # the pilot chose LAND
+    assert loss(6, 50.4) == []  # 105481_2: control was going as the failsafe acted
+    assert loss(6, 60.0, "plane") == []

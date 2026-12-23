@@ -395,3 +395,61 @@ def test_a_velocity_rejection_after_the_heading_was_taken_from_the_compass_says_
     # EK3_IMU_MASK 6: core 0 runs on the second IMU.
     assert since("EKF3 IMU1 MAG0 ground mag anomaly, yaw re-aligned", EK3_IMU_MASK=6.0) == 5.0
     assert since("EKF3 IMU0 MAG0 in-flight yaw alignment complete") is None  # every flight does this
+
+
+def _rejected(*, bad=(20.0, 22.0), sp=0.2, end=100.0, err_s=None, extra=None):
+    """EKF velocity rejection during ``bad`` in one flight that lasts until ``end``."""
+    n = int(end * 10)
+    ratio = [1.3 if bad[0] <= i / 10 < bad[1] else 0.2 for i in range(n)]
+    msgs = {
+        "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": int(end * 1e6), "Id": 11}],
+        "XKF4": build_series(
+            0.0, 10.0, SV=ratio, SP=[sp if r > 1 else 0.2 for r in ratio], SH=[0.2] * n, SM=[0.2] * n
+        ),
+        **(extra or {}),
+    }
+    if err_s is not None:
+        msgs["ERR"] = [{"TimeUS": int(err_s * 1e6), "Subsys": 16, "ECode": 2}]
+    return [f for f in diagnose(make_flight_log(msgs)).findings if "velocity variance" in f.title]
+
+
+def test_a_rejection_the_vehicle_flew_through_is_a_warning():
+    (f,) = _rejected()  # 50724_0, 109650_0, 142202_1
+    assert f.severity == Severity.WARN and "flown through" in f.explanation
+
+
+def test_a_rejection_that_mattered_stays_critical():
+    for case in (
+        {"bad": (80.0, 82.0)},  # the flight ended 18 s later
+        {"sp": 1.2},  # the firmware's own EKF check trips on velocity and position together
+        {"err_s": 22.0},  # it said so
+    ):
+        (f,) = _rejected(**case)
+        assert f.severity == Severity.CRITICAL and "flown through" not in f.explanation, case
+
+
+def test_a_rejection_followed_by_a_loss_of_control_stays_critical():
+    n = 1000
+    fell = [80.0 if 300 <= i < 330 else 0.0 for i in range(n)]
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=[0.0] * n,
+        Roll=fell,
+        DesPitch=[0.0] * n,
+        Pitch=[0.0] * n,
+        DesYaw=[0.0] * n,
+        Yaw=[0.0] * n,
+    )
+    (f,) = _rejected(extra={"ATT": att})
+    assert f.severity == Severity.CRITICAL
+
+
+def test_a_rejection_without_the_other_ratios_stays_critical():
+    n = 1000
+    msgs = {
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "XKF4": build_series(0.0, 10.0, SV=[1.3 if 200 <= i < 220 else 0.2 for i in range(n)]),
+    }
+    (f,) = [f for f in diagnose(make_flight_log(msgs)).findings if "velocity variance" in f.title]
+    assert f.severity == Severity.CRITICAL

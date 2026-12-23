@@ -47,7 +47,13 @@ from .checks.ekf import EXTNAV_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, INTERLOCK_TITLE, MOTOR_STOP_TITLE
 from .checks.firmware import BATTERY_FAILSAFE_TITLE
-from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, STOPPED_TITLE, VZ_LAG_TITLE
+from .checks.gps import (
+    ALT_RUNAWAY_TITLE,
+    LATE_EKF_FOLLOW_S,
+    MODE_REASON_EKF_FAILSAFE,
+    STOPPED_TITLE,
+    VZ_LAG_TITLE,
+)
 from .checks.health import FROZEN_TITLE
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE, ZERO_CLIMB_TITLE
 from .checks.param_audit import (
@@ -230,6 +236,15 @@ RUNNING_CAUSES = (
         ("param_audit", "at full throttle"),
         "after the plane had reached full forward throttle and was still too slow: the transition ends only above "
         "that airspeed, so the forward thrust is what failed (see that finding).",
+    ),
+    # With the throttle at zero the mixer still raises the average output to make room for roll and pitch, as far as
+    # throttle_avg_max allows (AP_MotorsMatrix::output_armed_stabilizing, throttle_thrust_best_rpy).
+    (
+        ("motors", ZERO_CLIMB_TITLE),
+        ("attitude", "Rate controller output oscillates"),
+        "into an oscillation of the rate controller's output (see that finding): the mixer raises the average motor output "
+        "to make room for those corrections even with the throttle closed, so quiet the oscillation, and check "
+        "MOT_THST_HOVER and MOT_SPIN_MIN if it still climbs.",
     ),
     # AC_FENCE_TYPE_ALT_MAX is 1 (AC_Fence.h).
     (
@@ -1022,7 +1037,11 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
                 c0, c1 = c.evidence.time_start_s, c.evidence.time_end_s
                 if c.check_id != cause_check or cause_title not in c.title or c0 is None or c1 is None:
                     continue
-                if c.severity != Severity.CRITICAL and cause_check != "param_audit":
+                if (
+                    c.severity != Severity.CRITICAL
+                    and cause_check != "param_audit"
+                    and "oscillates" not in cause_title
+                ):
                     continue
                 if cause_check == "power" and _battery_held(c):
                     continue
@@ -1536,6 +1555,86 @@ def downgrade_critical_battery_flown_out(
             " Nothing gave way in that flight: no motor lost its thrust, the attitude held and no impact followed, so the "
             "pack carried the vehicle to the end of the flight with no margin left."
         )
+    return findings
+
+
+# Design choice: a vehicle that stayed in the air this long after the last lasting rejection had flown through it.
+FLOWN_THROUGH_S = 30.0
+
+
+def downgrade_rejections_flown_through(findings: list[Finding], hits: Sequence[float] = ()) -> list[Finding]:
+    """An EKF rejection that was over long before the flight ended, that the firmware's own EKF check never acted on,
+    and with nothing critical lost until then, is a WARN."""
+    lost = [
+        g.evidence.time_start_s
+        for g in findings
+        if g.evidence.time_start_s is not None
+        and g.severity == Severity.CRITICAL
+        and (
+            g.check_id in ("attitude", "esc", "thrust_loss", "motors", "gps")
+            or g.title.startswith(DISARMED_TITLE)
+        )
+    ]
+    for f in findings:
+        s = f.evidence.samples
+        if (
+            f.check_id != "ekf"
+            or f.severity != Severity.CRITICAL
+            or s.get("flown_on_s", 0.0) < FLOWN_THROUGH_S
+        ):
+            continue
+        start, end = s["rejected_from_s"], s["rejected_until_s"]
+        if any(start - SLACK_S <= x <= end + FLOWN_THROUGH_S for x in [*lost, *hits]):
+            continue
+        f.severity = Severity.WARN
+        f.explanation += (
+            f" The last lasting rejection ended at t={end:.1f}s and the vehicle flew on for {s['flown_on_s']:.0f} s. The "
+            "firmware's EKF check never tripped on it and no control was lost, so it was flown through: a sensor to look "
+            "at, not what ended the flight."
+        )
+    return findings
+
+
+def link_loss_to_blind_flight(findings: list[Finding], log: FlightLog) -> list[Finding]:
+    """The first loss of control in the mode the EKF failsafe chose names the navigation fault that set it off.
+
+    Copter's failsafe_ekf_event leaves for LAND or ALT_HOLD, and nothing holds the horizontal position there.
+    """
+    if log.meta.vehicle_kind not in ("copter", "heli"):
+        return findings
+    modes = sorted((float(r["timestamp"]), r.get("Rsn")) for r in log.get("MODE") if "timestamp" in r)
+    losses = [
+        f
+        for f in findings
+        if f.check_id in ("attitude", "thrust_loss", "esc")
+        and f.severity == Severity.CRITICAL
+        and f.evidence.time_start_s is not None
+    ]
+    if not losses:
+        return findings
+    first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
+    t = first.evidence.time_start_s or 0.0
+    since, reason = next(((a, r) for a, r in reversed(modes) if a <= t), (0.0, None))
+    # A loss right at the failsafe was already under way when the EKF gave up.
+    if reason != MODE_REASON_EKF_FAILSAFE or t - since < SLACK_S or first.explained_by:
+        return findings
+    faults = [
+        f
+        for f in findings
+        if (f.check_id in ("gps", "ekf") or f.title == "Firmware reported EKF variance")
+        and f.severity == Severity.CRITICAL
+        and f.evidence.time_start_s is not None
+        and f.evidence.time_start_s <= since <= (f.evidence.time_end_s or f.evidence.time_start_s) + SLACK_S
+    ]
+    if not faults:
+        return findings
+    cause = min(faults, key=lambda f: (f.check_id != "gps", f.evidence.time_start_s or 0.0))
+    first.explained_by.append(cause.title)
+    first.explanation += (
+        f" It came {t - since:.0f} s after the EKF failsafe had taken the copter out of its position-holding mode at "
+        f"t={since:.0f}s (see '{cause.title}'). From then on nothing held its place over the ground, so it drifts with the "
+        "wind into whatever is there: look at the navigation fault first."
+    )
     return findings
 
 

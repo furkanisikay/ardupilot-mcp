@@ -192,6 +192,8 @@ class EKFCheck(Check):
                     f.evidence.samples["yaw_realigned_s_before"] = round(turned, 1)
                 if field == "SM" and f.severity == Severity.CRITICAL:
                     _compass_alone(log, f, times, cols, primary)
+                if f.severity == Severity.CRITICAL:
+                    _flown_on(log, f, times, cols, primary, field)
                 if field == "SV" and f.severity == Severity.CRITICAL:
                     findings.extend(_source_switch(log, f, core, times[primary], vals[primary]))
                 if len(cores) > 1:
@@ -502,6 +504,60 @@ def _note_vibration_trigger(
 # velocity, or velocity over twice the threshold); compass alone never trips it
 # (ekf_over_threshold, ArduCopter/ekf_check.cpp, ArduPlane/ekf_check.cpp, Copter-4.6.3).
 FS_EKF_THRESH_DEFAULT = 0.8
+
+
+# ERR subsystems of the EKF check: EKFCHECK (16) and FAILSAFE_EKFINAV (17), AP_Logger.h.
+EKF_CHECK_SUBSYS = (16, 17)
+EKF_CHECK_LAG_S = (
+    3.0  # design choice: the firmware filters the ratios before it counts, so its verdict trails them
+)
+
+
+def _firmware_check(log: FlightLog, times: np.ndarray, cols: dict, primary: np.ndarray) -> float | None:
+    """When the firmware's EKF check would first have acted (10 bad passes at 10 Hz, ekf_check.cpp), from the logged ratios."""
+    thresh = float(log.params.get("FS_EKF_THRESH", FS_EKF_THRESH_DEFAULT) or FS_EKF_THRESH_DEFAULT)
+    sm, sv, sp = (np.nan_to_num(cols[k][primary]) for k in ("SM", "SV", "SP"))
+    n = (sm >= thresh).astype(int) + (sv >= thresh) + (sv >= 2.0 * thresh)
+    over = ((sp >= thresh) & (n >= 1)) | (n >= 2)
+    count = 0.0
+    for t, bad, dt in zip(times[primary][1:], over[1:], np.diff(times[primary]), strict=True):
+        count = max(count + (min(dt, 1.0) if bad else -dt), 0.0)
+        if count >= CRIT_MIN_DURATION_S:
+            return float(t)
+    return None
+
+
+def _flown_on(
+    log: FlightLog, f: Finding, times: np.ndarray, cols: dict, primary: np.ndarray, field: str
+) -> None:
+    """Record how long the vehicle stayed in the air after the last lasting rejection, unless the firmware's EKF
+    check acted (consequences.py decides what that means)."""
+    if not all(np.isfinite(cols[k]).any() for k in ("SM", "SV", "SP")):
+        return  # the firmware's verdict cannot be worked out
+    # longest_run_above counts up to the next sample (10 Hz), an interval ends at its last one.
+    shortest = CRIT_MIN_DURATION_S - 0.1
+    runs = intervals_above(times[primary], cols[field][primary], CRIT_RATIO, min_duration_s=shortest)
+    if not runs or _firmware_check(log, times, cols, primary) is not None:
+        return
+    acted = [
+        float(r["timestamp"])
+        for r in log.get("ERR")
+        if r.get("Subsys") in EKF_CHECK_SUBSYS and r.get("ECode")
+    ]
+    left = []
+    for run in runs:
+        if any(run.start_s <= t <= run.end_s + EKF_CHECK_LAG_S for t in acted):
+            return
+        landing = next((b for a, b in log.armed_intervals() if a <= run.end_s <= b), run.end_s)
+        flight = times[(times >= run.end_s) & (times <= landing)]  # times are in flight only
+        left.append(float(flight[-1]) - run.end_s if flight.size else 0.0)
+    f.evidence.samples.update(
+        {
+            "rejected_from_s": round(runs[0].start_s, 1),
+            "rejected_until_s": round(runs[-1].end_s, 1),
+            "flown_on_s": round(min(left), 1),
+        }
+    )
 
 
 def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, primary: np.ndarray) -> None:

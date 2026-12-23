@@ -22,6 +22,7 @@ from .consequences import (
     downgrade_rc_loss_before_return_disarm,
     downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
+    downgrade_rejections_flown_through,
     downgrade_transition_flown_home,
     downgrade_vibration_from_loss,
     downgrade_voltage_drop_after_loss_of_control,
@@ -39,6 +40,7 @@ from .consequences import (
     link_disarm_to_rc_return,
     link_disarm_to_stick_switch,
     link_faults_to_stopped_unit,
+    link_loss_to_blind_flight,
     link_position_rejections_to_late_gps,
     link_power_loss_to_tumble,
     link_recording_end_to_loss_of_control,
@@ -188,6 +190,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_disarm_to_rc_return(findings)
     # One that followed a battery failsafe names it.
     findings = link_disarm_to_battery_failsafe(findings)
+    # A loss of control in the mode the EKF failsafe chose names the navigation fault.
+    findings = link_loss_to_blind_flight(findings, log)
     # An attitude loss while the throttle input is cut off names the cut.
     findings = link_attitude_loss_to_throttle_cut(findings)
     # One made by a flight stick names the switch on that stick's channel.
@@ -201,6 +205,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # A supply, GPS or RC link lost with a hard hit was knocked out by it.
     hits = hard_hits(log)
     findings = downgrade_losses_after_hit(findings, hits)
+    # An EKF rejection that was over long before the flight ended did not end it.
+    findings = downgrade_rejections_flown_through(findings, hits)
     # A failed transition the QuadPlane landed from brought nothing down.
     findings = downgrade_transition_flown_home(findings, log.armed_intervals(), hits)
     # Flags after-impact findings (it must run before sorting).

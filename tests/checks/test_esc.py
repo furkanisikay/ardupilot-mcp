@@ -159,7 +159,7 @@ def test_plane_without_vtol_motors_is_not_judged_for_a_power_cut():
 
 
 def _forward_log(
-    *, cut_a=5.0, throttle=90.0, volt_after=15.0, alt_end=100.0, before_a=50.0, mode=10, qtun=None
+    *, cut_a=5.0, throttle=90.0, volt_after=15.0, alt_end=100.0, before_a=50.0, mode=10, qtun=None, again_a=()
 ):
     """60 s of powered flight, then 40 s with the throttle open and ``cut_a`` amps (forum log 99302_0)."""
     n, on = 1000, 600
@@ -169,7 +169,10 @@ def _forward_log(
         {
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
             "BAT": build_series(
-                0.0, 10.0, Volt=[15.0] * on + [volt_after] * off, Curr=[before_a] * on + [cut_a] * off
+                0.0,
+                10.0,
+                Volt=[15.0] * on + [volt_after] * off,
+                Curr=[before_a] * on + [cut_a] * (off - len(again_a)) + list(again_a),
             ),
             "CTUN": build_series(0.0, 10.0, ThO=[90.0] * on + [throttle] * off),
             "BARO": build_series(0.0, 10.0, Alt=[200.0] * on + sink),
@@ -188,6 +191,14 @@ def test_a_plane_whose_forward_motor_stopped_at_open_throttle():
     assert f.severity == Severity.CRITICAL and f.title == "Forward motor lost power while still commanded"
     assert f.evidence.time_start_s == 60.0
     assert f.evidence.samples["current_same_throttle_earlier_a"] == 50.0
+
+
+def test_a_forward_motor_that_drew_its_current_again_had_not_failed():
+    (f,) = EscCheck().run(_forward_log(again_a=[45.0] * 100))  # forum log 109650_0
+    assert f.severity == Severity.WARN and "drew its current again" in f.explanation
+    for short in ([45.0] * 20, [8.0] * 100):  # 2 s of it, or far less than before: the motor stayed gone
+        (f,) = EscCheck().run(_forward_log(again_a=short))
+        assert f.severity == Severity.CRITICAL and "drew its current again" not in f.explanation
 
 
 def test_a_low_current_that_is_not_a_stopped_forward_motor():

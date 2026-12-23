@@ -705,15 +705,27 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
         if v_after < VOLTAGE_HELD_SHARE * v_before or energy[0] - energy[1] < FORWARD_ENERGY_LOST_M:
             continue
         drew, now = usual(start, run.stop - 1) or usual(start, start), float(np.median(curr[run]))
+        # A motor that later drew its current again at the same throttle, on the wing in the same flight, had not failed.
+        landing = next((b for a, b in log.armed_intervals() if a <= t1 <= b), float(t[-1]))
+        later = (t > t1) & (t <= landing) & fly & (np.abs(thr - np.median(thr[run])) <= FORWARD_SAME_THROTTLE)
+        back = later & (curr > FORWARD_CUT_SHARE * drew)
+        came_back = np.count_nonzero(back) * FORWARD_GRID_S >= FORWARD_REFERENCE_S
         return make_finding(
             "esc",
-            Severity.CRITICAL,
+            Severity.WARN if came_back else Severity.CRITICAL,
             FORWARD_POWER_LOSS_TITLE,
             f"From {t0:.1f} s, for {t1 - t0:.0f} s, the throttle was at {np.median(thr[run]):.0f}% but the battery gave only "
             f"{now:.1f} A; the same throttle had drawn {drew:.0f} A earlier in this flight. The voltage held ({v_before:.1f} V "
             f"before, {v_after:.1f} V after), so the battery was still there: the motor had stopped pulling. The plane went "
-            f"from {alt[0]:.0f} m and {spd[0]:.0f} m/s to {alt[1]:.0f} m and {spd[1]:.0f} m/s. That is an ESC that shut down "
-            "or limited itself (heat, low-voltage or another protection, a desync), its power lead or signal, or the motor.",
+            f"from {alt[0]:.0f} m and {spd[0]:.0f} m/s to {alt[1]:.0f} m and {spd[1]:.0f} m/s. "
+            + (
+                "Later in the same flight the motor drew its current again at that throttle, so it had not failed for good. A "
+                "propeller that turns with little load (the throttle just closed, or a dive) draws as little; a contact or an "
+                "ESC that cuts out for a moment does too."
+                if came_back
+                else "That is an ESC that shut down or limited itself (heat, low-voltage or another protection, a desync), its "
+                "power lead or signal, or the motor."
+            ),
             recommendation="Check the ESC's rating, cooling and protection settings (thermal and low-voltage cut-off), its "
             "power and signal connections, and the motor. Run full throttle on the bench for as long as the climb lasted "
             "and watch the current and the ESC's temperature.",
