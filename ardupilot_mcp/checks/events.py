@@ -45,7 +45,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import low_battery_failsafe, vtol_climbed
-from .rcin import continued_auto, radio_failsafe_on_ground, radio_failsafe_recovered
+from .rcin import continued_auto, idled_by_the_stick, radio_failsafe_on_ground, radio_failsafe_recovered
 from .util import make_finding
 from .vibration import trigger_note
 
@@ -106,7 +106,7 @@ INTERLOCK_AUX = {32: "Motor Interlock"}  # RC_Channel::AUX_FUNC::MOTOR_INTERLOCK
 SAME_INSTANT_S = 0.05
 
 
-def _dropped_from_control(log: FlightLog, t: float) -> tuple[float, float] | None:
+def _dropped_from_control(log: FlightLog, t: float, idled: bool = False) -> tuple[float, float] | None:
     """(height above the arming point, end of the fall) when a disarm at ``t`` dropped a controlled vehicle."""
     tb, alt = log.series("BARO", "Alt", 0 if log.instances("BARO") else None)
     ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
@@ -125,7 +125,8 @@ def _dropped_from_control(log: FlightLog, t: float) -> tuple[float, float] | Non
         ty, yaws = log.series_many("ATT", ["Yaw", "DesYaw"])
         turned = np.unwrap(np.array(yaws)[:, (ty > t - CONTROLLED_S) & (ty <= t)], period=360.0, axis=1)
         spun = np.ptp(turned[0]) - np.ptp(turned[1]) if turned.shape[1] else 0.0
-        if sank >= SINK_MS * SINK_WINDOW_S or spun >= SPUN_DEG:
+        falling = sank >= SINK_MS * SINK_WINDOW_S and not idled  # the pilot let it fall
+        if falling or spun >= SPUN_DEG:
             return None
     after = alt[(tb >= t) & (tb <= t + DISARM_FALL_S)]  # it may still rise a little first
     fell = after.size > 0 and float(after.max() - after[-1]) >= DISARM_FALL_M
@@ -282,7 +283,9 @@ class EventsCheck(Check):
             commanded = (
                 method in ARM_METHODS_COMMANDED | {ARM_METHOD_UNKNOWN} and on_stick is None and not mission
             )
-            dropped = _dropped_from_control(log, t)
+            idled = method == ARM_METHOD_RUDDER and idled_by_the_stick(log, t - CONTROLLED_S, t)
+            dropped = _dropped_from_control(log, t, idled)
+            where = ""
             by = f"by {name} (ARM.Method {method})"
             rec: str | None = None
             chute = not log.has("ARM") and any(
@@ -322,9 +325,20 @@ class EventsCheck(Check):
             elif commanded and dropped is not None:
                 msg += (
                     f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
-                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so the disarm itself brought it down: no loss of attitude "
-                    "control had come first. If it was a deliberate emergency stop, look at what led to it."
+                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so "
+                    + ("" if idled else "the disarm itself brought it down: ")
+                    + "no loss of attitude control had come first. If it was a deliberate emergency stop, look at what led to it."
                 )
+                if idled:
+                    mode = "Stabilize" if log.mode_mask(np.array([t]), {0})[0] else "Acro"
+                    where = f" in {mode} with the throttle down"
+                    # Copter::arm_motors_check, https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/ArduCopter/motors.cpp
+                    msg += (
+                        f" The throttle stick was at its lowest. In {mode} the motors only idle then, so it may "
+                        "have been coming down before the disarm, which took away the chance to catch it with the throttle. Holding the yaw "
+                        "stick full left for 2 s disarms the copter in the air too in this mode; the modes that hold the height refuse that until "
+                        "it has landed. Raising the throttle afterwards does not start the motors again."
+                    )
                 rec = "If it was not deliberate, " + (
                     "check the arm/disarm switch (RCx_OPTION), and " + LINK_DROP_TEST
                     if method == ARM_METHOD_AUXSWITCH
@@ -351,7 +365,7 @@ class EventsCheck(Check):
                     else Severity.CRITICAL
                     if on_stick or mission or commanded
                     else Severity.WARN,
-                    f"{DISARMED_TITLE} ({name})",
+                    f"{DISARMED_TITLE} ({name}){where}",
                     msg,
                     recommendation=rec,
                     time_start_s=t,

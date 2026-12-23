@@ -452,7 +452,7 @@ def test_a_plane_that_never_gets_its_radio_back():
     from ardupilot_mcp.checks.util import make_finding
     from ardupilot_mcp.consequences import link_attitude_loss_to_plane_failsafe
 
-    def found(*said, disarm=None, kind="plane", took_over=True):
+    def found(*said, disarm=None, kind="plane", took_over=True, ends=None):
         n = 1000  # the receiver repeats its last values: RCIN shows nothing
         sticks = {f"C{i}": [1500.0] * n for i in (1, 2, 4)} | {"C3": [1600.0] * n}
         log = make_flight_log(
@@ -460,7 +460,9 @@ def test_a_plane_that_never_gets_its_radio_back():
                 "RCIN": build_series(0.0, 10.0, **sticks),
                 "STAT": build_series(0.0, 10.0, isFlying=[0] * 100 + [1] * 900),
                 "MODE": [{"TimeUS": 0, "ModeNum": 10, "Rsn": 1}]
-                + [{"TimeUS": int(t * 1e6), "ModeNum": 1, "Rsn": 3} for t, on in said if on and took_over],
+                + [{"TimeUS": int(t * 1e6), "ModeNum": 1, "Rsn": 3} for t, on in said if on and took_over]
+                + [{"TimeUS": int(t * 1e6), "ModeNum": 10, "Rsn": 1} for t, on in said if not on],
+                **({"ATT": build_series(0.0, 10.0, Roll=[0.0] * int(ends * 10))} if ends else {}),
                 "EV": [{"TimeUS": 0, "Id": 10}]
                 + ([{"TimeUS": int(disarm * 1e6), "Id": 11}] if disarm else []),
                 "MSG": [
@@ -490,6 +492,9 @@ def test_a_plane_that_never_gets_its_radio_back():
     assert lost.explained_by == []
 
     assert not found((20.0, True), (24.8, False))  # 137589_0: shorter than the long failsafe
+    assert not found((20.0, True), (24.8, False), ends=100.0)  # and it flew on
+    (f,) = found((20.0, True), (24.8, False), ends=25.0)  # 107467_0a: the record ends with it
+    assert "after 4.8 s, but the flight or its record ended" in f.explanation and f.severity == Severity.WARN
     assert not found((5.0, True))  # on the ground
     assert not found((60.0, True), disarm=50.0)  # the transmitter switched off after the flight
     assert not found((20.0, True), kind="copter")

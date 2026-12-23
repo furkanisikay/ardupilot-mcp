@@ -278,7 +278,8 @@ TONE_HOP_S, TONE_STEP_S, TONE_HOP_WINDOWS, TONE_HOP_OUTPUT = 30.0, 1.0, 6, 0.1
 TONE_WIN_S, TONE_MIN_WINDOWS, TONE_MIN_SAMPLES = 5.0, 3, 25
 TONE_SHARE, TONE_BAND, TONE_BAND_MIN_HZ, TONE_MIN_HZ, TONE_TRUE_HZ = 0.6, 0.15, 0.5, 1.0, 50.0
 TONE_RATE_DPS, TONE_BURST_DPS, TONE_TARGET_SHARE, TONE_OUTPUT, TONE_OUTPUT_YAW = 5.0, 60.0, 0.5, 0.01, 0.02
-# Copter and heli: a hard shake lasts seconds and starts anywhere, so it misses the 5 s windows of a grid, and at 10 Hz of RATE
+# Copter, heli and a QuadPlane on its lift motors:
+# a hard shake lasts seconds and starts anywhere, so it misses the 5 s windows of a grid, and at 10 Hz of RATE
 # logging one near 10 Hz folds down to a standstill. Where the rate loop's own windows show nothing, the gyro (IMU, or RATE where
 # that is the faster one) is searched in windows of BURST_WIN_S that slide by TONE_STEP_S. One will do: a single frequency of
 # BURST_MIN_HZ or more, faster than a pilot moves the stick, with BURST_SHARE of the motion at TONE_BURST_DPS, while the rate
@@ -1622,10 +1623,14 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
 
 
 def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) -> Finding | None:
-    """Copter and heli: a roll or pitch rate that shook hard at one frequency for seconds (BURST_*), read from the fastest record."""
+    """A roll or pitch rate that shook hard at one frequency for seconds (BURST_*), read from the fastest record.
+
+    Copter, heli, and a QuadPlane while its lift motors run.
+    """
     from .vibration import primary_imu  # late: that check reads this module
 
-    if log.meta.vehicle_kind not in ("copter", "heli") or axis == "yaw":
+    plane = log.meta.vehicle_kind == "plane"
+    if log.meta.vehicle_kind not in ("copter", "heli", "plane") or axis == "yaw":
         return None
     letter, name = axis[0].upper(), {"roll": "RLL", "pitch": "PIT"}[axis]
     tr, (target, logged_rate, out) = log.series_many("RATE", [f"{letter}Des", letter, f"{letter}Out"])
@@ -1641,7 +1646,11 @@ def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None)
     flying = log.flying_mask(t)
     if flying is None:
         return None
-    flying = flying & ~log.mode_mask(t, {COPTER_SYSTEMID}) & (t < (np.inf if lost is None else lost))
+    if plane:  # in a VTOL mode with the throttle stick down too: the lift motors still level it
+        judged = vtol_motors_on(log, t) | log.mode_mask(t, PLANE_Q_MODES)
+    else:
+        judged = ~log.mode_mask(t, {COPTER_SYSTEMID})
+    flying = flying & judged & (t < (np.inf if lost is None else lost))
     swept = log.times("SIDD")
     error = np.abs(act - des)
     drawn_hz = 0.5 / float(
@@ -1674,8 +1683,9 @@ def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None)
     if not run:
         return None
     peak = max(run, key=lambda r: r[2])
+    pid, gains = ("PIQ", "Q_A_RAT_") if plane else ("PID", "ATC_RAT_")
     return _tone_report(
-        log, check_id, axis, run, peak, f"PID{letter}", f"ATC_RAT_{name}_", t, BURST_WIN_S, source
+        log, check_id, axis, run, peak, f"{pid}{letter}", f"{gains}{name}_", t, BURST_WIN_S, source
     )
 
 

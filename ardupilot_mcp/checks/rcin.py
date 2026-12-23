@@ -364,7 +364,9 @@ def _plane_failsafe_findings(log: FlightLog) -> list[Finding]:
         end = min(back, landed)
         if not any(start - 1.0 <= t <= end for t in taken):
             continue
-        if end - start >= limit and (worst is None or end - start > worst[1] - worst[0]):
+        # A shorter loss counts when the attitude record shows that the plane did not fly on after it.
+        ended = log.has("ATT") and not flew_on_after(log, end)
+        if (end - start >= limit or ended) and (worst is None or end - start > worst[1] - worst[0]):
             worst = start, end, back <= landed
     if worst is None:
         return []
@@ -378,6 +380,9 @@ def _plane_failsafe_findings(log: FlightLog) -> list[Finding]:
             f'At t={start:.1f}s the plane lost its RC input in flight ("Throttle failsafe on") and '
             + (
                 f"had it back after {end - start:.0f} s."
+                if returned and end - start >= limit
+                else f"had it back after {end - start:.1f} s, but the flight or its record ended within {FLEW_ON_S:.0f} s "
+                "of that, or in the mode that the failsafe had set."
                 if returned
                 else f"never got it back: for the remaining {end - start:.0f} s nobody could take over with the transmitter."
             )
@@ -532,6 +537,19 @@ def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Findi
             },
         )
     return None
+
+
+def idled_by_the_stick(log: FlightLog, start: float, end: float) -> bool:
+    """Copter: Stabilize or Acro with the throttle stick at its lowest from ``start`` to ``end``: the pilot stopped the thrust."""
+    ch = int(log.params.get("RCMAP_THROTTLE", 3))
+    t, stick = log.series("RCIN", f"C{ch}")
+    low, high = log.params.get(f"RC{ch}_MIN"), log.params.get(f"RC{ch}_MAX")
+    during = (t >= start) & (t <= end)
+    if log.meta.vehicle_kind != "copter" or low is None or high is None or not during.any():
+        return False
+    dz = log.params.get(f"RC{ch}_DZ", THROTTLE_DZ_DEFAULT)
+    down = stick >= high - dz if log.params.get(f"RC{ch}_REVERSED") else stick <= low + dz
+    return bool((down & log.mode_mask(t, MANUAL_THROTTLE_MODES))[during].all())
 
 
 def _switched_with_throttle_down(log: FlightLog) -> Finding | None:

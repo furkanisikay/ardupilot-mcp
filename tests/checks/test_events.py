@@ -242,6 +242,33 @@ def test_an_in_flight_disarm_by_the_yaw_stick_points_at_the_rudder_setting():
     assert "ARMING_RUDDER to 1" in f.recommendation and "transmitter" not in f.recommendation
 
 
+def test_a_yaw_stick_disarm_while_the_copter_falls_on_a_zero_throttle_in_stabilize():
+    # 142840_0: 1000 m down in Stabilize with the stick at zero, then the yaw stick to the left for 2 s.
+    def found(stick=1100.0, mode=0, method=0, **kw):
+        log = _aloft_disarm_log(sinking=8.0, **kw)
+        msgs = {m: log.get(m) for m in ("EV", "BARO", "ATT")}
+        msgs["ARM"] = [{**r, "Method": method} for r in log.get("ARM")]
+        msgs["MODE"] = [{"TimeUS": 0, "timestamp": 0.0, "Mode": mode, "ModeNum": mode, "Rsn": 1}]
+        msgs["RCIN"] = build_series(0.0, 10.0, C3=[stick] * 300)
+        params = {"RC3_MIN": 1100.0, "RC3_MAX": 1900.0}
+        (f,) = [
+            x
+            for x in EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter", params=params))
+            if x.title.startswith("Disarmed in flight")
+        ]
+        return f
+
+    f = found()
+    assert f.severity == Severity.CRITICAL and "ARMING_RUDDER to 1" in f.recommendation
+    assert f.title == "Disarmed in flight (rudder stick) in Stabilize with the throttle down"
+    assert "full left for 2 s" in f.explanation
+    assert found(stick=1500.0).severity == Severity.INFO  # it fell with the throttle up: something had failed
+    assert found(mode=5).severity == Severity.INFO  # Loiter holds the height at any stick
+    assert found(lean_err=40.0).severity == Severity.INFO  # out of control
+    f = found(method=2)  # the switch of a pilot who watches it fall
+    assert f.title == "Disarmed in flight (RC switch)" and f.severity == Severity.INFO
+
+
 @pytest.mark.parametrize(
     "kw", [{"height": 5.0}, {"lean_err": 40.0}, {"falls": False}, {"sinking": 8.0}, {"spin_dps": 200.0}]
 )
