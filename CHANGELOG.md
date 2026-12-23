@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `launch` (Plane): **a launch thrown too steeply to fly** (CRITICAL). When a hand or bungee throw
+  leaves with the nose at 45 degrees or more, the limit at which the firmware itself refuses a
+  launch, and the plane is back at its launch height within seconds, the finding gives the angle,
+  the height it reached and the time. The stall's attitude finding names it, and an attitude finding
+  from the wreck lying armed becomes a warning. Forum logs 141884 (70 degrees) and 143223 (65) now
+  lead with it; the other throws in the fixed-wing logs were at 1 to 21 degrees.
+- **Attitude losses name the fault that was already running**: a battery below its critical voltage,
+  RC values flown as stick input, a yaw spin against the controller, or the same loss on another
+  axis. Ten of the real logs gain such a link.
 - `param_audit` (Copter): **a throttle-based harmonic notch that cannot follow the motors**
   (WARNING). With INS_HNTCH_MODE 1 the notch centre moves with the square root of throttle over
   INS_HNTCH_REF; when REF is at least twice the learned hover throttle the notch sits far below
@@ -312,9 +321,16 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- **What brought the vehicle down is no longer listed after a fault it survived.** An RC loss the
+  failsafe flew through until the returning link disarmed the vehicle is a warning that names that
+  disarm (forum logs 135872 and 141707). A VTOL thrust-loss message whose descent stopped with
+  throttle to spare is a warning, and a disarm in flight by a flight stick is critical (144992: the
+  yaw stick was the arm switch). A fence breach that cleared before a normal landing is a warning
+  (143210). All four now lead with their labelled cause.
 - `timing`: **a logging gap the logger counted as dropped writes** is a note, not a warning.
   When the logger's dropped-message count (DSF.Dp) rises across the gap, the log device fell behind and
-  the writes were discarded while the vehicle kept running; the finding gives the count. Forum log
+  the writes were discarded while the vehicle kept running; the finding gives the count. A gap whose
+  PM window holds a loop about as long as the gap stays a warning: the main loop stalled. Forum log
   127472 (15280 messages dropped over a 1.8 s gap, worst loop 30 ms) and two others lose 4 gap
   warnings; benchmark scores are unchanged.
 - `power`: with BATT_FS_VOLTSRC 1 the check judges the larger of the logged voltage and resting

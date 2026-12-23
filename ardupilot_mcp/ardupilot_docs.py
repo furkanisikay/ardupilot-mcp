@@ -141,6 +141,10 @@ DOC_URLS: dict[str, tuple[str, str]] = {
         "Independent Watchdog and Crash Dump",
         "https://ardupilot.org/copter/docs/common-watchdog.html",
     ),
+    "automatic_takeoff": (
+        "Automatic Takeoff",
+        "https://ardupilot.org/plane/docs/automatic-takeoff.html",
+    ),
     "automatic_landing": (
         "Automatic Landing",
         "https://ardupilot.org/plane/docs/automatic-landing.html",
@@ -164,6 +168,7 @@ CHECK_TOPICS: dict[str, list[str]] = {
     "events": ["log_diagnosis_general"],
     "timing": ["log_diagnosis_general"],
     "health": ["watchdog", "log_diagnosis_general"],
+    "launch": ["automatic_takeoff"],
     "landing": ["automatic_landing"],
     "integrity": ["log_diagnosis_general"],
     "config": ["prearm_checks", "parameters_reference"],

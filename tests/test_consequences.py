@@ -243,3 +243,75 @@ def test_the_disarm_event_names_the_switch_on_rc_return_finding():
     other = make_finding("events", Severity.INFO, "Disarmed in flight (switch)", "x.", time_start_s=1901.6)
     link_disarm_to_rc_return([disarm, other, cause])
     assert disarm.explained_by == [cause.title] and other.explained_by == []
+
+
+def test_an_rc_loss_that_ended_before_the_switch_disarm_is_a_warning():
+    # Forum logs 141707_0 and 135872_0: RTL flew on until the returning link moved the arm switch.
+    from ardupilot_mcp.checks.config import RC_RETURN_DISARM_TITLE
+    from ardupilot_mcp.consequences import downgrade_rc_loss_before_return_disarm
+
+    def loss(start: float, end: float):
+        return make_finding(
+            "rcin", Severity.CRITICAL, "RC signal loss", "x.", time_start_s=start, time_end_s=end
+        )
+
+    cause = make_finding(
+        "config", Severity.CRITICAL, RC_RETURN_DISARM_TITLE, "x.", time_start_s=298.2, time_end_s=298.4
+    )
+    caught, later = loss(269.3, 298.1), loss(269.3, 320.0)
+    downgrade_rc_loss_before_return_disarm([caught, later, cause])
+    assert caught.severity == Severity.WARN and caught.explained_by == [cause.title]
+    assert later.severity == Severity.CRITICAL and later.explained_by == []
+    alone = loss(269.3, 298.1)
+    downgrade_rc_loss_before_return_disarm([alone])
+    assert alone.severity == Severity.CRITICAL
+
+
+def _crit(check: str, title: str, start: float, end: float, types: tuple[str, ...] = ()):
+    return make_finding(
+        check,
+        Severity.CRITICAL,
+        title,
+        "x.",
+        time_start_s=start,
+        time_end_s=end,
+        message_types=list(types),
+    )
+
+
+def test_an_attitude_loss_names_the_running_fault_it_began_in():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
+
+    battery = _crit("power", "Battery reached critical voltage", 1159.2, 1168.3)  # 140954_0
+    during, before, long_after = _att(1165.7, 1170.1), _att(1100.0, 1101.0), _att(1171.0, 1172.0)
+    link_attitude_loss_to_running_fault([battery, during, before, long_after])
+    assert battery.title in during.explained_by and before.explained_by == []
+    assert battery.title not in long_after.explained_by
+
+    flown = _crit("rcin", "RC signal loss", 344.1, 345.1, ("RCIN", "RCI2"))  # 145881_0
+    caught = _crit("rcin", "RC signal loss", 344.1, 345.1, ("RCIN",))
+    for loss, expected in ((flown, [flown.title]), (caught, [])):
+        att = _att(345.3, 347.4)
+        link_attitude_loss_to_running_fault([loss, att])
+        assert att.explained_by == expected
+
+
+def test_a_second_axis_names_the_first_attitude_loss_only():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
+
+    pitch = _crit("attitude", "Attitude tracking failure (pitch)", 41.3, 44.3)  # 142491_0
+    roll = _crit("attitude", "Attitude tracking failure (roll)", 44.5, 48.3)
+    link_attitude_loss_to_running_fault([roll, pitch])
+    assert roll.explained_by == [pitch.title] and pitch.explained_by == []
+
+
+def test_attitude_losses_after_a_steep_launch_name_it():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_steep_launch
+
+    launch = _crit("launch", "Launched too steeply to fly", 18.0, 20.0)
+    launch.evidence.samples["on_ground_until_s"] = 60.0
+    stall, wreck, next_flight = _att(19.0, 19.9), _att(43.0, 44.7), _att(80.0, 82.0)
+    link_attitude_loss_to_steep_launch([stall, wreck, next_flight, launch])
+    assert stall.severity == Severity.CRITICAL and stall.explained_by == [launch.title]
+    assert wreck.severity == Severity.WARN and "come down" in wreck.explanation  # 143223_0
+    assert next_flight.severity == Severity.CRITICAL and next_flight.explained_by == []

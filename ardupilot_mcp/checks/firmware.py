@@ -34,6 +34,13 @@ from .rcin import RECOVERED_TXT, radio_failsafe_recovered
 from .util import make_finding
 from .vibration import trigger_note
 
+# QuadPlane::thrust_loss_check (ArduPlane/quadplane.cpp, Plane-4.7.0): throttle over 90%.
+VTOL_THR_SATURATED = 0.9
+VTOL_CLIMBED_TXT = (
+    " The descent then stopped with the VTOL throttle back under 90%, the conditions this test needs to "
+    "stay raised, so the motors did carry the vehicle and this did not end the flight."
+)
+
 
 @dataclass(frozen=True)
 class Verdict:
@@ -340,7 +347,10 @@ class FirmwareVerdictsCheck(Check):
                 and bool(times)
                 and all(radio_failsafe_recovered(log, t) for t in times)
             )
-            if recovered:
+            climbed = (
+                "VTOL Thrust Loss" in v.pattern.pattern and bool(times) and vtol_climbed(log, max(times))
+            )
+            if recovered or climbed:
                 sev = Severity.WARN
             out.append(
                 make_finding(
@@ -351,6 +361,7 @@ class FirmwareVerdictsCheck(Check):
                     + (f" ({len(seen)} times)" if len(seen) > 1 else "")
                     + f": {v.meaning}. This is the firmware's own on-board conclusion, not an inference."
                     + (RECOVERED_TXT if recovered else "")
+                    + (VTOL_CLIMBED_TXT if climbed else "")
                     + (
                         trigger_note(log, min(times) if times else None)
                         if v.title.startswith("Firmware switched on vibration")
@@ -436,6 +447,18 @@ def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
         if near != {"low"}:
             return False
     return True
+
+
+def vtol_climbed(log: FlightLog, ts: float) -> bool:
+    """The descent behind a VTOL thrust-loss message at ``ts`` stopped with throttle to spare.
+
+    QuadPlane::thrust_loss_check counts only while the throttle is at VTOL_THR_SATURATED or more
+    and the vehicle descends, so a climb below that throttle is the firmware's own all-clear.
+    """
+    t, (climb, thr) = log.series_many("QTUN", ["CRt", "ThO"])
+    end = next((b for a, b in log.armed_intervals() if a <= ts <= b), float("inf"))
+    after = (t > ts) & (t <= end)
+    return bool(((climb[after] >= 0) & (thr[after] < VTOL_THR_SATURATED)).any())
 
 
 def _recommendation(v: Verdict) -> str:

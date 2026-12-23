@@ -13,8 +13,11 @@ from __future__ import annotations
 from . import ardupilot_docs as docs
 from .checks.base import Check, get_checks
 from .consequences import (
+    downgrade_rc_loss_before_return_disarm,
     downgrade_rejections_after_loss_of_control,
     explanations_first,
+    link_attitude_loss_to_running_fault,
+    link_attitude_loss_to_steep_launch,
     link_attitude_loss_to_thrust_loss,
     link_attitude_loss_to_yaw_imbalance,
     link_disarm_to_rc_return,
@@ -83,8 +86,14 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_thrust_loss_to_underpowered(findings)
     # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
     findings = link_attitude_loss_to_thrust_loss(findings)
+    # An attitude loss inside a running battery, RC, yaw-spin or attitude fault is its consequence.
+    findings = link_attitude_loss_to_running_fault(findings)
+    # An attitude loss after a launch too steep to fly is the stall that launch caused.
+    findings = link_attitude_loss_to_steep_launch(findings)
     # The in-flight disarm a switch made as the RC link returned names that finding.
     findings = link_disarm_to_rc_return(findings)
+    # An RC loss the failsafe flew through until that disarm did not bring the vehicle down.
+    findings = downgrade_rc_loss_before_return_disarm(findings)
     # A recording that ended armed at the end of a loss of control names it.
     findings = link_recording_end_to_loss_of_control(findings)
     # Flags after-impact findings (it must run before sorting).

@@ -279,6 +279,7 @@ ARM_METHODS_COMMANDED = {0, 1, 2, 4}
 # which the firmware check already reports.
 ARM_METHODS_GROUND_OR_CRASH = {8, 12, 13, 17, 22, 28, 30, 31, 32}
 ARM_METHOD_AUXSWITCH = 2
+ARM_METHOD_CRASH = 12
 
 # RCx_OPTION aux functions that arm and disarm (libraries/RC_Channel/RC_Channel.h, Copter-4.6.3):
 # 153 ARMDISARM, 154 ARMDISARM_AIRMODE, 165 ARM_EMERGENCY_STOP.

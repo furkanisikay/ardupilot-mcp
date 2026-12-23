@@ -124,12 +124,18 @@ class TimingCheck(Check):
         gaps.sort(key=lambda g: g[0], reverse=True)
 
         dsf_t, dsf_dp = log.series("DSF", "Dp")
+        pm_t, pm_max = log.series("PM", "MaxT")
         out: list[Finding] = []
         for gap_s, start_s, end_s in gaps[:MAX_GAP_FINDINGS]:
             # DSF.Dp counts the messages the logger dropped (AP_Logger_Backend::Write_DSF): a rise
             # across the gap means the log device fell behind while the vehicle ran on.
             before, after = dsf_dp[dsf_t <= start_s], dsf_dp[dsf_t >= end_s]
             dropped = int(after[0] - before[-1]) if before.size and after.size else 0
+            # PM.MaxT is the longest loop (us) of the window the next record closes: a loop about as
+            # long as the gap means the main loop stalled too.
+            longest = pm_max[pm_t >= end_s]
+            if longest.size and longest[0] * 1e-6 >= gap_s / 2:
+                dropped = 0
             drop_txt = (
                 f" The logger counted {dropped} dropped messages over it (DSF.Dp): the log device fell "
                 "behind and the writes were discarded, so the vehicle kept running; only the record is missing."

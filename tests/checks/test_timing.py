@@ -66,6 +66,11 @@ def test_a_gap_the_logger_counted_as_dropped_writes_is_a_note():
     assert f.severity == Severity.INFO
     assert f.evidence.samples["dropped_messages"] == 15280
     assert "15280 dropped messages" in f.explanation
+    # A loop as long as the gap in the same PM window: the main loop stalled, whatever was dropped.
+    pm = [{"TimeUS": 5_000_000, "MaxT": 1_900_000, "NLon": 1, "NL": 4000}]
+    found = TimingCheck().run(make_flight_log({"ATT": recs, "DSF": dsf, "PM": pm}))
+    (f,) = [x for x in found if "gap" in x.title.lower()]
+    assert f.severity == Severity.WARN and "dropped messages" not in f.explanation
 
 
 def test_multiple_gaps_capped_at_three():

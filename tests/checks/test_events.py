@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ardupilot_mcp.checks.events import EventsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
@@ -236,14 +238,36 @@ def test_vibration_compensation_with_high_vibration_says_so():
     assert f and "Vibration was high" in f[0].explanation and "did not trigger" not in f[0].explanation
 
 
-def test_disarm_by_an_arm_switch_on_the_yaw_stick_is_a_warning():
+def test_disarm_by_an_arm_switch_on_the_yaw_stick_is_critical():
     from tests.helpers import make_flight_log
 
     ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}]
     arm = [{"TimeUS": 0, "ArmState": 1, "Method": 2}, {"TimeUS": 30_000_000, "ArmState": 0, "Method": 2}]
     log = make_flight_log({"EV": ev, "ARM": arm}, params={"RC4_OPTION": 153})
     f = [x for x in EventsCheck().run(log) if x.title.startswith("Disarmed in flight")]
-    assert [x.severity for x in f] == [Severity.WARN] and "yaw stick" in f[0].explanation
+    assert [x.severity for x in f] == [Severity.CRITICAL] and "yaw stick" in f[0].explanation
+
+
+@pytest.mark.parametrize(
+    ("cleared", "land_s", "method", "expected"),
+    [
+        (True, 50, 2, Severity.WARN),  # Benchmark 143210_0: back inside, landed, disarmed by the pilot.
+        (False, 50, 2, Severity.CRITICAL),  # never came back inside: a flyaway
+        (True, None, 2, Severity.CRITICAL),  # disarmed in the air
+        (True, 50, 12, Severity.CRITICAL),  # the crash check ended it
+    ],
+)
+def test_a_fence_breach_that_ended_in_a_landing_is_a_warning(cleared, land_s, method, expected):
+    from tests.helpers import make_flight_log
+
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}]
+    ev += [{"TimeUS": land_s * 1_000_000, "Id": 18}] if land_s else []
+    arm = [{"TimeUS": 0, "ArmState": 1, "Method": 2}, {"TimeUS": 52_000_000, "ArmState": 0, "Method": method}]
+    err = [{"TimeUS": 20_000_000, "Subsys": 9, "ECode": 2}]
+    err += [{"TimeUS": 25_000_000, "Subsys": 9, "ECode": 0}] if cleared else []
+    found = EventsCheck().run(make_flight_log({"EV": ev, "ARM": arm, "ERR": err}))
+    (f,) = [x for x in found if "FAILSAFE_FENCE" in x.title]
+    assert f.severity == expected
 
 
 def test_a_failsafe_error_after_disarming_is_a_note():

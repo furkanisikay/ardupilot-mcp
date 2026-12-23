@@ -27,6 +27,7 @@ import numpy as np
 
 from ..ardupilot_meta import (
     ARM_METHOD_AUXSWITCH,
+    ARM_METHOD_CRASH,
     ARM_METHODS,
     ARM_METHODS_COMMANDED,
     ARM_METHODS_GROUND_OR_CRASH,
@@ -41,7 +42,7 @@ from ..ardupilot_meta import (
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .firmware import low_battery_failsafe
+from .firmware import low_battery_failsafe, vtol_climbed
 from .rcin import continued_auto, radio_failsafe_recovered
 from .util import make_finding
 from .vibration import trigger_note
@@ -50,6 +51,8 @@ from .vibration import trigger_note
 ERR_FAILSAFE_VIBE = 29
 ERR_FAILSAFE_RADIO = 5
 ERR_FAILSAFE_BATT = 6
+ERR_FAILSAFE_FENCE = 9
+ERR_THRUST_LOSS = 25
 
 # EV names that mark the key lifecycle of a flight (decoded via ev_name).
 # Verified against ArduPilot's LogEvent enum (AP_Logger.h, Copter-4.5.7): there is
@@ -98,7 +101,8 @@ class EventsCheck(Check):
         GCS, script) is reported as INFO: it is most often the pilot's emergency stop after
         control was already lost. One the autopilot made (a failsafe or termination) is a
         WARN, since stopping the motors in flight brings the vehicle down. Crash and normal
-        landing disarms are not reported here.
+        landing disarms are not reported here. A switch disarm made by a flight stick
+        (RCx_OPTION on a stick channel) is CRITICAL: flying the vehicle turned it off.
         """
         out: list[Finding] = []
         for t, method in inflight_disarms(log):
@@ -127,7 +131,8 @@ class EventsCheck(Check):
             out.append(
                 make_finding(
                     self.id,
-                    Severity.INFO if commanded else Severity.WARN,
+                    # A flight stick that also disarms is no deliberate stop: it brought the vehicle down.
+                    Severity.INFO if commanded else Severity.CRITICAL if on_stick else Severity.WARN,
                     f"Disarmed in flight ({name})",
                     msg,
                     time_start_s=t,
@@ -186,6 +191,11 @@ class EventsCheck(Check):
                 sev = Severity.WARN
             elif subsys == ERR_FAILSAFE_BATT and ts is not None and low_battery_failsafe(log, [ts]):
                 # The ECode does not say which level fired; the battery's status line does.
+                sev = Severity.WARN
+            elif subsys == ERR_FAILSAFE_FENCE and ts is not None and fence_breach_landed(log, ts):
+                # The fence did its job: the vehicle came back inside and landed.
+                sev = Severity.WARN
+            elif subsys == ERR_THRUST_LOSS and ts is not None and vtol_climbed(log, ts):
                 sev = Severity.WARN
             kind = "failsafe/critical fault" if critical else "subsystem error"
             detail = (
@@ -338,6 +348,26 @@ class EventsCheck(Check):
                 samples=samples,
             )
         ]
+
+
+def fence_breach_landed(log: FlightLog, ts: float) -> bool:
+    """The fence breach at ``ts`` cleared (ECode 0) and that flight ended with a disarm on the ground."""
+    cleared = any(
+        r.get("Subsys") == ERR_FAILSAFE_FENCE and r.get("ECode") == 0 and float(r.get("timestamp", ts)) > ts
+        for r in log.get("ERR")
+    )
+    ends = [
+        (float(r["timestamp"]), int(r["Method"]))
+        for r in log.get("ARM")
+        if r.get("ArmState") == 0
+        and _is_finite(r.get("Method"))
+        and _is_finite(r.get("timestamp"))
+        and float(r["timestamp"]) > ts
+    ]
+    if not cleared or not ends or not log.flight_state_logged:
+        return False
+    end, method = min(ends)
+    return method != ARM_METHOD_CRASH and end not in {t for t, _ in inflight_disarms(log)}
 
 
 def _is_number(v: object) -> bool:

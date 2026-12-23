@@ -115,6 +115,31 @@ def test_vtol_thrust_loss_is_reported_by_the_firmware_check():
     assert f[0].evidence.samples["motor"] == 1  # the suspect motor (index + 1)
 
 
+def test_vtol_thrust_loss_whose_descent_stopped_is_a_warning():
+    # Forum log 144992_0: 3.4 m/s down at full throttle, climbing again at 77% two seconds later.
+    from ardupilot_mcp.checks.events import EventsCheck
+
+    def severities(climb: float, thr: float) -> list[Severity]:
+        log = make_flight_log(
+            {
+                "MSG": _msgs((0, "ArduPlane V4.7.0"), (173, "Potential VTOL Thrust Loss (1)")),
+                "ERR": [{"TimeUS": 173_000_000, "Subsys": 25, "ECode": 1}],
+                "QTUN": [
+                    {"TimeUS": 172_000_000, "CRt": 1.0, "ThO": 0.5},  # before the message: not counted
+                    {"TimeUS": 175_000_000, "CRt": climb, "ThO": thr},
+                ],
+            },
+            vehicle_type="ArduPlane",
+            vehicle_kind="plane",
+        )
+        found = FirmwareVerdictsCheck().run(log) + EventsCheck().run(log)
+        return [f.severity for f in found if "thrust loss" in f.title or "THRUST_LOSS" in f.title]
+
+    assert severities(0.02, 0.77) == [Severity.WARN, Severity.WARN]
+    assert severities(-1.0, 0.77) == [Severity.CRITICAL, Severity.CRITICAL]  # still sinking
+    assert severities(0.5, 1.0) == [Severity.CRITICAL, Severity.CRITICAL]  # no throttle to spare
+
+
 def test_radio_failsafe_that_continued_the_mission_is_a_warning_with_an_rc_recommendation():
     log = make_flight_log(
         {

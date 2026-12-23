@@ -34,6 +34,35 @@ SLACK_S = 2.0
 # this long of the thrust loss beginning. On the real logs the linked ones start 1.0-2.1 s after
 # it; the next one starts 18.9 s after, while thrust boost was still logged, a separate event.
 THRUST_LOSS_ATTITUDE_S = 5.0
+# The findings that report the RC link loss itself (rcin, firmware and events checks).
+RC_LOSS_TITLES = {"RC signal loss", "Firmware triggered a radio failsafe", "Error: FAILSAFE_RADIO (ECode 1)"}
+# CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
+# (check, title part, what the attitude finding says about it).
+RUNNING_FAULTS = (
+    (
+        "power",
+        "critical voltage",
+        "the battery fell below its critical voltage and while it was still there: a collapsing battery cannot "
+        "turn the motors fast enough to hold the attitude, so fix the power first.",
+    ),
+    (
+        "rcin",
+        "RC signal loss",
+        "every RC channel dropped together and was flown as real stick input (see the RC finding), which "
+        "commands full deflection with the throttle down.",
+    ),
+    (
+        "motors",
+        "Yaw spin against the controller",
+        "the yaw began to spin against the controller (see that finding): the spin uses up the motors' "
+        "authority, so fix the yaw first.",
+    ),
+    (
+        "attitude",
+        "Attitude tracking failure",
+        "the attitude was lost on another axis (see that finding): the same loss of control, not a second fault.",
+    ),
+)
 # Checks whose CRITICAL is a loss of control: attitude lost, or motors that stopped driving
 # (the esc check has no other CRITICAL).
 LOSS_OF_CONTROL_CHECKS = {"attitude": "the loss of attitude control", "esc": "the loss of motor power"}
@@ -213,6 +242,57 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding]:
+    """An attitude CRITICAL that starts while one of RUNNING_FAULTS is under way names it.
+
+    A loss on a second axis names the first one: one loss of control, not two faults.
+    """
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id != "attitude" or f.severity != Severity.CRITICAL or t is None:
+            continue
+        for m in findings:
+            m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
+            why = next((w for c, title, w in RUNNING_FAULTS if c == m.check_id and title in m.title), None)
+            if why is None or m is f or m.severity != Severity.CRITICAL or m0 is None or m1 is None:
+                continue
+            if m.check_id == "rcin" and "RCI2" not in m.evidence.message_types:
+                continue  # only values the receiver sent as good input were flown as sticks
+            if m0 < t <= m1 + SLACK_S and m.title not in f.explained_by:
+                f.explained_by.append(m.title)
+                f.explanation += f" It began {t - m0:.1f} s after {why}"
+    return findings
+
+
+def link_attitude_loss_to_steep_launch(findings: list[Finding]) -> list[Finding]:
+    """Attitude CRITICALs from a too-steep launch until the aircraft next left the ground name it.
+
+    One that starts after the aircraft came down is a wreck lying armed: a WARN.
+    """
+    for m in (f for f in findings if f.check_id == "launch"):
+        m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
+        until = m.evidence.samples.get("on_ground_until_s")
+        for f in findings:
+            t = f.evidence.time_start_s
+            if f.check_id != "attitude" or f.severity != Severity.CRITICAL or t is None:
+                continue
+            if m0 is None or m1 is None or until is None or not m0 <= t <= float(until):
+                continue
+            f.explained_by.append(m.title)
+            if t > m1:
+                f.severity = Severity.WARN
+                f.explanation += (
+                    f" The aircraft had already come down at t={m1:.1f}s after a launch that was too steep and lay "
+                    "there still armed, so this is not a loss of control in flight."
+                )
+            else:
+                f.explanation += (
+                    f" It began {t - m0:.1f} s after a launch too steep to fly (see that finding): the wing "
+                    "stalled, and a stalled wing cannot follow the autopilot."
+                )
+    return findings
+
+
 def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
     """A thrust-loss finding on a copter that hovers above the usual throttle range names it.
 
@@ -255,6 +335,31 @@ def link_disarm_to_rc_return(findings: list[Finding]) -> list[Finding]:
                 f.explanation += (
                     " This disarm came from the arm/disarm switch as the RC link returned (see that finding)."
                 )
+    return findings
+
+
+def downgrade_rc_loss_before_return_disarm(findings: list[Finding]) -> list[Finding]:
+    """RC-loss CRITICALs that ended before the link's return disarmed the vehicle become WARNs.
+
+    The failsafe caught the loss: the vehicle was still flying (the config finding requires it)
+    when the radio failsafe cleared, and the arm/disarm switch then stopped the motors.
+    """
+    for cause in (f for f in findings if f.check_id == "config" and f.title == RC_RETURN_DISARM_TITLE):
+        clear, disarm = cause.evidence.time_start_s, cause.evidence.time_end_s
+        if clear is None or disarm is None:
+            continue
+        for f in findings:
+            if f.severity != Severity.CRITICAL or f.title not in RC_LOSS_TITLES:
+                continue
+            start, end = f.evidence.time_start_s, f.evidence.time_end_s
+            if start is None or max(start, end or start) > disarm:
+                continue
+            f.severity = Severity.WARN
+            f.explained_by.append(cause.title)
+            f.explanation += (
+                f" The vehicle was still flying when the radio failsafe cleared at t={clear:.1f}s, so the loss "
+                "itself did not bring it down; the arm/disarm switch did as the link returned (see that finding)."
+            )
     return findings
 
 
