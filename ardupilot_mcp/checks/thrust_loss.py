@@ -52,7 +52,7 @@ from ..motor_geometry import FRAME_DEFAULT, FRAME_GEOMETRY
 from .base import Check, register_check
 from .firmware import VERDICTS
 from .motors import yaws_by_torque
-from .util import intervals_above, make_finding
+from .util import intervals_above, make_finding, wrap_180
 
 # ArduCopter/crash_check.cpp
 THRUST_LOSS_CHECK_TRIGGER_SEC = 1.0
@@ -598,7 +598,7 @@ class ThrustLossCheck(Check):
                     & (thi >= THRUST_LOSS_CHECK_LOW_THROTTLE)
                     & (crt < 0)
                     & (np.hypot(dr, dp) <= THRUST_LOSS_CHECK_ANGLE_DEVIATION_DEG)
-                    & (np.hypot(r - dr, p - dp) < CRASH_CHECK_ANGLE_DEVIATION_DEG)
+                    & (np.hypot(wrap_180(r - dr), p - dp) < CRASH_CHECK_ANGLE_DEVIATION_DEG)
                 )
         roll_err = (r - dr + 180.0) % 360.0 - 180.0
         lean_err = np.hypot(roll_err, p - dp)

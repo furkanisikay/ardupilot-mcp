@@ -1259,3 +1259,57 @@ def test_roll_demand_jumps_inside_the_loiter_circle_are_the_l1_controller():
     assert not found([(2.0, -45.0), (14.0, -45.0)], cross=30.0)  # outside the circle
     assert not found([(2.0, -45.0), (14.0, -45.0)], mode=5)  # the pilot's stick
     assert not found([(2.0, -45.0), (14.0, -45.0)], width=50)  # a turn
+
+
+def _spike(peak):
+    n = 50
+    zero = [0.0] * n
+    roll = [0.0] * 20 + [peak] * 3 + [0.0] * 27
+    att = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero)
+    return [f for f in AttitudeTrackingCheck().run(_log(att)) if f.title.startswith("Brief")]
+
+
+def test_a_spike_past_a_quarter_turn_is_not_called_a_gust():
+    (small,), (large,) = _spike(35.0), _spike(170.0)  # 142491_0: 170 deg at the crash
+    assert "usually a gust" in small.explanation and "gust" in small.recommendation
+    assert "usually a gust" not in large.explanation and "gust" not in large.recommendation
+
+
+def test_the_roll_error_is_wrapped():
+    n = 100
+    zero = [0.0] * n
+    att = build_series(0.0, 10.0, DesRoll=[178.0] * n, Roll=[-178.0] * n, DesPitch=zero, Pitch=zero)
+    log = make_flight_log({"ATT": att}, vehicle_type="ArduPlane", vehicle_kind="plane")
+    assert AttitudeTrackingCheck().run(log) == []
+
+
+def test_the_stall_advice_names_the_parameters_this_firmware_has():
+    log = _stall_log()
+    log.params["ARSPD_FBW_MIN"] = log.params.pop("AIRSPEED_MIN")
+    log.params.update(LIM_ROLL_CD=4500.0, LIM_PITCH_MAX=2000.0)
+    (old,), (new,) = _stalls(log), _stalls(_stall_log())
+    text = old.explanation + old.recommendation
+    assert "ARSPD_FBW_MIN 9" in text and "LIM_ROLL_CD, LIM_PITCH_MAX" in text
+    assert not any(n in text for n in ("AIRSPEED_MIN", "ROLL_LIMIT_DEG", "PTCH_LIM_MAX_DEG"))
+    assert "AIRSPEED_MIN 9" in new.explanation and "ROLL_LIMIT_DEG, PTCH_LIM_MAX_DEG" in new.recommendation
+
+
+def test_a_loss_a_setting_explains_advises_on_the_setting():
+    from ardupilot_mcp.checks.attitude import AIRFRAME_ADVICE, advise_on_named_setting
+    from ardupilot_mcp.checks.util import make_finding
+
+    def loss(*causes, cause_check="param_audit"):
+        f = make_finding(
+            "attitude",
+            Severity.CRITICAL,
+            "Attitude tracking failure (roll)",
+            "",
+            recommendation=AIRFRAME_ADVICE,
+        )
+        f.explained_by = list(causes)
+        others = [make_finding(cause_check, Severity.CRITICAL, c, "") for c in causes]
+        return advise_on_named_setting([f, *others])[0].recommendation
+
+    assert "airframe" not in loss("Reversed rudder") and "'Reversed rudder'" in loss("Reversed rudder")
+    assert loss("Motor 3 failed", cause_check="thrust_loss") == AIRFRAME_ADVICE
+    assert loss() == AIRFRAME_ADVICE
