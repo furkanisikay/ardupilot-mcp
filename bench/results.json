@@ -2,31 +2,31 @@
  "summary": {
   "logs": 193,
   "scored": 167,
-  "top1_hits": 125,
-  "top3_hits": 137,
-  "logs_with_false_critical": 65,
-  "false_criticals_total": 115,
+  "top1_hits": 128,
+  "top3_hits": 140,
+  "logs_with_false_critical": 62,
+  "false_criticals_total": 106,
   "false_criticals_by_check": {
    "attitude": 60,
    "ekf": 17,
-   "power": 12,
-   "firmware": 6,
+   "firmware": 5,
    "thrust_loss": 5,
    "events": 4,
+   "power": 4,
    "gps": 3,
    "vibration": 3,
    "motors": 2,
    "rcin": 2,
    "esc": 1
   },
-  "false_criticals_before_impact": 109,
+  "false_criticals_before_impact": 101,
   "false_criticals_explained": 64,
   "cause_scored": 168,
-  "cause_top1": 114,
-  "cause_top3": 125,
+  "cause_top1": 116,
+  "cause_top3": 129,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "38b9734"
+   "revision": "19b22b3"
   },
   "unavailable": [
    "144203_1",
@@ -1464,7 +1464,7 @@
    ],
    "false_criticals_before_impact": 1,
    "false_criticals_explained": 1,
-   "cause_top1": true,
+   "cause_top1": false,
    "cause_top3": true
   },
   {
@@ -2133,7 +2133,6 @@
     "rcin",
     "attitude",
     "power",
-    "power",
     "attitude"
    ],
    "false_criticals_before_impact": 1,
@@ -2701,14 +2700,12 @@
     "motors",
     "thrust_loss"
    ],
-   "top_check": "power",
+   "top_check": "vibration",
    "hit": false,
    "top3": false,
    "onset_check": "err",
-   "false_criticals": [
-    "power"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
@@ -3064,18 +3061,17 @@
    "expected": [
     "power"
    ],
-   "top_check": "firmware",
-   "hit": false,
-   "top3": false,
+   "top_check": "power",
+   "hit": true,
+   "top3": true,
    "onset_check": "err",
    "false_criticals": [
-    "firmware",
     "thrust_loss"
    ],
-   "false_criticals_before_impact": 2,
+   "false_criticals_before_impact": 1,
    "false_criticals_explained": 1,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "25581_0",
@@ -3177,18 +3173,15 @@
     "circling",
     "compass"
    ],
-   "top_check": "power",
+   "top_check": "integrity",
    "hit": false,
-   "top3": false,
+   "top3": true,
    "onset_check": "ekf",
-   "false_criticals": [
-    "power",
-    "power"
-   ],
-   "false_criticals_before_impact": 2,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "88482_0",
@@ -3221,15 +3214,15 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "attitude",
-   "hit": false,
-   "top3": false,
-   "onset_check": "attitude",
+   "top_check": "motors",
+   "hit": true,
+   "top3": true,
+   "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "137257_0",
@@ -3265,10 +3258,9 @@
    "top3": true,
    "onset_check": "power",
    "false_criticals": [
-    "attitude",
-    "power"
+    "attitude"
    ],
-   "false_criticals_before_impact": 2,
+   "false_criticals_before_impact": 1,
    "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
@@ -3441,15 +3433,15 @@
     "attitude",
     "motors"
    ],
-   "top_check": "power",
-   "hit": false,
+   "top_check": "motors",
+   "hit": true,
    "top3": true,
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "145101_0",
@@ -3568,12 +3560,8 @@
    "hit": true,
    "top3": true,
    "onset_check": "power",
-   "false_criticals": [
-    "power",
-    "power",
-    "power"
-   ],
-   "false_criticals_before_impact": 3,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": true
