@@ -465,6 +465,20 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `recommend_tuning`: **the crash no longer counts as bad tuning**. Tracking is judged up to 1 s before the first loss of
+  control, on 10 s of flight or more, with the roll error wrapped, and the advice never asks for more gain when the diagnosis
+  found an oscillation (forum logs 145571, 101517, 128352, 138795, 94127).
+- `recommend_tuning`: autotune is mentioned only when it ran (ATUN records or an AUTOTUNE mode), not for the AUTOTUNE_*
+  parameters every firmware carries. The in-flight FFT is left out when it sits at FFT_MINHZ or FFT_MAXHZ (145754).
+- `recommend_tuning`: a log without batch-sampler data is no longer indexed a second time to look for some.
+- **Parameter names fit the log's firmware**: before Plane 4.5 LIM_ROLL_CD, LIM_PITCH_MAX, ARSPD_FBW_MIN, TRIM_ARSPD_CM and
+  ALT_HOLD_RTL, and on Plane THR_FAILSAFE and THR_FS_VALUE instead of Copter's names, in `attitude`, `param_audit`, `config` and `rcin`.
+- `attitude`: the roll error is wrapped (it read 194 deg on 116493), a spike past 90 deg is no longer called a gust, and a loss
+  that a setting explains advises on that setting instead of the airframe.
+- `vehicle_profile`: a helicopter gets no power margin (its throttle output is collective), and with several batteries the
+  cell count says which one it is.
+- `calibration`: a stick that rests on its trim is not reported when the deadzone is 0 (94127, 137257, 145232).
+- Plane reports link to the Plane wiki's parameter, failsafe and autotune pages.
 - `gps`: a fix that never comes back counts to the end of the flight; a gap in the log itself is no silent receiver.
 - `ekf`: the compass-only downgrade counts like the firmware's own EKF check.
 - A log that ends armed long after a landing (isFlying off, no jolt) was unplugged, not cut in flight: the end is no impact, low

@@ -244,6 +244,7 @@ MCP spec) on 2026-06-14. Generated from a fan-out verification pass over **198 a
 | `ardupilot_mcp/checks/attitude.py` · CRIT_DEG | Sustained attitude error > 25 degrees is a loss-of-control emergency (Plane and vehicles of unknown type) |
 | `ardupilot_mcp/checks/attitude.py` · WARN_DEG | Sustained attitude error > 15 degrees is concerning but not critical |
 | `ardupilot_mcp/checks/attitude.py` · BRIEF_WARN_DEG | Brief error > 30 degrees that self-corrects is noted (INFO) |
+| `ardupilot_mcp/checks/attitude.py` · GUST_MAX_DEG | Design choice: a brief error above 90 degrees (a quarter turn) is not called a gust: the aircraft was rolling over (142491_0: 170 degrees at the crash) |
 | `ardupilot_mcp/checks/attitude.py` · MOTOR_SATURATION_US | Motor RCOU PWM >1950 us is treated as saturated/maxed-out during attitude analysis |
 | `ardupilot_mcp/checks/calibration.py` · _compass_findings | Check compass zero-offset condition only for primary compass (instance 1) when device present to avoid false positives on defaulted secondary mags |
 | `ardupilot_mcp/checks/calibration.py` · LARGE_OFFSET_MGAUSS | Compass hard-iron offset > 600 mGauss indicates poor calibration or interference (healthy <~300) |
@@ -410,7 +411,7 @@ MCP spec) on 2026-06-14. Generated from a fan-out verification pass over **198 a
 | `ardupilot_mcp/profile.py` · HOVER_OVERPOWERED | Hover throttle <= 0.30 (30%) indicates very overpowered aircraft |
 | `ardupilot_mcp/profile.py` · _hover_throttle | Fallback hover estimate: use median throttle-out while flying (from CTUN.ThO with 0.1 < throttle < 0.95); requires >20 samples |
 | `ardupilot_mcp/profile.py` · _hover_throttle | CTUN.ThO throttle flying range: 0.1 to 0.95 (fraction 0..1) filtered for median calculation |
-| `ardupilot_mcp/profile.py` · build_profile | Hover throttle analysis only applies to copter and heli vehicle kinds; plane excluded |
+| `ardupilot_mcp/profile.py` · build_profile | Hover throttle analysis applies to multirotors only: a plane does not hover on it, and a helicopter's throttle output is collective pitch |
 | `ardupilot_mcp/profile.py` · build_profile | Power margin = (1.0 - hover) * 100.0, expressed as percentage of throttle headroom above hover |
 | `ardupilot_mcp/profile.py` · HOVER_UNDERPOWERED | Hover throttle >= 0.62 means little headroom for climb/wind/maneuver (underpowered/heavy) |
 | `ardupilot_mcp/profile.py` · HOVER_OVERPOWERED | Hover throttle <= 0.30 is very overpowered |
@@ -425,12 +426,14 @@ MCP spec) on 2026-06-14. Generated from a fan-out verification pass over **198 a
 | `ardupilot_mcp/notch.py` · SUBHARMONIC_TOLERANCE | When the strongest line has another line within 6% of f/3 or f/2, the lower line is taken as the fundamental the notch is centred on |
 | `ardupilot_mcp/notch.py` · ATTENUATION_BAND | The pre/post-filter comparison sums energy within 15% of the peak; it is reported, never used for the advice (the two passes are captured at different moments) |
 | `ardupilot_mcp/notch.py` · FFT_AGREE_FRACTION | The in-flight FFT agrees when its median FTN1.PkAvg is within 20% of the measured peak |
+| `ardupilot_mcp/notch.py` · FFT_LIMIT_SLACK_HZ | Design choice: a median FTN1.PkAvg within 1 Hz of FFT_MINHZ or FFT_MAXHZ sits on the limit of the search range and names no peak (145754_0: 85.0 Hz with FFT_MINHZ 85) |
 | `ardupilot_mcp/notch.py` · ESC_RPM_MIN | ESC telemetry counts as RPM tracking when its median in-flight RPM exceeds 500 |
 | `ardupilot_mcp/notch.py` · MAX_HARMONIC, HARMONIC_SLACK | A gyro line is a motor harmonic k (up to 4) when it lies within k times the motors' in-flight speed range (5th-95th percentile of ESC RPM / 60), widened by 10% |
 | `ardupilot_mcp/notch.py` · _esc_advice | In ESC mode FREQ is the in-flight 5th percentile of motor speed (below hover), floored at INS_GYRO_FILTER + 1 Hz |
 | `ardupilot_mcp/notch.py` · RAW_PASS_DB | A second batch pass of unknown kind that is less than 6 dB quieter at the peak is flagged as possibly raw |
 | `ardupilot_mcp/notch.py` · _ac | A gyro axis that varies less than float32 resolution is representation noise and adds nothing to the spectrum |
 | `ardupilot_mcp/tuning.py` · PID_RMS_WARN_DEG | RMS attitude tracking error above 5 degrees is poor enough to advise rate-PID review (advisory only) |
+| `ardupilot_mcp/tuning.py` · PID_MIN_DATA_S, PID_LOSS_MARGIN_S | Design choice: PID advice needs 10 s of flying data and stops 1 s before the first loss of control, so the departure does not count as poor tuning (145571_0: 0.6 degrees RMS before the loss) |
 | `ardupilot_mcp/checks/vibration.py` · primary_imu, demote | The first in-use IMU (INS_USE*) decides severity; secondary IMUs are reported one level lower (some boards, e.g. the Cube's third IMU, are deliberately unisolated) |
 | `ardupilot_mcp/checks/gps.py` · _downgrade_if_covered | A receiver's CRITICAL becomes WARN when another physical receiver held a 3D fix over the same window and GPS_AUTO_SWITCH != 0 |
 | `ardupilot_mcp/checks/ekf.py` · _field_finding | Full severity only while the core was primary (XKF4.PI); a standby core's exceedance is INFO; a lane switch is INFO |
