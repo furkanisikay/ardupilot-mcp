@@ -120,6 +120,8 @@ class EKFCheck(Check):
                     continue
                 if field == "SM" and f.severity == Severity.CRITICAL:
                     _compass_alone(log, f, times, cols, primary)
+                if field == "SV" and f.severity == Severity.CRITICAL:
+                    findings.extend(_source_switch(log, f, core, times[primary], vals[primary]))
                 if len(cores) > 1:
                     f.title += f" (core {core})"
                     f.evidence.samples["ekf_core"] = core
@@ -326,3 +328,49 @@ def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, pr
         f"{CRIT_MIN_DURATION_S:.0f} s, so navigation carried on from GPS and the IMU: a compass problem to fix, not an "
         "estimator failure."
     )
+
+
+# Changing the EKF source set resets the position to the new source but not the velocity
+# (posxy_source_reset -> ResetPositionNE, NavEKF3_core::SelectVelPosFusion, Copter-4.6.3), so a velocity
+# rejection that starts right there measures how far the two sources disagreed. Design choice: "right there" is
+# within 1 s; the three rejections of forum log 144361 start 0.1 to 0.3 s after the switch.
+SOURCE_SWITCH_S = 1.0
+SOURCE_SWITCH_TITLE = "EKF source switch between velocities that disagree"
+
+
+def _source_switch(
+    log: FlightLog, f: Finding, core: int | None, t: np.ndarray, sv: np.ndarray
+) -> list[Finding]:
+    """The source-set changes behind a velocity CRITICAL, when every lasting rejection starts at one."""
+    t_set, source_set = log.series("XKFS", "SS", core)
+    at = np.flatnonzero(np.diff(source_set)) + 1
+    runs = intervals_above(t, sv, CRIT_RATIO, min_duration_s=CRIT_MIN_DURATION_S)
+    behind = [at[(t_set[at] <= r.start_s) & (t_set[at] >= r.start_s - SOURCE_SWITCH_S)] for r in runs]
+    if not behind or any(b.size == 0 for b in behind):
+        return []
+    first = behind[0][-1]
+    when = float(t_set[first])
+    old, new = int(source_set[first - 1]) + 1, int(source_set[first]) + 1
+    f.explained_by.append(SOURCE_SWITCH_TITLE)
+    f.explanation += (
+        f" Every rejection of {CRIT_MIN_DURATION_S:.0f} s or more began within {SOURCE_SWITCH_S:.0f} s of a change of "
+        "EKF source set (see that finding): it is the jump from one velocity source to the other."
+    )
+    return [
+        make_finding(
+            EKFCheck.id,
+            Severity.WARN,
+            SOURCE_SWITCH_TITLE,
+            f"At t={when:.1f}s the EKF went from source set {old} to {new} (XKFS.SS) and at once began to reject the "
+            f"new velocity: set {old} (EK3_SRC{old}_VELXY={log.params.get(f'EK3_SRC{old}_VELXY', 0):.0f}) and set {new} "
+            f"(EK3_SRC{new}_VELXY={log.params.get(f'EK3_SRC{new}_VELXY', 0):.0f}) disagreed about how fast the craft was "
+            "moving. A switch resets the position to the new source but not the velocity, so until the EKF gives in, "
+            "the position controller flies on the old one.",
+            recommendation="Find out which source was wrong before you switch in flight again: compare XKF1.VN and VE "
+            "with GPS.Spd and the external navigation's own velocity (VISV) just before the switch.",
+            time_start_s=when,
+            time_end_s=float(t_set[behind[-1][-1]]),
+            message_types=["XKFS", "XKF4", "PARM"],
+            samples={"source_set_from": old, "source_set_to": new, "switches": len(runs)},
+        )
+    ]
