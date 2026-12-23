@@ -6,6 +6,7 @@ from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
     downgrade_rejections_after_loss_of_control,
     link_attitude_loss_to_thrust_loss,
+    link_velocity_rejections_to_late_vz,
     note_oscillation_on_power_loss,
 )
 from ardupilot_mcp.model import Severity
@@ -531,3 +532,23 @@ def test_an_esc_cut_out_after_an_oscillating_output_mentions_the_heat():
     assert "overheats ESCs" not in note_oscillation_on_power_loss([cut])[0].explanation
     note_oscillation_on_power_loss([noise, cut])
     assert "overheats ESCs" in cut.explanation and cut.explained_by == []
+
+
+def test_velocity_rejections_name_a_late_receiver_only_when_it_was_in_use():
+    # Forum log 145422_0: a RemoteID module relayed the GPS data late.
+    def run(share):
+        late = make_finding(
+            "gps",
+            Severity.WARN,
+            "GPS2 vertical velocity lags its altitude by 0.4 s",
+            "x",
+            samples={"in_use_share": share},
+        )
+        sv = make_finding(
+            "ekf", Severity.WARN, "EKF velocity variance (SV) (core 0)", "x", time_start_s=180.0
+        )
+        link_velocity_rejections_to_late_vz([late, sv])
+        return sv.explained_by
+
+    assert run(1.0) == ["GPS2 vertical velocity lags its altitude by 0.4 s"]
+    assert run(0.1) == []

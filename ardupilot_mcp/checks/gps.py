@@ -152,6 +152,7 @@ VZ_LAG_MIN_CORR = 0.8  # the best shift must explain the climb rate well
 VZ_LAG_MIN_WINDOWS = 3
 VZ_LAG_WARN_S = 0.3  # every qualifying window shows at least this lag
 
+VZ_LAG_TITLE = "vertical velocity lags its altitude"
 ALT_RUNAWAY_TITLE = "altitude ran away from the barometer"
 # GPS altitude against the barometer: with a 3D fix, the difference between them moves by this much in
 # this time,
@@ -502,7 +503,7 @@ class GpsCheck(Check):
         return make_finding(
             self.id,
             Severity.WARN,
-            f"{label} vertical velocity lags its altitude by {med:.1f} s",
+            f"{label} {VZ_LAG_TITLE} by {med:.1f} s",
             f"In {len(wins)} windows of flight with vertical motion, {label}'s vertical velocity (GPS.VZ) "
             f"matched the climb rate of its own altitude (GPS.Alt) best when shifted {low:.2f}-"
             f"{float(lags.max()):.2f} s later (median {med:.2f} s, correlation {VZ_LAG_MIN_CORR} or better). "

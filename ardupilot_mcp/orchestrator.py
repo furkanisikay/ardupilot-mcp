@@ -30,6 +30,7 @@ from .consequences import (
     link_rejections_to_gps_height,
     link_rejections_to_vibration,
     link_thrust_loss_to_underpowered,
+    link_velocity_rejections_to_late_vz,
     note_oscillation_on_power_loss,
     survived_faults_last,
 )
@@ -62,10 +63,11 @@ _GUIDANCE = (
 
 def _finding_sort_key(f: Finding, critical: set[str]) -> tuple[bool, int, bool, float]:
     # Consequences of a crash last; then most severe first; then a warning that a critical finding already
-    # explains after those that stand on their own; then earliest evidence first.
+    # explains, and messages the vehicle took off with anyway, after those that stand on their own; then
+    # earliest evidence first.
     t = f.evidence.time_start_s if f.evidence.time_start_s is not None else float("inf")
-    explained = f.severity != Severity.CRITICAL and not critical.isdisjoint(f.explained_by)
-    return (f.after_impact, -f.severity.rank, explained, t)
+    later = f.check_id == "prearm" or not critical.isdisjoint(f.explained_by)
+    return (f.after_impact, -f.severity.rank, later and f.severity != Severity.CRITICAL, t)
 
 
 def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisReport:
@@ -89,6 +91,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_position_rejections_to_late_gps(findings)
     # EKF rejections of a GPS that lost its altitude while it was the height source name it.
     findings = link_rejections_to_gps_height(findings)
+    # Velocity rejections with a receiver whose vertical velocity comes late are its effect.
+    findings = link_velocity_rejections_to_late_vz(findings)
     # EKF rejections that begin during critical vibration name it.
     findings = link_rejections_to_vibration(findings)
     # The EKF rejects a compass that motor current moves.

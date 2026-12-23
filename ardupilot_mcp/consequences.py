@@ -27,7 +27,7 @@ from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.esc import POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
-from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S
+from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, VZ_LAG_TITLE
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
 from .checks.param_audit import COLLECTIVE_RANGE_TITLE, DEAD_INTEGRATOR_TITLE, UNTUNED_TITLE
 from .model import Finding, Severity
@@ -168,6 +168,21 @@ def link_position_rejections_to_late_gps(findings: list[Finding]) -> list[Findin
                     f" It began while the GPS was delivering late frames ({gps.title.lower()}), and the EKF's "
                     "position rejections followed those frames, so the receiver is the cause to fix first."
                 )
+    return findings
+
+
+def link_velocity_rejections_to_late_vz(findings: list[Finding]) -> list[Finding]:
+    """EKF velocity rejections while the receiver in use reports its vertical velocity late name it."""
+    late = [
+        f for f in findings if VZ_LAG_TITLE in f.title and f.evidence.samples.get("in_use_share", 1.0) > 0.5
+    ]
+    for f in findings:
+        if late and f.check_id == "ekf" and "velocity variance (SV)" in f.title:
+            f.explained_by.append(late[0].title)
+            f.explanation += (
+                " The receiver in use reports its vertical velocity late (see that finding), which differs from the "
+                "EKF's own whenever the climb rate changes."
+            )
     return findings
 
 

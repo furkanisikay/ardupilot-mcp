@@ -91,3 +91,9 @@ def test_a_warning_a_critical_finding_explains_comes_after_the_others():
     assert order == [cut, noise, ended]
     # Explained by a warning, it keeps its place: that warning is listed where its effect showed.
     assert sorted([noise, ended], key=lambda f: _finding_sort_key(f, set())) == [ended, noise]
+
+
+def test_a_pre_arm_message_comes_after_what_was_measured_in_flight():
+    message = make_finding("prearm", Severity.WARN, "Startup warning: x", "x", time_start_s=1.0)
+    measured = make_finding("gps", Severity.WARN, "High HDOP", "x", time_start_s=60.0)
+    assert sorted([message, measured], key=lambda f: _finding_sort_key(f, set())) == [measured, message]
