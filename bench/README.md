@@ -79,10 +79,15 @@ only then did it join the benchmark. These rows are never re-measured.
 | 45 forum flights, December 2026 | `bd2c9ac` | 16 / 39 | 21 / 39 | 10 / 38 | 14 / 38 | 27 |
 | 76 forum flights, 7 of them without a fault, December 2026 | `1219314` | 23 / 67 | 41 / 67 | 17 / 69 | 28 / 69 | 34 |
 | 72 forum flights, 9 of them without a fault, December 2026 | `8c0be72` | 20 / 63 | 29 / 63 | 13 / 62 | 24 / 62 | 18 |
+| 45 forum flights, 8 of them without a fault, December 2026 | `4e0aeb0` | 10 / 31 | 16 / 31 | 10 / 34 | 13 / 34 | 19 |
+| 73 forum flights, 10 of them without a fault, December 2026 | `4e0aeb0` | 24 / 61 | 40 / 61 | 17 / 62 | 27 / 62 | 33 |
 
 Of the 76 flights, 21 labels are weak (a guess in the thread, or one its owner doubted). Those flights did not join the benchmark; the 55
 others score 17 / 49, 31 / 49, 14 / 51, 22 / 51 and 18 false criticals. Of the 72 flights, 16 labels are weak and stay out too; the 56 others score
-18 / 49, 23 / 49, 10 / 48, 18 / 48 and 12 false criticals.
+18 / 49, 23 / 49, 10 / 48, 18 / 48 and 12 false criticals. Of the last two batches, 6 and 15 labels are weak; the 39 others of the first score
+9 / 26, 14 / 26, 8 / 29, 10 / 29 and 16 false criticals, the 58 others of the second 21 / 47, 34 / 47, 14 / 47, 22 / 47 and 21.
+
+A setting that causes the fault is what the tool misses most on new flights: of the 27 such causes in the last two batches it states one.
 
 Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
 
