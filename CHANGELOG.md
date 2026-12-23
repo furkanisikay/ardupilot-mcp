@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `config` (Plane): **an RTL that came home low**: it flew to a rally point under 10 m above home, or on a QuadPlane down to a
+  Q_RTL_ALT that low whatever RTL_ALTITUDE says (forum logs 136161 and 142285 now lead with it).
 - `attitude` (Plane): the stall finding also fires on a plane whose AIRSPEED_MIN is set below the speed its wing stalls at:
   the slowest level-equivalent speed of the flight, then a roll away from the commanded side (forum log 103274).
 - `health` (Copter): **motor outputs that froze in flight** (CRITICAL), with the firmware's iomcu_reset or iomcu_fail when it was
@@ -435,6 +437,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- ERR INTERNAL_ERROR joins the finding that decodes the error and is a WARN: no failsafe acts on it (forum log 136161).
+- `attitude` (Plane): a lag behind a step in the demand, which is no fault, is an INFO note and no longer leads a report.
 - EKF test ratios of ArduPlane 4.6 development firmware that logs them as whole hundredths were read 100 times too large and
   gave four false CRITICALs (forum log 142285).
 - An attitude loss (or stall) the vehicle recovered from, flew on and landed level after is a WARN, not a CRITICAL.

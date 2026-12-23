@@ -571,11 +571,11 @@ def _full_deflection_step(params):
     return _plane_roll(des, roll, modes=[8], params=params)
 
 
-def test_plane_lag_held_back_by_the_rate_limit_is_a_warning():
+def test_plane_lag_held_back_by_the_rate_limit_is_a_note():
     # RLL2SRV_RMAX 40 deg/s: the controller needs (110 - 40 x 0.8) / 40 + 4 x 0.8 = 5.2 s.
     f = AttitudeTrackingCheck().run(_full_deflection_step({"RLL2SRV_TCONST": 0.8, "RLL2SRV_RMAX": 40.0}))
     assert [(x.severity, x.title) for x in f] == [
-        (Severity.WARN, "Attitude lagged a step in the demand (roll)")
+        (Severity.INFO, "Attitude lagged a step in the demand (roll)")
     ]
 
 
@@ -614,13 +614,13 @@ def test_plane_integrator_note_needs_the_integrator_to_outweigh_the_rest():
     assert "integrator_held_fraction" not in f[0].evidence.samples
 
 
-def test_plane_lag_after_a_demand_step_is_a_warning():
+def test_plane_lag_after_a_demand_step_is_a_note():
     # A turn reversal: the demand jumps from +45 to -45 deg and the roll follows over 1.6 s.
     des = [45.0] * 20 + [-45.0] * 40
     roll = [45.0] * 20 + [45.0 - 90.0 * min(1.0, i / 16) for i in range(40)]
     f = AttitudeTrackingCheck().run(_plane_roll(des, roll, modes=[10]))
     assert [(x.severity, x.title) for x in f] == [
-        (Severity.WARN, "Attitude lagged a step in the demand (roll)")
+        (Severity.INFO, "Attitude lagged a step in the demand (roll)")
     ]
     assert "RLL2SRV_TCONST" in f[0].explanation
 
@@ -632,11 +632,11 @@ def _reversal(roll_after):
     return _plane_roll(des, [45.0] * 24 + roll_after, modes=[11])
 
 
-def test_plane_lag_behind_a_moving_demand_is_a_warning():
+def test_plane_lag_behind_a_moving_demand_is_a_note():
     # The roll keeps turning toward the demand the whole time, only slower than it moved.
     f = AttitudeTrackingCheck().run(_reversal([45.0 - 4.5 * min(i, 20) for i in range(52)]))
     assert [(x.severity, x.title) for x in f] == [
-        (Severity.WARN, "Attitude lagged a step in the demand (roll)")
+        (Severity.INFO, "Attitude lagged a step in the demand (roll)")
     ]
     assert "kept rotating toward it (100% of the time" in f[0].explanation
 

@@ -93,8 +93,9 @@ CRITICAL_ERR_SUBSYSTEMS: set[int] = {
     25,  # THRUST_LOSS_CHECK
     26,  # FAILSAFE_SENSORS (Sub: depth sensor failed, mode forced to MANUAL)
     27,  # FAILSAFE_LEAK (Sub: water in the hull; ArduSub/failsafe.cpp)
-    30,  # INTERNAL_ERROR
 }
+# Not INTERNAL_ERROR (30): AP_InternalError::error() only records the error (the pre-arm check then refuses to arm) and
+# no failsafe acts on it, so on its own it says nothing about the flight. The health check decodes which error it was.
 # Not FAILSAFE_VIBE (29): its only action is to switch the position controller to
 # vibration-resistant gains, with no mode change, and it fires on an EKF pattern (vertical
 # velocity and position innovations both positive, velocity variance above 1, for 1 s) that a

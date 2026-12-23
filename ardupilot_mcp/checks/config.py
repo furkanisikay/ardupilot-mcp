@@ -71,6 +71,16 @@ RC_RETURN_DISARM_S = 10.0
 # Design choice: RCIN is read for the switch position from just before a disarm to this long
 # after it (RCIN is logged at its own rate, so the sample that shows the move can trail ARM).
 SWITCH_READ_S = 0.5
+# Where a plane's RTL heads. A rally point replaces home and RTL_ALTITUDE with its own altitude
+# (AP_Rally::calc_best_rally_or_home_location); a QuadPlane that returns with Q_RTL_MODE 1-3 or QRTL ends at Q_RTL_ALT
+# (ArduPlane/quadplane.cpp, mode_rtl.cpp, mode_qrtl.cpp). RALY.Flags: bit 2 = the altitude frame in bits 3-4 is valid,
+# else it is ABOVE_HOME = 1 (AP_Rally.h RallyLocation). LOW_RETURN_M is the default of Q_RTL_ALT_MIN, the
+# firmware's own floor for a return on the VTOL motors. Design choice: the finding needs a return in flight that came
+# down LOW_RETURN_M or more. In the forum logs 136161_0 (rally point at 0 m) and 142285_0 (Q_RTL_ALT 0) do.
+LOW_RETURN_M = 10.0
+PLANE_RTL_MODES = {11, 21}  # RTL, QRTL
+RALLY_FRAME_ABOVE_HOME = 1
+M_PER_DEG = 111319.5
 RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
 
 
@@ -98,6 +108,34 @@ def _switch_at_disarm(
     return None
 
 
+def _rally_altitude(log: FlightLog, t: float) -> float | None:
+    """Altitude above home of the rally point an RTL at ``t`` flies to; None without one, or when it is not known."""
+    if not log.has("RALY") or log.params.get("RALLY_INCL_HOME", 0):
+        return None  # home may have been the nearer one
+    points: dict[int, dict] = {}
+    for r in log.get("RALY"):
+        if r["timestamp"] <= t:
+            points[int(r["Seq"])] = r
+            points = {k: v for k, v in points.items() if k < int(r["Tot"])}
+    receiver = min(log.instances("GPS"), default=None)
+    tg, (lat, lng) = log.series_many("GPS", ["Lat", "Lng"], receiver)
+    i = int(np.searchsorted(tg, t, side="right")) - 1
+    if not points or i < 0:
+        return None
+
+    def distance(p: dict) -> float:
+        east = (p["Lng"] - lng[i]) * np.cos(np.radians(lat[i]))
+        return float(np.hypot(p["Lat"] - lat[i], east)) * M_PER_DEG
+
+    near = min(points.values(), key=distance)
+    limit = log.params.get("RALLY_LIMIT_KM", 0.0)
+    flags = int(near.get("Flags") or 0)
+    frame = flags >> 3 & 3 if flags & 4 else RALLY_FRAME_ABOVE_HOME
+    if (limit > 0 and distance(near) > limit * 1000.0) or frame != RALLY_FRAME_ABOVE_HOME:
+        return None
+    return float(near["Alt"])
+
+
 @register_check
 class ConfigSafetyCheck(Check):
     id = "config"
@@ -106,7 +144,7 @@ class ConfigSafetyCheck(Check):
     requires: set[str] = set()  # reads params; always runs, guards each param inside run()
     description = (
         "Risky safety configuration in parameters (ARMING_CHECK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
-        "switch on a stick channel or one that disarmed in flight as the RC link returned, a reversed flap input)."
+        "switch on a stick channel or one that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low)."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -117,7 +155,69 @@ class ConfigSafetyCheck(Check):
         findings.extend(self._stick_arm_switch(log))
         findings.extend(self._disarm_as_rc_returned(log))
         findings.extend(self._reversed_flap_input(log))
+        findings.extend(self._low_return(log))
         return findings
+
+    def _low_return(self, log: FlightLog) -> list[Finding]:
+        """Plane: an RTL that headed for a rally point, or a Q_RTL_ALT, close to the ground."""
+        if log.meta.vehicle_kind != "plane" or not log.has("BARO") or not log.has("MODE"):
+            return []
+        modes = log.get("MODE")
+        tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+        flying = log.flying_mask(tb)
+        for i, m in enumerate(modes):
+            mode = m.get("ModeNum")
+            if mode not in PLANE_RTL_MODES:
+                continue
+            t0 = m["timestamp"]
+            t1 = modes[i + 1]["timestamp"] if i + 1 < len(modes) else float(tb[-1])
+            during = (tb >= t0) & (tb <= t1) & (flying if flying is not None else True)
+            if not during.any() or np.max(alt[during]) - alt[during][-1] < LOW_RETURN_M:
+                continue
+            rally = _rally_altitude(log, t0)
+            if rally is not None:
+                height = rally
+                title = f"RTL returned to a rally point {height:.0f} m above home"
+                why = "A rally point takes the place of home, with its own altitude instead of RTL_ALTITUDE and Q_RTL_ALT"
+                fix = (
+                    "Give every rally point a safe altitude above home and send them again, or delete them so RTL uses "
+                    "home (RALLY_INCL_HOME 1 lets home count as one)."
+                )
+            else:
+                vtol = log.params.get("Q_ENABLE", 0) and (
+                    mode == 21 or log.params.get("Q_RTL_MODE", 0) in (1, 2, 3)
+                )
+                q_alt = log.params.get("Q_RTL_ALT")
+                if not vtol or q_alt is None:
+                    continue
+                height = q_alt
+                title = f"RTL came down to Q_RTL_ALT, {height:.0f} m above home"
+                why = (
+                    f"On this QuadPlane (Q_RTL_MODE {log.params.get('Q_RTL_MODE', 0):.0f}) the return ends at Q_RTL_ALT, "
+                    "whatever RTL_ALTITUDE says"
+                )
+                fix = "Set Q_RTL_ALT (default 15 m) above every obstacle near home, or Q_RTL_MODE to 0 to circle at RTL_ALTITUDE."
+            if height >= LOW_RETURN_M:
+                continue
+            return [
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    title,
+                    f"The {'QRTL' if mode == 21 else 'RTL'} at {t0:.1f} s brought the plane from "
+                    f"{np.max(alt[during]):.0f} m down to {alt[during][-1]:.0f} m (BARO.Alt) before the mode ended. {why}, "
+                    f"so it was heading for {height:.0f} m above home.",
+                    recommendation=fix,
+                    time_start_s=t0,
+                    time_end_s=t1,
+                    message_types=["MODE", "BARO", *(["RALY"] if rally is not None else ["PARM"])],
+                    samples={
+                        "return_height_m": round(height, 1),
+                        "end_height_m": round(float(alt[during][-1]), 1),
+                    },
+                )
+            ]
+        return []
 
     def _reversed_flap_input(self, log: FlightLog) -> list[Finding]:
         """A reversed RC flap input that put the flaps fully out with its switch at the low end."""

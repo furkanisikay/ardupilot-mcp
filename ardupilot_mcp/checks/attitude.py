@@ -546,7 +546,7 @@ class AttitudeTrackingCheck(Check):
             )
         elif lagged:
             worst, (step, toward) = max(lagged, key=lambda x: (x[0].peak, x[0].duration_s))
-            sev = Severity.WARN
+            sev = Severity.INFO
             title = f"Attitude lagged a step in the demand ({axis})"
             when = (
                 f"right after the demand itself moved {step:.0f} deg within {STEP_LOOKBACK_S:.0f} s, and the error "
