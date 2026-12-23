@@ -27,7 +27,7 @@
   "cause_top3": 82,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "bac51f9"
+   "revision": "ccf4b2e"
   },
   "unavailable": [
    "144203_1",
@@ -91,7 +91,7 @@
    "top_check": "motors",
    "hit": true,
    "top3": true,
-   "onset_check": "motors",
+   "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -261,7 +261,7 @@
    "top_check": "motors",
    "hit": true,
    "top3": true,
-   "onset_check": "motors",
+   "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -1035,7 +1035,7 @@
    "top_check": "esc",
    "hit": false,
    "top3": true,
-   "onset_check": "esc",
+   "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -1067,7 +1067,7 @@
    "top_check": "integrity",
    "hit": true,
    "top3": true,
-   "onset_check": null,
+   "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -1235,7 +1235,7 @@
    "top_check": "esc",
    "hit": false,
    "top3": false,
-   "onset_check": "ekf",
+   "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
