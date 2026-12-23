@@ -32,6 +32,26 @@ def test_yaw_imbalance_is_warn_with_percentage():
     assert f.evidence.samples["value_pct"] == 84
 
 
+def test_yaw_imbalance_on_a_helicopter_is_about_its_tail():
+    def found(off, kind="heli"):
+        msgs = {
+            "MSG": _msgs((0, "boot"), (30, "Yaw Imbalance 23%")),
+            "ATT": build_series(0.0, 10.0, DesYaw=[359.0] * 600, Yaw=[(359.0 + off) % 360] * 600),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        [f] = FirmwareVerdictsCheck().run(make_flight_log(msgs, vehicle_kind=kind))
+        return f
+
+    f = found(3.0)  # forum log 124060_0: RTL waited over home for the heading
+    assert f.severity == Severity.WARN and "3.0 deg off its target" in f.explanation
+    assert "RTL starts to come down" in f.explanation
+    assert "tail linkage" in f.recommendation and "motor mount" not in f.recommendation
+    f = found(1.0)
+    assert f.severity == Severity.INFO and "RTL" not in f.explanation  # the integrator does its work
+    f = found(1.0, "copter")
+    assert f.severity == Severity.WARN and "tail" not in f.explanation + f.recommendation
+
+
 def test_crash_disarm_is_critical():
     log = make_flight_log({"MSG": _msgs((0, "boot"), (50, "Crash: Disarming: AngErr=60>30, Accel=0.1<3.0"))})
     [f] = FirmwareVerdictsCheck().run(log)

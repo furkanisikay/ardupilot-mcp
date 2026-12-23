@@ -161,6 +161,18 @@ WEAK_PITCH_TITLE = "Pitch control too weak: elevator barely used"
 # cyclic on top and holds the sum inside that travel. H_SW_TYPE (H_SWASH_TYPE up to 3.6) 1 (H1) drives the collective on its own servo.
 SWASH_PWM_MIN, SWASH_PWM_MAX = 1000.0, 2000.0
 H_SW_TYPE_H1 = 1
+# From Copter 4.2 a helicopter needs its blade angles at H_COL_MIN and H_COL_MAX. The firmware turns H_COL_LAND_MIN into a share of
+# the collective's travel with them (AP_MotorsHeli_Single::calculate_scalars), lets no mode that holds the height go below
+# it in a hover or a landing (Copter::should_use_landing_swash) and takes a craft that stays on it for landed
+# (land_detector.cpp). Left at their -90 and 90 deg the default -2 deg is 49% of the travel, where many helicopters hover. The
+# firmware refuses to arm with those two values, but only while the parameter arming check is on. Documented ranges: -20 to 0 and
+# 5 to 20 deg (@Range, AP_MotorsHeli.cpp). https://ardupilot.org/copter/docs/traditional-helicopter-swashplate-setup.html
+COL_ANG_LOWEST, COL_ANG_HIGHEST = -20.0, 20.0
+COL_ANG_DEFAULTS = (-90.0, 90.0)
+COLLECTIVE_ANGLE_TITLE = "Collective pitch angles never measured"
+# Design choice: a land event this far above the take-off point is no landing (baro height at a landing drifts by less).
+LAND_ALOFT_M = 10.0
+EV_LAND_COMPLETE = 18  # LogEvent::LAND_COMPLETE, AP_Logger.h
 # A plane whose first loss of control is in pitch while the autopilot hardly used the elevator. The
 # elevator command (AETR.Elev, centidegrees, constrained to +-4500 in AP_PitchController::_get_rate_out)
 # follows the error in every loss, so a full elevator proves nothing (a stall, a broken linkage and a
@@ -470,6 +482,71 @@ def _flybar_gains(p: dict[str, float]) -> list[Finding]:
     ]
 
 
+def _collective_angles(log: FlightLog) -> list[Finding]:
+    """Helicopter: H_COL_ANG_MIN and H_COL_ANG_MAX are not blade angles, so the lowest collective in flight is wrong (COL_ANG_*)."""
+    from .attitude import ALTITUDE_MODES
+
+    p = log.params
+    low, high = p.get("H_COL_ANG_MIN"), p.get("H_COL_ANG_MAX")
+    if low is None or high is None or (low >= COL_ANG_LOWEST and high <= COL_ANG_HIGHEST) or high <= low:
+        return []
+    land = p.get("H_COL_LAND_MIN", -2.0)
+    floor = (min(max(land, low), high) - low) / (high - low)
+    t, (out, alt) = log.series_many("CTUN", ["ThO", "Alt"])
+    flying = log.flying_mask(t)
+    # A mode that holds the height logs what its controller asks for, not what is left of it at the floor.
+    by_hand = flying & ~log.mode_mask(t, ALTITUDE_MODES) if flying is not None else np.zeros(t.size, bool)
+    hover = float(np.median(out[by_hand])) if by_hand.any() else None
+    aloft = [
+        (float(e["timestamp"]), float(alt[k - 1]))
+        for e in log.get("EV")
+        if e.get("Id") == EV_LAND_COMPLETE
+        and (k := int(np.searchsorted(t, e["timestamp"]))) > 0
+        and alt[k - 1] >= LAND_ALOFT_M
+    ]
+    climbs = hover is not None and hover < floor
+    unset = (low, high) == COL_ANG_DEFAULTS
+    checks = p.get("ARMING_CHECK")
+    return [
+        make_finding(
+            "param_audit",
+            Severity.CRITICAL if aloft or climbs else Severity.WARN,
+            f"{COLLECTIVE_ANGLE_TITLE}: H_COL_ANG_MIN is {low:.0f}, H_COL_ANG_MAX {high:.0f}",
+            f"H_COL_ANG_MIN {low:.0f} and H_COL_ANG_MAX {high:.0f} deg are {'the values it ships with' if unset else 'no blade angles'}; "
+            "a helicopter's collective moves the blades between about -20 and 20 deg at most. From them the autopilot works out that "
+            f"H_COL_LAND_MIN ({land:.0f} deg) is {floor:.0%} of the collective's travel. In a hover or a landing no mode that holds the "
+            "height goes below that, and a helicopter that stays on it is taken for landed."
+            + (
+                f" Flown by hand this one stayed up on a median of {hover:.0%} (CTUN.ThO), less than that floor, so in "
+                "such a mode it gets more collective than it hovers on, whatever the controller asks for."
+                if climbs
+                else ""
+            )
+            + (
+                f" At t={aloft[0][0]:.0f}s, {aloft[0][1]:.0f} m up, the autopilot logged that it had landed (EV LAND_COMPLETE)."
+                if aloft
+                else ""
+            )
+            + (
+                f" Copter refuses to arm with these two values unless the parameter check is off (ARMING_CHECK is {checks:.0f})."
+                if unset and checks is not None
+                else ""
+            ),
+            recommendation="Measure the blade pitch with a pitch gauge at H_COL_MIN and at H_COL_MAX and enter both angles in "
+            "H_COL_ANG_MIN and H_COL_ANG_MAX, then check H_COL_ZERO_THRST and H_COL_LAND_MIN. Turn all arming checks on. Do not fly "
+            "a mode that holds the height, RTL included, before that.",
+            message_types=["PARM", *(["CTUN"] if climbs or aloft else []), *(["EV"] if aloft else [])],
+            samples={
+                "h_col_ang_min": low,
+                "h_col_ang_max": high,
+                "land_min_share": round(floor, 2),
+                **({"hover_collective": round(hover, 2)} if hover is not None else {}),
+                **({"landed_at_height_m": round(aloft[0][1], 1)} if aloft else {}),
+            },
+        )
+    ]
+
+
 @register_check
 class ParamAuditCheck(Check):
     id = "param_audit"
@@ -505,6 +582,7 @@ class ParamAuditCheck(Check):
         if log.meta.vehicle_kind == "heli":
             out.extend(self._collective_range(p))
             out.extend(_flybar_gains(p))
+            out.extend(_collective_angles(log))
         out.extend(self._height_source(p))
         out.extend(self._unused_custom_mounting(log))
         if log.meta.vehicle_kind in ("copter", "heli"):

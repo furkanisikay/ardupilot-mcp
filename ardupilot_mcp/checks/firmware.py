@@ -33,7 +33,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .rcin import RECOVERED_TXT, radio_failsafe_on_ground, radio_failsafe_recovered
-from .util import make_finding
+from .util import make_finding, wrap_180
 from .vibration import NOT_VIBRATION, trigger_note
 
 # QuadPlane::thrust_loss_check (ArduPlane/quadplane.cpp, Plane-4.7.0): throttle over 90%.
@@ -67,6 +67,23 @@ class Verdict:
 BATTERY_FAILSAFE_TITLE = "Firmware triggered a battery failsafe"
 ALT_ASSIST_TITLE = "VTOL motors assisted: altitude too low"
 # Matched against the start of each MSG line (case-sensitive, as the firmware writes it).
+YAW_IMBALANCE_TITLE = "Firmware reported a yaw imbalance"
+# On a helicopter that integrator holds the tail against the main rotor's torque, so the message is about the tail's
+# neutral pitch and no motor. RTL waits over home until the heading is within 2 deg of the one it armed with (ArduCopter/
+# mode_rtl.cpp, loiterathome_run): design choice, the median error from which the message stays a warning. Of 13
+# forum helicopters with it nine are at 2.1 deg or more.
+HEADING_HELD_DEG = 2.0
+HELI_TAIL_TXT = (
+    "the yaw controller's integrator stayed high. On a helicopter it holds the tail against the main rotor's torque: the tail "
+    "needs steadily more pitch than its neutral position gives, and the integrator may add no more than ATC_RAT_YAW_IMAX"
+)
+HELI_HEADING_TXT = " In flight the heading stood {:.1f} deg off its target (median of ATT.DesYaw and Yaw)."
+HELI_RTL_TXT = " RTL starts to come down only within 2 deg of the heading it armed with, if WP_YAW_BEHAVIOR turns the nose."
+HELI_TAIL_ADVICE = (
+    "Lengthen or shorten the tail linkage so that the tail holds the heading in a hover with little help from the integrator "
+    "(H_YAW_TRIM does it on a motor-driven tail), then tune ATC_RAT_YAW_FF, _P and _I. If it still runs into its limit, raise "
+    "ATC_RAT_YAW_IMAX."
+)
 VERDICTS: tuple[Verdict, ...] = (
     Verdict(
         re.compile(r"Potential Thrust Loss \((\d+)\)"),
@@ -129,7 +146,7 @@ VERDICTS: tuple[Verdict, ...] = (
     Verdict(
         re.compile(r"Yaw Imbalance (\d+)%"),
         Severity.WARN,
-        "Firmware reported a yaw imbalance",
+        YAW_IMBALANCE_TITLE,
         "the yaw controller's integrator stayed high: motors are working against a constant yaw torque "
         "(twisted motor mount, wrong prop, one motor weaker)",
     ),
@@ -347,6 +364,8 @@ class FirmwareVerdictsCheck(Check):
                 # The captured number: a motor for thrust loss, a percentage for yaw imbalance.
                 samples["motor" if "Thrust Loss" in v.pattern.pattern else "value_pct"] = int(m.group(1))
             when = f" first at t={min(times):.1f}s" if times else ""
+            tail = v.title == YAW_IMBALANCE_TITLE and log.meta.vehicle_kind == "heli"
+            off = _heading_off_deg(log) if tail else None
             sev = v.severity
             low_level = v.title == BATTERY_FAILSAFE_TITLE and low_battery_failsafe(log, times)
             if low_level:
@@ -367,8 +386,10 @@ class FirmwareVerdictsCheck(Check):
             if recovered or climbed or stood:
                 sev = Severity.WARN
             planned = v.title == ALT_ASSIST_TITLE and bool(times) and all(_asked_low(log, t) for t in times)
-            if planned:
+            if planned or (off is not None and off < HEADING_HELD_DEG):
                 sev = Severity.INFO
+            if off is not None:
+                samples["heading_off_deg"] = round(off, 1)
             note = (
                 trigger_note(log, min(times) if times else None)
                 if v.title.startswith("Firmware switched on vibration")
@@ -388,7 +409,9 @@ class FirmwareVerdictsCheck(Check):
                     v.title,
                     f'The autopilot logged "{first_text}"{when}'
                     + (f" ({len(seen)} times)" if len(seen) > 1 else "")
-                    + f": {meaning}. This is the firmware's own on-board conclusion, not an inference."
+                    + f": {HELI_TAIL_TXT if tail else meaning}. This is the firmware's own on-board conclusion, not an inference."
+                    + ("" if off is None else HELI_HEADING_TXT.format(off))
+                    + (HELI_RTL_TXT if off is not None and off >= HEADING_HELD_DEG else "")
                     + (LOW_LEVEL_TXT if low_level else "")
                     + (RECOVERED_TXT if recovered else "")
                     + (" It came on the ground, where the firmware answers with a disarm." if stood else "")
@@ -399,6 +422,8 @@ class FirmwareVerdictsCheck(Check):
                     if NOT_VIBRATION in note
                     else "Set Q_ASSIST_ALT below the lowest height planned for fixed-wing flight."
                     if planned
+                    else HELI_TAIL_ADVICE
+                    if tail
                     else _recommendation(v, log),
                     time_start_s=min(times) if times else None,
                     time_end_s=max(times) if times else None,
@@ -532,6 +557,15 @@ NOT_VIBRATION_ADVICE = (
     "Find why the EKF's height and the accelerometers disagreed before flying again: check the height source, and "
     "return the PSC_* parameters that were changed to their defaults."
 )
+
+
+def _heading_off_deg(log: FlightLog) -> float | None:
+    """The median distance of the heading from its target in flight."""
+    t, (want, got) = log.series_many("ATT", ["DesYaw", "Yaw"])
+    flying = log.flying_mask(t)
+    if flying is None or not flying.any():
+        return None
+    return float(np.median(np.abs(wrap_180(got[flying] - want[flying]))))
 
 
 def _recommendation(v: Verdict, log: FlightLog) -> str:

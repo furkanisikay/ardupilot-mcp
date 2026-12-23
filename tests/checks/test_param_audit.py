@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.param_audit import FLYBAR_TITLE, ParamAuditCheck
+from ardupilot_mcp.checks.param_audit import COLLECTIVE_ANGLE_TITLE, FLYBAR_TITLE, ParamAuditCheck
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -458,6 +458,32 @@ def test_a_collective_range_past_the_servo_travel_leaves_no_cyclic():
     assert not [f for f in ParamAuditCheck().run(old) if "Collective" in f.title]  # the name up to 3.6
     assert titles(1250.0, 1750.0) == []
     assert titles(1300.0, 2100.0, swash=1.0) == []  # H1: the collective has its own servo
+
+
+def test_collective_blade_angles_left_at_their_defaults():
+    def found(low=-90.0, high=90.0, collective=0.6, height=20.0, landed=None, mode=0, **params):
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=[collective] * 600, Alt=[height] * 600),
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}, *([{"TimeUS": landed * 1e6, "Id": 18}] if landed else [])],
+        }
+        params = {"H_COL_ANG_MIN": low, "H_COL_ANG_MAX": high, "H_COL_LAND_MIN": -2.0} | params
+        log = make_flight_log(msgs, params=params, vehicle_kind="heli")
+        return [f for f in ParamAuditCheck().run(log) if f.title.startswith(COLLECTIVE_ANGLE_TITLE)]
+
+    (f,) = found(ARMING_CHECK=0.0)
+    assert f.severity == Severity.WARN and "49% of the collective's travel" in f.explanation
+    assert "refuses to arm" in f.explanation
+    (f,) = found(collective=0.42)  # forum log 103922_0 climbed away in Loiter
+    assert f.severity == Severity.CRITICAL and "median of 42%" in f.explanation
+    assert found(collective=0.42, mode=5)[0].severity == Severity.WARN  # Loiter logs what it asks for
+    (f,) = found(landed=30.0)  # forum log 87049_0: taken for landed 42 m up
+    assert f.severity == Severity.CRITICAL and "At t=30s, 20 m up" in f.explanation
+    assert found(landed=30.0, height=1.0)[0].severity == Severity.WARN  # a landing
+    assert found(-10.0, 12.0) == [] and found(-20.0, 20.0) == []
+    assert (
+        "refuses to arm" not in found(-80.0, 90.0, ARMING_CHECK=8.0)[0].explanation
+    )  # it only compares the defaults
 
 
 def test_custom_mounting_angle_that_the_firmware_ignores():
