@@ -17,6 +17,7 @@ from .consequences import (
     airspeed_sensor_before_its_limits,
     downgrade_after_impact,
     downgrade_critical_battery_flown_out,
+    downgrade_flown_out,
     downgrade_losses_after_hit,
     downgrade_manual_throttle_drop_after_failure,
     downgrade_rc_loss_after_loss_of_control,
@@ -250,6 +251,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings = downgrade_after_impact(findings, log.armed_intervals(), timeline.impact_s)
+    # What came and went long before a flight ended without a loss did not end it.
+    findings = downgrade_flown_out(findings, log, timeline.impact_s, hits)
     # A pack that reached its critical level and still carried the vehicle to the end of the flight.
     findings = downgrade_critical_battery_flown_out(
         findings, log.armed_intervals(), timeline.impact_s, log, hits
