@@ -73,7 +73,7 @@ from .checks.param_audit import (
     WEAK_PITCH_TITLE,
     WEAK_ROLL_TITLE,
 )
-from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE, PER_CELL_CRIT_V
+from .checks.power import CELL_EMPTY_V, DROP_TILT_DEG, FEED_CUT_TITLE, PER_CELL_CRIT_V
 from .checks.rcin import (
     DROP_TITLE,
     FLEW_ON_S,
@@ -1217,7 +1217,6 @@ BATTERY_COLLAPSED = 0.9
 THROTTLE_CUT_LEAN_DEG = (
     10.0  # design choice: off target by more than this before the cut, control was going already
 )
-CELL_EMPTY_V = 2.8
 
 
 def _battery_held(f: Finding, by_cells: bool = False) -> bool:

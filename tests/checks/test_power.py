@@ -596,6 +596,61 @@ def test_a_current_sensor_that_reads_a_load_before_arming():
     assert run(50.0, monitor=3) == []  # a voltage-only monitor
 
 
+def test_a_current_that_the_motors_do_not_move():
+    # 94629_7: 3.8 A on the ground and 3.7 A in the air; 95759_1: -9.7 A on the ground and -21 A in the air.
+    def run(ground, air, *, second=None, monitor=4, throttle=0.4, **used):
+        n = 300
+        packs = [
+            build_series(0.0, 10.0, Volt=[16.0] * n, Curr=[g] * 60 + [a] * (n - 60))
+            for g, a in ((ground, air), *([second] if second else []))
+        ]
+        msgs = {
+            "BAT": interleave_instances("Inst", dict(enumerate(packs))) if second else packs[0],
+            "EV": [{"TimeUS": 3_000_000, "Id": 10}, {"TimeUS": 6_000_000, "Id": 28}],
+            "CTUN": build_series(0.0, 10.0, ThO=[throttle] * n),
+        }
+        params = {"BATT_MONITOR": monitor, "BATT2_MONITOR": 4, **used}
+        log = make_flight_log(msgs, params=params, vehicle_kind="copter")
+        return [f for f in PowerCheck().run(log) if "does not rise" in f.title]
+
+    (f,) = run(3.8, 3.7)
+    assert f.severity == Severity.INFO and f.evidence.samples["ground_curr"] == 3.8
+    (f,) = run(3.8, 3.7, BATT_LOW_MAH=5000.0)  # a failsafe that counts on it
+    assert f.severity == Severity.WARN and "BATT_LOW_MAH cannot work" in f.explanation
+    assert run(-9.7, -21.0)
+    assert not run(0.05, 1.05)  # 98592_0: far too little, but it follows the motors
+    assert not run(3.8, 3.7, monitor=3)  # voltage only
+    assert not run(3.8, 3.7, throttle=0.0)  # 145200_2: the motors never ran
+    assert not run(3.8, 3.7, second=(0.5, 30.0))  # the other pack carries the motors
+
+
+def test_a_failsafe_level_set_for_a_smaller_pack():
+    # 56883_0: BATT_LOW_VOLT 10.5 on a 4S pack that hovered below 3 V per cell for 28 s; the failsafe never fired.
+    def run(low_v, held_s, **params):
+        volt = [16.3] * 150 + [low_v] * int(held_s * 10) + [14.0] * 50
+        found = PowerCheck().run(
+            _flown(volt, [15.0] * len(volt), params={"BATT_LOW_VOLT": 10.5, "BATT_CRT_VOLT": 0.0, **params})
+        )
+        return [f for f in found if "smaller pack" in f.title]
+
+    (f,) = run(11.2, 28)
+    assert f.severity == Severity.WARN and "3.0 V per cell" in f.title and "10.5 V" in f.explanation
+    assert (f.evidence.time_start_s, f.evidence.samples["min_cell_volt"]) == (15.0, 2.8)
+    # A sag shorter than BATT_LOW_TIMER, or a pack that stayed healthy: only the setting is wrong.
+    for volt, held in ((11.2, 5), (14.0, 28)):
+        (f,) = run(volt, held)
+        assert f.severity == Severity.INFO and f.evidence.samples["failsafe_cell_volt"] == 2.62
+    # Packs with the same mistake share one note.
+    pack = build_series(0.0, 10.0, Volt=[16.3] * 100, Curr=[15.0] * 100)
+    msgs = {"BAT": interleave_instances("Inst", {0: pack, 1: pack, 2: pack})}
+    levels = {"BATT_LOW_VOLT": 10.5, "BATT2_LOW_VOLT": 10.5, "BATT3_LOW_VOLT": 10.5}
+    (f,) = [f for f in PowerCheck().run(make_flight_log(msgs, params=levels)) if "smaller pack" in f.title]
+    assert f.explanation.endswith("The same goes for battery 2, 3.")
+    # A level that fits a Li-ion pack, and one that the critical level makes good.
+    assert not run(14.0, 28, BATT_LOW_VOLT=11.4)
+    assert not run(14.0, 28, BATT_CRT_VOLT=13.2)
+
+
 def test_a_sudden_drop_carries_the_lean_error_before_it():
     # 143642_0: the pack gave way on a tumbling copter; a commanded 70 deg lean is no upset, and a current surge no excuse.
     def drop(amps, roll=0.0, demanded=0.0):

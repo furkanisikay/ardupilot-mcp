@@ -18,6 +18,8 @@ magnitude, dt) so a human can verify them against the log.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .. import ardupilot_meta as meta
@@ -30,6 +32,14 @@ from .util import intervals_above, make_finding, safe_max, safe_min, throttle_sh
 # BATT_*_VOLT parameters aren't set (LiPo: ~3.5 V/cell low, ~3.3 V/cell critical).
 PER_CELL_LOW_V = 3.5
 PER_CELL_CRIT_V = 3.3
+
+# At this voltage per cell or less a pack is empty whatever its chemistry (a Li-ion cell is cut off at 2.5-2.8 V, a LiPo at
+# 3.0 V), so a failsafe level under it can never act in time. Of the 491 levels in the forum logs 81 are at 2.71 V per cell
+# or less, nearly all left from a smaller pack; the next is at 2.83.
+CELL_EMPTY_V = 2.8
+# The usual cut-off of a LiPo cell; discharging it further damages it (docs/SOURCES.md).
+CELL_CUTOFF_V = 3.0
+SMALLER_PACK_TITLE = "Battery failsafe voltage is set for a smaller pack"
 
 # Battery message names across firmware generations, in preference order.
 _BATTERY_SOURCES = ("BAT", "CURR")
@@ -138,6 +148,9 @@ CURR_PARAMS = ("CURR_PIN", "AMP_PERVLT", "AMP_PERVOLT", "AMP_OFFSET", "CURR_MULT
 # Design choice: an electric multirotor cannot fly on this little current; on the 48
 # benchmark logs every copter whose monitor works peaked at 6.9 A or more in flight.
 DEAD_CURRENT_A = 1.0
+# Design choice: the motors of a flying multirotor add more than this to the current it drew on the ground. Of the 415 battery
+# monitors of the forum copters, 69 add 0.49 A or less (dead, stuck or reversed sensors) and the next adds 0.99 A.
+CURRENT_RISE_A = 0.5
 # Design choice: a disarmed vehicle whose current stays past this for 5 s has a current sensor that reads wrong; the
 # electronics alone draw 1-2 A. Forum log 143210_0 reads 50 A before arming, every other log 2.2 A or less.
 IDLE_CURRENT_A, IDLE_CURRENT_S = 5.0, 5.0
@@ -151,6 +164,15 @@ def _and_params(log: FlightLog, prefix: str, *names: str) -> str:
     """`` and BATT_VOLT_PIN / BATT_VOLT_MULT``: those of ``names`` this log's monitor has, or nothing."""
     have = [prefix + n for n in names if prefix + n in log.params]
     return f" and {' / '.join(have)}" if have else ""
+
+
+def _current_rise(log: FlightLog, src: str, inst: int) -> tuple[float, float] | None:
+    """(median on the ground, 95th percentile in the air) of a monitor's current, None when either is not logged."""
+    t, amps = log.series(src, "Curr", inst)
+    flying = log.flying_mask(t)
+    if flying is None or not np.isfinite(amps[flying]).any() or not np.isfinite(amps[~flying]).any():
+        return None
+    return float(np.nanmedian(amps[~flying])), float(np.nanpercentile(amps[flying], 95))
 
 
 def _last_under(log: FlightLog, t: np.ndarray, v: np.ndarray, level: float, since: float) -> float:
@@ -219,6 +241,12 @@ class PowerCheck(Check):
                         f.evidence.samples["battery_instance"] = inst
                     findings.append(f)
         _packs_fell_together(findings)
+        notes = [f for f in findings if f.title.startswith(SMALLER_PACK_TITLE)]
+        for f in notes[1:]:
+            findings.remove(f)
+        if notes[1:]:
+            others = ", ".join(str(int(f.evidence.samples["battery_instance"]) + 1) for f in notes[1:])
+            notes[0].explanation += f" The same goes for battery {others}."
         findings.extend(self._vcc_findings(log))
         return findings
 
@@ -262,7 +290,11 @@ class PowerCheck(Check):
                     samples={"max_volt": round(vmax, 2)},
                 )
             ]
-        if int(kind) in CURRENT_MONITORS and np.isfinite(c).any() and float(np.nanmax(c)) < DEAD_CURRENT_A:
+        if (
+            int(kind) in CURRENT_MONITORS
+            and np.isfinite(c).any()
+            and float(np.nanmax(np.abs(c))) < DEAD_CURRENT_A
+        ):
             cmax = float(np.nanmax(c))
             return [
                 make_finding(
@@ -284,7 +316,48 @@ class PowerCheck(Check):
                     samples={"max_curr": round(cmax, 3)},
                 )
             ]
-        return []
+        if int(kind) not in CURRENT_MONITORS or self._idle_current_findings(log, src, inst):
+            return []
+        # 145200_2: armed five times without a landed flag, and the motors never got any throttle.
+        if (shares := throttle_shares(log)) and max(float(np.nanmax(s)) for _, _, s in shares) <= 0.0:
+            return []
+        rises = {i: _current_rise(log, src, i) for i in log.instances(src)}
+        # Another pack or monitor may carry the motors, and this one only the electronics.
+        if any(r is None or r[1] - r[0] >= CURRENT_RISE_A for r in rises.values()):
+            return []
+        rise = rises[inst]
+        assert rise is not None
+        used = [n for n in (prefix + "LOW_MAH", prefix + "CRT_MAH", "MOT_BAT_CURR_MAX") if log.params.get(n)]
+        if log.params.get("COMPASS_MOTCT") == 2:
+            used.append("COMPASS_MOTCT")
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN if used else Severity.INFO,
+                "Battery current does not rise when the motors fly the vehicle",
+                f"On the ground the battery current ({src}.Curr, {label}) stood at {rise[0]:.1f} A, and for 95% of the "
+                f"{flying.sum() * dt:.0f} s in the air it was {rise[1]:.1f} A or less (median {np.nanmedian(c):.1f} A). Motors "
+                "that carry a multirotor draw several amps more than standing ones, so the sensor is not measuring their "
+                "current and the consumed mAh are wrong. "
+                + (
+                    f"This vehicle acts on that number: {', '.join(used)} cannot work as set."
+                    if used
+                    else "Nothing on this vehicle acts on it; a capacity failsafe (BATT_LOW_MAH) would not work."
+                ),
+                recommendation=(
+                    f"Check the power module's current wiring{_and_params(log, prefix, *CURR_PARAMS)}, then "
+                    "calibrate the current against a known load."
+                ),
+                time_start_s=span[0],
+                time_end_s=span[1],
+                message_types=[src],
+                samples={
+                    "ground_curr": round(rise[0], 2),
+                    "flight_curr_p95": round(rise[1], 2),
+                    "flight_curr_median": round(float(np.nanmedian(c)), 2),
+                },
+            )
+        ]
 
     def _noise_voltage_finding(self, log: FlightLog, src: str, inst: int) -> Finding | None:
         """An analog monitor scaled up so far that its voltage is noise."""
@@ -593,7 +666,16 @@ class PowerCheck(Check):
         low_run = held_run(float(low)) if low is not None and crt_run is None else None
         held = crt_run or low_run
         if held is None:
-            return []
+            peak, level = safe_max(all_volts), max(crt or 0.0, low or 0.0)
+            # The fewest cells that fit the pack: with more, each would be lower still.
+            fewest = math.ceil(peak / meta.CELL_V_MAX) if peak and meta.estimate_cells(peak) else 0
+            if not source.startswith("configured") or level >= fewest * CELL_EMPTY_V:
+                return []
+            return [
+                self._low_level_finding(
+                    log, src, inst, level, fewest, held_run(fewest * CELL_CUTOFF_V), times, volts
+                )
+            ]
         t_start, t_at_min, vmin = held
 
         # Critical takes precedence over low.
@@ -724,6 +806,56 @@ class PowerCheck(Check):
                 )
             ]
         return []
+
+    def _low_level_finding(
+        self,
+        log: FlightLog,
+        src: str,
+        inst: int,
+        level: float,
+        cells: int,
+        sagged: tuple[float, float, float] | None,
+        times: np.ndarray,
+        volts: np.ndarray,
+    ) -> Finding:
+        """A voltage failsafe set for a smaller pack: a warning when this one was drained below its cut-off meanwhile."""
+        prefix = "BATT_" if inst == 0 else f"BATT{inst + 1}_"
+        cutoff = cells * CELL_CUTOFF_V
+        setting = (
+            f"The highest battery failsafe level ({prefix}LOW_VOLT / {prefix}CRT_VOLT) is {level:.1f} V, which is "
+            f"{level / cells:.2f} V per cell on this pack of {cells} cells or more. At {CELL_EMPTY_V:.1f} V per cell any pack "
+            "is empty, so this failsafe cannot act while there is still charge to land on."
+        )
+        advice = (
+            f"Set {prefix}LOW_VOLT and {prefix}CRT_VOLT for the pack's cell count, about {PER_CELL_LOW_V:.1f} and "
+            f"{PER_CELL_CRIT_V:.1f} V per cell ({cells * PER_CELL_LOW_V:.1f} and {cells * PER_CELL_CRIT_V:.1f} V for {cells} "
+            "cells), with an action for each. If the pack has fewer cells than that, the voltage scale is wrong instead."
+        )
+        samples = {"failsafe_volt": round(level, 2), "failsafe_cell_volt": round(level / cells, 2)}
+        if sagged is None:
+            return make_finding(
+                self.id,
+                Severity.INFO,
+                SMALLER_PACK_TITLE,
+                setting,
+                recommendation=advice,
+                message_types=[src, "PARM"],
+                samples=samples,
+            )
+        start, at_min, vmin = sagged
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"Battery below {CELL_CUTOFF_V:.1f} V per cell in flight, and the failsafe is set for a smaller pack",
+            f"From t={start:.1f}s the pack stayed at or below {cutoff:.1f} V, {CELL_CUTOFF_V:.1f} V per cell, and fell to "
+            f"{vmin:.2f} V ({vmin / cells:.2f} V per cell). Discharging a LiPo that far damages it, and the lower the "
+            f"voltage, the less thrust the motors have left. {setting}",
+            recommendation=f"{advice} Check the pack before using it again: cells drained this far may be damaged.",
+            time_start_s=start,
+            time_end_s=_last_under(log, times, volts, cutoff, at_min),
+            message_types=[src, "PARM"],
+            samples={**samples, "min_volt": round(vmin, 2), "min_cell_volt": round(vmin / cells, 2)},
+        )
 
     def _thresholds(self, log: FlightLog, volts, inst: int = 0) -> tuple[float | None, float | None, str]:
         """Resolve (critical, low) voltage thresholds and a human description.
