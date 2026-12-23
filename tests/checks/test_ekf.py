@@ -213,6 +213,40 @@ def test_a_velocity_rejection_that_starts_at_a_source_switch_names_it():
         assert any(x.title == SOURCE_SWITCH_TITLE for x in found) is linked
 
 
+def test_a_rejection_records_a_receiver_that_was_wrong_itself():
+    # Forum logs 33955_0 (a 17.8 m step, no accuracy logged) and 137589_0 (GPA.SAcc 4.6 m/s) against a craft that
+    # flies fast and straight: its velocity accounts for every metre.
+    n = 100
+    sp = [0.1] * 50 + [1.6] * 20 + [0.1] * 30
+    ekf = build_series(0.0, 10.0, SV=[0.1] * n, SP=sp, SH=[0.1] * n, SM=[0.1] * n)
+
+    def noted(step_m=0.0, sacc=0.3, **params):
+        north = [20.0 * i / 10 + (step_m if i >= 50 else 0.0) for i in range(n)]
+        gps = build_series(
+            0.0,
+            10.0,
+            Status=[3] * n,
+            Lat=[47.0 + m / 1.1132e5 for m in north],
+            Lng=[8.0] * n,
+            Spd=[20.0] * n,
+            GCrs=[0.0] * n,
+        )
+        gpa = build_series(0.0, 10.0, SAcc=[0.3] * 45 + [sacc] * 20 + [0.3] * 35)
+        log = make_flight_log({"XKF4": ekf, "GPS": gps, "GPA": gpa}, params=params)
+        samples = next(f for f in EKFCheck().run(log) if "(SP)" in f.title).evidence.samples
+        return {k: v for k, v in samples.items() if k.startswith("gps_")}
+
+    assert noted() == {}
+    assert noted(step_m=2.0) == {}
+    assert noted(step_m=17.8) == {"gps_wrong_at_s": 5.0, "gps_position_step_m": 17.8}
+    assert noted(sacc=4.6) == {"gps_wrong_at_s": 5.0, "gps_speed_accuracy_mps": 4.6}
+    assert noted(step_m=17.8, EK3_SRC1_POSXY=6) == {}  # the EKF flew on an external position
+    # Forum log 108252_0: poor accuracy as the rejection began, the worst of it long after. The worst moment counts.
+    sp[60] = 2.5
+    ekf = build_series(0.0, 10.0, SV=[0.1] * n, SP=sp, SH=[0.1] * n, SM=[0.1] * n)
+    assert noted(sacc=4.6)["gps_wrong_at_s"] == 6.0
+
+
 def _spin_up(shift, climb, velz=0.0, idle_s=5.0):
     """Disarmed-still, motors on at 10 s, takeoff idle_s later; the EKF climbs on the ground."""
     n, lift = 300, 10.0 + idle_s

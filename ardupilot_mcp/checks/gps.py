@@ -45,7 +45,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .ekf import EKF_CHECK_LAG_S, EKF_CHECK_SUBSYS, FALLBACK_MSG, PREFERRED_MSG, WARN_RATIO
+from .ekf import EKF_CHECK_LAG_S, EKF_CHECK_SUBSYS, FALLBACK_MSG, PREFERRED_MSG, SPEED_ACC_BAD, WARN_RATIO
 from .rcin import FLEW_ON_S, flew_on_after
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
 
@@ -159,8 +159,6 @@ ALT_RUNAWAY_TITLE = "altitude ran away from the barometer"
 # this time,
 # for at least LOSS_MIN_DURATION_S, and no other receiver moves with this one (then the barometer is wrong).
 ALT_RUNAWAY_M, ALT_RUNAWAY_WINDOW_S = 40.0, 10.0
-# EKF3 calls the receiver's own speed accuracy bad above this (calcGpsGoodToAlign, m/s).
-SPEED_ACC_BAD = 1.0
 
 
 # A receiver that sends nothing for GPS_TIMEOUT_MS is logged once with no fix and no satellites (AP_GPS.cpp

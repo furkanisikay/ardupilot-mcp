@@ -43,7 +43,7 @@ from .checks.calibration import (
     SURFACE_TITLES,
     TRIM_AT_END_TITLE,
 )
-from .checks.compass import INTERFERENCE_TITLE
+from .checks.compass import HEADING_OFF_TITLE, INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
 from .checks.ekf import EXTNAV_TITLE, LANE_BARO_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
@@ -645,6 +645,26 @@ def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Find
                     f"{cause.evidence.samples['interference_pct']:.0f}% of its field (see that finding). With a wrong "
                     "heading the predicted velocity points the wrong way and the GPS seems to be at fault."
                 )
+    return findings
+
+
+def link_compass_rejection_to_wrong_heading(findings: list[Finding]) -> list[Finding]:
+    """An EKF compass rejection nothing else explains names the heading error the GPS shows in the same flight."""
+    heading = next((h for h in findings if h.title.startswith(HEADING_OFF_TITLE)), None)
+    for f in findings:
+        if (
+            heading is None
+            or f.check_id != "ekf"
+            or "(SM)" not in f.title
+            or f.severity == Severity.INFO
+            or f.explained_by
+        ):
+            continue
+        f.explained_by.append(heading.title)
+        f.explanation += (
+            " The GPS shows, without the compass, that the heading was wrong in this flight (see that finding), so the "
+            "compass reading or its calibration is at fault, not the EKF's limits."
+        )
     return findings
 
 
@@ -1587,6 +1607,50 @@ def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Findin
                     )
                     + ": the velocities and positions it gives as it loses the satellites are wrong, so look at the GPS first."
                 )
+    return findings
+
+
+def link_rejections_to_wrong_gps(findings: list[Finding]) -> list[Finding]:
+    """EKF velocity/position rejections nothing else explains, that begin or are at their worst while the receiver's own
+    data are wrong and its altitude runs away or its fix is lost, name that GPS finding."""
+    upsets = [(a, b) for a, b, _, _ in _loss_of_control(findings)]
+    for f in findings:
+        seen = f.evidence.samples
+        t = seen.get("gps_wrong_at_s")
+        # An antenna that no longer sees the sky goes wrong too.
+        if f.check_id != "ekf" or t is None or f.explained_by or any(a <= t <= b for a, b in upsets):
+            continue
+        receiver = f"GPS{seen['gps_receiver']:.0f} " if "gps_receiver" in seen else "GPS "
+        causes = [
+            g.title
+            for g in findings
+            if g.check_id == "gps"
+            and g.title.startswith(receiver)
+            and (
+                (ALT_RUNAWAY_TITLE in g.title and g.severity != Severity.INFO)
+                or ("lost 3D fix" in g.title and g.severity == Severity.CRITICAL)
+            )
+            and g.evidence.time_start_s is not None
+            and g.evidence.time_start_s - GPS_LEAD_S
+            <= t
+            <= (g.evidence.time_end_s or g.evidence.time_start_s)
+        ]
+        if not causes:
+            continue
+        f.explained_by.extend(causes)
+        wrong = []
+        if "gps_position_step_m" in seen:
+            wrong.append(
+                f"its position stepped {seen['gps_position_step_m']:.0f} m further than its own speed allows"
+            )
+        if "gps_speed_accuracy_mps" in seen:
+            wrong.append(
+                f"it rated its own speed accuracy at {seen['gps_speed_accuracy_mps']:.1f} m/s (GPA.SAcc)"
+            )
+        f.explanation += (
+            f" Around t={t:.1f}s the {receiver.strip()} itself was wrong: {' and '.join(wrong)}. The EKF was rejecting bad GPS "
+            "data, so look at the receiver, its antenna and what disturbs it first (see the GPS finding)."
+        )
     return findings
 
 

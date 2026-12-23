@@ -129,6 +129,60 @@ YAW_REALIGNED_RE = re.compile(r"EKF[23] IMU(\d+) .*ground mag anomaly, yaw re-al
 YAW_REALIGNED_S = 10.0
 
 
+FIX_3D = 3
+# EKF3 calls the receiver's own speed accuracy bad above this (calcGpsGoodToAlign, m/s).
+SPEED_ACC_BAD = 1.0
+# The receiver's own data went wrong around a velocity or position rejection: with a 3D fix its position moved this
+# much further than its own velocity accounts for, or it rated its speed accuracy SPEED_ACC_BAD or worse. The gate is
+# 5 standard deviations (EK3_POS_I_GATE 500) of EK3_POSNE_M_NSE 0.5 m, so a step past 2.5 m is outside it
+# (AP_NavEKF3.cpp, 4.6.3). Design choice: 3 m, from GPS_WRONG_BEFORE_S before the moment to GPS_WRONG_AFTER_S after it.
+GPS_STEP_M = 3.0
+GPS_WRONG_BEFORE_S, GPS_WRONG_AFTER_S = 3.0, 1.0
+GPS_STEP_MAX_GAP_S = 1.0  # a longer gap between two positions is a missing fix, not a step
+METRES_PER_DEG = 1.1132e5
+
+
+def _note_wrong_gps(log: FlightLog, f: Finding) -> None:
+    """Record what a receiver's own data show as the rejection is at its worst, or else begins, if they show it wrong."""
+    if log.params.get("EK3_SRC1_POSXY", 3) != 3:
+        return  # the EKF does not take its position from the GPS
+    receivers: list[int | None] = [*log.instances("GPS")] or [None]
+    accuracy = log.instances("GPA")
+    for at in (f.evidence.samples.get("peak_at_s"), f.evidence.time_start_s):
+        if at is None:
+            continue
+        for inst in receivers:
+            t, (status, lat, lng, speed, course) = log.series_many(
+                "GPS", ["Status", "Lat", "Lng", "Spd", "GCrs"], inst
+            )
+            near = (t >= at - GPS_WRONG_BEFORE_S) & (t <= at + GPS_WRONG_AFTER_S)
+            fixed = near & (status >= FIX_3D)
+            pair, dt = fixed[1:] & fixed[:-1], np.diff(t)
+            k = np.flatnonzero(pair & (dt > 0) & (dt < GPS_STEP_MAX_GAP_S))
+            if k.size == 0:
+                continue
+            north, east = speed * np.cos(np.radians(course)), speed * np.sin(np.radians(course))
+            step = np.hypot(
+                np.diff(lat)[k] * METRES_PER_DEG - (north[k] + north[k + 1]) / 2 * dt[k],
+                np.diff(lng)[k] * METRES_PER_DEG * np.cos(np.radians(lat[k]))
+                - (east[k] + east[k + 1]) / 2 * dt[k],
+            )
+            moved = float(np.nanmax(step)) if np.isfinite(step).any() else 0.0
+            ta, acc = log.series("GPA", "SAcc", inst if inst in accuracy else None)
+            acc = acc[(ta >= at - GPS_WRONG_BEFORE_S) & (ta <= at + GPS_WRONG_AFTER_S)]
+            worst = float(np.nanmax(acc)) if np.isfinite(acc).any() else 0.0
+            if moved < GPS_STEP_M and worst < SPEED_ACC_BAD:
+                continue
+            f.evidence.samples["gps_wrong_at_s"] = round(at, 1)
+            if moved >= GPS_STEP_M:
+                f.evidence.samples["gps_position_step_m"] = round(moved, 1)
+            if worst >= SPEED_ACC_BAD:
+                f.evidence.samples["gps_speed_accuracy_mps"] = round(worst, 1)
+            if len(receivers) > 1 and inst is not None:
+                f.evidence.samples["gps_receiver"] = inst + 1
+            return
+
+
 def _yaw_realigned_before(log: FlightLog, core: int, onset: float) -> float | None:
     """Seconds from the core's last "ground mag anomaly, yaw re-aligned" to ``onset``, None past YAW_REALIGNED_S."""
     since = [
@@ -190,6 +244,8 @@ class EKFCheck(Check):
                     f.evidence.samples["compass_high_s_before"] = round(onset - float(high[-1]), 1)
                 if field in ("SV", "SP") and (turned := _yaw_realigned_before(log, core, onset)) is not None:
                     f.evidence.samples["yaw_realigned_s_before"] = round(turned, 1)
+                if field in ("SV", "SP") and f.severity != Severity.INFO:
+                    _note_wrong_gps(log, f)
                 if field == "SM" and f.severity == Severity.CRITICAL:
                     _compass_alone(log, f, times, cols, primary)
                 if f.severity == Severity.CRITICAL:
