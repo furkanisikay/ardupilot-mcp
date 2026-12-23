@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (Copter, heli): **a hard shake in roll or pitch that lasts only seconds, or that the rate log folds down to a standstill**, is found
+  in the gyro record. On helicopters the finding compares its frequency with the rotor's and says when the log is too slow to tell the
+  gains from a rotor out of balance (forum logs 20039, 49961, 58380, 93323).
+- `param_audit` (heli): **collective pitch angles never measured** (H_COL_ANG_MIN and H_COL_ANG_MAX outside -20 to 20 deg), with the lowest
+  collective they leave to the modes that hold the height. Critical when the helicopter hovers below it or was taken for landed in the
+  air (forum logs 87049, 103922, 94127).
+- `attitude` (heli): **the collective swings for seconds while the height is held**, with the vertical gain to set and the rotor head as the
+  other cause (forum logs 15605, 17026, 53539).
+- `firmware` (heli): "Yaw Imbalance" is explained by the tail and no longer by a motor mount, with the heading error of the flight. It is a
+  note when the heading held within 2 degrees.
 - `thrust_loss`, `attitude`: **a dead motor on a tricopter or tilt-rotor tricopter plane is named** when its corner falls while it is driven to
   full output (forum log 145153). QuadPlane logs from Plane 3.7 and older, and those with Q_FRAME_CLASS 0, are read with their own frame
   numbers and output names, so the motor checks run on them too.

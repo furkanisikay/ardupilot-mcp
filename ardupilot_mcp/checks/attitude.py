@@ -31,6 +31,7 @@ additive.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 
@@ -268,6 +269,14 @@ TONE_HOP_S, TONE_STEP_S, TONE_HOP_WINDOWS, TONE_HOP_OUTPUT = 30.0, 1.0, 6, 0.1
 TONE_WIN_S, TONE_MIN_WINDOWS, TONE_MIN_SAMPLES = 5.0, 3, 25
 TONE_SHARE, TONE_BAND, TONE_BAND_MIN_HZ, TONE_MIN_HZ, TONE_TRUE_HZ = 0.6, 0.15, 0.5, 1.0, 50.0
 TONE_RATE_DPS, TONE_BURST_DPS, TONE_TARGET_SHARE, TONE_OUTPUT, TONE_OUTPUT_YAW = 5.0, 60.0, 0.5, 0.01, 0.02
+# Copter and heli: a hard shake lasts seconds and starts anywhere, so it misses the 5 s windows of a grid, and at 10 Hz of RATE
+# logging one near 10 Hz folds down to a standstill. Where the rate loop's own windows show nothing, the gyro (IMU, or RATE where
+# that is the faster one) is searched in windows of BURST_WIN_S that slide by TONE_STEP_S. One will do: a single frequency of
+# BURST_MIN_HZ or more, faster than a pilot moves the stick, with BURST_SHARE of the motion at TONE_BURST_DPS, while the rate
+# target moves less than TONE_TARGET_SHARE of that and the attitude is held. Design choice: of 524 forum logs 12 have it, 11 labelled
+# with an oscillation as the cause or a part of it and 99997_0 (a weak label: the rotor's balance). At 40 deg/s it is 12 of 16.
+BURST_WIN_S, BURST_MIN_HZ, BURST_SHARE = 3.0, 4.0, 0.8
+FOLD_MATCH = 0.2  # design choice: how closely the angle's swing has to confirm a frequency read at another logging pace
 # One term leads when it is this much larger than each of the others.
 TONE_TERM_LEAD = 1.3
 TONE_GAP_S = 0.2  # a gap in the record that hides no more than a part of one swing
@@ -324,6 +333,16 @@ THROTTLE_TONE_HZ, THROTTLE_TONE_G = 2.0, 0.05
 # Design choice: a median below this is a craft that stands or falls, not one that hovers.
 THROTTLE_CARRYING = 0.02
 THROTTLE_NOISE_TITLE = "Throttle output oscillates while holding altitude"
+# The same loop on a helicopter drives the collective, and it swings for seconds and not all flight long. Design choice: in
+# BOUNCE_WINDOWS windows of BURST_WIN_S in a row (sliding by TONE_STEP_S) CTUN.ThO swings at THROTTLE_TONE_HZ or more and jumps by
+# BOUNCE_G of the hover collective (rms), in a mode that holds the height. Of 25 forum helicopters flown in such a mode four
+# have it: 15605_0 and 17026_0, labelled with too much vertical gain, and two with a faulty rotor head, 53539_0 (blade tracking) and
+# 145101_0 (a failed bearing, which COLLECTIVE_SWING_TITLE reports). At 0.08 and at 0.12 of the hover collective it is the same four.
+BOUNCE_WINDOWS, BOUNCE_G = 3, 0.1
+BOUNCE_TITLE = "Collective swings while holding height: vertical gain or rotor head"
+# PSC_ACCZ_P of a helicopter by default (heli_defaults_table in ArduCopter/Parameters.cpp, Copter-4.5.7); a tenth of it as
+# PSC_D_ACC_P from 4.7 on (AC_PosControl.cpp). Up to 3.4 the multirotor's 0.5 was the default (ACCEL_Z_P, config.h).
+HELI_ACCZ_P = 0.28
 ALTITUDE_MODES = {2, 3, 4, 5, 6, 7, 9, 16, 17, 21, 27}
 # A corner that lost its thrust: the mixer drives that motor (group) to full output, or the opposite one to its
 # minimum, CORNER_LEAD or more apart, and the body still rotates toward that corner, against the rate the
@@ -1215,7 +1234,12 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
     tones = [_tone_finding(log, check_id, a, lost) for a in quiet]
     if tones[-1] is None:
         tones[-1] = _yaw_swing_finding(log, check_id, lost)
-    more = (*tones, _lean_target_finding(log, check_id, lost), _sluggish_finding(log, check_id, lost))
+    more = (
+        *tones,
+        _lean_target_finding(log, check_id, lost),
+        _sluggish_finding(log, check_id, lost),
+        _collective_bounce_finding(log, check_id, lost),
+    )
     return out + [f for f in more if f is not None]
 
 
@@ -1370,12 +1394,14 @@ def _lean_target_finding(log: FlightLog, check_id: str, lost: float | None) -> F
     return None
 
 
-def _term_sizes(log: FlightLog, pid: str, start: float, hz: float) -> dict[str, float]:
+def _term_sizes(
+    log: FlightLog, pid: str, start: float, hz: float, win_s: float = TONE_WIN_S
+) -> dict[str, float]:
     """Rms at ``hz`` of a PID message's P, I and D terms in the window from ``start``."""
     sizes: dict[str, float] = {}
     for term in ("P", "I", "D"):
         t, v = log.series(pid, term)
-        part = slice(*np.searchsorted(t, [start, start + TONE_WIN_S]))
+        part = slice(*np.searchsorted(t, [start, start + win_s]))
         t, v = t[part], v[part]
         # A PID message logged more slowly than the oscillation shows it at a lower frequency, at the same size.
         folded = t.size > 1 and float(np.median(np.diff(t))) * hz > 0.4
@@ -1500,7 +1526,59 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
         if wing and f"{prefix}P" not in log.params and f"{old}P" in log.params:
             prefix = old  # up to Plane 4.0
         return _tone_report(log, check_id, axis, best, peak, f"{pid}{letter}", prefix, t)
-    return None
+    return _burst_finding(log, check_id, axis, lost)
+
+
+def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) -> Finding | None:
+    """Copter and heli: a roll or pitch rate that shook hard at one frequency for seconds (BURST_*), read from the fastest record."""
+    from .vibration import primary_imu  # late: that check reads this module
+
+    if log.meta.vehicle_kind not in ("copter", "heli") or axis == "yaw":
+        return None
+    letter, name = axis[0].upper(), {"roll": "RLL", "pitch": "PIT"}[axis]
+    tr, (target, logged_rate, out) = log.series_many("RATE", [f"{letter}Des", letter, f"{letter}Out"])
+    ta, (des, act) = log.series_many("ATT", [f"Des{axis.capitalize()}", axis.capitalize()])
+    t, rate = log.series(
+        "IMU", {"roll": "GyrX", "pitch": "GyrY"}[axis], primary_imu(log, log.instances("IMU"))
+    )
+    if min(tr.size, ta.size, t.size) < TONE_MIN_SAMPLES:
+        return None
+    rate, source = np.degrees(rate), "IMU"
+    if np.median(np.diff(tr)) <= np.median(np.diff(t)):
+        t, rate, source = tr, logged_rate, "RATE"
+    flying = log.flying_mask(t)
+    if flying is None:
+        return None
+    flying = flying & ~log.mode_mask(t, {COPTER_SYSTEMID}) & (t < (np.inf if lost is None else lost))
+    swept = log.times("SIDD")
+    error = np.abs(act - des)
+    run: list[tuple[float, float, float, float, float]] = []
+    for start in np.arange(t[0], t[-1] - BURST_WIN_S, TONE_STEP_S):
+        win, held, control = (slice(*np.searchsorted(x, [start, start + BURST_WIN_S])) for x in (t, ta, tr))
+        free = (
+            win.stop > win.start
+            and flying[win].all()
+            and not ((swept >= start) & (swept < start + BURST_WIN_S)).any()
+        )
+        # The whole motion bounds that of one frequency: skip the calm windows before the transform.
+        shook = free and float(np.std(rate[win])) >= TONE_BURST_DPS
+        tone = _tone(t[win], rate[win], floor=TONE_MIN_HZ) if shook else None
+        if (
+            tone is not None
+            and tone[0] >= BURST_MIN_HZ
+            and tone[1] >= TONE_BURST_DPS
+            and tone[2] >= BURST_SHARE
+            and tr[control].size > 1
+            and float(np.std(target[control])) <= TONE_TARGET_SHARE * tone[1]
+            and float(np.max(error[held], initial=0.0)) < LEAN_CRIT_DEG
+        ):
+            run.append((float(start), *tone, float(np.std(out[control]))))
+    if not run:
+        return None
+    peak = max(run, key=lambda r: r[2])
+    return _tone_report(
+        log, check_id, axis, run, peak, f"PID{letter}", f"ATC_RAT_{name}_", t, BURST_WIN_S, source
+    )
 
 
 def _tone_rank(run: list[tuple[float, float, float, float, float]]) -> tuple[bool, int, float]:
@@ -1518,17 +1596,19 @@ def _tone_report(
     pid: str,
     prefix: str,
     t: np.ndarray,
+    win_s: float = TONE_WIN_S,
+    source: str = "RATE",
 ) -> Finding:
     """The finding for a run of windows (start, Hz, rate rms, share, output rms) with an oscillating rate loop."""
     start, hz, size, share, drive = peak
-    sizes = _term_sizes(log, pid, start, hz)
+    sizes = _term_sizes(log, pid, start, hz, win_s)
     wing = "RATE_" in prefix or "2SRV_" in prefix
     lead = _lead_term(sizes)
     if "2SRV_" in prefix and lead == "P":
         lead = None  # there the P term is the feed-forward on the demanded rate
     logged = 1.0 / float(np.median(np.diff(t)))
     # A surface servo does not follow anything that could fold down.
-    real = hz if wing or logged >= TONE_TRUE_HZ else _unfolded_hz(log, axis, start, hz, size, logged)
+    real = hz if wing or logged >= TONE_TRUE_HZ else _unfolded_hz(log, axis, start, hz, size, logged, win_s)
     pace = (
         f"at about {hz:.1f} Hz"
         if real == hz
@@ -1543,7 +1623,7 @@ def _tone_report(
         k: f"{prefix}{k}" + (f" ({log.params[prefix + k]:.3g})" if prefix + k in log.params else "")
         for k in "PID"
     }
-    seconds = min(len(run) * TONE_WIN_S, run[-1][0] - run[0][0] + TONE_WIN_S)
+    seconds = win_s + sum(min(b[0] - a[0], win_s) for a, b in itertools.pairwise(run))
     text = (
         f"For about {seconds:.0f} s the {axis} rate swung back and forth {pace}, {size:.0f} deg/s rms at its worst, while "
         + ("the rate target" if wing else "neither the attitude target nor the rate target")
@@ -1562,6 +1642,16 @@ def _tone_report(
             f" Most of that output is the {lead} term ({pid}.{lead}: {sizes[lead]:.2g} rms, all three "
             f"{', '.join(f'{k} {v:.2g}' for k, v in sizes.items())}), so "
             f"{shown[lead]} is the first gain to lower."
+        )
+    if log.meta.vehicle_kind == "heli":
+        text += (
+            " A rotor out of balance or track shakes the helicopter too, but at the rotor's own speed (rpm / 60, in Hz) or that "
+            "times the number of blades: "
+            + (
+                f"at this frequency it could be the rotor only at {60 * real:.0f} rpm or less."
+                if real is not None
+                else "this log was recorded too slowly to tell the two apart by their frequency."
+            )
         )
     return make_finding(
         check_id,
@@ -1582,14 +1672,20 @@ def _tone_report(
         )
         + "repeat until it stops. "
         + (
+            "Log the fast attitude (LOG_BITMASK bit 0) to read the true frequency, and check the blade tracking and balance "
+            "if it is the rotor's. "
+            if log.meta.vehicle_kind == "heli" and real is None
+            else ""
+        )
+        + (
             "Check the control surfaces, horns and linkages for play first: a loose surface flutters at any gain."
             if wing
             else "Check for a loose battery, arm, mount or linkage first, and set up the harmonic notch filter: both let "
             "you keep more gain."
         ),
         time_start_s=run[0][0],
-        time_end_s=run[-1][0] + TONE_WIN_S,
-        message_types=[pid] if wing else ["RATE", "ATT", *([pid] if sizes else [])],
+        time_end_s=run[-1][0] + win_s,
+        message_types=[pid] if wing else [*dict.fromkeys([source, "RATE", "ATT"]), *([pid] if sizes else [])],
         samples={
             f"{axis}_rate_rms_dps": round(size, 1),
             f"{axis}_osc_hz": round(real or hz, 2),
@@ -1601,21 +1697,34 @@ def _tone_report(
 
 
 def _unfolded_hz(
-    log: FlightLog, axis: str, start: float, hz: float, size: float, logged: float
+    log: FlightLog,
+    axis: str,
+    start: float,
+    hz: float,
+    size: float,
+    logged: float,
+    win_s: float = TONE_WIN_S,
 ) -> float | None:
     """The true frequency of an oscillation logged too slowly, from its rate and its angle; None when ATT cannot say.
 
     Folding changes the frequency and not the sizes, and an angle that swings with an rms of A turns at 2 pi f A.
     """
     t, angle = log.series("ATT", axis.capitalize())
-    part = slice(*np.searchsorted(t, [start, start + TONE_WIN_S]))
+    part = slice(*np.searchsorted(t, [start, start + win_s]))
     t, angle = t[part], np.degrees(np.unwrap(np.radians(angle[part])))
-    if t.size < 2 or abs(float(np.median(np.diff(t))) * logged - 1.0) > 0.1:
-        return None  # logged at another pace, it folds to another frequency
-    swing = _tone(t, angle, hz)
+    if t.size < 2:
+        return None
+    pace = 1.0 / float(np.median(np.diff(t)))
+    same = abs(logged / pace - 1.0) <= 0.1
+    # Logged at another pace, it folds to another frequency: where that is known only if the one seen is the true one.
+    at = hz if same else abs(hz - round(hz / pace) * pace)
+    swing = _tone(t, angle, at) if at >= TONE_MIN_HZ else None
     if swing is None or swing[1] <= ANGLE_STEP_DEG:
         return None
-    return max(hz, size / (2 * math.pi * swing[1]))
+    true = size / (2 * math.pi * swing[1])
+    if not same:
+        return hz if abs(true / hz - 1.0) <= FOLD_MATCH else None
+    return max(hz, true)
 
 
 def _jump_level(t: np.ndarray, out: np.ndarray, min_s: float = NOISE_MIN_S) -> float | None:
@@ -1713,6 +1822,77 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
             "throttle_output_rms": round(level, 3),
             "hover_throttle": round(hover, 3),
             **({"throttle_osc_hz": round(tone, 2)} if tone is not None else {}),
+        },
+    )
+
+
+def _collective_bounce_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
+    """Helicopter: the height controller swings the collective up and down (BOUNCE_*)."""
+    from .vibration import _collective_swing_finding  # late: that check reads this module
+
+    if log.meta.vehicle_kind != "heli":
+        return None
+    t, out = log.series("CTUN", "ThO")
+    flying = log.flying_mask(t)
+    if flying is None:
+        return None
+    held = flying & log.mode_mask(t, ALTITUDE_MODES) & (t < (np.inf if lost is None else lost))
+    hover = float(np.median(out[held])) if held.any() else 0.0
+    if hover < THROTTLE_CARRYING:
+        return None
+    run: list[tuple[float, float, float]] = []
+    best = run
+    for start in np.arange(t[0], t[-1] - BURST_WIN_S, TONE_STEP_S):
+        win = slice(*np.searchsorted(t, [start, start + BURST_WIN_S]))
+        tone = _tone(t[win], out[win]) if held[win].all() else None
+        jolt = float(np.std(np.diff(out[win]))) / math.sqrt(2.0) / hover if tone is not None else 0.0
+        hit = tone is not None and tone[0] >= THROTTLE_TONE_HZ and jolt >= BOUNCE_G
+        run = [*run, (float(start), tone[0], jolt)] if tone is not None and hit else []
+        if len(run) > len(best):
+            best = run
+    if len(best) < BOUNCE_WINDOWS or _collective_swing_finding(log) is not None:
+        return None
+    start, end = best[0][0], best[-1][0] + BURST_WIN_S
+    during = out[(t >= start) & (t <= end)]
+    _, hz, jolt = max(best, key=lambda w: w[2])
+    name = log.param_name("PSC_D_ACC_P", "PSC_ACCZ_P", "ACCEL_Z_P")
+    default = HELI_ACCZ_P * (0.1 if name.startswith("PSC_D_") else 1.0)
+    gain = log.params.get(name)
+    high = gain is not None and gain > default * 1.01
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        BOUNCE_TITLE,
+        f"From t={start:.0f}s to t={end:.0f}s, in a mode that holds the height, the collective ran up and down between "
+        f"{during.min():.2f} and {during.max():.2f} of its travel (CTUN.ThO), {hz:.1f} times a second or faster, around a hover "
+        f"collective of {hover:.2f}: jolts of about {jolt:.1f} g. No pilot or gust does that. The vertical acceleration loop "
+        "answers what the accelerometer measures, so either its gain is too high or the rotor head shakes the helicopter up "
+        "and down."
+        + (
+            f" {name} is {gain:.3g}, above the {default:.3g} ArduPilot sets for helicopters."
+            if high
+            else f" {name} is {gain:.3g}, no more than the {default:.3g} ArduPilot sets for helicopters, so look at the rotor head first."
+            if gain is not None
+            else ""
+        ),
+        recommendation=(
+            f"Set {name} to {default:.3g} or less, and halve it with {name[:-1]}I if the collective still swings. "
+            if high
+            else ""
+        )
+        + "Check blade tracking and balance, the head's bearings and dampers, and the collective linkage for play"
+        + (
+            ", before you fly a mode that holds the height again."
+            if high
+            else f"; then halve {name} and {name[:-1]}I."
+        ),
+        time_start_s=start,
+        time_end_s=end,
+        message_types=["CTUN", "MODE"],
+        samples={
+            "collective_low": round(float(during.min()), 2),
+            "collective_high": round(float(during.max()), 2),
+            "collective_jolt_g": round(jolt, 2),
         },
     )
 

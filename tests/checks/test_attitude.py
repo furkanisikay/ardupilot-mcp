@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from ardupilot_mcp.checks.attitude import (
+    BOUNCE_TITLE,
     NOISE_TITLE,
     OSC_AT_LOSS,
     SLUGGISH_TITLE,
@@ -1688,6 +1689,66 @@ def test_a_motion_the_target_asks_for_or_the_controller_does_not_drive_is_not_an
     assert _tone_log(out=0.005) == []
     assert _tone_log(size=4.0) == []
     assert _tone_log(kind="plane") == []  # the lift motors are off
+
+
+def test_a_hard_shake_the_rate_log_folds_away_is_read_from_the_gyro():
+    # Helicopter 20039_0: 10 Hz of roll, which RATE at 10 Hz shows standing still and IMU at 25 Hz does not.
+    def found(hz=10.0, size=170.0, on=(20.0, 26.0), logged=25.0, other=0.0, **more):
+        times = [i / logged for i in range(int(40 * logged))]
+        held = [on[0] <= t < on[1] for t in times]
+        gyro = [
+            math.radians(size * math.sin(2 * math.pi * hz * t) + other * math.sin(2 * math.pi * 6.3 * t)) * h
+            for t, h in zip(times, held, strict=True)
+        ]
+        still = [0.0] * len(times)
+        return _tone_log(hz=10.0, IMU=build_series(0.0, logged, GyrX=gyro, GyrY=still), **more)
+
+    (f,) = found()
+    assert f.title == "Uncommanded roll oscillation" and f.severity == Severity.WARN
+    assert "10.0 Hz or faster (logged 25 times a second" in f.explanation
+    assert "too slowly to tell the two apart" in f.explanation and "LOG_BITMASK bit 0" in f.recommendation
+    assert "IMU" in f.evidence.message_types and abs(f.evidence.time_start_s - 20.0) <= 1.0
+    (f,) = found(hz=12.5, logged=400.0)
+    assert "about 12.3 Hz" in f.explanation and "the rotor only at 741 rpm or less" in f.explanation
+    (f,) = found(kind="copter")
+    assert "rotor" not in f.explanation
+    assert found(size=70.0) == []  # 50 deg/s rms: a gust or a loose part gets there too
+    assert found(other=120.0) == []  # two frequencies share the motion
+    assert found(hz=2.0) == []  # a pilot moves the stick this fast
+    assert found(on=(20.0, 20.5)) == []  # one jolt
+    assert found(kind="plane") == []
+    assert found(SIDD=build_series(0.0, 10.0, Targ=[0.0] * 400)) == []
+
+
+def test_a_collective_that_swings_while_the_height_is_held_names_the_vertical_gain_or_the_rotor_head():
+    def found(size=0.12, hz=3.7, on=(20.0, 28.0), mode=2, kind="heli", **params):
+        out = [
+            0.6 + size * math.sin(2 * math.pi * hz * i / 10) * (on[0] <= i / 10 < on[1]) for i in range(400)
+        ]
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=out),
+            "ATT": build_series(
+                0.0,
+                10.0,
+                **dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * 400),
+            ),
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params=params or {"ACCEL_Z_P": 0.5}, vehicle_kind=kind)
+        return [f for f in AttitudeTrackingCheck().run(log) if f.title == BOUNCE_TITLE]
+
+    (f,) = found()  # forum log 17026_0
+    assert f.severity == Severity.WARN and "ACCEL_Z_P is 0.5, above the 0.28" in f.explanation
+    assert f.recommendation.startswith("Set ACCEL_Z_P to 0.28 or less")
+    (f,) = found(PSC_ACCZ_P=0.28)  # forum log 53539_0: blade tracking, not the gain
+    assert "look at the rotor head first" in f.explanation and f.recommendation.startswith(
+        "Check blade tracking"
+    )
+    assert "above the 0.028" in found(PSC_D_ACC_P=0.05)[0].explanation  # its unit from 4.7 on
+    assert found(size=0.05) == [] and found(hz=0.5) == [] and found(on=(20.0, 21.0)) == []
+    assert found(mode=0) == []  # Stabilize: the pilot's own collective
+    assert found(kind="copter") == []
 
 
 def _wing_log(hz=3.4, size=15.0, out=8.0, windows=6, mode=5, **params):
