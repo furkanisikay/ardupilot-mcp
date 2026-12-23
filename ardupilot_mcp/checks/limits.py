@@ -61,16 +61,22 @@ SRC_VELXY_FLOW = 5
 # 4.6.3), so a high WPNAV_SPEED on a low WPNAV_ACCEL needs WPNAV_SPEED^2 / (2 x WPNAV_ACCEL) to stop and swings as wide at a
 # corner. The defaults need 20 m. Design choice: WIDE_STOP_M or more, and OFF_PATH_M (or WPNAV_RADIUS, which allows as
 # much) off every leg of the mission for OFF_PATH_S in AUTO. Of 63 forum copters with a mission in the log six need
-# that much and three also left the path: 48069_1 (labelled so, 144 m) and both logs of 146624.
+# that much and one also left the path: 48069_1 (labelled so, 144 m, 38 m beside its splines).
 WIDE_STOP_M, OFF_PATH_M, OFF_PATH_S = 80.0, 15.0, 3.0
 ON_PATH_M, FLOWN_MS, FIX_3D = 5.0, 1.0, 3
 AUTO = {3}
-NAV_POINTS = {16, 18, 19, 82}  # WAYPOINT, LOITER_TURNS, LOITER_TIME, SPLINE_WAYPOINT
+# WAYPOINT, LOITER_UNLIM, LOITER_TURNS, LOITER_TIME, LAND, SPLINE_WAYPOINT; RTL flies the last leg, home.
+LOITER_TURNS, RTL, SPLINE = 18, 20, 82
+NAV_POINTS = {16, 17, LOITER_TURNS, 19, 21, SPLINE}
+# A spline leg is a cubic with these velocities at its ends (AC_WPNav.cpp, Copter-3.6.10; SplineCurve.cpp, Copter-4.6.3), read as SPLINE_STEPS lines.
+SPLINE_FACTOR, SPLINE_STEPS = 4.0, 20
 M_PER_DEG = 111319.5
 
 # --- Landing: the first stick input in LAND with LAND_REPOSITION 1 sets land_repo_active, and precision landing stays off
 # until the next landing (Mode::land_run_horizontal_control, ArduCopter/mode.cpp, Copter-4.0.7; LogEvent 73).
 EV_LAND_REPO_ACTIVE = 73
+# PLND_OPTIONS (AC_PrecLand, Copter-4.3.8 and 4.6.3): with this bit precision landing comes back when the stick is let go.
+PLND_AFTER_REPOSITION = 2
 
 # --- Attitude lost at zero throttle: in STABILIZE the mixer may spend about hover x ATC_THR_MIX_MAN on roll and pitch with
 # the stick down (AC_AttitudeControl_Multi::get_throttle_avg_max), and at the stick's bottom the motors only idle unless
@@ -96,6 +102,7 @@ SERVO_PAIRS = (
     (73, 74, "left throttle", "right throttle"),
 )
 PAIR_MOVED_US = 20.0
+THROTTLE, LEFT_THROTTLE = 70, 73
 
 
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
@@ -196,20 +203,24 @@ def slow_input_shaping(log: FlightLog) -> list[Finding]:
         return []
     flown = _in_flight(log, t, STICK_LEAN_MODES)
     best: tuple[float, float, float, float, str] | None = None  # held, start, asked, got, axis
-    sticks = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2))
-    for (axis, map_param, default), target in zip(sticks, targets, strict=True):
+    sticks = []
+    for axis, map_param, default in (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2)):
         stick = _stick(log, t, map_param, default)
         if stick is None or not 0.0 < stick[1] < 1.0:
-            continue
+            return []
         x, centre = stick
-        asked = np.where(x > centre, (x - centre) / (1 - centre), (x - centre) / centre) * lean_max
+        travel = np.where(x > centre, (x - centre) / (1 - centre), (x - centre) / centre)
+        sticks.append((axis, travel * lean_max))
+    # SIMPLE mode turns the stick into the heading at take-off, so a roll stick may lean the copter in pitch: the whole lean counts.
+    lean, wanted = np.hypot(*targets), np.hypot(sticks[0][1], sticks[1][1])
+    for (axis, asked), target in zip(sticks, targets, strict=True):
         for side in (1.0, -1.0):
             for i, j in _runs(flown & (side * asked >= STICK_LEAN_DEG)):
                 held = float(t[j - 1] - t[i])
                 settled = np.arange(i, j)[t[i:j] >= t[i] + STICK_SETTLE_S]
                 if held < STICK_HELD_S or not settled.size:
                     continue
-                share = float(np.median(target[settled] / asked[settled]))
+                share = float(np.median(lean[settled] / wanted[settled]))
                 if share < TARGET_SHARE and (best is None or held > best[0]):
                     want, got = float(np.median(asked[settled])), float(np.median(target[settled]))
                     best = (held, float(t[i]), want, got, axis)
@@ -235,16 +246,17 @@ def slow_input_shaping(log: FlightLog) -> list[Finding]:
     ]
 
 
-def _on_optical_flow(log: FlightLog) -> bool:
-    """Whether the EKF in use is set to take its horizontal velocity from optical flow."""
+def _on_optical_flow(log: FlightLog, start: float) -> bool:
+    """Whether the EKF in use takes its horizontal velocity from optical flow at ``start`` (XKFS.SS: the source set in use)."""
     p = log.params
     if not (p.get("FLOW_TYPE") or p.get("FLOW_ENABLE")):
         return False
     if p.get("AHRS_EKF_TYPE", 3) == 2:
         return p.get("EK2_GPS_TYPE") == GPS_TYPE_NONE
-    return p.get("EK3_GPS_TYPE") == GPS_TYPE_NONE or any(
-        p.get(f"EK3_SRC{i}_VELXY") == SRC_VELXY_FLOW for i in (1, 2, 3)
-    )
+    ts, source = log.series("XKFS", "SS")
+    before = source[ts <= start]
+    used = int(before[-1]) + 1 if before.size else 1
+    return p.get("EK3_GPS_TYPE") == GPS_TYPE_NONE or p.get(f"EK3_SRC{used}_VELXY") == SRC_VELXY_FLOW
 
 
 def _ceiling(
@@ -270,7 +282,7 @@ def _ceiling(
     name = log.param_name("RNGFND1_MAX", "RNGFND1_MAX_CM", "RNGFND_MAX_CM")
     reach = float(p.get(name, 0.0)) / (100.0 if name.endswith("_CM") else 1.0)
     field = next((f for f in ("Dist", "Dist1") if f in log.fields("RFND")), None)
-    if not reach or field is None or not _on_optical_flow(log):
+    if not reach or field is None or not _on_optical_flow(log, start):
         return None
     limit = max(FLOW_RANGE_SHARE * reach - FLOW_RANGE_MARGIN_M, 1.0)
     tr, dist = log.series("RFND", field, min(log.instances("RFND"), default=None))
@@ -342,20 +354,53 @@ def climb_stopped_at_ceiling(log: FlightLog) -> list[Finding]:
     return []
 
 
+def _legs(points: np.ndarray, spline: list[bool]) -> np.ndarray:
+    """The mission's way as straight lines, in metres: a leg to a spline waypoint is read along its curve."""
+    way = [points[0]]
+    leaves = np.zeros(2)  # the velocity with which the vehicle comes to the start of the leg
+    for k in range(1, len(points)):
+        a, b = points[k - 1], points[k]
+        if not spline[k]:
+            leaves = b - a
+            way.append(b)
+            continue
+        after = points[k + 1] if k + 1 < len(points) else b
+        arrives = after - (a if k + 1 < len(points) and spline[k + 1] else b)
+        speeds, most = np.hypot(*leaves) + np.hypot(*arrives), SPLINE_FACTOR * np.hypot(*(b - a))
+        scale = most / speeds if speeds > most else 1.0
+        for u in np.linspace(0.0, 1.0, SPLINE_STEPS + 1)[1:]:
+            curve = (2 * u**3 - 3 * u**2 + 1) * a + (3 * u**2 - 2 * u**3) * b
+            way.append(curve + scale * ((u**3 - 2 * u**2 + u) * leaves + (u**3 - u**2) * arrives))
+        leaves = arrives
+    return np.array(way)
+
+
 def _off_path(log: FlightLog, t: np.ndarray, lat: np.ndarray, lng: np.ndarray) -> np.ndarray | None:
     """Distance (m) to the nearest leg of the mission in the log, or None without two legs."""
     items = {int(c["CNum"]): c for c in log.get("CMD") if isinstance(c.get("CNum"), (int, float))}
-    points = [
-        (float(c["Lat"]), float(c["Lng"]))
+    home = items.get(0)
+    legs_to = [
+        home if c.get("CId") == RTL and home else c
         for _, c in sorted(items.items())
-        if c.get("CId") in NAV_POINTS and (c.get("Lat") or c.get("Lng"))
+        if c.get("CId") in NAV_POINTS or c.get("CId") == RTL
     ]
+    legs_to = [c for c in legs_to if c.get("Lat") or c.get("Lng")]
+    points = [(float(c["Lat"]), float(c["Lng"])) for c in legs_to]
     if len(points) < 3 or not t.size:
         return None
     scale = np.array([M_PER_DEG, M_PER_DEG * np.cos(np.radians(points[0][0]))])
-    legs = (np.array(points) - points[0]) * scale
+    metres = (np.array(points) - points[0]) * scale
+    legs = _legs(metres, [c.get("CId") == SPLINE for c in legs_to])
     at = (np.stack([lat, lng], axis=1) - points[0]) * scale
     nearest = np.full(t.shape, np.inf)
+    default = log.param_name("CIRCLE_RADIUS_M", "CIRCLE_RADIUS")
+    usual = float(log.params.get(default, 10.0)) / (1.0 if default == "CIRCLE_RADIUS_M" else 100.0)
+    for c, centre in zip(legs_to, metres, strict=True):
+        if (
+            c.get("CId") == LOITER_TURNS
+        ):  # flown around the point, at the radius of the item or of CIRCLE_RADIUS
+            around = abs(float(c.get("Prm3") or 0.0)) or usual
+            nearest = np.minimum(nearest, np.maximum(np.hypot(*(at - centre).T) - around, 0.0))
     for a, b in zip(legs, legs[1:], strict=False):
         leg = b - a
         length2 = float(leg @ leg)
@@ -400,7 +445,7 @@ def wide_mission_corners(log: FlightLog) -> list[Finding]:
             f"{p[speed_name]:g} asks for {speed:.1f} m/s and {accel_name} {p[accel_name]:g} allows {accel:.2g} m/s/s to change it, so "
             f"the vehicle needs {stop:.0f} m to stop and swings as wide at a corner (20 m with the defaults of current firmware). Wind and a GPS "
             "error move the track as well.",
-            recommendation=f"Raise {accel_name} (current firmware comes with 2.5 m/s/s) or lower {speed_name}, and keep obstacles further from "
+            recommendation=f"Raise {accel_name} (current firmware comes with {'2.5 m/s/s' if accel_name == 'WP_ACC' else '250 cm/s/s'}) or lower {speed_name}, and keep obstacles further from "
             "the corners than that. Where it has to fly a corner exactly, give the waypoint a delay of a second: "
             "then it stops there.",
             time_start_s=float(t[away][0]),
@@ -418,8 +463,12 @@ def wide_mission_corners(log: FlightLog) -> list[Finding]:
 
 def precision_landing_given_up(log: FlightLog) -> list[Finding]:
     """Copter: a stick input in LAND started repositioning and switched precision landing off."""
-    if not log.params.get("PLND_ENABLED"):
+    options = log.params.get("PLND_OPTIONS")
+    if not log.params.get("PLND_ENABLED") or int(options or 0) & PLND_AFTER_REPOSITION:
         return []
+    _, acquired = log.series("PL", "TAcq")
+    if acquired.size and not acquired.any():
+        return []  # it never saw the target, so there was nothing to give up
     events = [float(e["timestamp"]) for e in log.get("EV") if e.get("Id") == EV_LAND_REPO_ACTIVE]
     at = [t for t in events if log.was_armed_at(t)]
     if not at:
@@ -434,8 +483,15 @@ def precision_landing_given_up(log: FlightLog) -> list[Finding]:
             "the dead zone does that, also a spike of a single sample on the RC channel, and from then on the vehicle "
             "does not steer for the precision landing target until the next landing.",
             recommendation="If you did not touch the sticks, look for spikes on the roll and pitch channels (RCIN) and check the "
-            "receiver's wiring. Set LAND_REPOSITION to 0 to let precision landing finish whatever the sticks do, or "
-            "widen RCn_DZ on both channels.",
+            "receiver's wiring, or widen RCn_DZ on both channels. "
+            + (
+                ""
+                if options is None
+                else f"With PLND_OPTIONS {int(options) | PLND_AFTER_REPOSITION} the precision landing takes over again when you let go of "
+                "the stick. "
+            )
+            + "LAND_REPOSITION 0 lets it finish whatever the sticks do, but then you cannot steer clear of an obstacle in LAND "
+            "without leaving the mode.",
             time_start_s=at[0],
             message_types=["EV", "PARM"],
             samples={"times": float(len(at)), "land_reposition": float(log.params.get("LAND_REPOSITION", 1))},
@@ -466,7 +522,10 @@ def attitude_lost_at_zero_throttle(log: FlightLog) -> list[Finding]:
     driven = np.max(
         [(on_motor_range(log, c, v) - low) / (high - low) for c, v in zip(chans, pwm, strict=True)], axis=0
     )
+    stopped = log.interlock_stops() + log.motor_stops()  # a switch took the motors away, not the stick
     for i, _ in _runs(error > LOST_DEG):
+        if any(a - LOST_WITHIN_S <= t[i] <= b for a, b in stopped):
+            continue
         level = np.flatnonzero((error[:i] <= LEVEL_DEG) & (t[:i] >= t[i] - LOST_WITHIN_S))
         if not level.size or not flown[level[-1]] or height[level[-1]] < ALOFT_M:
             continue
@@ -522,8 +581,12 @@ def half_a_servo_pair(log: FlightLog) -> list[Finding]:
         is_left = functions[have[0]] == left
         here, missing = (left_name, right_name) if is_left else (right_name, left_name)
         wanted = right if is_left else left
-        _, pwm = log.series("RCOU", f"C{have[0]}")
-        moved = float(np.ptp(pwm)) if pwm.size else 0.0
+        to, pwm = log.series("RCOU", f"C{have[0]}")
+        flying = log.flying_mask(to)
+        pwm = pwm[(pwm > 0) & (flying if flying is not None else True)]
+        # A plane with a throttle output (70) flies on that one: a lone 73 or 74 may be left over.
+        spare = left == LEFT_THROTTLE and THROTTLE in functions.values()
+        moved = float(np.ptp(pwm)) if pwm.size and not spare else 0.0
         note = (
             f" SERVO{have[0]} moved over {moved:.0f} us in this log, so the mixer was at work and its other half had no output."
             if moved >= PAIR_MOVED_US

@@ -214,6 +214,9 @@ ROLL_SCALER_MIN = 0.1
 # elevator servo plug) have it, at 3.4, 3.7 and 1.6 times AIRSPEED_MIN; the next ones are at 1.2 times or less, and those stalled.
 NOSE_FALLS_TITLE = "Nose falls against full up elevator"
 DIVE_OUT, DIVE_MIN_DPS, DIVE_S, DIVE_DEG, DIVE_SPEED = 0.5, 5.0, 1.0, 15.0, 1.5
+# AIRSPEED_MIN still at the firmware's value (AIRSPEED_FBW_MIN 9, ArduPlane/config.h) says nothing about this plane's stall. Design choice: past
+# FACTORY_SPEED times it no wing is still stalled in level flight.
+AIRSPEED_MIN_FACTORY, FACTORY_SPEED = 9.0, 3.0
 # Design choice: ailerons that bring the roll back to its target within ROLL_BACK_S, for a second, work; what turned the plane
 # (a wake, a gust) was only stronger for a moment.
 ROLL_BACK_S, ROLL_BACK_DEG = 4.0, 10.0
@@ -961,6 +964,16 @@ def _nose_rises_finding(log: FlightLog) -> Finding | None:
     return None
 
 
+def _stall_bounds(
+    log: FlightLog, vmin_name: str, vmin: float, slowest: float, during: np.ndarray
+) -> tuple[float, float, bool]:
+    """(g the wing carried at the times ``during``, g it can carry at ``slowest``, whether AIRSPEED_MIN is too much of a guess to say so)."""
+    ti, lift = log.series("IMU", "AccZ", min(log.instances("IMU"), default=None))
+    carried = float(np.median(np.abs(np.interp(during, ti, lift)))) / GRAVITY_MSS if ti.size else np.nan
+    factory = log.param_defaults().get(vmin_name, AIRSPEED_MIN_FACTORY)
+    return carried, (slowest / vmin) ** 2, vmin == factory and slowest < FACTORY_SPEED * vmin
+
+
 def _nose_falls_finding(log: FlightLog) -> Finding | None:
     """Plane: far above its stall speed the nose drops while the elevator is held up."""
     vmin_name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
@@ -995,16 +1008,25 @@ def _nose_falls_finding(log: FlightLog) -> Finding | None:
             continue
         held = (t >= iv.start_s) & (t <= iv.end_s)
         no_wind = types == ["GPS"]
+        slowest = float(np.nanmin(speed[held]))
+        carried, could, guess = _stall_bounds(log, vmin_name, vmin, slowest, t[held])
+        heavy = carried >= could
         return make_finding(
             "calibration",
-            Severity.WARN if no_wind else Severity.CRITICAL,
+            Severity.WARN if no_wind or guess or heavy else Severity.CRITICAL,
             NOSE_FALLS_TITLE,
             f"From t={iv.start_s:.1f}s the autopilot held the elevator up (AETR.Elev, a median {float(np.median(up[held])) * 100:.0f}% of "
             f"full travel), yet within {iv.duration_s:.1f} s the nose fell from {nose[0]:+.0f} to {nose[1]:+.0f} deg, with "
-            f"{asked[1]:+.0f} deg demanded. The plane flew at {float(np.nanmin(speed[held])):.0f} m/s or more, {vmin_name} is {vmin:.0f} m/s: "
+            f"{asked[1]:+.0f} deg demanded. The plane flew at {slowest:.0f} m/s or more, {vmin_name} is {vmin:.0f} m/s: "
             + (
                 "a speed over the ground, so rule out a strong tailwind first. Otherwise this is no stall, and the elevator"
                 if no_wind
+                else f"but the wing carried {carried:.1f} g and can carry {could:.1f} g at that speed, so it may have stalled in the "
+                "pull-up. Otherwise the elevator"
+                if heavy
+                else "but that is the firmware's own value, not one measured on this plane. If this plane stalls near the speed it flew, "
+                "this was a stall. Otherwise the elevator"
+                if guess
                 else "far too fast for a stall. So the elevator"
             )
             + " did not do what it was told: a servo, horn or linkage that let go or stalled against the air, a surface or "
@@ -1173,12 +1195,10 @@ def _roll_unanswered_finding(log: FlightLog) -> Finding | None:
         return None
     a, b, moved = min(runs, key=lambda r: r[2])
     during = (t >= t[a]) & (t <= t[b])
-    ti, lift = log.series("IMU", "AccZ", min(log.instances("IMU"), default=None))
-    load = np.abs(np.interp(t[during], ti, lift)) / GRAVITY_MSS if ti.size else np.full(during.sum(), np.nan)
     slowest = float(np.nanmin(speed[during]))
-    carried, could = float(np.median(load)), (slowest / vmin) ** 2
+    carried, could, guess = _stall_bounds(log, vmin_name, vmin, slowest, t[during])
     no_wind = types == ["GPS"]
-    no_stall = not no_wind and slowest >= DIVE_SPEED * vmin and carried < could
+    no_stall = not no_wind and not guess and slowest >= DIVE_SPEED * vmin and carried < could
     sensor = types == ["ARSP"]
     if no_stall and sensor:  # a blocked tube reads fast in a stall: GPS less wind has to agree
         second, _, others = _plane_speed(log, t[during], use_sensor=False)
@@ -1189,6 +1209,13 @@ def _roll_unanswered_finding(log: FlightLog) -> Finding | None:
     used, fast = float(np.median(np.abs(out[during]))), 1 / float(np.median(small[during]))
     start, end = (float(wrap_180(bank[k : k + 1])[0]) for k in (a, b))
     times = len({run[0] for run in runs})
+    # The furthest it went against them, and whether they brought it back after all.
+    side = 1.0 if out[a] > 0 else -1.0
+    worst = a + int(np.argmin(bank[a : b + 1] * side))
+    swing = float(bank[a] - bank[worst]) * side
+    swung = moved > -ROLL_BANK_DEG and swing >= max(ROLL_BACK_DEG, ROLL_BACK_DEG - moved)
+    later = (t > t[worst]) & (t <= t[b] + ROLL_BACK_S)
+    back = swung and bool(intervals_above(t[later], -np.abs(error[later]), -ROLL_BACK_DEG, 1.0))
     return make_finding(
         "calibration",
         # A speed worked out from a wind estimate can be off, most of all soon after take-off.
@@ -1205,9 +1232,19 @@ def _roll_unanswered_finding(log: FlightLog) -> Finding | None:
         + (
             f"rolled {-moved:.0f} deg the other way"
             if round(moved) < 0
-            else f"rolled only {moved:.0f} deg the way they ask"
+            else f"rolled only {abs(moved):.0f} deg the way they ask"
         )
         + f", from {start:+.0f} to {end:+.0f} deg of bank."
+        + (
+            f" In between it went {swing:.0f} deg against them, to {float(wrap_180(bank[worst : worst + 1])[0]):+.0f} deg."
+            if swung
+            else ""
+        )
+        + (
+            " Then they brought it to its target after all, so a gust or a wake that was stronger for a moment fits as well."
+            if back
+            else ""
+        )
         + (f" The log has {times} such moments." if times > 1 else "")
         + f" The plane flew at {slowest:.0f} m/s or more, {vmin_name} is {vmin:.0f} m/s; the speed is {source}. "
         + (

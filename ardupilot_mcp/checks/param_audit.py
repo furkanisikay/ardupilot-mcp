@@ -1025,7 +1025,8 @@ class ParamAuditCheck(Check):
             out.extend(attitude_lost_at_zero_throttle(log))
         if log.meta.vehicle_kind == "plane":
             out.extend(half_a_servo_pair(log))
-        out.extend(far_outside_range(log, " ".join(f.title for f in out)))
+        told = [f.title + (f.explanation if f.severity is Severity.CRITICAL else "") for f in out]
+        out.extend(far_outside_range(log, " ".join(told)))
         return out
 
     def _compassless_yaw_source(self, p: dict[str, float], log: FlightLog) -> list[Finding]:

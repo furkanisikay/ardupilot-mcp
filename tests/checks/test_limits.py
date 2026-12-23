@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ardupilot_mcp.checks.limits import _legs
 from ardupilot_mcp.checks.param_audit import ParamAuditCheck
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, make_flight_log
@@ -87,6 +88,13 @@ def test_a_lean_target_that_crawls_after_the_stick():
     assert not _titles(_stick_and_target(0.3, 0.04), "ATC_INPUT_TC")
 
 
+def test_a_stick_turned_by_simple_mode_is_answered_on_the_other_axis():
+    log = _stick_and_target(1.2, 0.0)
+    att = log._tables["ATT"].cols
+    att["DesPitch"] = np.where((np.arange(200) > 50) & (np.arange(200) < 100), 11.0, 0.0)
+    assert not [f for f in _titles(log, "ATC_INPUT_TC") if f.severity is not Severity.INFO]
+
+
 FENCE = {
     "FENCE_ENABLE": 1.0,
     "FENCE_TYPE": 7.0,
@@ -130,6 +138,11 @@ def test_climb_stopped_by_the_height_limit_of_optical_flow():
     assert not _titles(
         _climb({**params, "EK3_SRC1_VELXY": 3.0}, top=27.0, extra=rangefinder), "Climb stopped"
     )
+    # The second source set navigates on flow, and only where XKFS says that it is in use.
+    second = {**params, "EK3_SRC1_VELXY": 3.0, "EK3_SRC2_VELXY": 5.0}
+    in_use = {**rangefinder, "XKFS": build_series(0, 1.0, SS=np.ones(60))}
+    assert not _titles(_climb(second, top=27.0, extra=rangefinder), "Climb stopped")
+    assert _titles(_climb(second, top=27.0, extra=in_use), "Climb stopped")
     low = {**params, "RNGFND1_MAX_CM": 200.0}  # a limit of 1 m, and the rangefinder reads 2.5 m
     above = {"RFND": build_series(0, RATE, Dist=np.full(600, 2.5))}
     assert not _titles(_climb(low, top=2.5, extra=above), "Climb stopped")
@@ -144,7 +157,17 @@ def test_a_stick_input_ends_the_precision_landing():
     )  # a pilot moving the landing point
 
 
-def _stick_down(throttle, motors):
+def test_a_precision_landing_that_comes_back_or_never_saw_its_target_was_not_given_up():
+    event = {"EV": [{"TimeUS": 51_000_000, "Id": 73}]}
+    params = {"PLND_ENABLED": 1.0, "LAND_REPOSITION": 1.0, "PLND_OPTIONS": 1.0}
+    (f,) = _titles(_log(event, params, mode=9), "LAND_REPOSITION")
+    assert "PLND_OPTIONS 3" in f.recommendation
+    assert not _titles(_log(event, {**params, "PLND_OPTIONS": 2.0}, mode=9), "LAND_REPOSITION")
+    unseen = {**event, "PL": build_series(0, RATE, TAcq=np.zeros(600))}
+    assert not _titles(_log(unseen, params, mode=9), "LAND_REPOSITION")
+
+
+def _stick_down(throttle, motors, events=()):
     n = 300
     t = np.arange(n) / RATE
     error = np.interp(t, [20.0, 21.0], [0.0, 90.0])
@@ -157,6 +180,7 @@ def _stick_down(throttle, motors):
         ),
         "RCOU": build_series(0, RATE, **{f"C{k}": np.where(t > 18, motors, 1400.0) for k in range(1, 5)}),
         "BARO": build_series(0, RATE, Alt=np.interp(t, [2.0, 10.0], [0.0, 40.0])),
+        "EV": [{"TimeUS": int(s * 1e6), "Id": i} for s, i in events],
     }
     params = {
         "FRAME_CLASS": 1.0,
@@ -176,6 +200,12 @@ def test_attitude_lost_with_the_throttle_closed_in_stabilize():
     assert not _titles(
         _stick_down(0.0, 1800.0), "zero throttle"
     )  # the motors did push, and it turned over all the same
+
+
+def test_motors_stopped_by_a_switch_are_not_lost_to_the_stick():
+    assert not _titles(_stick_down(0.0, 1000.0, [(19.8, 56)]), "zero throttle")  # interlock off
+    assert not _titles(_stick_down(0.0, 1000.0, [(19.8, 54)]), "zero throttle")  # emergency stop
+    assert _titles(_stick_down(0.0, 1000.0, [(5.0, 54), (8.0, 55)]), "zero throttle")  # long since cleared
 
 
 def test_oneshot125_outputs_are_read_at_full_width():
@@ -199,6 +229,68 @@ def test_half_a_servo_pair_has_no_output_for_the_other_half():
     assert not _titles(
         _log(moving, {"SERVO9_FUNCTION": 41.0}, kind="ArduPlane"), "No output for the"
     )  # not a pair
+
+
+def test_half_a_pair_that_only_starts_up_or_is_left_over_is_a_note():
+    start = {"RCOU": build_series(0, RATE, C9=np.where(np.arange(100) < 5, 0.0, 1500.0))}
+    (f,) = _titles(_log(start, {"SERVO9_FUNCTION": 76.0}, kind="ArduPlane"), "No output for the")
+    assert f.severity is Severity.INFO
+    moving = {"RCOU": build_series(0, RATE, C9=np.linspace(1000.0, 1800.0, 100))}
+    params = {"SERVO9_FUNCTION": 73.0, "SERVO3_FUNCTION": 70.0}
+    (f,) = _titles(_log(moving, params, kind="ArduPlane"), "No output for the")
+    assert f.severity is Severity.INFO
+
+
+def _mission(items, track, **params):
+    """WPNAV_ACCEL 50 with 12 m/s; ``items`` are (command, north, east, Prm3), home first, ``track`` (north, east)."""
+    deg = 1.0 / 111319.5
+    messages = {
+        "CMD": [
+            {"TimeUS": 0, "CNum": k, "CId": c, "Lat": y * deg + 1e-9, "Lng": x * deg, "Prm3": r}
+            for k, (c, y, x, r) in enumerate(items)
+        ],
+        "GPS": build_series(
+            0,
+            2.0,
+            Status=[3] * len(track),
+            Lat=[y * deg for y, _ in track],
+            Lng=[x * deg for _, x in track],
+            Spd=[10.0] * len(track),
+        ),
+    }
+    return _titles(
+        _log(messages, {"WPNAV_SPEED": 1200.0, "WPNAV_ACCEL": 50.0, **params}, mode=3), "WPNAV_ACCEL is low"
+    )
+
+
+def test_every_kind_of_leg_belongs_to_the_mission():
+    out = [(0.0, x) for x in range(0, 300, 5)] + [(y, 300.0) for y in range(0, 300, 5)]
+    corner = [(16, 0.0, 0.0, 0.0), (16, 0.0, 300.0, 0.0), (16, 300.0, 300.0, 0.0)]
+    back = [(300.0 - s, 300.0 - s) for s in range(0, 300, 4)]
+    assert not _mission([*corner, (21, 0.0, 0.0, 0.0)], out + back)  # 146624_0: LAND at the start
+    assert not _mission([*corner, (20, 0.0, 0.0, 0.0)], out + back)  # RTL
+    (f,) = _mission(corner, out + back)
+    assert "250 cm/s/s" in f.recommendation
+    ring = [(40.0 * np.sin(a), 300.0 + 40.0 * np.cos(a)) for a in np.linspace(0.0, 12.0, 100)]
+    turns = [corner[0], corner[2], (18, 0.0, 300.0, 40.0)]
+    way = [(300.0 - y, 300.0) for y in range(0, 260, 5)]
+    assert not _mission(turns, way + ring)
+    assert _mission([*turns[:2], (18, 0.0, 300.0, 0.0)], way + ring)  # CIRCLE_RADIUS 10 m by default
+    assert not _mission([*turns[:2], (18, 0.0, 300.0, 0.0)], way + ring, CIRCLE_RADIUS=4000.0)
+
+
+def test_a_spline_leg_is_measured_along_its_curve():
+    square = [
+        (82, y, x, 0.0) for y, x in ((0.0, 0.0), (0.0, 200.0), (200.0, 200.0), (200.0, 0.0), (0.0, 0.0))
+    ]
+    points = np.array([(y, x) for _, y, x, _ in square])
+    track = [tuple(p) for p in _legs(points, [True] * 5)]
+    straight = np.array(
+        [np.interp(np.arange(0, 100), np.arange(0, 101, 5), [p[k] for p in track[20:41]]) for k in (0, 1)]
+    ).T
+    assert max(y for y, _ in track) > 220.0  # it swings out of the square
+    assert not _mission(square, [*track[:20], *map(tuple, straight), *track[41:]])
+    assert _mission([(16, *p[1:]) for p in square], [*track[:20], *map(tuple, straight), *track[41:]])
 
 
 def _corner(accel, beside, radius=200.0):
