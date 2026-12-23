@@ -85,6 +85,11 @@ LEGACY_INSTANCES: dict[str, tuple[str, tuple[str, ...]]] = {
     },
 }
 
+#: RATE is in deg/s since Copter-3.4 / ArduPlane-3.7.0; before that DataFlash::Log_Write_Rate multiplied
+#: the gyro by AC_ATTITUDE_CONTROL_DEGX100 (ArduPlane-3.6.0). Its size over the gyro's is then 100 instead of
+#: 1: design choice, the geometric middle of the two.
+CENTIDEGREE_RATIO = 10.0
+
 
 @dataclass
 class LogMeta:
@@ -241,6 +246,7 @@ class FlightLog:
             self._tables[mtype] = _Table(cols, n)
         #: Base names whose instances were folded in from pre-4.1 per-instance messages.
         self.merged_legacy: dict[str, list[str]] = self._merge_legacy_instances()
+        self._scale_centidegree_rates()
         self._rebase_times()
 
     # -- construction helpers ------------------------------------------------
@@ -278,6 +284,40 @@ class FlightLog:
             self._instance_fields[base] = field_name
             merged[base] = [m for _, m in present]
         return merged
+
+    def _scale_centidegree_rates(self) -> None:
+        """Bring RATE to deg/s in logs whose firmware wrote it in centidegrees per second.
+
+        Decided from the log itself, not from the version text (often missing or edited): the
+        measured rates (RATE.R/P/Y) and the gyro (IMU.Gyr*, rad/s) are the same quantity.
+        """
+        rate, imu = self._tables.get("RATE"), self._tables.get("IMU")
+        pairs = (("R", "GyrX"), ("P", "GyrY"), ("Y", "GyrZ"))
+        if rate is None or imu is None:
+            return
+        if any(r not in rate.cols or g not in imu.cols for r, g in pairs):
+            return
+
+        # The gyro at the moments RATE was logged: RATE may cover only the flight, IMU the whole log.
+        known = np.isfinite(imu.t)
+        if not known.any():
+            return
+        order = np.argsort(imu.t[known], kind="stable")
+        measured, gyro = [], []
+        for r, g in pairs:
+            col = imu.cols[g][known][order].astype(float)
+            measured.append(np.abs(rate.cols[r].astype(float)))
+            gyro.append(np.abs(np.degrees(np.interp(rate.t, imu.t[known][order], col))))
+        both = np.isfinite(measured) & np.isfinite(gyro)
+        if not both.any():
+            return
+        gyro_dps = float(np.median(np.array(gyro)[both]))
+        if gyro_dps <= 0.0 or float(np.median(np.array(measured)[both])) < CENTIDEGREE_RATIO * gyro_dps:
+            return
+        for k in ("RDes", "R", "PDes", "P", "YDes", "Y"):
+            if k in rate.cols and rate.cols[k].dtype != object:
+                rate.cols[k] = rate.cols[k] / 100.0
+                rate.int_cols.discard(k)
 
     #: High-rate flight-controller messages that reliably carry the boot clock.
     #: Used to anchor the flight duration so a message family on a *different*

@@ -443,6 +443,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- RATE of old firmware (ArduPlane before 3.7, Copter before 3.4) is in centidegrees per second and is now read as such; a slow
+  turn of 8 deg/s used to look like a spin of 800.
 - The firmware's thrust-loss message while the pilot's emergency stop holds the motors is no longer a thrust loss.
 - A sudden voltage drop that comes while the motors fight a loss of control, in a log without a current reading, is a WARN.
 - A motor emergency stop whose clearing was not logged no longer hides every later flight in the log: arming again
