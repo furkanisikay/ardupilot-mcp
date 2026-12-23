@@ -629,8 +629,11 @@ class AttitudeTrackingCheck(Check):
         """
         slowest = log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN")
         tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
-        # A headwind takes nothing from the air over the surfaces.
-        speed = np.fmax(speed, _plane_speed(log, tg)[0])
+        # A headwind takes nothing from the air over the surfaces. Only a sensor tells: the EKF's wind is the one higher up, and
+        # it put the flare of 120562_0 at 12 m/s.
+        air, _, types = _plane_speed(log, tg)
+        if types == ["ARSP"]:
+            speed = np.fmax(speed, air)
         tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
         t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
         if not slowest or not tg.size or not tb.size:

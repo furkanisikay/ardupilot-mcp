@@ -74,8 +74,8 @@ GYRO_TITLE = "Gyro failed"
 # Vibration past what the sensor can follow, or a failing sensor, shifts that average, and the EKF takes the rest for motion.
 # The limit is what it can learn as a bias: EK3_ACC_BIAS_LIM, 1 m/s^2 by default, and the same fixed in EKF2 (constrain of
 # accel_zbias). Design choice: mean over ACCEL_FLOWN_S or more, ACCEL_HEIGHT_M up, at any lean. Of 225
-# forum copters and helicopters five pass it: 54194_0 (3.7, its label names the vertical accelerometer), 17916_0 (1.6) and
-# 94668_0 (1.0), both labelled vibration, and one IMU of several in 113381_0 (3.0) and 128352_0 (1.2), beside other faults.
+# forum copters and helicopters five pass it: 54194_0 (3.6, its label names the vertical accelerometer), 17916_0 (1.6) and
+# 94668_0 (1.1), both labelled vibration, and one IMU of several in 113381_0 (3.0) and 128352_0 (1.9), beside other faults.
 ACCEL_BIAS_LIMIT, ACCEL_FLOWN_S, ACCEL_HEIGHT_M = 1.0, 20.0, 1.5
 GRAVITY = 9.80665
 

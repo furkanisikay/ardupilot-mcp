@@ -632,7 +632,8 @@ All notable changes to this project are documented here. The format is based on
 - `calibration`: the roll against small ailerons no longer says that the speed scaler limits their travel, and a helicopter without a GPS speed
   is not taken to hover.
 - `sensors` (Copter, heli): the accelerometer average covers every attitude, so an acrobatic flight does not read as a faulty sensor.
-- `attitude` (Plane): a tracking error in a headwind is no longer taken for taxiing: the airspeed counts, not only the speed over the ground.
+- `attitude` (Plane): a tracking error in a headwind is no longer taken for taxiing when an airspeed sensor in use shows that the plane is
+  fast enough.
 - `gps` (Copter): a lost fix in AltHold stays critical when the height came from the GPS (EK3_SRCn_POSZ 3).
 - `config`: a mode switch that moved between positions with the same mode is no longer given as proof that the mode was stuck.
 - `motors` (QuadPlane): a lift motor at its maximum on an aircraft that already lies on its back or side is no longer named as the overloaded
