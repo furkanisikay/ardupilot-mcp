@@ -253,7 +253,10 @@ class EKFCheck(Check):
 
     def _external_nav_turned(self, log: FlightLog) -> list[Finding]:
         """The external position's north and east do not match the heading: a frame or calibration turned."""
-        external = any(log.params.get(f"EK3_SRC{n}_POSXY") == SRC_EXTERNAL_NAV for n in (1, 2, 3))
+        t_set, source_set = log.series("XKFS", "SS", 0)
+        flown = log.flying_mask(t_set)
+        used = set(source_set if flown is None else source_set[flown]) or {0}
+        external = all(log.params.get(f"EK3_SRC{int(n) + 1}_POSXY") == SRC_EXTERNAL_NAV for n in used)
         if not external or not log.has_all("VISP", "ATT", "IMU"):
             return []
         t, (north, east) = log.series_many("VISP", ["PX", "PY"])
