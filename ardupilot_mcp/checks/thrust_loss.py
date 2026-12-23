@@ -91,6 +91,9 @@ TRI_GEOMETRY = ((-0.5, 0.5), (0.5, 0.5), (0.0, 0.0), (0.0, -0.5))
 # Design choice: a craft whose attitude error stayed under LEAN_CRIT_DEG for this long had recovered from the loss before (an
 # AutoTune twitch, a gust), and the next one is a new loss. In 58812_0 the same fall passes it again after 4 s.
 RECOVERED_S = 5.0
+FALLEN_MIN_HEIGHT_M = (
+    1.5  # after the first loss, only one that starts above this is a fall and no wreck rolling over
+)
 # Design choice: a motor-pattern episode outside the firmware's gates counts as a thrust loss
 # when the lean error passes CRASH_CHECK_ANGLE_DEVIATION_DEG from its start to this long after it.
 # Its motor's run at maximum starts at the first saturated sample with no gap longer than this
@@ -112,6 +115,10 @@ SPIN_DPS, SPIN_OUT, SPIN_S = 60.0, 0.4, 0.5
 # named a motor and that hover below HOVER_UNDERPOWERED 120157_0, 144337_0 and 51962_1 do, each labelled too heavy for its motors. The nearest failed
 # motors, 137629_0 and 80581_0, lead their opposite by 0.29 and 0.44.
 PAIR_SLACK, PAIR_SINK_MS = 0.2, 1.5
+# The mixer lowers the motor opposite a failed one. Design choice: a named motor that ran this much (output range) above the one
+# opposite it is no plain lack of headroom, however heavy the craft: at most 0.32 on the five heavy forum copters, 0.45 or more
+# where the motor had failed (98067_0).
+HEAVY_LEAD = 0.4
 # H_RSC_RUNUP_TIME's default (AP_MotorsHeli_RSC.h, AP_MOTORS_HELI_RSC_RUNUP_TIME).
 H_RSC_RUNUP_DEFAULT_S = 10.0
 # AP_MotorsMatrix::check_for_failed_motor calls the thrust balanced while the highest output is at most BALANCED times
@@ -390,6 +397,30 @@ def spin_pairs_at_limit(log: FlightLog, times: list[float]) -> list[tuple[int, i
             return None
         pairs.append((min(first, second) + 1, max(first, second) + 1))
     return list(dict.fromkeys(pairs))
+
+
+def _opposite_idles(log: FlightLog, times: list[float], motors: list[int], lead: float) -> bool:
+    """Whether one of ``motors`` ran ``lead`` (output range) above one opposite it in the second before one of ``times``."""
+    geo = frame_geometry(log)
+    if geo is None:
+        return False
+    chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+    if not set(chans) <= set(log.fields("RCOU")):
+        return False
+    t, pwm = log.series_many("RCOU", chans)
+    low, high = pwm_range(log)
+    for ts in times:
+        last = (t >= ts - 1.0) & (t <= ts)
+        if not last.any():
+            continue
+        out = [
+            float(on_motor_range(log, c, p[last]).mean()) / (high - low)
+            for c, p in zip(chans, pwm, strict=True)
+        ]
+        top = max((m for m in motors if m <= len(geo)), key=lambda m: out[m - 1], default=None)
+        if top is not None and any(out[top - 1] - out[k] > lead for k in opposite_side(geo, top - 1)):
+            return True
+    return False
 
 
 def configured_channel(log: FlightLog, motor: int) -> str | None:
@@ -778,7 +809,7 @@ class ThrustLossCheck(Check):
         its power.
         """
         # These modules import this one.
-        from .attitude import LEAN_CRIT_DEG, WARN_DEG, corner_note, oscillation_note
+        from .attitude import LEAN_CRIT_DEG, WARN_DEG, corner_note, height_over_takeoff, oscillation_note
         from .esc import EscCheck
         from .motors import _tip_over_finding
 
@@ -795,6 +826,10 @@ class ThrustLossCheck(Check):
         for t0 in starts:
             if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
                 continue
+            if t0 != starts[0]:  # after the first one the craft may lie on the ground and roll over
+                height = height_over_takeoff(log, np.array([t0]))
+                if height is not None and height[0] < FALLEN_MIN_HEIGHT_M:
+                    continue
             corner = corner_note(log, t0) or _calm_fall_note(log, t0) or _unanswered_note(log, t0)
             if corner is not None and oscillation_note(log, t0) is not None:
                 corner = None
@@ -809,6 +844,8 @@ class ThrustLossCheck(Check):
         text, s, name = corner
         level = np.flatnonzero((t < t0) & (lean_err <= WARN_DEG))
         start = min(s["corner_start_s"], float(t[level[-1]]) if level.size else t0)
+        until = min((a for a in starts if a > t0), default=np.inf)
+        peak = float(lean_err[lost][(t[lost] >= t0) & (t[lost] < until)].max())
         return [
             make_finding(
                 self.id,
@@ -825,7 +862,7 @@ class ThrustLossCheck(Check):
                 samples={
                     **s,
                     "motor": s["corner_motor"],
-                    "peak_err_deg": round(float(lean_err[lost].max()), 1),
+                    "peak_err_deg": round(peak, 1),
                 },
             )
         ]
@@ -898,7 +935,9 @@ class ThrustLossCheck(Check):
         assumed = ", ".join(f"motor {m} = output C{m}" for m, c in wired.items() if not c)
         # What the outputs say against one failed motor: a craft that hovers near its limit, or a spin direction at it.
         heavy = hover_thrust(log) if named and not even and sig is None else None
-        if heavy is not None and heavy[0] < HOVER_UNDERPOWERED:
+        if heavy is not None and (
+            heavy[0] < HOVER_UNDERPOWERED or _opposite_idles(log, fw["times"], named, HEAVY_LEAD)
+        ):
             heavy = None
         pairs = (
             spin_pairs_at_limit(log, fw["times"])
@@ -923,7 +962,7 @@ class ThrustLossCheck(Check):
                 "the rotor gave less lift than asked. The motor number in the message is always 1 on a helicopter and "
                 "names nothing; look at the rotor's drive (motor, ESC, engine, belt), the rotor speed and the collective."
                 if heli
-                else f"every motor was near its limit. The copter needs {heavy[0]:.0%} of its thrust just to hover (all motor "
+                else f"the motors have little thrust to spare. The copter needs {heavy[0]:.0%} of its thrust just to hover (all motor "
                 "outputs, RCOU), so it runs out in ordinary flight. The message names the motor with the highest output, "
                 f"{named[0]} here, and that is no sign that this motor failed."
                 if heavy
@@ -999,7 +1038,7 @@ class ThrustLossCheck(Check):
                 else "Thrust-loss warning in a descent, no failed motor"
             )
             if even
-            else "Thrust loss with every motor near its limit"
+            else f"Thrust loss for lack of headroom: hovers at {heavy[0]:.0%} of its thrust"
             if heavy
             else "Thrust loss for lack of headroom: one spin direction at its limit"
             if pairs
@@ -1208,7 +1247,8 @@ class ThrustLossCheck(Check):
         return []
 
     @staticmethod
-    def _only_motor_at_maximum(log: FlightLog, start: float, end: float) -> int | None:
+    def _only_motor_at_maximum(log: FlightLog, start: float, end: float, lead: float = 0.0) -> int | None:
+        """The motor alone at its maximum in that time, ``lead`` (output range) or more above the one opposite it."""
         geo = frame_geometry(log)
         if geo is None:
             return None
@@ -1226,7 +1266,12 @@ class ThrustLossCheck(Check):
             for k, c in enumerate(chans)
             if near.any() and float(np.median(on_motor_range(log, c, cols[c][near]))) >= top
         ]
-        return full[0] if len(full) == 1 else None
+        if len(full) != 1:
+            return None
+        (motor,) = full
+        level = [float(np.median(on_motor_range(log, c, cols[c][near]))) for c in chans]
+        ahead = min((level[motor - 1] - level[k] for k in opposite_side(geo, motor - 1)), default=np.inf)
+        return motor if ahead >= lead * (pmax - pmin) else None
 
     def _lost_control_finding(self, sig: dict) -> Finding:
         how = (

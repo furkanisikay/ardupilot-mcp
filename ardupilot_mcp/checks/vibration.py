@@ -396,19 +396,24 @@ NOT_VIBRATION = "vibration did not trigger it"
 TRIGGER_FLEW_ON_S = 10.0
 
 
-def lane_imu(log: FlightLog, core: int) -> int:
-    """The IMU an EKF3 lane integrates: lanes take the set bits of EK3_IMU_MASK in order.
+def flies_on_ekf2(log: FlightLog) -> bool:
+    """Whether the vehicle flies on EKF2: AHRS_EKF_TYPE says so, or the log holds no lane of EKF3."""
+    return log.has("NKF4") and (log.params.get("AHRS_EKF_TYPE") == 2 or not log.has("XKF4"))
 
-    Source: NavEKF3::InitialiseFilter, coreImuIndex (Copter-4.6.3 libraries/AP_NavEKF3/AP_NavEKF3.cpp).
+
+def lane_imu(log: FlightLog, core: int) -> int:
+    """The IMU an EKF lane integrates: lanes take the set bits of EK3_IMU_MASK (EK2_IMU_MASK) in order.
+
+    Source: NavEKF3::InitialiseFilter, coreImuIndex (Copter-4.6.3 libraries/AP_NavEKF3/AP_NavEKF3.cpp; NavEKF2 does the same).
     """
-    mask = int(log.params.get("EK3_IMU_MASK", 0) or 0)
+    mask = int(log.params.get("EK2_IMU_MASK" if flies_on_ekf2(log) else "EK3_IMU_MASK", 0) or 0)
     imus = [i for i in range(8) if mask >> i & 1]
     return imus[core] if core < len(imus) else core
 
 
 def _flying_imu(log: FlightLog, imus: list[int], t: float) -> int:
-    """The IMU of the EKF lane that flew the vehicle at ``t`` (XKF4.PI), else the primary IMU."""
-    times, lane = log.series("XKF4", "PI") if log.has("XKF4") else (np.array([]), np.array([]))
+    """The IMU of the EKF lane that flew the vehicle at ``t`` (XKF4.PI, NKF4.PI), else the primary IMU."""
+    times, lane = log.series("NKF4" if flies_on_ekf2(log) else "XKF4", "PI")
     i = int(np.searchsorted(times, t)) - 1
     if i >= 0 and np.isfinite(lane[i]) and (imu := lane_imu(log, int(lane[i]))) in imus:
         return imu

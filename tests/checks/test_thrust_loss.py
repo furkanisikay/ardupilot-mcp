@@ -736,13 +736,16 @@ def test_a_front_corner_of_a_tricopter_names_its_motor():
 
 def test_a_motor_that_fails_after_an_earlier_loss_was_recovered():
     # Forum logs 54786_0 and 123680_0: AutoTune twitches past 30 deg, level hover, then the failure.
-    def run(level_s):
+    def run(level_s, height=20.0):
         log = _unanswered(fall=280)
         att = log.get("ATT")
         end = 280 - round(level_s * 10)
         for r in att[end - 3 : end]:
             r["Roll"] = 40.0
         msgs = {m: log.get(m) for m in ("RATE", "RCOU", "CTUN", "EV")} | {"ATT": att}
+        msgs["BARO"] = build_series(
+            0.0, 10.0, Alt=[0.0] * 10 + [20.0] * (end - 10) + [height] * (len(att) - end)
+        )
         return ThrustLossCheck().run(make_flight_log(msgs, params=log.params, vehicle_kind="copter"))
 
     (f,) = run(12.0)
@@ -750,6 +753,7 @@ def test_a_motor_that_fails_after_an_earlier_loss_was_recovered():
     assert 27.8 <= f.evidence.time_start_s <= 28.1
     # Past 30 deg again after 3 s: still the same loss (58812_0, a landing without GPS into trees).
     assert run(3.0) == []
+    assert run(12.0, height=0.2) == []  # the wreck rolls over
 
 
 def test_the_frame_class_of_an_old_quadplane():
@@ -803,7 +807,11 @@ def _named_by_firmware(outputs, hover_pwm=1591.0, climb=-0.5):
 
 def test_a_copter_that_hovers_near_its_limit_has_no_failed_motor_in_the_firmware_message():
     f = _named_by_firmware((1780.0, 1790.0, 1900.0, 1830.0), hover_pwm=1800.0)
-    assert f.title == "Thrust loss with every motor near its limit"
+    assert f.title == "Thrust loss for lack of headroom: hovers at 71% of its thrust"
+    assert (
+        _named_by_firmware((1890.0, 1900.0, 1950.0, 1200.0), hover_pwm=1800.0).title
+        == "Thrust loss on motor 3"
+    )  # heavy, and its opposite idles as it does when a motor fails
     assert (
         "needs 71% of its thrust just to hover" in f.explanation
         and "Inspect that motor" not in f.recommendation

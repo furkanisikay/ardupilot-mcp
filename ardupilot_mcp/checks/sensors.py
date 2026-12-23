@@ -39,7 +39,7 @@ from ..logging_advice import logging_disabled
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .util import Interval, intervals_above, make_finding
-from .vibration import lane_imu
+from .vibration import flies_on_ekf2, lane_imu
 
 # Parameters that declare a rangefinder on the first instance. >0 means "a
 # rangefinder of this driver type is configured". Modern firmware uses
@@ -84,6 +84,8 @@ VIBE_NORMAL_MS2 = 15.0
 # After a crash the attitude is wrong, and so is the vertical taken from it. The angle of crash_check.cpp
 # (CRASH_CHECK_ANGLE_DEVIATION_DEG, Copter-4.6.3); design choice: held for LEAN_LOST_S, where the firmware waits 2 s to disarm.
 LEAN_LOST_DEG, LEAN_LOST_S = 30.0, 0.5
+# Design choice: a core in charge for less of the flight than this did not fly the craft (a switch at takeoff or in the crash).
+LANE_FLOWN_SHARE = 0.05
 CLIMB_OVER_S = 0.5  # the climb rate at each end of the flight is the barometer's change over this long
 GRAVITY = 9.80665
 
@@ -314,8 +316,8 @@ def accel_shift_finding(log: FlightLog) -> Finding | None:
     if len(sources) == 1:
         sources += [("IMU2", None), ("IMU3", None)]  # one message per sensor before 4.1
     limit = log.params.get("EK3_ACC_BIAS_LIM", ACCEL_BIAS_LIMIT) or ACCEL_BIAS_LIMIT
-    lanes = _lanes_flown(log)
     lost = _lean_lost(log)
+    lanes = _lanes_flown(log, lost)
     found = []
     others = []
     for imu, (mtype, inst) in enumerate(sources):
@@ -424,14 +426,14 @@ def _lean_lost(log: FlightLog) -> float:
     return float(next((a for a, b in runs if b - a >= LEAN_LOST_S), np.inf))
 
 
-def _lanes_flown(log: FlightLog) -> list[int]:
-    """EKF cores that were in charge while armed, up to the end of the flight."""
-    t, lane = log.series("XKF4" if log.has("XKF4") else "NKF4", "PI")
-    flying, armed = log.flying_mask(t), log.armed_mask(t)
-    if flying is None or armed is None or not flying.any():
+def _lanes_flown(log: FlightLog, lost: float) -> list[int]:
+    """EKF cores in charge for LANE_FLOWN_SHARE of the flight or more, up to the loss of attitude at ``lost``."""
+    t, lane = log.series("NKF4" if flies_on_ekf2(log) else "XKF4", "PI")
+    flying = log.flying_mask(t)
+    if flying is None or not flying.any():
         return []
-    use = armed & (t <= t[flying][-1]) & np.isfinite(lane)
-    return [int(c) for c in np.unique(lane[use])] or [0]
+    cores, counts = np.unique(lane[flying & (t < lost) & np.isfinite(lane)], return_counts=True)
+    return [int(c) for c, n in zip(cores, counts, strict=True) if n >= LANE_FLOWN_SHARE * counts.sum()] or [0]
 
 
 def _vibe_level(log: FlightLog, imu: int) -> float | None:

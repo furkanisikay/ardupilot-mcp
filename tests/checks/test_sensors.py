@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.sensors import SensorsCheck
+from ardupilot_mcp.checks.sensors import SensorsCheck, accel_shift_finding
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -351,7 +351,7 @@ def test_what_an_accelerometer_reads_after_the_crash_does_not_count():
     )  # 145616_1: a barometer that jumps at touchdown is no change of climb rate
 
 
-def _shifted(first=-9.8, second=-9.8, before=-9.8, lane=0, vibe=(5.0, 5.0)):
+def _shifted(first=-9.8, second=-9.8, before=-9.8, lane=0, vibe=(5.0, 5.0), since=30.0, ekf="XKF4", **params):
     """10 s on the ground, then 60 s of hover on which IMU0 and IMU1 read ``first`` and ``second``."""
     n = 700
     per_imu = [(i, k) for i in range(n) for k in (0, 1)]
@@ -366,8 +366,8 @@ def _shifted(first=-9.8, second=-9.8, before=-9.8, lane=0, vibe=(5.0, 5.0)):
                 {"TimeUS": i * 100_000, "IMU": k, "VibeX": vibe[k], "VibeY": 0.0, "VibeZ": vibe[k], "Clip": 0}
                 for i, k in per_imu
             ],
-            "XKF4": [
-                {"TimeUS": i * 100_000, "C": k, "PI": lane if i > 300 else 0, "SV": 0.2, "SP": 0.2}
+            ekf: [
+                {"TimeUS": i * 100_000, "C": k, "PI": lane if i > since * 10 else 0, "SV": 0.2, "SP": 0.2}
                 | {"SM": 0.2, "SH": 2.0 if k == lane and 310 < i < 400 else 0.2}
                 for i, k in per_imu
             ],
@@ -376,6 +376,7 @@ def _shifted(first=-9.8, second=-9.8, before=-9.8, lane=0, vibe=(5.0, 5.0)):
             "EV": [{"TimeUS": 10_000_000, "Id": 10}],
             "MSG": [{"TimeUS": 31_500_000, "Message": "Vibration compensation ON"}],
         },
+        params=params,
         vehicle_kind="copter",
     )
 
@@ -398,6 +399,12 @@ def test_an_accelerometer_right_at_rest_and_wrong_in_flight_is_vibration():
     f = next(f for f in spare.findings if "ccelerometer of IMU1" in f.title)
     assert f.check_id == "sensors" and "right at rest" in f.explanation
     assert "did not fly on it" in f.explanation and not any(f.title in g.explained_by for g in spare.findings)
+    # 18350_0: in charge on the ground only. In the crash: for the last second only.
+    for log in (_shifted(first=-4.0, lane=1, since=10.5), _shifted(second=-4.0, lane=1, since=69.0)):
+        assert "did not fly on it" in accel_shift_finding(log).explanation
+    # EKF2 has a mask of its own.
+    old = _shifted(second=-4.0, ekf="NKF4", EK2_IMU_MASK=2.0, EK3_IMU_MASK=1.0)
+    assert "EKF core 0 used it" in accel_shift_finding(old).explanation
 
 
 def test_an_accelerometer_wrong_at_rest_too_is_its_calibration():

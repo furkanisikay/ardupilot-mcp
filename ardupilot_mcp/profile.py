@@ -70,9 +70,10 @@ def build_profile(log: FlightLog) -> VehicleProfile:
     max_v = _max_voltage(log)
     cells = meta.estimate_cells(max_v, params)
     capacity = params.get("BATT_CAPACITY")
-    from .checks.motors import hover_thrust
+    from .checks.motors import hover_thrust, measured_hover
 
-    measured = hover_thrust(log)
+    outputs = hover_thrust(log)
+    measured = outputs or measured_hover(log)
     hover, hover_estimated = (measured[0], True) if measured else _hover_throttle(log)
     power_margin = (1.0 - hover) * 100.0 if hover is not None else None
     t2w = (1.0 / hover) if (hover and hover > 0) else None
@@ -100,7 +101,7 @@ def build_profile(log: FlightLog) -> VehicleProfile:
     if hover is not None and kind == "copter":
         pct = hover * 100.0
         src = (
-            " (measured from the motor outputs in level hover)"
+            f" (measured from the {'motor outputs' if outputs else 'throttle, CTUN.ThO,'} in level hover)"
             if measured
             else " (estimated from throttle, no MOT_THST_HOVER)"
             if hover_estimated

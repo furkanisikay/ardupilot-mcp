@@ -634,7 +634,7 @@ def test_a_plane_that_rolls_slowly_with_aileron_travel_to_spare():
     (f,) = _weak_roll(_slow_roll_log(AIRSPEED_MAX=15.0))
     assert f.title.endswith("(SCALING_SPEED)") and f.evidence.samples["speed_scaler"] == 0.5
     # It rolls the other way (144973_0).
-    assert "not that way at all" in _weak_roll(_slow_roll_log(response=-0.2))[0].explanation
+    assert "did not turn that way at all" in _weak_roll(_slow_roll_log(response=-0.2))[0].explanation
 
 
 def test_a_slow_roll_with_another_picture_is_not_a_weak_roll_loop():

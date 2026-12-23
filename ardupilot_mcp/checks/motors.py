@@ -104,6 +104,10 @@ YAW_SPIN_S = 1.0
 YAW_SPIN_OUT = 0.4
 YAW_SPIN_LEVEL_DEG = 30.0
 YAW_SPIN_THROTTLE = 0.15
+# Design choice: a craft that flew on for this long after such a spin had not lost a motor or its mount in it: a warning that
+# names none. 54786_0 spun for 1.4 s in QAUTOTUNE and flew on for 305 s; the forum logs with a failed motor did for 35 s at most.
+YAW_SPIN_FLEW_ON_S = 60.0
+VANE_FRAME_CLASSES = (8, 9)  # single and coax: motors 1 to 4 are the servos of its vanes
 YAW_SERVO_FRAME_CLASSES = (6, 7, 8, 10, 11, 13)  # helis, tri, single and tailsitter: AP_Motors_Class.h
 SPIN_IN_FLIGHT_TITLE = "Yaw spin against the controller in flight"
 # Tip-over at takeoff: with a motor on the wrong output, a prop turning or mounted the wrong way, or the
@@ -562,7 +566,7 @@ def yaws_by_torque(log: FlightLog) -> bool:
 
 def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
     """A level multirotor turning against a strong yaw output, long after it had held its heading."""
-    from .thrust_loss import ThrustLossCheck, motor_channel
+    from .thrust_loss import PAIR_SLACK, ThrustLossCheck, motor_channel
 
     if not log.has_all("RATE", "ATT") or not yaws_by_torque(log):
         return None
@@ -584,24 +588,41 @@ def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
         & (throttle >= YAW_SPIN_THROTTLE)
         & (error <= YAW_SPIN_LEVEL_DEG)
     )
+    recovered = None
     for iv in intervals_above(t, spinning.astype(float), 0.5, YAW_SPIN_S):
         window = (t >= iv.start_s) & (t <= iv.end_s)
         mean = float(np.mean(np.abs(rate[window])))
         if mean < YAW_SPIN_DPS:
             continue
+        disarmed = next((b for a, b in log.armed_intervals() if a <= iv.start_s <= b), float(t[-1]))
+        flew_on = float(t[flying & (t <= disarmed)][-1]) - iv.end_s
+        back = flew_on >= YAW_SPIN_FLEW_ON_S
         share = min(float(np.mean(np.abs(out[window]))), 1.0)
-        motor = ThrustLossCheck._only_motor_at_maximum(log, iv.start_s, iv.end_s)
+        motor = (
+            None
+            if back
+            else ThrustLossCheck._only_motor_at_maximum(
+                # A yaw correction drives the opposite motor up as well, which can end just short of the maximum.
+                log,
+                iv.start_s,
+                iv.end_s,
+                PAIR_SLACK,
+            )
+        )
         cause = (
-            f"Motor {motor} ({motor_channel(log, motor)}) alone stood at its maximum meanwhile. A yaw correction drives all "
+            f"It came back and flew on for {flew_on:.0f} s, so no motor had failed for good: an AutoTune twitch, a gust or a "
+            "motor that cut out for a moment does this, and so does a yaw output with little headroom."
+            if back
+            else f"Motor {motor} ({motor_channel(log, motor)}) alone stood at its maximum meanwhile. A yaw correction drives all "
             "motors of one spin direction together, so one that is asked for everything by itself is not giving its share: "
             "that motor, its ESC or its propeller is the first suspect."
             if motor
             else "The motors' torque no longer holds the heading: a motor mount or arm that has turned and now pushes the "
             "craft round, or a motor or propeller that stopped pulling its share."
         )
-        return make_finding(
+        found = make_finding(
             "motors",
-            Severity.CRITICAL,
+            Severity.WARN if back else Severity.CRITICAL,
             SPIN_IN_FLIGHT_TITLE,
             f"From t={iv.start_s:.1f}s the craft turned at {mean:.0f} deg/s for {iv.end_s - iv.start_s:.1f} s while the "
             f"yaw controller pushed the other way with {share * 100:.0f}% of full output (RATE.Y, RATE.YOut) and roll and "
@@ -623,7 +644,10 @@ def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
                 **({"pinned_motor": motor} if motor else {}),
             },
         )
-    return None
+        if not back:
+            return found
+        recovered = recovered or found
+    return recovered
 
 
 def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
@@ -781,6 +805,7 @@ def hover_thrust(log: FlightLog) -> tuple[float, float, float] | None:
     if (
         log.meta.vehicle_kind != "copter"
         or not configured
+        or params.get("FRAME_CLASS") in VANE_FRAME_CLASSES
         or not {"MOT_SPIN_MIN", "MOT_SPIN_MAX", "MOT_THST_EXPO"} <= set(params)
         or not set(channels) <= set(log.fields("RCOU"))
     ):
@@ -818,6 +843,8 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
         return None
     level, start, end = hover
     param = log.params.get("MOT_THST_HOVER")
+    asked = measured_hover(log)
+    raised = outputs and asked is not None and asked[0] < HOVER_UNDERPOWERED
     return make_finding(
         "motors",
         Severity.WARN,
@@ -830,10 +857,14 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
         )
         + "); ArduPilot gives 0.2-0.6 as the usual range. "
         f"That leaves only {(1 - level) * 100:.0f}% for climbing, wind and attitude corrections, so the motors reach their "
-        "maximum in ordinary manoeuvres: the copter is too heavy for them. That can trip the firmware's thrust-loss check and "
+        "maximum in ordinary manoeuvres: the copter is too heavy for them, or a low battery or thin air leaves them too little. That can trip the firmware's thrust-loss check and "
         "leave it short of authority to hold attitude."
         + (
-            f" MOT_THST_HOVER says {param:.2f}, but it is learned slowly and only in flight."
+            f" CTUN.ThO reads {asked[0]:.2f}"
+            + (f" and MOT_THST_HOVER {param:.2f}" if param is not None and param < HOVER_UNDERPOWERED else "")
+            + ": the firmware takes both before it raises the outputs for a battery below MOT_BAT_VOLT_MAX and for thin air."
+            if raised and asked
+            else f" MOT_THST_HOVER says {param:.2f}, but it is learned slowly and only in flight."
             if param is not None and param < HOVER_UNDERPOWERED
             else ""
         ),

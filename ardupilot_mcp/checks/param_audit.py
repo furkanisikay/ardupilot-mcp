@@ -1533,7 +1533,7 @@ def _weak_roll_control(log: FlightLog) -> list[Finding]:
         fix = "set SCALING_SPEED and the AIRSPEED parameters to the speeds the plane really flies; "
         samples["speed_scaler"] = round(scaler, 2)
     gains = "RLL_RATE_FF and RLL_RATE_P" if "RLL_RATE_P" in p else "RLL2SRV_P"
-    did = f"only {share * 100:.0f}% of that" if share > 0 else "not that way at all"
+    did = f"turned at only {share * 100:.0f}% of that" if share > 0 else "did not turn that way at all"
     return [
         make_finding(
             "param_audit",
@@ -1541,7 +1541,7 @@ def _weak_roll_control(log: FlightLog) -> list[Finding]:
             WEAK_ROLL_TITLE + (" (SCALING_SPEED)" if why else ""),
             f"For {on.sum() * ROLL_STEP_S:.0f} s of flight at about {speed:.0f} m/s, before any loss of roll, the autopilot asked for "
             f"{samples['roll_rate_asked_dps']:.0f} deg/s of roll (median of ATT.DesRoll - Roll over RLL2SRV_TCONST) and the plane "
-            f"turned at {did}, while the ailerons stood at {used * 100:.0f}% of their travel toward the target (median AETR.Ail). "
+            f"{did}, while the ailerons stood at {used * 100:.0f}% of their travel toward the target (median AETR.Ail). "
             "The controller had travel to spare, so the roll loop is too weak for this plane or its ailerons do too little."
             + why,
             recommendation=(

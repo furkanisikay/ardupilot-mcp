@@ -20,8 +20,8 @@ All notable changes to this project are documented here. The format is based on
 - `firmware` (heli): "Yaw Imbalance" is explained by the tail and no longer by a motor mount, with the heading error of the flight. It is a
   note when the heading held within 2 degrees.
 - `thrust_loss` (Copter): **the firmware's "Potential Thrust Loss" on a copter too heavy for its motors no longer blames one motor.** The
-  finding says that every motor was near its limit when the copter needs 62% or more of its thrust to hover, and that one spin direction was
-  when the two highest motors of a quad sit opposite each other (forum logs 108398, 130636, 51962, 120157, 144337).
+  finding says how much of its thrust the copter needs to hover when that is 62% or more, or that one spin direction was at its
+  limit when the two highest motors of a quad sit opposite each other (forum logs 108398, 130636, 51962, 120157, 144337).
 - `motors` (Copter), `vehicle_profile`: **the hover is measured from the motor outputs** through the firmware's thrust curve, so a copter too heavy
   for its motors is found when CTUN.ThO reads low for a sagging battery or MOT_THST_HOVER has not been learned yet (forum logs 108398,
   130636, 121620). A high MOT_THST_HOVER alone is no longer reported as underpowered: it can be a leftover of an earlier build.
@@ -656,6 +656,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `motors`: a yaw spin the craft came back from and flew on for a minute or more is a warning and names no motor (forum log 54786).
 - `vibration`: a log with tens of thousands of messages is read in seconds instead of minutes (forum log 96429).
 - An attitude loss is no longer blamed on a thrust loss that began minutes before it and had stopped in between (forum log 144361).
 - `sensors`: a gyro that is switched off (INS_USE, INS_USE2 or INS_USE3 at 0) is a witness and no longer a suspect. A first gyro

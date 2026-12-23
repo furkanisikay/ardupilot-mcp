@@ -66,6 +66,8 @@ MIN_CURRENT_SPAN_A, MIN_THROTTLE_SPAN = 5.0, 0.15
 HEADING_WINDOW_S, HEADING_STEP_S, HEADING_LAG_S, HEADING_MIN_FLOWN_S = 40.0, 0.2, 0.1, 20.0
 HEADING_MIN_R2, HEADING_GAIN, HEADING_SHARE, HEADING_OFF_DEG = 0.6, (0.5, 1.6), 0.5, 30.0
 HEADING_MAX_LEAN_DEG = 35.0
+# Design choice: in a faster turn than this the unknown part of the GPS delay (0.1 to 0.2 s) turns the measured direction too far.
+HEADING_MAX_TURN_DPS = 90.0
 GRAVITY = 9.80665
 _COMPASS_USE = ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3")
 
@@ -289,6 +291,8 @@ def heading_errors(log: FlightLog) -> list[tuple[float, float]]:
         return []
     use = flying & (np.interp(t, tg[1:], np.diff(tg)) < 0.5)
     use &= np.degrees(np.hypot(*(np.interp(t, ta, a) for a in lean))) < HEADING_MAX_LEAN_DEG
+    turned = np.interp(t, ta, np.degrees(np.unwrap(np.radians(yaw))))
+    use &= np.abs(np.gradient(turned, HEADING_STEP_S)) < HEADING_MAX_TURN_DPS
     if height is not None:
         use &= height > 1.5
     t = t[use]

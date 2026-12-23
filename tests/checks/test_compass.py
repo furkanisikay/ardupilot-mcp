@@ -241,20 +241,24 @@ def test_the_motor_current_is_also_read_from_the_older_battery_record():
     assert load is not None and load[:2] == ("CURR.Curr", "A")
 
 
-def _leaning_flight(error_deg=0.0, wind=0.0, seconds=60, kind="copter"):
+def _leaning_flight(error_deg=0.0, wind=0.0, seconds=60, kind="copter", turn=0.0, delay=0.1):
     """Leans north and east in turn; ATT.Yaw reads ``error_deg`` less than the craft's heading of 70 deg."""
     n, dt = seconds * 25, 0.04
     t = np.arange(n) * dt
     pitch, roll = 8.0 * np.sin(t * 0.9), 8.0 * np.sin(t * 0.6 + 1.0)
     push = (
-        9.80665 * (-np.tan(np.radians(pitch)) + 1j * np.tan(np.radians(roll))) * np.exp(1j * np.radians(70.0))
+        9.80665
+        * (-np.tan(np.radians(pitch)) + 1j * np.tan(np.radians(roll)))
+        * np.exp(1j * np.radians(70.0 + turn * t))
     )
     v = np.zeros(n, complex)
     for i in range(1, n):
         v[i] = v[i - 1] + (push[i - 1] - 0.3 * (v[i - 1] - wind)) * dt
-    late = np.interp(t[::5] - 0.1, t, v)
+    late = np.interp(t[::5] - delay, t, v)
     msgs = {
-        "ATT": build_series(0.0, 25.0, Roll=list(roll), Pitch=list(pitch), Yaw=[70.0 - error_deg] * n),
+        "ATT": build_series(
+            0.0, 25.0, Roll=list(roll), Pitch=list(pitch), Yaw=list((70.0 - error_deg + turn * t) % 360)
+        ),
         "GPS": build_series(
             0.0,
             5.0,
@@ -282,5 +286,8 @@ def test_a_craft_that_moves_beside_its_lean_has_a_wrong_heading():
         wind=8.0
     )  # a wind pushes it sideways too, but it does not turn the acceleration
     assert not _leaning_flight(error_deg=20.0)
+    assert not _leaning_flight(
+        turn=250.0, delay=0.3
+    )  # in a fast turn the GPS delay looks like a wrong heading
     assert not _leaning_flight(error_deg=50.0, seconds=15)
     assert not _leaning_flight(error_deg=50.0, kind="plane")

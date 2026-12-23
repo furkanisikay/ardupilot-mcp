@@ -303,7 +303,11 @@ def test_a_hover_that_takes_most_of_the_thrust_is_underpowered_whatever_the_para
     # Forum log 130636_1: CTUN.ThO 0.52 and MOT_THST_HOVER 0.58, but the outputs at 80% of their range give 71% of the thrust.
     (f,) = _under(_hover_log(0.80, tho=0.52, **CURVE))
     assert f.severity == Severity.WARN and f.title == "Underpowered: hovers at 71% of its thrust"
-    assert f.evidence.samples["hover_throttle"] == 0.71 and "MOT_THST_HOVER says 0.35" in f.explanation
+    assert f.evidence.samples["hover_throttle"] == 0.71 and "CTUN.ThO reads 0.52" in f.explanation
+    assert "MOT_THST_HOVER 0.35: the firmware takes both before it raises the outputs" in f.explanation
+    assert (
+        _under(_hover_log(0.80, tho=0.52, **CURVE | {"FRAME_CLASS": 8})) == []
+    )  # its motors 1 to 4 are vanes
 
 
 def test_a_high_hover_parameter_alone_is_not_underpowered():
@@ -440,8 +444,7 @@ def test_a_level_copter_that_spins_against_its_yaw_output_in_flight():
 def test_a_spin_with_one_motor_alone_at_its_maximum_names_that_motor():
     # Forum log 98067_0: motor 4 pinned while the others had room. In 128873_2 (twisted mounts) both motors of one spin
     # direction rose together and none reached its maximum.
-    def run(*pwm):
-        n = 1000
+    def run(*pwm, n=1000):
         spin = np.array([1.0 if 12.0 <= i * 0.02 < 13.8 else 0.0 for i in range(n)])
         zero = np.zeros(n)
         msgs = {
@@ -461,6 +464,14 @@ def test_a_spin_with_one_motor_alone_at_its_maximum_names_that_motor():
     dead = run(1560.0, 1540.0, 1500.0, 1950.0)
     assert dead.evidence.samples["pinned_motor"] == 4
     assert "Motor 4 (C4) alone" in dead.explanation and dead.recommendation.startswith("Check motor 4 first")
+    assert (
+        "pinned_motor" not in run(1200.0, 1150.0, 1950.0, 1915.0).evidence.samples
+    )  # a yaw correction and no failure
+    back = run(
+        1560.0, 1540.0, 1500.0, 1950.0, n=5000
+    )  # 54786_0: it flew on for minutes, another motor failed later
+    assert back.severity == Severity.WARN and "flew on for 86 s" in back.explanation
+    assert "pinned_motor" not in back.evidence.samples
     for pwm in (
         (1200.0, 1150.0, 1650.0, 1620.0),
         (1200.0, 1150.0, 1950.0, 1950.0),

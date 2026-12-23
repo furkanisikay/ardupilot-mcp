@@ -936,7 +936,11 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             # The motor that stood alone at its maximum in the spin is the one the thrust loss names: one failure, although
             # the thrust-loss rules may need seconds more to see it (98067_0: 11 s).
             pinned = f.evidence.samples.get("pinned_motor")
-            same_motor = pinned is not None and pinned == m.evidence.samples.get("motor")
+            same_motor = (
+                pinned is not None
+                and pinned == m.evidence.samples.get("motor")
+                and m.title.startswith("Thrust loss on motor")
+            )
             # A craft can hover on for a while with a weak motor, but it spins the whole time.
             last = (
                 m1 + SLACK_S
