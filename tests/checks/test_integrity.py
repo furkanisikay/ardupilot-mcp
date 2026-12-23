@@ -156,6 +156,15 @@ def test_a_recording_that_stops_while_the_craft_still_flies_as_told_is_critical(
     assert _stops_flying() == controlled
     assert _stops_flying(kind="plane") == controlled
     assert _stops_flying(imu2=True) == controlled
+    # Helicopter 45544_0 shook itself apart, the attitude still near its target: 430 deg/s against the 12 asked for.
+    zero = [0.0] * 300
+
+    def turning(dps):
+        swing = [dps * (-1) ** i if i >= 290 else 0.0 for i in range(300)]
+        return build_series(0.0, 10.0, RDes=zero, R=swing, PDes=zero, P=zero)
+
+    assert _stops_flying(kind="heli", RATE=turning(300.0)) == (Severity.WARN, False)
+    assert _stops_flying(kind="heli", RATE=turning(70.0)) == controlled  # the most of 16 forum logs
 
 
 def test_a_recording_cut_by_a_crash_a_landing_or_a_bench_run_is_not_under_control():

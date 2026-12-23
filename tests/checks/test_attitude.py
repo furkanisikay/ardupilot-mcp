@@ -15,6 +15,7 @@ from ardupilot_mcp.checks.attitude import (
     AttitudeTrackingCheck,
     _jump_level,
     _oscillation_findings,
+    _throttle_noise_finding,
 )
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.model import CheckStatus, Severity
@@ -1524,11 +1525,12 @@ def test_a_loss_a_setting_explains_advises_on_the_setting():
 
 
 def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning():
-    def found(jump, mode=2, seconds=40, gain=0.5):
+    def found(jump, mode=2, seconds=40, gain=0.5, steady=True):
         n = seconds * 10
+        sign = [(-1) ** i for i in range(n)] if steady else np.random.default_rng(1).choice([-1, 1], n)
         flat = dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * n)
         msgs = {
-            "CTUN": build_series(0.0, 10.0, ThO=[0.13 + jump * (1 if i % 2 else -1) for i in range(n)]),
+            "CTUN": build_series(0.0, 10.0, ThO=[0.13 + jump * int(x) for x in sign]),
             "ATT": build_series(0.0, 10.0, **flat),
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
@@ -1544,11 +1546,35 @@ def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning()
     assert "here 0.13 and 0.26" in f.recommendation
     (f,) = found(0.07, gain=0.1)  # no advice to raise gains that are already lower
     assert "Halve PSC_ACCZ_P and PSC_ACCZ_I" in f.recommendation and "0.13" not in f.recommendation
-    assert found(0.03) and not found(
-        0.02
-    )  # thrust follows the throttle: 0.25 g is the limit, at this hover 0.033
+    # thrust follows the throttle: 0.25 g is the limit, at this hover 0.033; less than that only as one steady tone
+    assert found(0.03) and found(0.05, steady=False) and not found(0.02, steady=False)
     assert found(0.03, seconds=15) == []  # a short spell takes half of every jump at 0.5 g
     assert found(0.07, mode=0) == []  # Stabilize: the pilot's own throttle
+
+
+def test_a_small_steady_throttle_oscillation_is_a_warning():
+    def found(size, hz=3.5, mode=2, seconds=40, on=1e9, noise=0.0):
+        rng = np.random.default_rng(1)
+        wave = [size * math.sin(2 * math.pi * hz * i / 10) * (i / 10 < on) for i in range(seconds * 10)]
+        out = [0.21 + w + noise * float(rng.standard_normal()) for w in wave]
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=out),
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params={"PSC_ACCZ_P": 0.5, "PSC_ACCZ_I": 1.0}, vehicle_kind="copter")
+        return _throttle_noise_finding(log, "attitude")
+
+    # Forum log 85103_0: 3.5 Hz at 1.5% of full output (rms) on a 21% hover, cured by the vertical gains.
+    f = found(0.02)
+    assert f.severity == Severity.WARN and "swung steadily at about 3.5 Hz" in f.explanation
+    assert f.evidence.samples["throttle_osc_hz"] == pytest.approx(3.5, abs=0.1)
+    assert "here 0.21 and 0.42" in f.recommendation
+    assert found(0.01) is None  # 0.03 g
+    assert found(0.02, hz=1.2) is None  # the altitude loops and the pilot move the throttle this slowly
+    assert found(0.02, on=10.0) is None  # two windows only
+    assert found(0.0, noise=0.014) is None  # as large, without one frequency
+    assert found(0.02, mode=0) is None  # Stabilize
 
 
 def _tone_log(
@@ -1587,11 +1613,25 @@ def test_a_rate_loop_that_oscillates_by_itself_names_the_gain():
     assert "ATC_RAT_RLL_P" in _tone_log(p=0.9, d=1.0)[0].recommendation  # no term leads
     assert _tone_log(SIDD=build_series(0.0, 10.0, Targ=[0.0] * 400)) == []  # system identification
     assert _tone_log(kind="copter", MODE=[{"TimeUS": 0, "ModeNum": 25}]) == []
+    # Forum log 95759_1: a strong X8 answers 1.5% of full output (rms) with 7 deg/s of roll.
+    assert _tone_log(kind="copter", size=9.0, out=0.021) and not _tone_log(kind="copter", size=9.0, out=0.012)
+
+
+def test_a_yaw_oscillation_needs_more_output_than_a_roll_oscillation():
+    # Forum logs 135787_0 and 80581_0 swing in yaw on 1 to 2% of full output, both with another fault.
+    def found(out):
+        wave = [math.sin(2 * math.pi * 4.0 * i / 10 + 0.3) for i in range(400)]
+        yaw = build_series(
+            0.0, 10.0, YDes=[0.0] * 400, Y=[20.0 * w for w in wave], YOut=[out * w for w in wave]
+        )
+        return [f.title for f in _tone_log(size=0.0, RATE=yaw)]
+
+    assert found(0.05) == ["Uncommanded yaw oscillation"] and found(0.021) == []
 
 
 def test_a_slow_oscillation_lowers_the_angle_gain_and_not_the_rate_p():
     # Simulated loops: an oscillation under 1.2 Hz for each 1/s of angle P grows when the rate P is halved.
-    def advice(hz, **more):
+    def advice(hz, full=False, **more):
         angle = [
             20.0 / (2 * math.pi * hz) * math.cos(2 * math.pi * (hz % 10) * i / 10 + 0.3) for i in range(400)
         ]
@@ -1600,6 +1640,8 @@ def test_a_slow_oscillation_lowers_the_angle_gain_and_not_the_rate_p():
             0.0, 10.0, DesRoll=zero, Roll=angle, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero
         )
         (f,) = _tone_log(ATT=att, **more)
+        if full:
+            return f.recommendation
         return f.recommendation.split(";")[0], f.explanation
 
     rec, text = advice(4.0, p=1.0, d=0.2)
@@ -1607,6 +1649,8 @@ def test_a_slow_oscillation_lowers_the_angle_gain_and_not_the_rate_p():
         rec == "Halve ATC_ANG_RLL_P (4.5) and ATC_RAT_RLL_I and fly again, and leave ATC_RAT_RLL_P as it is"
     )
     assert "at about 4 Hz" in text
+    # Forum log 95759_1: without the terms in the log, less rate P and D cured what looked like a slow one.
+    assert "if that does not help, halve ATC_RAT_RLL_P" in advice(4.0, full=True, PIDR=[])
     assert advice(4.0, p=0.2, d=1.0)[0].startswith("Halve ATC_RAT_RLL_P")  # the D term keeps it going
     rec, text = advice(
         14.0, p=1.0, d=0.2

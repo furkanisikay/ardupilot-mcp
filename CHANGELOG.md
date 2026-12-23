@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (Copter): **a small but steady throttle oscillation while holding altitude is found**: one frequency of 2 Hz or more that jolts
+  the craft by 0.05 g for 15 s, with the vertical gains to set from the hover throttle (forum logs 85103, 140342).
+- `attitude`: an uncommanded roll or pitch oscillation counts from 1% of the controller's output on, not 2%, as strong copters and
+  helicopters need no more (forum logs 95759, 45544). Without the PID terms in the log the advice names rate P and D as the second step.
+- `param_audit` (heli): **rate P or D gain on a head with a flybar** (H_FLYBAR_MODE 1), which ArduPilot's guide leaves at zero (forum logs
+  45544, 64401, 54194).
+- `param_audit` (Copter): a roll or pitch rate P under 0.04 is a warning, not a note, on a copter that hovers at 15% throttle or more
+  (forum logs 69913, 113718).
+- Helicopter builds of Copter 3.6 ("ArduHeli V3.6.7") and vendor builds of Copter under another name are known as what they are; before,
+  no copter or helicopter check ran on them. `integrity` no longer calls a craft that shakes at the end of the log under control.
 - `attitude` (heli): **roll and pitch that follow their targets 0.15 s or more late** are a warning, with the gains and the order in which
   ArduPilot's helicopter guide tunes them (forum logs 138486, 135104). Helicopter findings link to that guide, not to the multirotor pages.
 - `attitude` (Copter): **a rate output that oscillates on a light copter is found**: the jump also counts from 30% of the hover throttle on,

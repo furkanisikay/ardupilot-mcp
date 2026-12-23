@@ -157,6 +157,7 @@ EV_IDS: dict[int, str] = {
 _VEHICLE_PREFIX_MAP = {
     "ArduCopter": "ArduCopter",
     "APM:Copter": "ArduCopter",
+    "ArduHeli": "ArduCopter",  # Copter 3.6 built for a traditional helicopter (45544_0: "ArduHeli V3.6.7"); FRAME_CLASS tells the kind
     "ArduPlane": "ArduPlane",
     "APM:Plane": "ArduPlane",
     "ArduRover": "Rover",

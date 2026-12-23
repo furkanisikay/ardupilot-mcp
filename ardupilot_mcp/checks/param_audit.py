@@ -30,6 +30,11 @@ from .util import intervals_above, make_finding
 # AC_AttitudeControl_Heli.h), so a low or zero P is normal there.
 RATE_P_DEFAULT = 0.135
 RATE_P_LOW = 0.04  # well below default -> unusually low
+# A strong copter needs little gain: the same output turns it harder, the lower it hovers. Design choice: from this median
+# throttle in flight on, a gain under RATE_P_LOW is a warning. Of 15 forum copters below RATE_P_LOW the five that hover at
+# 0.11 or less are strong ones; of the ten at 0.155 and more four are labelled with their tune (69913_0, 113718_0, 132485_0,
+# 90253_0), two with vibration (129577_0, 94668_0) and four have no label.
+RATE_P_LOW_HOVER = 0.15
 # The lowest value of the documented range (AC_AttitudeControl.cpp, @Range 3 to 12 of ANG_RLL_P and ANG_PIT_P). The
 # highest one is not checked: AUTOTUNE leaves small copters above it, 27 of 278 forum logs.
 ANGLE_P_MIN = 3.0
@@ -133,6 +138,7 @@ CUSTOM_ROTATIONS = (
     (102, "CUST_ROT2_", ("ROLL", "PITCH", "YAW")),
 )
 COMPASS_ORIENT = ("COMPASS_ORIENT", "COMPASS_ORIENT2", "COMPASS_ORIENT3")
+FLYBAR_TITLE = "Rate P and D gains too high for a flybar head"
 COLLECTIVE_RANGE_TITLE = "Collective range leaves the swashplate no cyclic travel"
 WEAK_PITCH_TITLE = "Pitch control too weak: elevator barely used"
 # AP_MotorsHeli scales the collective from H_COL_MIN..H_COL_MAX onto the servos' 1000-2000 us, adds the
@@ -352,6 +358,33 @@ def _angle_gains(p: dict[str, float]) -> list[Finding]:
     ]
 
 
+def _flybar_gains(p: dict[str, float]) -> list[Finding]:
+    """Helicopter with a flybar whose roll or pitch rate loop also has P or D gain.
+
+    "The flybar is a mechanical version of the rate PID loop. So flybar is tuned using only FF in pitch and roll. The rate D
+    and P gains are left set to zero for flybar." https://ardupilot.org/copter/docs/traditional-helicopter-manual-tuning.html
+    """
+    gains = {k: v for a in ("RLL", "PIT") for g in "PD" if (v := p.get(k := f"ATC_RAT_{a}_{g}", 0.0)) > 0}
+    if p.get("H_FLYBAR_MODE") != 1 or not gains:
+        return []
+    given = ", ".join(f"{k} {v:.3g}" for k, v in gains.items())
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            FLYBAR_TITLE,
+            f"H_FLYBAR_MODE is 1, and {given}. The flybar already corrects the rotor's turn rate by itself, so ArduPilot's "
+            "helicopter guide leaves the roll and pitch rate P and D at zero on such a head and tunes the feed-forward alone. "
+            "Two rate loops on one rotor work against each other, and the head can start to swing or shake.",
+            recommendation="Set the roll and pitch ATC_RAT_xxx_P and _D to 0 and tune the feed-forward (ATC_RAT_xxx_FF, "
+            "before Copter 4.2 _VFF) as the guide describes for flybar heads, starting at 0.22. If the head has no flybar, "
+            "set H_FLYBAR_MODE to 0.",
+            message_types=["PARM"],
+            samples={k.lower(): round(v, 4) for k, v in gains.items()},
+        )
+    ]
+
+
 @register_check
 class ParamAuditCheck(Check):
     id = "param_audit"
@@ -367,7 +400,7 @@ class ParamAuditCheck(Check):
         if multirotor:
             out.extend(self._accel_limits(log))
             if log.meta.vehicle_kind != "heli":
-                out.extend(self._rate_gains(p))
+                out.extend(self._rate_gains(log))
         out.extend(self._contradictions(p, multirotor))
         out.extend(_throttle_notch_reference(log) if multirotor else [])
         if log.meta.vehicle_kind in ("copter", None):
@@ -385,6 +418,7 @@ class ParamAuditCheck(Check):
         out.extend(self._dead_integrators(log))
         if log.meta.vehicle_kind == "heli":
             out.extend(self._collective_range(p))
+            out.extend(_flybar_gains(p))
         out.extend(self._height_source(p))
         out.extend(self._unused_custom_mounting(log))
         if log.meta.vehicle_kind in ("copter", "heli"):
@@ -821,7 +855,11 @@ class ParamAuditCheck(Check):
                 )
         return out
 
-    def _rate_gains(self, p: dict[str, float]) -> list[Finding]:
+    def _rate_gains(self, log: FlightLog) -> list[Finding]:
+        from .attitude import _hover_output
+
+        p, hover = log.params, _hover_output(log)
+        weak = hover is not None and hover >= RATE_P_LOW_HOVER
         out: list[Finding] = []
         for param, axis in (("ATC_RAT_RLL_P", "roll"), ("ATC_RAT_PIT_P", "pitch")):
             v = _p(p, param)
@@ -843,11 +881,17 @@ class ParamAuditCheck(Check):
                 out.append(
                     make_finding(
                         self.id,
-                        Severity.INFO,
+                        Severity.WARN if weak else Severity.INFO,
                         f"Unusually low {axis} rate gain",
                         f"{param}={v:.4f} is well below the ~{RATE_P_DEFAULT} default; very low rate gains give "
-                        "sluggish, mushy control and can let the craft oscillate or fail to hold attitude.",
-                        recommendation="Verify tuning (AutoTune or methodic tuning); confirm this low gain was intended.",
+                        "sluggish, mushy control and can let the craft oscillate or fail to hold attitude."
+                        + (
+                            f" Only a copter with far more thrust than it needs flies well on so little, and this one hovers on {hover:.0%} throttle."
+                            if weak
+                            else ""
+                        ),
+                        recommendation="Verify tuning (AutoTune or methodic tuning); confirm this low gain was intended. "
+                        "If an AutoTune left it, go back to the gains from before and tune by hand first.",
                         samples={param: round(v, 4), "default": RATE_P_DEFAULT},
                     )
                 )

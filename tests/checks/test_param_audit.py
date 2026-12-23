@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.param_audit import ParamAuditCheck
+from ardupilot_mcp.checks.param_audit import FLYBAR_TITLE, ParamAuditCheck
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -110,6 +110,35 @@ def test_helicopter_default_rate_gain_is_not_flagged():
     # Heli's default ATC_RAT_RLL_P is 0.024 (AC_AttitudeControl_Heli.h); it flies on FF.
     log = make_flight_log(params={"ATC_RAT_RLL_P": 0.024, "ATC_RAT_PIT_P": 0.024}, vehicle_kind="heli")
     assert not [f for f in ParamAuditCheck().run(log) if "rate gain" in f.title]
+
+
+def test_a_low_rate_gain_is_a_warning_on_a_copter_that_is_not_overpowered():
+    # Forum logs 69913_0 (roll 0.027, hovers at 0.20: an AutoTune left it, it crashed at take-off) and 145480_1 (0.034 at 0.10).
+    def severity(gain, hover):
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=[hover] * 200),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        params = {"ATC_RAT_RLL_P": gain, "ATC_RAT_PIT_P": 0.11}
+        log = make_flight_log(msgs, params=params, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in ParamAuditCheck().run(log) if "rate gain" in f.title]
+
+    assert severity(0.0273, 0.20) == [("Unusually low roll rate gain", Severity.WARN)]
+    assert severity(0.0338, 0.10) == [("Unusually low roll rate gain", Severity.INFO)]
+    assert severity(0.05, 0.20) == []
+
+
+def test_a_flybar_head_with_rate_p_and_d_is_a_warning():
+    def found(**params):
+        log = make_flight_log(params=params, vehicle_kind="heli")
+        return [f for f in ParamAuditCheck().run(log) if f.title == FLYBAR_TITLE]
+
+    # Forum log 45544_0: the head shook itself apart.
+    (f,) = found(H_FLYBAR_MODE=1.0, ATC_RAT_RLL_P=0.0, ATC_RAT_PIT_P=0.04, ATC_RAT_PIT_D=0.004)
+    assert f.severity == Severity.WARN and "ATC_RAT_PIT_P 0.04, ATC_RAT_PIT_D 0.004" in f.explanation
+    assert "RLL" not in f.explanation
+    assert found(H_FLYBAR_MODE=1.0, ATC_RAT_RLL_P=0.0, ATC_RAT_RLL_D=0.0) == []  # as the guide sets it
+    assert found(H_FLYBAR_MODE=0.0, ATC_RAT_RLL_P=0.024, ATC_RAT_RLL_D=0.001) == []  # flybarless
 
 
 def _bat_log(volts, params):

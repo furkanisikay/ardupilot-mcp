@@ -110,6 +110,9 @@ REST_LABEL = "jolt before the vehicle lay still, armed, to the end of the log"
 # Design choice: over its last second roll and pitch stayed within UNDER_CONTROL_DEG of their targets (half of the 30 deg
 # Copter's crash check asks for), and no sink of STOP_SINK_MS nor, over 3 s, a jolt of STOP_JOLT_MS2 was seen.
 UNDER_CONTROL_DEG, UNDER_CONTROL_S = 15.0, 1.0
+# ... nor did it shake or tumble: roll and pitch turned within this of the rate the controller asked for. Design choice: 16
+# forum logs that stopped under control stay at 70 deg/s or less; 45544_0, a helicopter that shook itself apart, has 430.
+UNDER_CONTROL_RATE_DPS = 100.0
 
 
 def _num(v: object) -> float | None:
@@ -203,6 +206,10 @@ def stopped_under_control(log: FlightLog) -> bool:
         return False
     des_roll, roll, des_pitch, pitch = (c[last] for c in cols)
     off = max(np.abs((roll - des_roll + 180.0) % 360.0 - 180.0).max(), np.abs(pitch - des_pitch).max())
+    tr, (want_roll, roll_rate, want_pitch, pitch_rate) = log.series_many("RATE", ["RDes", "R", "PDes", "P"])
+    turned = np.maximum(np.abs(roll_rate - want_roll), np.abs(pitch_rate - want_pitch))
+    if (turned[tr > end - UNDER_CONTROL_S] > UNDER_CONTROL_RATE_DPS).any():
+        return False
     flying = log.flying_mask(t)
     took_off = log.series("STAT", "isFlying")[1].size > 0 or any(
         r.get("Id") == EV_NOT_LANDED and float(r.get("timestamp", 0.0)) >= armed[-1][0] for r in log.get("EV")

@@ -256,9 +256,13 @@ NOISE_TITLE = "Rate controller output oscillates"
 # (anything over 5 Hz folds down), so it is given from TONE_TRUE_HZ of logging on. Design choices: TONE_RATE_DPS rms over
 # TONE_MIN_WINDOWS windows in a row, or one window of TONE_BURST_DPS (134167_1, 150 deg/s for 5 s). A craft that has
 # already lost its attitude is not judged. Eight of 331 forum logs have it without NOISE_WARN; none is a flight without a fault.
+# TONE_OUTPUT is low because strong copters and swashplates need little: at 0.01 instead of 0.02 three more of 452 have it in
+# roll, all labelled with their tune (95759_1, cured by less P and D, 45544_0 and 98400_1, a weak label); 17026_0, which had it
+# in yaw, gets it in roll too (its label: the vertical gain). Yaw keeps 0.02: at 0.01 two more
+# have it, both labelled with something else (135787_0, 80581_0).
 TONE_WIN_S, TONE_MIN_WINDOWS, TONE_MIN_SAMPLES = 5.0, 3, 25
 TONE_SHARE, TONE_BAND, TONE_BAND_MIN_HZ, TONE_MIN_HZ, TONE_TRUE_HZ = 0.6, 0.15, 0.5, 1.0, 50.0
-TONE_RATE_DPS, TONE_BURST_DPS, TONE_TARGET_SHARE, TONE_OUTPUT = 5.0, 60.0, 0.5, 0.02
+TONE_RATE_DPS, TONE_BURST_DPS, TONE_TARGET_SHARE, TONE_OUTPUT, TONE_OUTPUT_YAW = 5.0, 60.0, 0.5, 0.01, 0.02
 # One term leads when it is this much larger than each of the others.
 TONE_TERM_LEAD = 1.3
 TONE_GAP_S = 0.2  # a gap in the record that hides no more than a part of one swing
@@ -305,6 +309,13 @@ THROTTLE_NOISE_G = 0.25
 # median, scaled to an rms) at THROTTLE_SHORT_G will do. Design choice: 133017_0 has 1.1 over two spells of 3 s; of 331
 # forum logs no other one fires.
 THROTTLE_SHORT_S, THROTTLE_SHORT_G = 4.0, 0.5
+# A smaller swing counts when it is one steady tone, which noise and pilots do not make: in TONE_MIN_WINDOWS windows of
+# TONE_WIN_S in a row one frequency of THROTTLE_TONE_HZ or more, faster than the altitude and climb rate loops ask for,
+# holds TONE_SHARE of the output's motion and jolts the craft by THROTTLE_TONE_G. Design choice: eight forum copters have it,
+# six labelled with a tuning oscillation (85103_0 and 140342_0 only by this rule) and two with something else
+# (140808_0, 141307_0), both on the default vertical gains at a hover throttle of 0.16 and 0.11. No other copter has three
+# windows in a row, down to 0.03 g.
+THROTTLE_TONE_HZ, THROTTLE_TONE_G = 2.0, 0.05
 # Design choice: a median below this is a craft that stands or falls, not one that hovers.
 THROTTLE_CARRYING = 0.02
 THROTTLE_NOISE_TITLE = "Throttle output oscillates while holding altitude"
@@ -1410,7 +1421,9 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
         if lost is not None:
             flying = flying & (t < lost)
         slowest, least, effort = (
-            (WING_MIN_HZ, WING_SHARE, WING_OUTPUT) if wing else (TONE_MIN_HZ, TONE_SHARE, TONE_OUTPUT)
+            (WING_MIN_HZ, WING_SHARE, WING_OUTPUT)
+            if wing
+            else (TONE_MIN_HZ, TONE_SHARE, TONE_OUTPUT_YAW if axis == "yaw" else TONE_OUTPUT)
         )
         run: list[tuple[float, float, float, float, float]] = []
         best: list[tuple[float, float, float, float, float]] = []
@@ -1520,6 +1533,11 @@ def _tone_report(
         text,
         recommendation=(
             f"Halve {angle} ({angle_p:.3g}) and {shown['I']} and fly again, and leave {shown['P']} as it is; "
+            + (
+                ""
+                if sizes
+                else f"if that does not help, halve {shown['P']} and {shown['D']} instead (without {pid} in the log it is not known which term leads); "
+            )
             if slow
             else f"Halve {shown[lead]} and fly again; "
             if lead is not None and wing
@@ -1610,8 +1628,15 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
     limit = min(NOISE_WARN, THROTTLE_NOISE_G * hover)
     if level is None:
         level, limit = _short_jump_level(t[held], out[held]), THROTTLE_SHORT_G * hover
-    if hover < THROTTLE_CARRYING or level is None or level < limit:
+    if hover < THROTTLE_CARRYING:
         return None
+    start, end, tone = float(t[held][0]), float(t[held][-1]), None
+    if level is None or level < limit:
+        run = _throttle_tone(t, out, held)
+        if not run:
+            return None
+        tone, level = max(run, key=lambda w: w[2])[1], max(w[2] for w in run)
+        start, end = run[0][0], run[-1][0] + TONE_WIN_S
     old = "PSC_ACCZ_P" in prm or "PSC_D_ACC_P" not in prm
     names = ("PSC_ACCZ_P", "PSC_ACCZ_I") if old else ("PSC_D_ACC_P", "PSC_D_ACC_I")
     gain = hover * (1.0 if old else 0.1)  # 4.7 renamed these gains and scaled them down 10 times
@@ -1620,8 +1645,15 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         check_id,
         Severity.WARN,
         THROTTLE_NOISE_TITLE,
-        f"While the autopilot held the altitude, the throttle output jumped by {level:.0%} of full output (rms) between one "
-        f"moment and the next, around a median of {hover:.0%} (CTUN.ThO): jolts of about {min(1.0, level / hover):.1f} g. All motors follow it together, so the copter "
+        (
+            f"While the autopilot held the altitude, the throttle output jumped by {level:.0%} of full output (rms) between one "
+            f"moment and the next, around a median of {hover:.0%} (CTUN.ThO): jolts of about {min(1.0, level / hover):.1f} g."
+            if tone is None
+            else f"While the autopilot held the altitude, the throttle output swung steadily at about {tone:.1f} Hz for "
+            f"{end - start:.0f} s, by {level:.1%} of full output (rms) at its worst around a median of {hover:.0%} (CTUN.ThO): "
+            f"jolts of about {level / hover:.2f} g. A pilot or a gust does not make one steady tone; a control loop does."
+        )
+        + " All motors follow it together, so the copter "
         "pumps up and down and the motors and ESCs run hot. The vertical acceleration loop is overcorrecting: "
         f"its gains ({shown}) are too high for this thrust-to-weight ratio, or vibration reaches it through the accelerometers.",
         recommendation="Fly in Stabilize until this is fixed. "
@@ -1633,11 +1665,32 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
             f"{gain:.2g} and {2 * gain:.2g}. "
         )
         + "Check the vibration levels too.",
-        time_start_s=float(t[held][0]),
-        time_end_s=float(t[held][-1]),
+        time_start_s=start,
+        time_end_s=end,
         message_types=["CTUN", "MODE"],
-        samples={"throttle_output_rms": round(level, 3), "hover_throttle": round(hover, 3)},
+        samples={
+            "throttle_output_rms": round(level, 3),
+            "hover_throttle": round(hover, 3),
+            **({"throttle_osc_hz": round(tone, 2)} if tone is not None else {}),
+        },
     )
+
+
+def _throttle_tone(t: np.ndarray, out: np.ndarray, held: np.ndarray) -> list[tuple[float, float, float]]:
+    """The longest run of windows (start, Hz, rms) in which the throttle output swings at one frequency (THROTTLE_TONE_*)."""
+    run: list[tuple[float, float, float]] = []
+    best = run
+    for start in np.arange(t[0], t[-1] - TONE_WIN_S, TONE_WIN_S):
+        win = slice(*np.searchsorted(t, [start, start + TONE_WIN_S]))
+        tone = _tone(t[win], out[win]) if held[win].all() else None
+        hit = tone is not None and tone[0] >= THROTTLE_TONE_HZ and tone[2] >= TONE_SHARE
+        if tone is not None and hit and tone[1] >= THROTTLE_TONE_G * float(np.median(out[win])):
+            run = [*run, (float(start), tone[0], tone[1])]
+        else:
+            run = []
+        if len(run) > len(best):
+            best = run
+    return best if len(best) >= TONE_MIN_WINDOWS else []
 
 
 def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:

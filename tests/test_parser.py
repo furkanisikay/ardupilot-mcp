@@ -105,6 +105,27 @@ def test_legacy_apm_firmware_prefix(tmp_path):
     assert "APM:Copter V3.4.3" in (log.meta.firmware_version or "")
 
 
+def test_a_helicopter_build_of_copter_3_6_is_a_helicopter(tmp_path):
+    # Forum log 45544_0: "ArduHeli V3.6.7" was an unknown vehicle, so no attitude or tuning check ran on it.
+    p = str(tmp_path / "heli.bin")
+    build_bin(p, _basic_messages(), firmware="ArduHeli V3.6.7 (9406dd70)", params={"FRAME_CLASS": 6.0})
+    log = parse_bin(p)
+    assert (log.meta.vehicle_type, log.meta.vehicle_kind) == ("ArduCopter", "heli")
+    assert "ArduHeli V3.6.7" in (log.meta.firmware_version or "")
+
+
+def test_a_vendor_build_of_copter_is_known_by_its_parameters(tmp_path):
+    # Forum log 133123_1 prints "SimorghSoha V3.1.0".
+    def kind(**params):
+        p = str(tmp_path / "vendor.bin")
+        build_bin(p, _basic_messages(), firmware="SimorghSoha V3.1.0 (b4b75aa6)", params=params)
+        return parse_bin(p).meta.vehicle_kind
+
+    assert kind(FRAME_CLASS=2.0, ATC_RAT_RLL_P=0.135) == "copter"
+    assert kind(FRAME_CLASS=1.0, ATC_STR_RAT_P=0.2) == "unknown"  # Rover has a FRAME_CLASS too
+    assert kind(FRAME_CONFIG=1.0, ATC_RAT_RLL_P=0.135) == "unknown"  # Sub
+
+
 def test_garbage_tail_flagged_truncated(tmp_path):
     # A power loss / crash often leaves a zero-padded tail that DFReader reports
     # as bad headers; that must be surfaced as a truncated-integrity flag, and

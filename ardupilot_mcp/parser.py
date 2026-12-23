@@ -671,6 +671,9 @@ def _extract_firmware(log: FlightLog) -> tuple[str | None, str | None]:
                 vehicle = vehicle or v
                 fw = fw or text.strip()
                 break
+    # A vendor's build prints its own name ("SimorghSoha V3.1.0"). Of the ArduPilot vehicles only Copter has both of these.
+    if vehicle is None and {"FRAME_CLASS", "ATC_RAT_RLL_P"} <= log.params.keys():
+        vehicle = "ArduCopter"
     return fw, vehicle
 
 
