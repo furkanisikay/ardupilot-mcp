@@ -8,6 +8,7 @@ from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
     TRANSITION_FAILED_TITLE,
+    airspeed_sensor_before_its_limits,
     downgrade_after_impact,
     downgrade_critical_battery_flown_out,
     downgrade_losses_after_hit,
@@ -1709,3 +1710,23 @@ def test_blind_flight_explains_a_loss_in_the_same_flight_only():
     assert loss(_att(80.0, 82.0), gps_from=51.5) == ["GPS lost 3D fix during the flight"]  # reported late
     assert loss(_att(80.0, 82.0), disarm=60.0) == []  # the next flight
     assert loss(_crit("esc", "Motors lost power while still commanded", 80.0, 82.0)) == []
+
+
+def test_a_sensor_that_reads_too_low_comes_before_the_minimum_airspeed():
+    def advice(sensor):
+        findings = [
+            make_finding("calibration", Severity.WARN, sensor, "x"),
+            make_finding(
+                "param_audit",
+                Severity.WARN,
+                "ARSPD_FBW_MIN above the speed flown",
+                "x",
+                recommendation="lower it",
+            ),
+        ]
+        return airspeed_sensor_before_its_limits(findings)[1].recommendation
+
+    assert advice("Airspeed sensor 1 reads about 16% too low").startswith(
+        "Airspeed sensor 1 reads about 16% too low (see"
+    )
+    assert advice("Airspeed sensor 1 reads about 16% too high") == "lower it"

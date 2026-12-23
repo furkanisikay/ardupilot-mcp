@@ -813,6 +813,13 @@ def test_the_frame_class_of_an_old_quadplane():
     assert motor_channel(plane("3.6.0", 0.0, RC9_FUNCTION=33.0), 1) == "C9"
     log = make_flight_log(params={f"RC{n}_FUNCTION": 24.0 + n for n in range(9, 13)}, vehicle_kind="plane")
     assert MotorsCheck._motor_channels(log) == (["C9", "C10", "C11", "C12"], True)
+    params = {f"SERVO{n}_FUNCTION": float(20 + n) for n in range(13, 17)}
+    assert MotorsCheck._motor_channels(make_flight_log({}, params=params))[0] == [
+        "C13",
+        "C14",
+        "C15",
+        "C16",
+    ]  # RCO2
 
 
 def _named_by_firmware(outputs, hover_pwm=1591.0, climb=-0.5):

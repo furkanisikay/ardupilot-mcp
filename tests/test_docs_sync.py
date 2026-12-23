@@ -102,3 +102,20 @@ def test_the_checks_run_in_the_listed_order_whatever_imports_what():
     from ardupilot_mcp import checks
 
     assert [c.id for c in checks.get_checks()] == checks._CHECK_MODULES
+
+
+def test_no_module_gives_a_name_twice():
+    """A second constant or function of the same name replaces the first without a word, in the code above it too."""
+    import ast
+    from collections import Counter
+
+    for path in (Path(_ROOT) / "ardupilot_mcp").rglob("*.py"):
+        names: Counter[str] = Counter()
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign):
+                names.update(
+                    n.id for target in node.targets for n in ast.walk(target) if isinstance(n, ast.Name)
+                )
+            elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                names[node.name] += 1
+        assert not [n for n, count in names.items() if count > 1], path.name

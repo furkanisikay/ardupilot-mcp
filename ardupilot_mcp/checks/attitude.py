@@ -229,10 +229,10 @@ RESTING_THROTTLE = 0.0625
 PLANE_CIRCLE_MODES = {11, 12, 15}  # RTL, LOITER, GUIDED: all fly update_loiter
 BLIP_LEVEL_DEG, BLIP_DEG, BLIP_S, BLIP_MIN = 5.0, 20.0, 0.5, 2
 # QuadPlane oscillation on the lift motors: OSC_MIN_SWINGS or more attitude errors past WARN_DEG to alternating sides, at most
-# SWING_GAP_S apart, from under LEAN_CRIT_DEG to over it and at least SWING_GROWTH times the first. Design choice: 140099_0 is
+# LIFT_SWING_GAP_S apart, from under LEAN_CRIT_DEG to over it and at least SWING_GROWTH times the first. Design choice: 140099_0 is
 # the only forum QuadPlane that does it (16 to 55 deg); 136161_0 swings 25-30 deg and settles, and 114913_0, 144100_0 and
 # 30619_0 alternate only after the attitude was lost.
-SWING_GAP_S, SWING_GROWTH = 2.0, 1.5
+LIFT_SWING_GAP_S, SWING_GROWTH = 2.0, 1.5
 # The time by which the angular acceleration follows the rate controller's output is the motors' and ESCs' response. Design
 # choice: slow at RESPONSE_SLOW_S. In large swings of the other forum QuadPlanes it is 0.02-0.22 s, on 140099_0 (fixed-wing ESCs) 0.3 s.
 RESPONSE_SLOW_S, RESPONSE_MAX_LAG_S, RESPONSE_MIN_MATCH = 0.25, 0.6, 0.6
@@ -292,7 +292,7 @@ TONE_TERM_LEAD = 1.3
 TONE_GAP_S = 0.2  # a gap in the record that hides no more than a part of one swing
 # An oscillation slower than TONE_SLOW Hz for each 1/s of angle P is the angle loop outrunning the rate loop, unless the D
 # term leads: there a lower rate P makes it grow (see docs/SOURCES.md for the simulation behind it).
-TONE_SLOW, ANGLE_P_DEFAULT, ANGLE_STEP_DEG = 1.2, 4.5, 0.02
+TONE_SLOW, ANGLE_STEP_DEG = 1.2, 0.02
 TONE_TITLE = "Uncommanded {} oscillation"
 # A wing damps and gusts excite its own slow pitch and roll, and turns break a run, so the fixed-wing controller is judged on
 # windows anywhere in the flight, WING_WINDOWS of them, at WING_MIN_HZ or faster with WING_OUTPUT of full deflection (2.3 deg
@@ -1173,7 +1173,7 @@ def _error_swings(t: np.ndarray, err: np.ndarray) -> list[tuple[float, float, fl
     side = 0.0
     for i in np.flatnonzero(np.abs(err) > WARN_DEG):
         at, peak, sign = float(t[i]), float(abs(err[i])), float(np.sign(err[i]))
-        if run and at - run[-1][1] > SWING_GAP_S:
+        if run and at - run[-1][1] > LIFT_SWING_GAP_S:
             run = []
         if run and sign == side:
             run = [*run[:-1], (run[-1][0], at, max(run[-1][2], peak))]

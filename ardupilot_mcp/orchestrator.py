@@ -14,6 +14,7 @@ from . import ardupilot_docs as docs
 from .checks.attitude import NOISE_TITLE, AttitudeTrackingCheck, advise_on_named_setting
 from .checks.base import Check, get_checks
 from .consequences import (
+    airspeed_sensor_before_its_limits,
     downgrade_after_impact,
     downgrade_critical_battery_flown_out,
     downgrade_losses_after_hit,
@@ -215,6 +216,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_throttle_cut(findings)
     # A loss that none of these explains names a tune never made for this airframe.
     findings = link_attitude_loss_to_missing_tune(findings)
+    # Advice about the minimum airspeed waits for a sensor that reads too low.
+    findings = airspeed_sensor_before_its_limits(findings)
     # A loss that a setting explains advises on the setting, not on the airframe.
     findings = advise_on_named_setting(findings)
     # One made by a flight stick names the switch on that stick's channel.

@@ -35,7 +35,7 @@ All notable changes to this project are documented here. The format is based on
   assumes; a roll limit given in degrees where the parameter takes centidegrees (critical); STALL_PREVENTION that holds the bank down in a long turn; a loiter
   radius the roll limit cannot fly; a tilt-rotor with Q_TILT_TYPE 2 and no Q_TILT_YAW_ANGLE; yaw left out of AUTOTUNE by ACRO_YAW_RATE 0.
   A note: Q_ASSIST_SPEED above AIRSPEED_MIN (forum logs 103296, 94698, 135525, 29581, 79479, 18167,
-  28875, 56689, 104226, 141417, 138468).
+  28875, 104226, 141417, 138468). While the airspeed sensor itself reads too low, the advice is to calibrate it and leave AIRSPEED_MIN alone.
 - `calibration`: **a stick centre stored at the end of its travel** is found on planes too (forum log 119353).
 - `thrust_loss` (Copter): **a motor at its maximum on a level copter that comes down is named**: its opposite is the lowest and the copter sinks at
   1.5 m/s or more, at a throttle under the 90% the firmware's own check waits for. A warning (forum log 29701).

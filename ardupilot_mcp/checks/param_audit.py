@@ -129,9 +129,9 @@ SPIN_FLOOR_SHARE, SPIN_FLOOR_S, SPIN_FLOOR_US, SPIN_FLOOR_LEAN_DEG = 0.05, 1.0, 
 # 130062_0 (overpowered) do this three times or more.
 FLOOR_CALM_DEG, FLOOR_LOST_DEG, FLOOR_OTHERS_MAX, FLOOR_DEMAND = 10.0, 30.0, 0.6, 0.3
 FLOOR_LEAD_S, FLOOR_PEAK_S, FLOOR_BACK_S, FLOOR_LOST_TIMES = 1.5, 0.6, 3.0, 3
-FLOOR_ALOFT_M = (
-    2.0  # a copter that tips against the ground is another fault (105866_0, motors in the wrong order)
-)
+# Lower than this a copter that tips against the ground is another fault (105866_0, motors in the wrong order), and a helicopter may
+# be standing.
+FLOOR_ALOFT_M = 2.0
 # EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
 HEIGHT_SRC_RANGEFINDER = 2
 HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
@@ -197,17 +197,18 @@ LAND_ALOFT_M = 10.0
 LAND_FALL_M, LAND_FALL_S = 3.0, 10.0
 HAND_MODES = {0, 1}  # STABILIZE and ACRO: the collective follows the stick
 AUTOROTATE = 26  # Copter mode: it lowers the collective on purpose
-EV_DISARMED, EV_LAND_COMPLETE = 11, 18  # LogEvent, AP_Logger.h
+EV_DISARMED, EV_LAND_COMPLETE, EV_NOT_LANDED = 11, 18, 28  # LogEvent, AP_Logger.h
 LANDED_ALOFT_TITLE = "Landing detected in the air"
 COLLECTIVE_FLOOR_TITLE = "Lowest collective in flight set above the hover collective"
 # The same floor had other names before 4.2: H_COL_MID in 4.0 and 4.1, H_LAND_COL_MIN (a tenth of a percent of the travel) up to
 # 3.6 (AP_MotorsHeli_Single::move_actuators, calculate_scalars). It holds until the helicopter has moved at 2.5 m/s for 2 s
 # (HELI_DYNAMIC_FLIGHT_SPEED_MIN, heli.cpp; 5 m/s in 3.5). Design choice: the median collective of at least FLOOR_HAND_S flown by
-# hand is below it, or the height controller asked for less for FLOOR_HELD_S while the helicopter, slower than that and
+# hand, upright and at under FLOOR_LEVEL_MS up or down (no descent, autorotation or inverted flight), is below it, or the height controller asked for less for FLOOR_HELD_S while the helicopter, slower than that and
 # FLOOR_ALOFT_M up, sank at under FLOOR_SINK_MS. Over the forum helicopters: 31 s and 57 s in 75270_0 and 68137_0,
 # 3 s or less in every other one whose blade angles are entered.
 DYNAMIC_FLIGHT_MS = 2.5
-FLOOR_ALOFT_M, FLOOR_SINK_MS, FLOOR_HAND_S, FLOOR_HELD_S = 2.0, 0.5, 5.0, 10.0
+FLOOR_SINK_MS, FLOOR_HAND_S, FLOOR_HELD_S = 0.5, 5.0, 10.0
+FLOOR_LEVEL_MS, FLOOR_UPRIGHT_DEG = 0.5, 45.0
 # A rotor whose speed is held loses at most 1% from low to high collective in flight in 13 of 14 forum helicopters with a
 # governor at work, the ESC's or ArduPilot's (H_RSC_MODE 2 and 4, AP_MotorsHeli_RSC.cpp), and 4% in the other. Design choice:
 # ROTOR_SAG of the speed lost between the lowest and the highest tenth of the collective it flew on for ROTOR_BIN_S each, after the
@@ -228,10 +229,12 @@ AUTOTUNE_RANGE_MSG = "AutoTune: Exceeded frequency range"
 AUTOTUNE_RANGE_TITLE = "Helicopter AutoTune ran out of its frequency range"
 # AC_PosControl limits the horizontal acceleration to what ANGLE_MAX (or a smaller PSC_ANGLE_MAX) gives, so the speed ends where
 # the drag equals it. Design choice: in AUTO, GUIDED or RTL the lean target stays at LEAN_AT_LIMIT of the limit for
-# LEAN_LIMIT_S on end while the craft flies LEAN_SHORT_MS or more slower than asked. Among 141 forum flights in these modes
+# LEAN_LIMIT_S on end, the craft itself leans LEAN_FOLLOWED of it, and it flies the way it is asked to at LEAN_ALONG_MS or more but
+# LEAN_SHORT_MS or more slower than asked (one that hangs in a tree or flies the other way has another fault). Among 141 forum flights in these modes
 # the longest such run is 30 to 36 s in 146624_0 and 146624_1 and 7 s in 132302_0, 4 s or less in the others.
 LEAN_LIMIT_TITLE = "Lean angle limit holds the speed down"
 LEAN_AT_LIMIT, LEAN_LIMIT_S, LEAN_SHORT_MS = 0.97, 5.0, 1.0
+LEAN_FOLLOWED, LEAN_ALONG_MS = 0.7, 1.0
 ROUTE_MODES = {3, 4, 6}  # AUTO, GUIDED, RTL
 # A plane whose first loss of control is in pitch while the autopilot hardly used the elevator. The
 # elevator command (AETR.Elev, centidegrees, constrained to +-4500 in AP_PitchController::_get_rate_out)
@@ -641,6 +644,14 @@ def _landed_in_the_air(log: FlightLog) -> list[Finding]:
         for k in ("H_COL_LAND_MIN", "H_COL_ANG_MIN", "H_COL_MID", "H_LAND_COL_MIN")
         if k in log.params
     }
+    old = next(
+        (k for k in ("H_COL_MID", "H_LAND_COL_MIN") if k in given and "H_COL_ANG_MIN" not in given), None
+    )
+    lower = (
+        f"Lower {old}"
+        if old
+        else "Lower H_COL_LAND_MIN, and H_COL_MIN with H_COL_ANG_MIN if the blades cannot reach that angle,"
+    )
     names = ", ".join(f"{k} {v:g}" for k, v in given.items())
     return [
         make_finding(
@@ -651,7 +662,7 @@ def _landed_in_the_air(log: FlightLog) -> list[Finding]:
             "still going down. The firmware takes a helicopter for landed when the collective stays at its lower limit and it "
             "hardly accelerates or sinks. In rising air, or when the lowest blade angle is too high to come down on, "
             f"that happens in flight too{f' ({names})' if names else ''}.",
-            recommendation="Lower H_COL_LAND_MIN, and H_COL_MIN with H_COL_ANG_MIN if the blades cannot reach that angle, until the "
+            recommendation=f"{lower} until the "
             "helicopter comes down well before the collective reaches its limit. Until then watch every descent in RTL, LAND and AUTO "
             "and be ready to take over in Stabilize.",
             time_start_s=at,
@@ -659,6 +670,27 @@ def _landed_in_the_air(log: FlightLog) -> list[Finding]:
             samples={"landed_at_height_m": round(height, 1), **{k.lower(): v for k, v in given.items()}},
         )
     ]
+
+
+def _after_landing(log: FlightLog, t: np.ndarray) -> np.ndarray:
+    """Where the last land event before ``t`` was LAND_COMPLETE: flying_mask leaves that in when no take-off was logged."""
+    down = np.zeros(t.size, bool)
+    for e in log.get("EV"):
+        if e.get("Id") in (EV_LAND_COMPLETE, EV_NOT_LANDED):
+            down[t >= float(e["timestamp"])] = e["Id"] == EV_LAND_COMPLETE
+    return down
+
+
+def _hover_by_hand(log: FlightLog, t: np.ndarray, out: np.ndarray, aloft: np.ndarray) -> float | None:
+    """Median collective of a helicopter flown by hand, upright and level, for FLOOR_HAND_S or more."""
+    ta, alt = log.series("CTUN", "Alt")
+    tt, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    level = aloft & log.mode_mask(t, HAND_MODES) & ~_after_landing(log, t)
+    if ta.size:
+        level &= np.abs(np.interp(t + 1, ta, alt) - np.interp(t - 1, ta, alt)) < 2 * FLOOR_LEVEL_MS
+    if tt.size:
+        level &= np.interp(t, tt, np.maximum(np.abs(roll), np.abs(pitch))) < FLOOR_UPRIGHT_DEG
+    return float(np.median(out[level])) if level.sum() * np.median(np.diff(t)) >= FLOOR_HAND_S else None
 
 
 def _collective_floor(log: FlightLog) -> list[Finding]:
@@ -684,9 +716,8 @@ def _collective_floor(log: FlightLog) -> list[Finding]:
         return []
     aloft = flying & (alt > FLOOR_ALOFT_M)
     period = float(np.median(np.diff(t)))
-    by_hand = aloft & log.mode_mask(t, HAND_MODES)
-    hover = float(np.median(out[by_hand])) if by_hand.sum() * period >= FLOOR_HAND_S else None
-    held = aloft & ~log.mode_mask(t, HAND_MODES | {AUTOROTATE}) & (out < floor)
+    hover = _hover_by_hand(log, t, out, aloft)
+    held = aloft & ~_after_landing(log, t) & ~log.mode_mask(t, HAND_MODES | {AUTOROTATE}) & (out < floor)
     held &= np.interp(t + 1, t, alt) - np.interp(t - 1, t, alt) > -2 * FLOOR_SINK_MS
     gps = log.instances("GPS")
     tg, speed = log.series("GPS", "Spd", min(gps) if gps else None)
@@ -840,17 +871,21 @@ def _lean_limit(log: FlightLog) -> list[Finding]:
     if not limits:
         return []
     name = min(limits, key=lambda k: limits[k])
-    t, (droll, dpitch) = log.series_many("ATT", ["DesRoll", "DesPitch"])
+    t, (droll, dpitch, roll, pitch) = log.series_many("ATT", ["DesRoll", "DesPitch", "Roll", "Pitch"])
     flying = log.flying_mask(t)
     axes = [log.series_many(m, [f"DV{m[-1]}", f"V{m[-1]}"]) for m in ("PSCN", "PSCE")]
     if flying is None or any(ta.size < 2 for ta, _ in axes):
         return []
     (dvn, vn), (dve, ve) = ([np.interp(t, ta, v) for v in values] for ta, values in axes)
     asked, flown = np.hypot(dvn, dve), np.hypot(vn, ve)
-    short = asked - (vn * dvn + ve * dve) / np.maximum(asked, 0.1)
-    lean = np.degrees(np.arccos(np.cos(np.radians(droll)) * np.cos(np.radians(dpitch))))
+    along = (vn * dvn + ve * dve) / np.maximum(asked, 0.1)
+    lean, leaned = (
+        np.degrees(np.arccos(np.cos(np.radians(r)) * np.cos(np.radians(p))))
+        for r, p in ((droll, dpitch), (roll, pitch))
+    )
     held = flying & log.mode_mask(t, ROUTE_MODES) & (lean >= LEAN_AT_LIMIT * limits[name])
-    held &= (short >= LEAN_SHORT_MS) & (flown < asked)
+    held &= (asked - along >= LEAN_SHORT_MS) & (flown < asked)
+    held &= (along >= LEAN_ALONG_MS) & (leaned >= LEAN_FOLLOWED * limits[name])
     runs = intervals_above(t, held.astype(float), 0.5, LEAN_LIMIT_S)
     if not runs:
         return []
@@ -886,8 +921,7 @@ def _collective_angles(log: FlightLog) -> list[Finding]:
     t, out = log.series("CTUN", "ThO")
     flying = log.flying_mask(t)
     # A mode that holds the height logs what its controller asks for, not what is left of it at the floor.
-    by_hand = flying & log.mode_mask(t, HAND_MODES) if flying is not None else np.zeros(t.size, bool)
-    hover = float(np.median(out[by_hand])) if by_hand.any() else None
+    hover = _hover_by_hand(log, t, out, flying) if flying is not None and t.size > 1 else None
     aloft = _landed_aloft(log)
     climbs = hover is not None and hover < floor
     unset = (low, high) == COL_ANG_DEFAULTS

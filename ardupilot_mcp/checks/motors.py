@@ -38,8 +38,8 @@ from .util import Interval, fraction_at_or_above, intervals_above, make_finding
 MOTOR_CHANNELS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8")
 # SERVOn_FUNCTION values that mean "this output drives a motor" (k_motor1..8, k_motor9..12).
 MOTOR_FUNCTIONS = set(range(33, 41)) | set(range(82, 86))
-# RCOU logs outputs C1..C14.
-RCOU_MAX_CHANNEL = 14
+# RCOU logs outputs C1..C14; the parser adds C15..C18 from RCO2.
+RCOU_MAX_CHANNEL = 18
 
 # A channel is treated as an active motor only when its mean PWM exceeds this.
 # Idle/min for a spinning motor sits ~1000; a disarmed or unused output stays at

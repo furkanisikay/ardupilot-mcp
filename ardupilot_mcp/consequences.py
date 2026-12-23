@@ -21,6 +21,7 @@ oscillation crosses zero every swing).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 import numpy as np
@@ -1230,6 +1231,23 @@ def link_attitude_loss_to_missing_tune(findings: list[Finding]) -> list[Finding]
         first.explained_by.append(f.title)
         first.explanation += f" This vehicle flew {text}, so correct that before looking further."
         break
+    return findings
+
+
+def airspeed_sensor_before_its_limits(findings: list[Finding]) -> list[Finding]:
+    """With a sensor that reads too low, advice to lower the minimum airspeed would take away the margin to the stall."""
+    low = next(
+        (f.title for f in findings if re.fullmatch(r"Airspeed sensor \d+ reads about \d+% too low", f.title)),
+        None,
+    )
+    for f in findings if low else ():
+        if f.title.startswith("Stall prevention limited the bank") or re.fullmatch(
+            r"(AIRSPEED_MIN|ARSPD_FBW_MIN) above the speed flown", f.title
+        ):
+            f.recommendation = (
+                f"{low} (see that finding), so the plane flew faster than this shows. Calibrate the sensor first and leave the "
+                "minimum airspeed as it is; then look at this again."
+            )
     return findings
 
 

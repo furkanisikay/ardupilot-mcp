@@ -505,9 +505,11 @@ def _heli(msgs, **params):
 
 
 def test_a_collective_floor_above_the_hover_collective():
-    def found(collective=0.5, mode=0, speed=0.5, sink=0.0, seconds=60, **params):
+    def found(collective=0.5, mode=0, speed=0.5, sink=0.0, seconds=60, roll=0.0, landed=False, **params):
         n = seconds * 10
         msgs = {
+            "ATT": build_series(0.0, 10.0, Roll=[roll] * n, Pitch=[0.0] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}, *([{"TimeUS": 1e6, "Id": 18}] if landed else [])],
             "CTUN": build_series(0.0, 10.0, ThO=[collective] * n, Alt=[90 - sink * i / 10 for i in range(n)]),
             "GPS": build_series(0.0, 5.0, Spd=[speed] * (n // 2), Status=[3] * (n // 2)),
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
@@ -536,20 +538,26 @@ def test_a_collective_floor_above_the_hover_collective():
     assert not found(mode=5, speed=8.0, **old)  # no floor in forward flight
     assert not found(mode=26, **old)  # Autorotate lowers the collective on purpose
     assert not found(mode=5, seconds=8, **old)
+    assert not found(sink=1.0, **old) and not found(roll=170.0, **old)  # autorotation, inverted flight
+    assert not found(landed=True, **old) and not found(
+        mode=5, landed=True, **old
+    )  # standing, the take-off not logged
 
 
 def test_a_helicopter_that_takes_itself_for_landed_in_the_air():
-    def found(height=38.0, falls=15.0, disarmed=None):
+    def found(height=38.0, falls=15.0, disarmed=None, **params):
         alt = [height - falls * (i >= 310) for i in range(600)]
         events = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 30e6, "Id": 18}]
         if disarmed:
             events.append({"TimeUS": disarmed * 1e6, "Id": 11})
         msgs = {"CTUN": build_series(0.0, 10.0, ThO=[0.5] * 600, Alt=alt), "EV": events}
-        return [f for f in _heli(msgs) if f.title.startswith("Landing detected in the air")]
+        return [f for f in _heli(msgs, **params) if f.title.startswith("Landing detected in the air")]
 
     (f,) = found()  # forum log 143468_0, in RTL
     assert f.severity == Severity.CRITICAL and "38 m up" in f.title and "H_COL_LAND_MIN -2" in f.explanation
     assert not found(height=5.0) and not found(falls=0.5)
+    (f,) = found(H_COL_ANG_MIN=None, H_COL_ANG_MAX=None, H_COL_LAND_MIN=None, H_COL_MID=1500.0)  # 4.0 and 4.1
+    assert f.recommendation.startswith("Lower H_COL_MID until")
     assert not found(disarmed=30.1)  # disarming logs a landing of its own
 
 
@@ -585,10 +593,17 @@ def test_helicopter_autotune_past_its_frequency_limit():
 
 
 def test_a_lean_limit_that_holds_the_speed_down():
-    def found(lean=15.0, asked=16.0, flown=13.0, mode=3, limit=None, kind="heli"):
+    def found(lean=15.0, asked=16.0, flown=13.0, mode=3, limit=None, kind="heli", leaned=None):
         n = 300
         msgs = {
-            "ATT": build_series(0.0, 10.0, DesRoll=[0.0] * n, DesPitch=[-lean] * n),
+            "ATT": build_series(
+                0.0,
+                10.0,
+                DesRoll=[0.0] * n,
+                DesPitch=[-lean] * n,
+                Roll=[0.0] * n,
+                Pitch=[-(lean if leaned is None else leaned)] * n,
+            ),
             "PSCN": build_series(0.0, 10.0, DVN=[asked] * n, VN=[flown] * n),
             "PSCE": build_series(0.0, 10.0, DVE=[0.0] * n, VE=[0.0] * n),
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
@@ -606,6 +621,8 @@ def test_a_lean_limit_that_holds_the_speed_down():
     )
     assert not found(lean=12.0) and not found(flown=15.5)
     assert not found(flown=20.0)  # blown along faster than asked
+    assert not found(flown=0.0) and not found(flown=-5.0)  # held by a tree, flying the other way
+    assert not found(leaned=3.0)
     assert not found(mode=5) and not found(kind="plane")
 
 

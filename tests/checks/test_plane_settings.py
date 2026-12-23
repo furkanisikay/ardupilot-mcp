@@ -57,20 +57,26 @@ def test_assist_speed_only_a_note_or_nothing_without_the_effect():
     assert _assisted([12.5] * 600, 0.3, Q_TAILSIT_ENABLE=1.0) == []
 
 
-def _landing(speeds, decel):
-    """QPOS and GPS of a landing approach that starts to brake 70 m out, flown at ``speeds`` (10 Hz)."""
-    pos, dist = -70.0, []
+def test_assist_speed_advice_fits_the_values():
+    [f] = _assisted([14.0] * 300, 0.3, Q_ASSIST_SPEED=18.0, AIRSPEED_MIN=21.0)
+    assert "already lies 3 m/s below" in f.recommendation and "Set Q_ASSIST_SPEED" not in f.recommendation
+    [f] = _assisted([12.5] * 600, 0.0, Q_ASSIST_SPEED=100.0, AIRSPEED_MIN=5.0)  # 114819_0
+    assert "never 0" in f.recommendation
+
+
+def _landing(speeds, decel, start=None, status=None, version="ArduPlane V4.2.3"):
+    """QPOS and GPS of a landing approach flown at ``speeds`` (10 Hz) that starts to brake where Q_TRANS_DECEL says."""
+    pos, dist = -(start or speeds[0] ** 2 / (2 * decel)), []
     for v in speeds:
         dist.append(abs(pos))
         pos += v * 0.1
     n = len(speeds)
     messages = {
         "QPOS": build_series(0.0, 10.0, State=[3] * n, Dist=dist),
-        "GPS": build_series(0.0, 10.0, Spd=speeds),
+        "GPS": build_series(0.0, 10.0, Spd=speeds, Status=status or [3] * n),
     }
-    return _found(
-        messages, {"Q_ENABLE": 1.0, "Q_TRANS_DECEL": decel}, AUTO, "Overshot the VTOL landing point"
-    )
+    params = {"Q_ENABLE": 1.0, "Q_TRANS_DECEL": decel}
+    return _found(messages, params, AUTO, "Overshot the VTOL landing point", version)
 
 
 def test_overshoot_of_the_vtol_landing_point():
@@ -84,10 +90,24 @@ def test_overshoot_of_the_vtol_landing_point():
     assert _landing(good, 2.5) == []
 
 
-def _turn(demand, aspd, params, seconds=30, version="ArduPlane V4.6.3", title="Stall prevention"):
+def test_overshoot_not_blamed_on_the_setting():
+    late = [max(18.0 - 0.12 * i, 0.0) for i in range(200)]
+    assert _landing(late, 3.0, start=30.0) == []  # the landing mode came on too close for any setting
+    assert (
+        _landing(late, 1.3, start=400.0) == []
+    )  # and here it did not start to brake at the point's distance
+    [f] = _landing(late, 3.0, start=18.0**2 / 6 + 36.0, version="ArduPlane V4.6.3")  # 2 s earlier from 4.3 on
+    assert "plus 2 s of flight" in f.explanation
+    lost = [3] * 60 + [0] * 140  # 107723_3: the GPS went during the overshoot
+    assert _landing(late, 3.0)[0].evidence.samples["overshoot_m"] > 60
+    [f] = _landing(late, 3.0, status=lost)
+    assert f.evidence.samples["overshoot_m"] < 60
+
+
+def _turn(demand, aspd, params, seconds=30, version="ArduPlane V4.6.3", title="Stall prevention", roll=None):
     n = seconds * 10
     messages = {
-        "ATT": build_series(0.0, 10.0, DesRoll=[demand] * n, Roll=[demand] * n),
+        "ATT": build_series(0.0, 10.0, DesRoll=[demand] * n, Roll=[demand if roll is None else roll] * n),
         "CTUN": build_series(0.0, 10.0, As=[aspd] * n),
     }
     p = {"STALL_PREVENTION": 1.0, "AIRSPEED_MIN": 15.0, "ROLL_LIMIT_DEG": 45.0, **params}
@@ -99,11 +119,13 @@ def test_stall_prevention_limits_the_bank():
     assert f.severity == Severity.WARN and "sensor first" not in f.explanation
     faster = math.degrees(math.acos((15.0 / 17.0) ** 2))
     assert _turn(-faster, 17.0, {})  # above it: the bank whose load factor the wing can carry
-    assert "sensor first" in _turn(25.0, 2.6, {})[0].explanation
+    [f] = _turn(25.0, 2.6, {})
+    assert "sensor first" in f.explanation and "lower AIRSPEED_MIN" not in f.recommendation
 
 
 def test_stall_prevention_not_blamed():
     assert _turn(25.0, 14.0, {}, seconds=15) == []  # a normal slow turn
+    assert _turn(-25.0, 14.0, {}, roll=0.6) == []  # 56689_0: it never reached the bank it was allowed
     assert _turn(25.0, 25.0, {}) == []  # a gentle turn with speed to spare
     assert _turn(25.0, 14.0, {"ROLL_LIMIT_DEG": 25.0}) == []  # the roll limit is the same
     assert _turn(25.0, 14.0, {"STALL_PREVENTION": 0.0}) == []
@@ -146,10 +168,10 @@ def test_yaw_autotune_needs_a_yaw_rate():
     assert _autotune([0, 1], AUTOTUNE_AXES=3.0) == []  # yaw left out on purpose
 
 
-def _circle(mode, seconds=30, demand=30.0, **params):
+def _circle(mode, seconds=30, demand=30.0, roll=None, **params):
     n = seconds * 10
     messages = {
-        "ATT": build_series(0.0, 10.0, DesRoll=[demand] * n, Roll=[demand] * n),
+        "ATT": build_series(0.0, 10.0, DesRoll=[demand] * n, Roll=[demand if roll is None else roll] * n),
         "GPS": build_series(0.0, 10.0, Spd=[18.0] * n),
     }
     p = {"LIM_ROLL_CD": 3000.0, "WP_LOITER_RAD": 15.0, "RTL_RADIUS": 0.0, **params}
@@ -164,6 +186,7 @@ def test_loiter_radius_tighter_than_the_roll_limit_allows():
     assert _circle(LOITER, WP_LOITER_RAD=80.0) == []  # wide enough: something else holds the bank
     assert _circle(LOITER, seconds=15) == []  # turning onto the circle
     assert _circle(LOITER, demand=22.0) == []
+    assert _circle(LOITER, roll=1.0) == []  # it does not bank: another fault
     assert _circle(FBWA) == []  # the pilot's own turn
 
 
