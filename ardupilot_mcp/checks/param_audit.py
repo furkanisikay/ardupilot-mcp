@@ -244,14 +244,13 @@ class ParamAuditCheck(Check):
         severity, when = Severity.WARN, None
         reset = _inflight_yaw_reset(log)
         if reset is not None:
-            when, jump = reset
+            when, jump, lean = reset
             severity = Severity.CRITICAL
             msg += f" It did: the EKF reset its yaw in flight at {when:.1f} s (EV EKF_YAW_RESET)"
             msg += f" and the heading jumped {jump:.0f} deg (ATT.Yaw)." if jump is not None else "."
             samples["yaw_reset_s"] = round(when, 1)
             if jump is not None:
                 samples["yaw_jump_deg"] = round(jump, 1)
-            lean = _lean_error_after_reset(log, when)
             if lean is not None:
                 samples["lean_error_after_reset_deg"] = round(lean, 1)
                 if lean < YAW_RESET_LEAN_DEG:
@@ -788,8 +787,11 @@ def speed_scaler(log: FlightLog, aspd: np.ndarray) -> np.ndarray:
         return np.clip(scaling / aspd, lo, hi)
 
 
-def _inflight_yaw_reset(log: FlightLog) -> tuple[float, float | None] | None:
-    """(time, heading jump in deg or None) of the first EKF yaw reset logged while flying, else None."""
+def _inflight_yaw_reset(log: FlightLog) -> tuple[float, float | None, float | None] | None:
+    """(time, heading jump, lean error after it; deg or None) of an EKF yaw reset logged while flying, else None.
+
+    The first one that was not flown through by hand (_lean_error_after_reset), or the first of all.
+    """
     if not log.has("EV"):
         return None
     t = log.times("EV")
@@ -802,14 +804,15 @@ def _inflight_yaw_reset(log: FlightLog) -> tuple[float, float | None] | None:
         resets = resets[flying]
     if resets.size == 0:
         return None
-    when = float(resets[0])
+    leans = [(float(t0), _lean_error_after_reset(log, float(t0))) for t0 in resets]
+    when, lean = next((x for x in leans if x[1] is None or x[1] >= YAW_RESET_LEAN_DEG), leans[0])
     ta, yaw = log.series("ATT", "Yaw")
     before = yaw[(ta >= when - YAW_JUMP_WINDOW_S) & (ta < when)]
     after = yaw[(ta > when) & (ta <= when + YAW_JUMP_WINDOW_S)]
     if before.size == 0 or after.size == 0:
-        return when, None
+        return when, None, lean
     jump = abs((float(after[0]) - float(before[-1]) + 180.0) % 360.0 - 180.0)
-    return when, jump
+    return when, jump, lean
 
 
 def _lean_error_after_reset(log: FlightLog, when: float) -> float | None:

@@ -113,9 +113,9 @@ RUNNING_CAUSES = (
     (
         ("events", "in flight"),
         ("ekf", "height variance (SH)"),
-        "after the EKF began to reject the barometer: a mode that holds altitude flies the EKF's height, so the "
-        "vehicle no longer went where the throttle stick asked, and the stop may have been the pilot's answer to "
-        "that. Look at the height estimate first.",
+        "after the EKF began to reject the barometer, and it still did. If the mode was one that holds altitude, it "
+        "flew the EKF's height and not the real one, and the stop may have been the pilot's answer to a craft that "
+        "no longer followed the throttle stick. Look at the height estimate first.",
     ),
 )
 # Checks whose CRITICAL is a loss of control: attitude lost, or motors that stopped driving

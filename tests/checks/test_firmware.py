@@ -177,7 +177,12 @@ def test_a_critical_level_reached_on_a_healthy_pack_is_a_warning():
     # Forum log 144295: "critical" at 15.10 V on a 4S pack, 3.8 V per cell.
     msgs = _msgs((30.9, "Battery 1 is critical 15.10V used 104 mAh"), (30.9, "Battery Failsafe"))
     bat = [{"TimeUS": 0, "Volt": 15.9}, {"TimeUS": 30_900_000, "Volt": 15.1}]
-    for params, severity in (({}, Severity.WARN), ({"BATT_CRT_MAH": 100.0}, Severity.CRITICAL)):
+    no_action = {"BATT_FS_CRT_ACT": 0.0}
+    for params, severity in (
+        (no_action, Severity.WARN),
+        (no_action | {"BATT_CRT_MAH": 100.0}, Severity.CRITICAL),
+        ({"BATT_FS_CRT_ACT": 1.0}, Severity.CRITICAL),  # it landed a good pack: that ended the flight
+    ):
         log = make_flight_log({"MSG": msgs, "BAT": bat}, params=params)
         f = [x for x in FirmwareVerdictsCheck().run(log) if "battery failsafe" in x.title]
         assert [x.severity for x in f] == [severity]

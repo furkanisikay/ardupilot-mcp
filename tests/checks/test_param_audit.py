@@ -270,6 +270,23 @@ def test_a_yaw_reset_flown_through_by_hand_is_a_warning():
         assert [x.severity for x in f] == [severity]
 
 
+def test_a_later_yaw_reset_that_upset_the_copter_is_the_one_reported():
+    # Forum log 144150: a harmless reset at 15 s, then one at 413 s that threw it 17 deg off its target.
+    log = _yaw_reset_log(4.95)
+    events = [*log.get("EV"), {"TimeUS": 8_000_000, "timestamp": 8.0, "Id": 62}]
+    att = [
+        {**r, "Roll": 20.0 if r["TimeUS"] > 8_000_000 else 1.0, "DesRoll": 0.0, "Pitch": 0.0, "DesPitch": 0.0}
+        for r in log.get("ATT")
+    ]
+    log = make_flight_log(
+        {"EV": events, "ATT": att, "MODE": [{"TimeUS": 0, "timestamp": 0.0, "ModeNum": 0}]},
+        params=log.params,
+        vehicle_kind="copter",
+    )
+    f = [x for x in ParamAuditCheck().run(log) if "compass-less" in x.title]
+    assert [(x.severity, x.evidence.time_start_s) for x in f] == [(Severity.CRITICAL, 8.0)]
+
+
 def _slow_plane(slow_s, params):
     # Forum log 143696: airspeed sensor at ~16 m/s, AIRSPEED_MIN 22, throttle at 100% for 46 s.
     n = 400
