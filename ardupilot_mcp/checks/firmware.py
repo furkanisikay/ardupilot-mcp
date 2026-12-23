@@ -117,7 +117,8 @@ VERDICTS: tuple[Verdict, ...] = (
         armed_only=True,
     ),
     Verdict(
-        re.compile(r"GCS(?: \+ Battery)? Failsafe(?! Cleared)"),
+        # Plane before 4.7 says "Off" where Copter and Plane 4.7 say "Cleared" (ArduPlane/events.cpp).
+        re.compile(r"GCS(?: \+ Battery)? Failsafe(?! Cleared| Off)"),
         Severity.WARN,
         "Firmware triggered a GCS failsafe",
         "the autopilot stopped hearing the ground station's heartbeat for FS_GCS_TIMEOUT and took the "

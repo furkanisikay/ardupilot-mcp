@@ -134,7 +134,7 @@ def _hold(src_t: np.ndarray, src_v: np.ndarray, t: np.ndarray) -> np.ndarray:
 def _hovering(log: FlightLog, t: float) -> bool:
     """A QuadPlane slow enough at ``t`` that its motors, not its wing, hold it up and level."""
     times, speed = log.series("CTUN", "As")
-    vmin = log.params.get("AIRSPEED_MIN") or log.params.get("ARSPD_FBW_MIN")
+    vmin = log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN")
     if not times.size or not vmin:
         return False
     return float(np.interp(t, times, speed)) <= HOVER_SPEED_SHARE * vmin

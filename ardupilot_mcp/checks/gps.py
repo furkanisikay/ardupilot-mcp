@@ -311,7 +311,7 @@ class GpsCheck(Check):
         t, (week, tow, status) = log.series_many("GPS", ["GWk", "GMS", "Status"], inst)
         t, week, tow, status = _in_flight(log, t, week, tow, status)
         fixed = status >= FIX_3D
-        kind = log.params.get(f"GPS{inst + 1}_TYPE", log.params.get("GPS_TYPE" if inst == 0 else "GPS_TYPE2"))
+        kind = log.param(f"GPS{inst + 1}_TYPE", "GPS_TYPE" if inst == 0 else "GPS_TYPE2")
         if kind == GPS_TYPE_MAV:
             return None  # HIL_GPS carries no week (AP_GPS_MAV.cpp)
         if not fixed.any() or np.any(week[fixed] != 0) or not np.all(tow[fixed] > 0):

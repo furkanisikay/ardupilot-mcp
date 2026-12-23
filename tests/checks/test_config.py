@@ -289,3 +289,13 @@ def test_an_airspeed_calibration_that_ran_into_its_limit_is_reported():
 def test_the_return_altitude_is_named_as_the_firmware_names_it():
     (old,) = _low_return(mode=11, Q_RTL_MODE=2.0, Q_RTL_ALT=0.0, ALT_HOLD_RTL=10000.0)
     assert "ALT_HOLD_RTL" in old.recommendation and "RTL_ALTITUDE" not in old.explanation + old.recommendation
+
+
+def test_arming_skipchk_is_the_inverse_of_arming_check():
+    # 4.7: forum log 144973_0 has -1 (converted from ARMING_CHECK 0), 146712_0 leaves out two checks only.
+    for value in (-1, (1 << 21) - 2):
+        (f,) = _run({"ARMING_SKIPCHK": value})
+        assert "Arming safety checks disabled" in f.title
+        assert f.evidence.samples == {"ARMING_SKIPCHK": value} and "ARMING_CHECK" not in f.explanation
+    assert _run({"ARMING_SKIPCHK": 0}) == []
+    assert _run({"ARMING_SKIPCHK": 1081856}) == []

@@ -106,7 +106,7 @@ CRITICAL_ERR_SUBSYSTEMS: set[int] = {
 # LogEvent enum in AP_Logger.h (Copter-4.5.7):
 # https://raw.githubusercontent.com/ArduPilot/ardupilot/Copter-4.5.7/libraries/AP_Logger/AP_Logger.h
 # (NB: there is no TAKEOFF event id; AUTOTUNE_* occupy 30-37; FENCE_ENABLE is 41,
-#  FENCE_FLOOR_ENABLE is 80; EKF_ALT_RESET/EKF_YAW_RESET are 60/62.)
+#  EKF_ALT_RESET/EKF_YAW_RESET are 60/62.)
 EV_IDS: dict[int, str] = {
     10: "ARMED",
     11: "DISARMED",
@@ -140,7 +140,14 @@ EV_IDS: dict[int, str] = {
     62: "EKF_YAW_RESET",
     67: "GPS_PRIMARY_CHANGED",
     71: "ZIGZAG_STORE_A",
-    80: "FENCE_FLOOR_ENABLE",
+    76: "FENCE_ALT_MAX_ENABLE",  # 76-79, 82, 83 and the names of 80 and 81: Copter-4.6.3 AP_Logger.h
+    77: "FENCE_ALT_MAX_DISABLE",
+    78: "FENCE_CIRCLE_ENABLE",
+    79: "FENCE_CIRCLE_DISABLE",
+    80: "FENCE_ALT_MIN_ENABLE",  # FENCE_FLOOR_ENABLE before
+    81: "FENCE_ALT_MIN_DISABLE",
+    82: "FENCE_POLYGON_ENABLE",
+    83: "FENCE_POLYGON_DISABLE",
 }
 
 # Firmware-string prefix -> canonical vehicle name. Covers the modern form

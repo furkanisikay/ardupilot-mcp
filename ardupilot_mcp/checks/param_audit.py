@@ -66,6 +66,7 @@ INITIAL_TUNE_PARAMS = (
     "ATC_RAT_YAW_P", "ATC_RAT_YAW_I", "ATC_RAT_YAW_D",
     "INS_GYRO_FILTER", "MOT_THST_EXPO", "MOT_BAT_VOLT_MAX", "MOT_BAT_VOLT_MIN",
     "ATC_ACCEL_R_MAX", "ATC_ACCEL_P_MAX", "ATC_ACCEL_Y_MAX", "INS_HNTCH_ENABLE",
+    "ATC_ACC_R_MAX", "ATC_ACC_P_MAX", "ATC_ACC_Y_MAX",  # their names since Copter 4.7
 )  # fmt: skip
 UNTUNED_MIN_PRESENT = 12
 # INS_HNTCH_MODE 1: the notch follows the throttle (HarmonicNotchDynamicMode::UpdateThrottle).
@@ -111,6 +112,14 @@ DEAD_INTEGRATOR_TITLE = "Rate integrator switched off"
 UNTUNED_TITLE = "Initial tuning parameters never set"
 # AHRS_ORIENTATION value that makes the firmware use AHRS_CUSTOM_ROLL/PIT/YAW (AP_AHRS.cpp, Copter-3.6.8).
 ORIENTATION_CUSTOM = 100
+# From 4.2 on: AHRS_ORIENTATION 101 and 102 (ROTATION_CUSTOM_1 and _2) take the angles of CUST_ROT1_* and CUST_ROT2_*,
+# which a compass can use too (AP_CustomRotations.cpp; AP_AHRS::init converts an old 100 to 101).
+CUSTOM_ROTATIONS = (
+    (ORIENTATION_CUSTOM, "AHRS_CUSTOM_", ("ROLL", "PIT", "YAW")),
+    (101, "CUST_ROT1_", ("ROLL", "PITCH", "YAW")),
+    (102, "CUST_ROT2_", ("ROLL", "PITCH", "YAW")),
+)
+COMPASS_ORIENT = ("COMPASS_ORIENT", "COMPASS_ORIENT2", "COMPASS_ORIENT3")
 COLLECTIVE_RANGE_TITLE = "Collective range leaves the swashplate no cyclic travel"
 WEAK_PITCH_TITLE = "Pitch control too weak: elevator barely used"
 # AP_MotorsHeli scales the collective from H_COL_MIN..H_COL_MAX onto the servos' 1000-2000 us, adds the
@@ -145,6 +154,11 @@ MIXED_ELEVATOR_FUNCTIONS = {77, 78, 79, 80}
 def _p(params: dict[str, float], name: str) -> float | None:
     v = params.get(name)
     return float(v) if v is not None else None
+
+
+def _tilt_deg(roll: float, pitch: float) -> float:
+    """Angle between the vertical and the z axis of something rolled and pitched by these degrees."""
+    return float(np.degrees(np.arccos(np.cos(np.radians(roll)) * np.cos(np.radians(pitch)))))
 
 
 def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
@@ -258,7 +272,7 @@ class ParamAuditCheck(Check):
         multirotor = log.meta.vehicle_kind in _MULTIROTOR
         out: list[Finding] = []
         if multirotor:
-            out.extend(self._accel_limits(p))
+            out.extend(self._accel_limits(log))
             if log.meta.vehicle_kind != "heli":
                 out.extend(self._rate_gains(p))
         out.extend(self._contradictions(p, multirotor))
@@ -277,7 +291,7 @@ class ParamAuditCheck(Check):
         if log.meta.vehicle_kind == "heli":
             out.extend(self._collective_range(p))
         out.extend(self._height_source(p))
-        out.extend(self._unused_custom_mounting(p))
+        out.extend(self._unused_custom_mounting(log))
         if log.meta.vehicle_kind in ("copter", "heli"):
             out.extend(self._compassless_yaw_source(p, log))
         return out
@@ -385,10 +399,10 @@ class ParamAuditCheck(Check):
         deflection they were tuned at.
         """
         p = log.params
-        vmax = _p(p, "AIRSPEED_MAX") if "AIRSPEED_MAX" in p else _p(p, "ARSPD_FBW_MAX")
-        vmin = _p(p, "AIRSPEED_MIN") if "AIRSPEED_MIN" in p else _p(p, "ARSPD_FBW_MIN")
-        max_name = "AIRSPEED_MAX" if "AIRSPEED_MAX" in p else "ARSPD_FBW_MAX"
-        min_name = "AIRSPEED_MIN" if "AIRSPEED_MIN" in p else "ARSPD_FBW_MIN"
+        vmax = log.param("AIRSPEED_MAX", "ARSPD_FBW_MAX")
+        vmin = log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+        max_name = log.param_name("AIRSPEED_MAX", "ARSPD_FBW_MAX")
+        min_name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
         out: list[Finding] = []
         if vmax and vmin and vmax > 0 and vmin > 0 and vmax <= vmin:
             out.append(
@@ -506,11 +520,25 @@ class ParamAuditCheck(Check):
             )
         ]
 
-    def _unused_custom_mounting(self, p: dict[str, float]) -> list[Finding]:
+    def _unused_custom_mounting(self, log: FlightLog) -> list[Finding]:
         """Custom mounting angles that the firmware ignores because AHRS_ORIENTATION is not Custom."""
+        p = log.params
         orient = p.get("AHRS_ORIENTATION")
-        angles = {k: p[k] for k in ("AHRS_CUSTOM_ROLL", "AHRS_CUSTOM_PIT", "AHRS_CUSTOM_YAW") if p.get(k)}
-        if orient is None or orient == ORIENTATION_CUSTOM or not angles:
+        _, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+        level = _tilt_deg(float(np.median(roll[:50])), float(np.median(pitch[:50]))) if roll.size else None
+
+        def leftover(prefix: str, axes: tuple[str, ...]) -> bool:
+            """The angles would tilt the board, but the log starts level without them: it is not mounted so."""
+            tilt = _tilt_deg(p.get(prefix + axes[0], 0.0), p.get(prefix + axes[1], 0.0))
+            return tilt > 0 and level is not None and level < tilt / 2
+
+        sets = (
+            (value, prefix, {k: p[k] for k in (prefix + a for a in axes) if p.get(k)})
+            for value, prefix, axes in CUSTOM_ROTATIONS
+            if value not in [p.get(k) for k in COMPASS_ORIENT] and not leftover(prefix, axes)
+        )
+        value, prefix, angles = next((s for s in sets if s[2]), (0, "", {}))
+        if orient is None or orient in [v for v, _, _ in CUSTOM_ROTATIONS] or not angles:
             return []
         given = ", ".join(f"{k} {v:g}" for k, v in angles.items())
         return [
@@ -518,12 +546,12 @@ class ParamAuditCheck(Check):
                 self.id,
                 Severity.WARN,
                 "Custom board mounting angle is set but not used",
-                f"{given} is set while AHRS_ORIENTATION is {orient:.0f}. The firmware reads the AHRS_CUSTOM angles only "
-                f"when AHRS_ORIENTATION is {ORIENTATION_CUSTOM} (Custom), so the board is flown as if mounted by "
+                f"{given} is set while AHRS_ORIENTATION is {orient:.0f}. The firmware turns the board by the {prefix} angles only "
+                f"when AHRS_ORIENTATION is {value} (Custom), so the board is flown as if mounted by "
                 "AHRS_ORIENTATION alone. If it is really turned by that angle, the controller corrects on the wrong "
                 "axes and the vehicle flips or spins at takeoff.",
                 recommendation="If the board is turned, choose the matching AHRS_ORIENTATION (4 is Yaw180), or set "
-                f"{ORIENTATION_CUSTOM} to use the custom angles, reboot, redo the accelerometer and compass "
+                f"{value} to use the custom angles, reboot, redo the accelerometer and compass "
                 "calibration, and check that the horizon follows the vehicle by hand. If it is not, set the angles to 0.",
                 samples={"ahrs_orientation": orient, **{k.lower(): v for k, v in angles.items()}},
             )
@@ -559,7 +587,7 @@ class ParamAuditCheck(Check):
     def _slow_at_full_throttle(self, log: FlightLog) -> list[Finding]:
         """Plane: below AIRSPEED_MIN on the airspeed sensor with the throttle at THR_MAX."""
         p = log.params
-        min_name = "AIRSPEED_MIN" if "AIRSPEED_MIN" in p else "ARSPD_FBW_MIN"
+        min_name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
         vmin = _p(p, min_name)
         if not vmin or vmin <= 0 or not _p(p, "ARSPD_TYPE") or _p(p, "ARSPD_USE") == 0:
             return []
@@ -675,14 +703,14 @@ class ParamAuditCheck(Check):
             )
         ]
 
-    def _accel_limits(self, p: dict[str, float]) -> list[Finding]:
+    def _accel_limits(self, log: FlightLog) -> list[Finding]:
         out: list[Finding] = []
-        for param, axis in (
-            ("ATC_ACCEL_R_MAX", "roll"),
-            ("ATC_ACCEL_P_MAX", "pitch"),
-            ("ATC_ACCEL_Y_MAX", "yaw"),
-        ):
-            v = _p(p, param)
+        for letter, axis in (("R", "roll"), ("P", "pitch"), ("Y", "yaw")):
+            # Copter 4.7 renamed the limits and logs them in deg/s/s, not cdeg/s/s; 0 is "off" in both.
+            new = f"ATC_ACC_{letter}_MAX"
+            param = log.param_name(new, f"ATC_ACCEL_{letter}_MAX")
+            default = "1100 deg/s/s" if param == new else "110000 cdeg/s/s"
+            v = log.params.get(param)
             if v is not None and v == 0.0:
                 out.append(
                     make_finding(
@@ -692,7 +720,7 @@ class ParamAuditCheck(Check):
                         f"{param}=0 disables the {axis} angular-acceleration limit, so the attitude "
                         "controller can demand unlimited rate-of-change — a known cause of violent, "
                         "oscillation-prone response (a real oscillation crash was traced to exactly this).",
-                        recommendation=f"Set {param} to a non-zero limit (defaults are ~110000 cdeg/s/s for roll/pitch).",
+                        recommendation=f"Set {param} to a non-zero limit (the default for roll and pitch is {default}).",
                         samples={param: 0.0},
                     )
                 )
@@ -836,7 +864,7 @@ def flew_above_airspeed_max(log: FlightLog) -> tuple[str, float, float, np.ndarr
     in-flight CTUN.As), or None.
     """
     p = log.params
-    max_name = "AIRSPEED_MAX" if "AIRSPEED_MAX" in p else "ARSPD_FBW_MAX"
+    max_name = log.param_name("AIRSPEED_MAX", "ARSPD_FBW_MAX")
     vmax = _p(p, max_name)
     if not vmax or vmax <= 0:
         return None
@@ -862,8 +890,8 @@ def speed_scaler(log: FlightLog, aspd: np.ndarray) -> np.ndarray:
     """
     p = log.params
     scaling = _p(p, "SCALING_SPEED") or 0.0
-    vmax = _p(p, "AIRSPEED_MAX") if "AIRSPEED_MAX" in p else _p(p, "ARSPD_FBW_MAX")
-    vmin = _p(p, "AIRSPEED_MIN") if "AIRSPEED_MIN" in p else _p(p, "ARSPD_FBW_MIN")
+    vmax = log.param("AIRSPEED_MAX", "ARSPD_FBW_MAX")
+    vmin = log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN")
     lo = min(0.5, scaling / (2.0 * vmax)) if vmax else 0.5
     hi = max(2.0, scaling / (0.7 * max(vmin or 0.0, 1.0)))
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -921,7 +949,7 @@ def _weak_pitch_control(log: FlightLog) -> list[Finding]:
     )
 
     p = log.params
-    vmin = _p(p, "AIRSPEED_MIN") if "AIRSPEED_MIN" in p else _p(p, "ARSPD_FBW_MIN")
+    vmin = log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN")
     if not vmin or not log.has_all("ATT", "AETR", "CTUN", "PIDP"):
         return []
     losses = [f for f in AttitudeTrackingCheck().run(log) if f.severity == Severity.CRITICAL]
