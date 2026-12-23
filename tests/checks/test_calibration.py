@@ -7,6 +7,7 @@ import pytest
 
 from ardupilot_mcp.checks.calibration import (
     LARGE_OFFSET_MGAUSS,
+    NOSE_RISES_TITLE,
     RUDDER_REVERSED_TITLE,
     SURFACE_TITLES,
     CalibrationCheck,
@@ -534,3 +535,36 @@ def test_a_helicopter_that_climbs_on_less_collective_has_it_reversed():
 
     assert titles(0.59, 0.39) == [("Collective works backwards", Severity.CRITICAL)]
     assert titles(0.2, 0.6) == [] and titles(0.45, 0.4) == [] and titles(0.59, 0.39, "copter") == []
+
+
+# -- a nose that rises against the elevator ------------------------------------------
+
+
+def _transition(rate_end, *, elevator=-4500, lift=0.0, quad=1):
+    """A QuadPlane that flies level for 10 s, then pitches up for 1 s at 20 to ``rate_end`` deg/s."""
+    n, k = 600, 50
+    rate = np.concatenate([np.zeros(500), np.linspace(20, rate_end, k), np.zeros(n - 500 - k)])
+    elev = np.where(rate > 0, elevator, 0)
+    zero = np.zeros(n)
+    msgs = {
+        "AETR": build_series(0.0, 50.0, Ail=zero, Elev=elev, Rudd=zero),
+        "IMU": build_series(0.0, 50.0, GyrX=zero, GyrY=np.radians(rate), GyrZ=zero),
+        "ATT": build_series(0.0, 50.0, Roll=zero, DesRoll=zero, Pitch=np.cumsum(rate) / 50, DesPitch=zero),
+        "QTUN": build_series(0.0, 50.0, ThO=[0.4] * 480 + [lift] * (n - 480)),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    log = make_flight_log(msgs, params={"Q_ENABLE": quad}, vehicle_kind="plane")
+    return [f for f in CalibrationCheck().run(log) if f.title == NOSE_RISES_TITLE]
+
+
+def test_a_nose_that_rises_faster_against_full_down_elevator_is_critical():
+    [f] = _transition(120)  # forum logs 65883_0 and 31535_1
+    assert f.severity == Severity.CRITICAL
+    assert f.evidence.samples["nose_rate_end_dps"] > f.evidence.samples["nose_rate_start_dps"] + 20
+
+
+def test_a_nose_the_elevator_slows_or_the_lift_motors_move_is_not_a_reversed_elevator():
+    assert _transition(22) == []  # the rate does not grow
+    assert _transition(120, elevator=4500) == []  # the elevator asks for it
+    assert _transition(120, lift=0.6) == []  # the lift motors run: a failed motor does this (100406_0)
+    assert _transition(120, quad=0) == []

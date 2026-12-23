@@ -479,3 +479,13 @@ def test_a_calm_fall_is_judged_at_the_loss_of_attitude():
     log = _calm_fall()
     assert _calm_fall_note(log, 8.2) is not None
     assert _calm_fall_note(log, 9.5) is None  # another event, later in the flight
+
+
+def test_a_thrust_loss_message_starts_when_the_named_motor_was_pinned():
+    # Forum log 78702_0: motor 1 at its maximum for 7 s of spinning before the firmware's conditions were met.
+    log = _flight(seconds=8.0, thr_out=0.5, thr_in=0.5, msgs=[(17.5, "Potential Thrust Loss (2)")])
+    [f] = ThrustLossCheck().run(log)
+    assert abs(f.evidence.time_start_s - 10.0) < 0.1 and f.evidence.samples["message_s"] == 17.5
+    other = _flight(seconds=8.0, thr_out=0.5, thr_in=0.5, msgs=[(17.5, "Potential Thrust Loss (3)")])
+    [g] = ThrustLossCheck().run(other)  # another motor was pinned: it says nothing about the named one
+    assert g.evidence.time_start_s == 16.5

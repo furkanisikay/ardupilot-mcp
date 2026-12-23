@@ -48,8 +48,9 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
+from .attitude import TAILSITTER_FRAME_CLASS, vtol_motors_on
 from .base import Check, register_check
-from .util import make_finding
+from .util import intervals_above, make_finding
 
 # Hard-iron offset magnitude (mGauss) above which calibration is "large": poor
 # calibration or strong onboard magnetic interference. A healthy compass is < ~300.
@@ -131,6 +132,12 @@ COLLECTIVE_CLIMB_S, COLLECTIVE_CLIMB_MS, COLLECTIVE_MIN_S, COLLECTIVE_DROP = 1.0
 SURFACE_ERR_DEG, SURFACE_OUT, SURFACE_MIN_SPEED_MS = 25.0, 0.66, 5.0
 SURFACE_AGAINST_T, SURFACE_MIN_SAMPLES = -2.0, 100
 SURFACE_TITLES = {"roll": "Ailerons work backwards", "pitch": "Elevator works backwards"}
+# A nose that rises faster and faster against the elevator, with a QuadPlane's lift motors off. Design choice: the
+# elevator at NOSE_OUT of full down travel or more, the nose rising at NOSE_MIN_DPS or more within NOSE_BANK_DEG of
+# bank, for NOSE_S, and NOSE_GAIN_DPS faster at the end. Forum logs 31535_1 (reversed elevons, +28 deg/s in 0.6 s) and
+# 65883_0 (wrong centre of gravity, +100 in 0.95 s) pass; the most on the other 82 planes of the forum sets is +8.
+NOSE_RISES_TITLE = "Nose rises against full down elevator"
+NOSE_OUT, NOSE_MIN_DPS, NOSE_BANK_DEG, NOSE_S, NOSE_GAIN_DPS, NOSE_STEP_S = 0.5, 15.0, 60.0, 0.5, 20.0, 0.05
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
@@ -165,6 +172,7 @@ class CalibrationCheck(Check):
             _rudder_reversed_finding(log),
             _surface_reversed_finding(log, "roll"),
             _surface_reversed_finding(log, "pitch"),
+            _nose_rises_finding(log),
             _collective_reversed_finding(log),
         ):
             if extra is not None:
@@ -630,6 +638,56 @@ def _surface_reversed_finding(log: FlightLog, axis: str) -> Finding | None:
             "effect_standard_errors": round(float(coef[0]) / spread, 1),
         },
     )
+
+
+def _nose_rises_finding(log: FlightLog) -> Finding | None:
+    """QuadPlane: with the lift motors off the nose rises ever faster while the elevator is held down."""
+    if log.meta.vehicle_kind != "plane" or not log.params.get("Q_ENABLE") or not log.has_all("AETR", "ATT"):
+        return None
+    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+        return None  # it stands on its tail by design
+    ta, elev = log.series("AETR", "Elev")
+    ti, gyro = log.series("IMU", "GyrY", min(log.instances("IMU"), default=None))
+    tt, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    if min(ta.size, ti.size, tt.size, log.times("QTUN").size) < 2:
+        return None
+    t = np.arange(max(ta[0], ti[0]), min(ta[-1], ti[-1]), NOSE_STEP_S)
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 5:
+        return None
+    down = -np.interp(t, ta, elev) / 4500.0
+    rate = np.convolve(np.degrees(np.interp(t, ti, gyro)), np.ones(5) / 5, "same")
+    rising = (
+        flying
+        & ~vtol_motors_on(log, t)
+        & (down >= NOSE_OUT)
+        & (rate >= NOSE_MIN_DPS)
+        & (np.abs(np.interp(t, tt, roll)) < NOSE_BANK_DEG)
+    )
+    for iv in intervals_above(t, rising.astype(float), 0.5, NOSE_S):
+        first, last = np.interp([iv.start_s, iv.end_s], t, rate)
+        if last - first < NOSE_GAIN_DPS:
+            continue
+        nose = np.interp([iv.start_s, iv.end_s], tt, pitch)
+        return make_finding(
+            "calibration",
+            Severity.CRITICAL,
+            NOSE_RISES_TITLE,
+            f"From t={iv.start_s:.1f}s the lift motors were off (QTUN) and the autopilot held the elevator down (AETR.Elev, "
+            f"{float(np.median(down[(t >= iv.start_s) & (t <= iv.end_s)])) * 100:.0f}% of full travel), yet within "
+            f"{iv.duration_s:.1f} s the nose went from {nose[0]:+.0f} to {nose[1]:+.0f} deg and rose faster and faster, from "
+            f"{first:.0f} to {last:.0f} deg/s. A plane that is balanced and has its elevator the right way round drops its nose "
+            "then, also in a stall. So either the elevator (or elevons) works backwards, or the centre of gravity is too "
+            "far back for the wing alone. In a hover neither shows: the lift motors hold the pitch.",
+            recommendation="On the ground in FBWA, lift the nose: the elevator (both elevons) must go down; if it goes up, flip "
+            "SERVOn_REVERSED on that output. Then balance the aircraft at the centre of gravity its maker or the wing's "
+            "geometry gives, and only then try the transition again, high enough to switch back to QHOVER.",
+            time_start_s=iv.start_s,
+            time_end_s=iv.end_s,
+            message_types=["AETR", "IMU", "ATT", "QTUN"],
+            samples={"nose_rate_start_dps": round(float(first)), "nose_rate_end_dps": round(float(last))},
+        )
+    return None
 
 
 def _rudder_reversed_finding(log: FlightLog) -> Finding | None:

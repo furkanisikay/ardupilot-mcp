@@ -69,6 +69,7 @@ TRI_MOTOR_CHANNELS = ("C1", "C2", "C4")
 # mechanical yaw bias (128873_2, 141734_0) hold 0.24 and 0.22; on the other 31 Copter logs the
 # same percentile stays within 0.07 of zero. 144503_0, motor axes out of vertical, passes 0.12 in 98% of its samples.
 YAW_BIAS_OUT = 0.12
+YAW_PAIR_TITLE = "Motor output imbalance: one spin direction works harder"
 YAW_BIAS_SHARE = 0.90
 # Reversed yaw: with the props or motors turning the other way from what FRAME_TYPE says (a
 # props-out build on a props-in frame type, swapped motor directions), the yaw controller's
@@ -179,7 +180,17 @@ class MotorsCheck(Check):
         findings: list[Finding] = []
         if active:
             means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
-            findings.extend(self._imbalance_findings(means))
+            imbalance = self._imbalance_findings(means)
+            findings.extend(imbalance)
+            pair = _harder_diagonal(log, means) if imbalance else None
+            if pair:
+                _name_the_yaw_torque(imbalance[0], pair)
+                if (
+                    _yaw_bias_finding(log) is None
+                ):  # then this one measured what the firmware's message reports
+                    flown = next(iter(active.values()))[0]
+                    imbalance[0].evidence.time_start_s = float(flown[0])
+                    imbalance[0].evidence.time_end_s = float(flown[-1])
             findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
         for extra in (
             _tip_over_finding(log),
@@ -276,6 +287,40 @@ class MotorsCheck(Check):
                 )
             )
         return out
+
+
+def _harder_diagonal(log: FlightLog, means: dict[str, float]) -> list[str] | None:
+    """A quad's two motors of one spin direction (a diagonal) when both average above both of the other."""
+    from .thrust_loss import frame_geometry, motor_channel, opposite_side
+
+    geo = frame_geometry(log)
+    if geo is None or len(geo) != 4 or not yaws_by_torque(log):
+        return None
+    for k in range(4):
+        pair = [motor_channel(log, m + 1) for m in (k, *opposite_side(geo, k))]
+        rest = [v for ch, v in means.items() if ch not in pair]
+        if (
+            len(pair) == len(rest) == 2
+            and set(pair) <= set(means)
+            and min(means[c] for c in pair) > max(rest)
+        ):
+            return sorted(pair)
+    return None
+
+
+def _name_the_yaw_torque(f: Finding, pair: list[str]) -> None:
+    f.title = YAW_PAIR_TITLE
+    f.explanation = f.explanation.replace(
+        "possible CG/frame/mechanical issue.",
+        f"both motors on one diagonal ({' and '.join(pair)}) work harder than both on the other. The diagonals of a quad "
+        "turn opposite ways, so this is a constant yaw torque the controller has to cancel, and not a matter of balance: a "
+        "centre of gravity off the middle loads one side. Twisted motor mounts, or a motor or propeller that makes more "
+        "torque, do this.",
+    )
+    f.recommendation = (
+        "Check that every motor is mounted straight (a few degrees of twist is enough), the props match, and the ESCs "
+        "are calibrated."
+    )
 
 
 def _yaw_bias_finding(log: FlightLog) -> Finding | None:

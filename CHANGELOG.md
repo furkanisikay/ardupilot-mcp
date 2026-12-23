@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `calibration` (QuadPlane): **the nose rises faster and faster against full down elevator** with the lift motors off (CRITICAL): a
+  reversed elevator or a centre of gravity too far back. An attitude loss names it (forum logs 31535, 65883).
+- `motors`: an output imbalance between the two diagonals of a quad is reported as **a yaw torque, not a matter of balance**, and
+  takes in the firmware's "Yaw Imbalance" message (forum log 98592).
+- `thrust_loss`: a firmware message **starts when the motor it names was pinned at its maximum**, which can be seconds before the
+  message, so a yaw spin in between names the motor (forum log 78702). Messages that name three or more motors during an
+  output oscillation name the oscillation (114942).
+- Order of findings: a motor pinned while the craft was under control comes before vibration that had run for 10 s (67291), and
+  an attitude loss the vehicle recovered from comes before GPS, compass, EKF and vibration warnings (113718).
 - `esc`: **all motors lost their power, seen by the accelerometer** (Copter): free fall without a yaw spin while the outputs ask
   for thrust, for logs without a usable current reading (forum logs 137243, 144337). The thrust loss of
   the one motor the craft tips toward afterwards is listed after it, as its effect.

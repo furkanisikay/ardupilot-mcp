@@ -22,7 +22,12 @@ oscillation crosses zero every swing).
 from __future__ import annotations
 
 from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE, STALL_TITLE
-from .checks.calibration import COLLECTIVE_REVERSED_TITLE, RUDDER_REVERSED_TITLE, SURFACE_TITLES
+from .checks.calibration import (
+    COLLECTIVE_REVERSED_TITLE,
+    NOSE_RISES_TITLE,
+    RUDDER_REVERSED_TITLE,
+    SURFACE_TITLES,
+)
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
 from .checks.ekf import EXTNAV_TITLE
@@ -54,6 +59,9 @@ THRUST_LOSS_LEAD_S, THRUST_LOSS_SHAKE_S = 0.1, 0.5
 # Design choice: a navigation fault that ended this long before the loss of control, or had been
 # running this long before it, was flown through.
 SURVIVED_GAP_S, SURVIVED_RUN_S = 10.0, 60.0
+# Design choice: a quad has at most two motors on one side, so three numbers in the thrust-loss messages are not one
+# weak motor, nor one side.
+MOTORS_NAMED_MIN = 3
 # The findings that report the RC link loss itself (rcin, firmware and events checks).
 RC_LOSS_TITLES = {"RC signal loss", "Firmware triggered a radio failsafe", "Error: FAILSAFE_RADIO (ECode 1)"}
 # CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
@@ -624,7 +632,11 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             if m0 is None or m1 is None:
                 continue
             # A craft can hover on for a while with a weak motor, but it spins the whole time.
-            last = m1 + SLACK_S if f.check_id == "motors" else min(m1 + SLACK_S, m0 + THRUST_LOSS_ATTITUDE_S)
+            last = (
+                m1 + SLACK_S
+                if f.check_id == "motors"
+                else min(m1 + SLACK_S, m.evidence.samples.get("message_s", m0) + THRUST_LOSS_ATTITUDE_S)
+            )
             if not m0 - THRUST_LOSS_LEAD_S <= t <= last or m.title in f.explained_by:
                 continue
             f.explained_by.append(m.title)
@@ -649,7 +661,11 @@ def downgrade_vibration_from_thrust_loss(findings: list[Finding]) -> list[Findin
             if m0 is None or m1 is None:
                 continue
             # The loss lasts as long as thrust boost is logged; vibration that begins later has its own cause.
-            if not m0 - THRUST_LOSS_SHAKE_S <= t <= min(m1 + SLACK_S, m0 + THRUST_LOSS_ATTITUDE_S):
+            if (
+                not m0 - THRUST_LOSS_SHAKE_S
+                <= t
+                <= min(m1 + SLACK_S, m.evidence.samples.get("message_s", m0) + THRUST_LOSS_ATTITUDE_S)
+            ):
                 continue
             f.severity = Severity.WARN
             f.explained_by.append(m.title)
@@ -749,6 +765,7 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         SURFACE_TITLES[
             "pitch"
         ]: "with an elevator that works backwards (see that finding): every correction pitched it further",
+        NOSE_RISES_TITLE: "with a nose that rose against full down elevator (see that finding)",
         WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
         # Last: the others are faults, this one only a missing step.
         UNTUNED_TITLE: "on firmware-default tuning (see the parameter finding), a starting point that may not hold "
@@ -854,6 +871,30 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
         f.explanation += (
             " The copter hovers near the top of its throttle range (see the underpowered finding), so "
             "running out of thrust is expected from its weight before any motor fault; fix that first."
+        )
+    return findings
+
+
+def link_thrust_loss_to_oscillation(findings: list[Finding]) -> list[Finding]:
+    """A thrust-loss message that named MOTORS_NAMED_MIN motors or more in an oscillating copter names the oscillation.
+
+    The firmware names the motor with the highest output at that moment (AP_MotorsMatrix::check_for_failed_motor), so
+    one failed motor keeps its number, and outputs that swing give a new one each time.
+    """
+    swing = next((f for f in findings if f.check_id == "attitude" and "oscillat" in f.title), None)
+    s0 = swing.evidence.time_start_s if swing else None
+    for f in findings:
+        t = f.evidence.time_start_s
+        if swing is None or s0 is None or t is None or f.check_id != "thrust_loss" or f.explained_by:
+            continue
+        s1 = swing.evidence.time_end_s or s0
+        if f.evidence.samples.get("motors_named", 0) < MOTORS_NAMED_MIN or not s0 <= t <= s1 + SLACK_S:
+            continue
+        f.explained_by.append(swing.title)
+        f.explanation += (
+            f" It named {f.evidence.samples['motors_named']:.0f} different motors, so this is not one motor that failed. "
+            "The outputs were already oscillating (see that finding), and peaks that reach the maximum take away the "
+            "thrust the craft needs: fix the oscillation before looking for a motor."
         )
     return findings
 
@@ -988,6 +1029,9 @@ def downgrade_rc_loss_before_return_disarm(findings: list[Finding]) -> list[Find
     return findings
 
 
+RECOVERED_NOTE = "The vehicle was back on its demand by"
+
+
 def _peak_tilt_error(f: Finding) -> float:
     """The largest roll, pitch or lean tracking error an attitude finding recorded (deg)."""
     peaks = [
@@ -1038,7 +1082,11 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
         # A flyaway runs until the collision, or until the pilot stops the motors because of it, so a position or
         # velocity fault counts only once it is over; so does any fault before a disarm.
         heading = f.check_id == "compass" or "(SM)" in f.title or f.title.startswith("No EKF yaw source")
-        outlasted = (heading or shaking) and t0 <= t - SURVIVED_RUN_S and loss.check_id != "events"
+        # Vibration reaches the attitude through the estimate and drives all motors alike. One motor pinned while the
+        # craft still followed its demand (peak_err_deg) is that motor, so a shorter controlled flight is enough.
+        pinned = shaking and "peak_err_deg" in loss.evidence.samples
+        run = SURVIVED_GAP_S if pinned else SURVIVED_RUN_S
+        outlasted = (heading or shaking) and t0 <= t - run and loss.check_id != "events"
         if t1 <= t - SURVIVED_GAP_S or outlasted:
             survived.append(f)
             f.explanation += (
@@ -1061,6 +1109,36 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     return rest[:at] + survived + rest[at:]
 
 
+def recovered_loss_first(findings: list[Finding]) -> list[Finding]:
+    """Move sensor and estimator warnings behind an attitude loss the vehicle recovered from.
+
+    Runs on the sorted list. The loss is a warning only because there was height left, so it stays the first
+    thing to look at; a navigation or vibration warning that it does not name was flown through.
+    """
+    losses = [
+        f
+        for f in findings
+        if f.check_id == "attitude"
+        and f.severity == Severity.WARN
+        and not f.after_impact
+        and RECOVERED_NOTE in f.explanation
+    ]
+    if not losses:
+        return findings
+    named = {title for f in losses for title in f.explained_by}
+    first = findings.index(losses[0])
+    behind = [
+        f
+        for f in findings[:first]
+        if f.check_id in ("gps", "compass", "ekf", "vibration")
+        and f.severity == Severity.WARN
+        and f.title not in named
+    ]
+    rest = [f for f in findings if f not in behind]
+    at = max(rest.index(f) for f in losses) + 1
+    return rest[:at] + behind + rest[at:]
+
+
 def downgrade_recovered_attitude_loss(findings: list[Finding], recovered_s: float | None) -> list[Finding]:
     """A loss of attitude the vehicle recovered from, in a flight that ended without an impact, is a warning."""
     if recovered_s is None:
@@ -1069,7 +1147,7 @@ def downgrade_recovered_attitude_loss(findings: list[Finding], recovered_s: floa
         if f.check_id == "attitude" and f.severity == Severity.CRITICAL:
             f.severity = Severity.WARN
             f.explanation += (
-                f" The vehicle was back on its demand by {recovered_s:.1f} s, flew on and came down level, so this did "
+                f" {RECOVERED_NOTE} {recovered_s:.1f} s, flew on and came down level, so this did "
                 "not bring it down; it can the next time, with less height to recover in."
             )
     return findings

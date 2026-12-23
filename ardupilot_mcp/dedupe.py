@@ -10,7 +10,7 @@ three times and pushes the next, different problem down.
 This pass merges echoes into the finding that measured the event:
 
 * Each finding gets a *topic* (radio, battery, GCS link, GPS, EKF, EKF lane switch, vibration,
-  thrust loss, crash). For the specific checks the topic follows from the check; for the events and
+  thrust loss, yaw imbalance, crash). For the specific checks the topic follows from the check; for the events and
   firmware checks from the ERR subsystem, ModeReason or verdict the finding carries; for
   in-flight status lines (prearm check) from their text.
 * An echo (events/firmware/status line) that starts within ``MERGE_SLACK_S`` of a specific
@@ -26,6 +26,7 @@ Nothing is dropped: every absorbed finding is named in ``related`` with its time
 
 from __future__ import annotations
 
+from .checks.motors import YAW_PAIR_TITLE
 from .model import Finding, Severity
 
 # Design choice: an echo belongs to an event when it starts within this many seconds of
@@ -52,6 +53,9 @@ _POWER_BATTERY = "battery"
 # ERR EKF_PRIMARY records describe the same switches.
 _LANE = "ekf_lane"
 _EKF_LANE_TITLE = "EKF primary core changed (lane switch)"
+
+# The motors check measures the yaw torque the firmware's "Yaw Imbalance" message is about.
+_YAW_IMBALANCE_TITLES = (YAW_PAIR_TITLE, "Yaw imbalance: constant yaw correction in flight")
 
 # ERR subsystem -> topic (ardupilot_meta.ERR_SUBSYSTEMS, AP_Logger.h LogErrorSubsystem).
 _ERR_TOPICS: dict[int, str] = {
@@ -93,6 +97,7 @@ VERDICT_TOPICS: dict[str, str] = {
     "Firmware triggered a battery failsafe": "battery",
     "Firmware triggered a GCS failsafe": "gcs",
     "Firmware detected VTOL thrust loss": "thrust_loss",
+    "Firmware reported a yaw imbalance": "yaw_imbalance",
 }
 # The prearm check also surfaces in-flight status lines; their text is free-form.
 _STATUS_TEXT_TOPICS: tuple[tuple[str, str], ...] = (
@@ -113,6 +118,8 @@ def topic(f: Finding) -> str | None:
         return _LANE
     if f.check_id in _SPECIFIC:
         return _SPECIFIC[f.check_id]
+    if f.check_id == "motors":
+        return "yaw_imbalance" if f.title in _YAW_IMBALANCE_TITLES else None
     if f.check_id == "power":
         return _POWER_BATTERY if f.title.lower().startswith("battery") else None
     s = f.evidence.samples

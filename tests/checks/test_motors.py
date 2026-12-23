@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.motors import SPIN_IN_FLIGHT_TITLE, TIP_OVER_TITLE, ZERO_CLIMB_TITLE, MotorsCheck
-
-
-from ardupilot_mcp.checks.motors import SPIN_IN_FLIGHT_TITLE, TIP_OVER_TITLE, MotorsCheck, _tipped_toward
+from ardupilot_mcp.checks.motors import (
+    SPIN_IN_FLIGHT_TITLE,
+    TIP_OVER_TITLE,
+    ZERO_CLIMB_TITLE,
+    MotorsCheck,
+    _tipped_toward,
+)
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -526,3 +529,21 @@ def test_a_dash_traded_for_height_is_not_lifted_by_the_minimum_output():
         return [f.title for f in MotorsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))]
 
     assert titles(1.0) == [ZERO_CLIMB_TITLE] and titles(15.0) == []  # 15 m/s is worth 11 m
+
+
+def test_a_diagonal_that_works_harder_is_a_yaw_torque_and_takes_in_the_firmware_message():
+    from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
+    from ardupilot_mcp.checks.motors import YAW_PAIR_TITLE
+    from ardupilot_mcp.dedupe import merge_duplicates
+
+    def run(c1, c2, c3, c4):
+        rcou = build_series(0.0, 10.0, C1=[c1] * 100, C2=[c2] * 100, C3=[c3] * 100, C4=[c4] * 100)
+        msg = [{"TimeUS": 5_000_000, "Message": "Yaw Imbalance 38%"}]
+        params = {"FRAME_CLASS": 1, "FRAME_TYPE": 1}
+        log = make_flight_log({"RCOU": rcou, "MSG": msg}, params=params, vehicle_kind="copter")
+        found = merge_duplicates(MotorsCheck().run(log) + FirmwareVerdictsCheck().run(log))
+        return [f.title for f in found]
+
+    assert run(1502, 1456, 1218, 1210) == [YAW_PAIR_TITLE]  # forum log 98592_0
+    # Motors 1 and 4 are the right side of an X quad: a matter of balance, so the message stands alone.
+    assert run(1502, 1210, 1218, 1456) == ["Motor output imbalance", "Firmware reported a yaw imbalance"]
