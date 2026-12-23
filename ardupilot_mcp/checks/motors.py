@@ -150,7 +150,7 @@ class MotorsCheck(Check):
         by_function = [
             f"C{n}"
             for n in range(1, RCOU_MAX_CHANNEL + 1)
-            if int(log.params.get(f"SERVO{n}_FUNCTION", -1)) in motor_functions
+            if log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION") in motor_functions
         ]
         if by_function:
             return by_function, True
@@ -777,7 +777,8 @@ def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
     motors = {
         f"C{n}": int(f)
         for n in range(1, RCOU_MAX_CHANNEL + 1)
-        if (f := params.get(f"SERVO{n}_FUNCTION", -1)) in functions and f"C{n}" in log.fields("RCOU")
+        if (f := log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION")) in functions
+        and f"C{n}" in log.fields("RCOU")
     }
     if len(motors) < 3:
         return None

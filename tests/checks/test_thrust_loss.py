@@ -13,7 +13,9 @@ import numpy as np
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
 from ardupilot_mcp.checks.thrust_loss import (
     ThrustLossCheck,
+    corner_geometry,
     frame_geometry,
+    motor_channel,
     not_that_motor,
     opposite_side,
     pwm_range,
@@ -690,3 +692,39 @@ def test_a_hexacopter_flown_level_on_a_dead_motor_names_it():
     assert titles(low=0.3) == []  # the opposite motor still has room: a lean or a gust, held
     assert titles(seconds=2.4) == []  # a correction (53734_3)
     assert titles(frame=1.0) == []  # a quad cannot stay level on three
+
+
+def test_a_tricopter_corner_that_falls_names_its_motor():
+    # Forum log 145153_0: the rear motor (4) of a tilt-rotor tricopter plane at full output while the tail fell.
+    tri = {"FRAME_CLASS": 7.0, "outputs": {"C1": 1150.0, "C2": 1150.0, "C3": 1990.0, "C4": 1950.0}}
+    (f,) = ThrustLossCheck().run(_unanswered(**tri))
+    assert (f.severity, f.title) == (Severity.CRITICAL, "Thrust loss on motor 4")
+    assert "(C4)" in f.explanation and "motor 1/2 at" in f.explanation
+    # The tail came back up at once: the motor worked.
+    assert ThrustLossCheck().run(_unanswered(rate=(40.0, 100.0, 20.0, -90.0, -150.0, -80.0), **tri)) == []
+    # With the single motor in front (PLUSREV) the same outputs push the nose up: that motor works.
+    assert ThrustLossCheck().run(_unanswered(FRAME_TYPE=6.0, **tri)) == []
+    log = _unanswered(**tri)
+    geo = corner_geometry(log)
+    assert opposite_side(geo, 3) == [0, 1] and opposite_side(geo, 0) == opposite_side(geo, 1) == [3]
+    assert opposite_side(geo, 2) == []  # a tricopter has no motor 3
+    assert (
+        frame_geometry(log) is None
+    )  # rules that compare a motor with all the others must not read output 3
+
+
+def test_the_frame_class_of_an_old_quadplane():
+    def plane(version, frame_class, **params):
+        return make_flight_log(
+            params={"Q_FRAME_CLASS": frame_class, "Q_FRAME_TYPE": 1.0, **params},
+            vehicle_kind="plane",
+            firmware_version=f"ArduPlane V{version}",
+        )
+
+    quad, hexa = FRAME_GEOMETRY[(1, 1)], FRAME_GEOMETRY[(2, 1)]
+    # Plane 3.7 and older: 0 is a quad, 1 a hexa (forum log 10124_0). From 3.8 on 0 is "undefined", flown as a quad (20896_0).
+    assert frame_geometry(plane("3.6.0", 0.0)) == quad and frame_geometry(plane("3.7.1", 1.0)) == hexa
+    assert frame_geometry(plane("3.8.0", 0.0)) == quad and frame_geometry(plane("3.8.0", 1.0)) == quad
+    assert frame_geometry(plane("4.6.3", 2.0)) == hexa and frame_geometry(plane("4.6.3", 10.0)) is None
+    # Those versions name an output's function RCn_FUNCTION.
+    assert motor_channel(plane("3.6.0", 0.0, RC9_FUNCTION=33.0), 1) == "C9"

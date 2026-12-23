@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `thrust_loss`, `attitude`: **a dead motor on a tricopter or tilt-rotor tricopter plane is named** when its corner falls while it is driven to
+  full output (forum log 145153). QuadPlane logs from Plane 3.7 and older, and those with Q_FRAME_CLASS 0, are read with their own frame
+  numbers and output names, so the motor checks run on them too.
 - `attitude` (Copter): **a small but steady throttle oscillation while holding altitude is found**: one frequency of 2 Hz or more that jolts
   the craft by 0.05 g for 15 s, with the vertical gains to set from the hover throttle (forum logs 85103, 140342).
 - `attitude`: an uncommanded roll or pitch oscillation counts from 1% of the controller's output on, not 2%, as strong copters and

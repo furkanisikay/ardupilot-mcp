@@ -44,6 +44,8 @@ Motor9-12 = 82-85).
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
@@ -82,6 +84,10 @@ HEADROOM = 0.08
 # direction points at least this far away (cosine <= OPPOSITE_MAX_COS).
 SAME_SIDE_COS = 0.05
 OPPOSITE_MAX_COS = -0.7
+# AP_MotorsTri.cpp (output_armed_stabilizing): motor 1 right, 2 left, 4 rear; output 7 turns the rear motor for yaw.
+# FRAME_TYPE 6 (PLUSREV, set_frame_class_and_type) has the single motor in front. FRAME_CLASS 7: AP_Motors_Class.h.
+TRI_CLASS, TRI_REVERSED_TYPE = 7, 6
+TRI_GEOMETRY = ((-0.5, 0.5), (0.5, 0.5), (0.0, 0.0), (0.0, -0.5))
 # Design choice: a motor-pattern episode outside the firmware's gates counts as a thrust loss
 # when the lean error passes CRASH_CHECK_ANGLE_DEVIATION_DEG from its start to this long after it.
 # Its motor's run at maximum starts at the first saturated sample with no gap longer than this
@@ -180,16 +186,45 @@ def _onset(detected: float | None, sig: dict | None) -> float | None:
     return min(start, sig["start"]) if sig else start
 
 
+def _frame(log: FlightLog) -> tuple[float | None, float | None]:
+    """(FRAME_CLASS, FRAME_TYPE), of the VTOL motors on a QuadPlane.
+
+    Q_FRAME_CLASS counted from 0:Quad before Plane 3.8 (quadplane.cpp, ArduPlane-3.7.1); 3.8 numbers it like Copter and
+    flies 0 as a quad.
+    """
+    if log.meta.vehicle_kind != "plane":
+        return log.frame()
+    fc, ft = log.params.get("Q_FRAME_CLASS"), log.params.get("Q_FRAME_TYPE")
+    version = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    if fc is not None and (fc == 0 or (version and (int(version[1]), int(version[2])) < (3, 8))):
+        fc += 1
+    return fc, ft
+
+
 def frame_geometry(log: FlightLog) -> tuple[tuple[float, float], ...] | None:
     """Per-motor (roll, pitch) factors for this frame, or None if the frame is not a known matrix."""
-    if log.meta.vehicle_kind == "plane":  # a QuadPlane's VTOL frame
-        fc, ft = log.params.get("Q_FRAME_CLASS"), log.params.get("Q_FRAME_TYPE")
-    else:
-        fc, ft = log.frame()
+    fc, ft = _frame(log)
     if fc is None:
         return None
     geo = FRAME_GEOMETRY.get((int(fc), int(ft if ft is not None else 1)))
     return geo if geo is not None else FRAME_DEFAULT.get(int(fc))
+
+
+def corner_geometry(log: FlightLog) -> tuple[tuple[float, float], ...] | None:
+    """``frame_geometry``, with the tricopter: for the rules that read only a motor and the ones opposite it.
+
+    Its missing motor 3 is a row without a direction, which has no opposite; a rule that compares a motor with all the
+    others would read that output as a motor.
+    """
+    geo = frame_geometry(log)
+    if geo is not None:
+        return geo
+    fc, ft = _frame(log)
+    if fc is None or int(fc) != TRI_CLASS:
+        return None
+    if ft is not None and int(ft) == TRI_REVERSED_TYPE:
+        return tuple((roll, -pitch + 0.0) for roll, pitch in TRI_GEOMETRY)
+    return TRI_GEOMETRY
 
 
 def opposite_side(geo: tuple[tuple[float, float], ...], motor: int) -> list[int]:
@@ -316,10 +351,10 @@ def _one_motor_stands(log: FlightLog, ts: float) -> bool:
 
 
 def configured_channel(log: FlightLog, motor: int) -> str | None:
-    """RCOU channel SERVOn_FUNCTION assigns to 1-based ``motor``, or None if no param maps it."""
+    """RCOU channel SERVOn_FUNCTION (RCn_FUNCTION before Plane 3.8 and Copter 3.5) assigns to 1-based ``motor``, or None."""
     fn = _MOTOR_FUNCTION.get(motor)
     for n in range(1, SERVO_OUTPUTS + 1):
-        if fn is not None and int(log.params.get(f"SERVO{n}_FUNCTION", -1)) == fn:
+        if fn is not None and log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION") == fn:
             return f"C{n}"
     return None
 
@@ -390,7 +425,7 @@ def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, floa
     """
     from .attitude import CORNER_FLYING_S, CORNER_SLOWED
 
-    geo = frame_geometry(log)
+    geo = corner_geometry(log)
     if geo is None or not log.has_all("RATE", "RCOU", "ATT"):
         return None
     t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
@@ -470,7 +505,7 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
     """
     from .attitude import CORNER_AFTER_S, CORNER_FLYING_S, CORNER_LOOKBACK_S
 
-    geo = frame_geometry(log)
+    geo = corner_geometry(log)
     if geo is None or not log.has_all("RATE", "RCOU", "ATT"):
         return None
     chans = [motor_channel(log, k + 1) for k in range(len(geo))]
