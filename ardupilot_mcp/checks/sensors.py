@@ -163,15 +163,19 @@ class SensorsCheck(Check):
             # Time window of the first/last unhealthy sample for context.
             bad_idx = np.nonzero(health == 0)[0]
             label = f"Compass {inst + 1}" if len(insts) > 1 else "The compass"
+            # MAG.I counts the compasses in priority order, as COMPASS_USE, _USE2 and _USE3 do (AP_Compass.cpp, _use_for_yaw).
+            use = "COMPASS_USE" + ("" if inst == 0 else str(inst + 1))
+            unused = log.params.get(use) == 0
             out.append(
                 make_finding(
                     self.id,
-                    Severity.WARN,
+                    Severity.INFO if unused else Severity.WARN,
                     "Compass reported unhealthy" + (f" (compass {inst + 1})" if len(insts) > 1 else ""),
                     f"{label} (MAG.Health) reported unhealthy for {pct:.0f}% of the flight "
                     f"({int(unhealthy_frac * health.size)} of {int(health.size)} samples). A healthy "
                     "compass reads healthy almost always, so a sustained unhealthy reading points to a "
-                    "failing or disconnected magnetometer.",
+                    "failing or disconnected magnetometer."
+                    + (f" {use} is 0, so the autopilot did not fly on it." if unused else ""),
                     recommendation=(
                         "Inspect the compass wiring/connector (especially external compasses), check for "
                         "interference, and confirm the magnetometer is detected and calibrated."

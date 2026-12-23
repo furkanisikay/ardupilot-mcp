@@ -98,6 +98,9 @@ VCC_MAX_SPREAD_V = 0.3
 # the log stops armed (144427_0: 56%); a single dip as a vehicle hits the ground is not
 # (145881_0: 1%, the motors cut by an RC glitch and the log ending on impact).
 VCC_BROWNOUT_LOW_SHARE = 0.10
+# Design choice: a rail that was healthy until then and is low in the last sample of the recording, this close to its end
+# and in recorded flight, is the supply going away. POWR is logged at 10 Hz.
+VCC_CUT_S = 0.5
 # Past 30 deg of attitude error (Copter's CRASH_CHECK_ANGLE_DEVIATION_DEG) within the last 3 s, the log ended in the
 # impact and says nothing about the supply (114819_0 tumbled first; 144427_0 stopped level).
 TUMBLE_LEAN_DEG, TUMBLE_S = 30.0, 3.0
@@ -322,12 +325,26 @@ class PowerCheck(Check):
                 and not _ended_tumbling(log)
                 and not ended_after_landing(log)
             )
+            flying = log.flying_mask(times[-1:])
+            # A log without arming records cannot say how it ended, but the falling rail can.
+            cut_off = (
+                med >= VCC_MIN_V > float(vcc[-1])
+                and (log.meta.duration_s or np.inf) - float(times[-1]) <= VCC_CUT_S
+                and log.flight_state_logged
+                and flying is not None
+                and bool(flying[-1])
+                and not _ended_tumbling(log)
+                and not ended_after_landing(log)
+            )
+            if cut_off:
+                healthy = np.flatnonzero(vcc >= VCC_MIN_V)
+                t_min = float(times[healthy[-1] + 1])
             return [
                 make_finding(
                     self.id,
-                    Severity.CRITICAL if browned_out else Severity.WARN,
+                    Severity.CRITICAL if browned_out or cut_off else Severity.WARN,
                     "Flight-controller board voltage (Vcc) low, then the log stopped in flight"
-                    if browned_out
+                    if browned_out or cut_off
                     else f"Flight-controller board voltage (Vcc) below {VCC_MIN_V:.1f} V",
                     f"The flight controller's board supply (POWR.Vcc) fell to {vmin:.2f} V while armed "
                     f"(median {med:.2f} V), below the {VCC_MIN_V:.1f} V minimum ArduPilot's LogAnalyzer "
@@ -337,6 +354,9 @@ class PowerCheck(Check):
                         "recording then stopped while still armed: the signature of the autopilot browning "
                         "out (losing its supply) in flight."
                         if browned_out
+                        else f" It stood at {float(vcc[-1]):.2f} V in the last sample of the recording, which "
+                        "ended with the vehicle in the air and not tumbling: the autopilot lost its supply in flight."
+                        if cut_off
                         else " A 5 V rail running this low leaves little margin before the autopilot or "
                         "its sensors brown out."
                     ),
@@ -345,7 +365,7 @@ class PowerCheck(Check):
                         "servos or peripherals from the same regulator."
                     ),
                     time_start_s=t_min,
-                    time_end_s=t_min,
+                    time_end_s=float(times[-1]) if cut_off else t_min,
                     message_types=["POWR"],
                     samples={**samples, "min_threshold_v": VCC_MIN_V, "low_share": round(low_share, 2)},
                 )
@@ -441,7 +461,14 @@ class PowerCheck(Check):
                 t, v = times[inside], volts[inside]
                 if t.size == 0:
                     continue
+                in_flight = log.flying_mask(t)
                 for run in intervals_above(t, -v, -level - 1e-9):
+                    in_run = (t >= run.start_s) & (t <= run.end_s)
+                    if in_flight is not None:
+                        in_run &= in_flight
+                    # A reading that was low only on the ground, before the take-off or after the landing, cost no flight.
+                    if not in_run.any():
+                        continue
                     held = run.duration_s >= timer
                     at_end = (
                         float(t[-1]) - run.end_s < 1.0
@@ -449,9 +476,8 @@ class PowerCheck(Check):
                         and rested_below(run.start_s, run.end_s, level)
                     )
                     if held or at_end:
-                        in_run = (t >= run.start_s) & (t <= run.end_s)
                         i = int(np.argmin(np.where(in_run, v, np.inf)))
-                        return run.start_s, float(t[i]), float(v[i])
+                        return float(t[in_run][0]), float(t[i]), float(v[i])
             return None
 
         def collapsed_run() -> tuple[float, float, float] | None:
@@ -460,9 +486,11 @@ class PowerCheck(Check):
             if cells is None or "Curr" not in log.fields(src):
                 return None
             t, (v, amps) = log.series_many(src, ["Volt", "Curr"], inst)
-            armed = log.armed_mask(t)
+            flying = log.flying_mask(t)
             down = (
-                (v < cells * COLLAPSE_CELL_V) & (amps >= COLLAPSE_A) & (armed if armed is not None else True)
+                (v < cells * COLLAPSE_CELL_V)
+                & (amps >= COLLAPSE_A)
+                & (flying if flying is not None else True)
             )
             for run in intervals_above(t, down.astype(float), 0.5, min_duration_s=COLLAPSE_S):
                 i = int(np.argmin(np.where((t >= run.start_s) & (t <= run.end_s), v, np.inf)))

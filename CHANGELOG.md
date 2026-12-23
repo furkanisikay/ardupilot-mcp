@@ -1040,6 +1040,19 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- Report order: warnings that show a fault rather than name one (an EKF velocity rejection, an ERR code, a heading that
+  slipped, a GPS glitch message, a mode change, a check or monitor that was off, gaps in the recording) come after the other
+  warnings. In 307 labelled forum logs none of them was ever the cause (forum logs 71308, 73403, 126920, 129644, 133017).
+- `vibration`: accelerometer clipping is critical only for clips **in flight**; those of a landing or of a vehicle lying on
+  the ground no longer count towards a steady rise (forum log 73868).
+- `power`: a pack that was low only on the ground is no longer reported, and one that just reached its critical level is a
+  warning, with its battery failsafe, when the flight lost no thrust, control or supply (forum logs 108977, 144548, 28290).
+- `power`: a board voltage (Vcc) that **falls away in the last half second of a recording in the air** is critical, also
+  without arming records: the autopilot lost its supply (forum logs 112596, 134473).
+- `sensors`: an unhealthy compass that COMPASS_USEn takes out of use is information (forum logs 103922, 138125).
+- Criticals that only began after the impact are warnings until the next arming; the crash record itself stays.
+- EKF rejections and radio failsafes in the same fall as a loss of control, until the vehicle is level again (10 s at most),
+  and EKF rejections in the first seconds of a thrust loss are warnings that name it (forum logs 78702, 67291, 121336).
 - An EKF rejection that begins as the GPS fix is lost names the GPS. An arm/disarm switch on a flight stick that did
   disarm the vehicle in the air is CRITICAL and comes before the disarm.
 - `ekf`: a compass variance names a velocity or position rejection only when it was high in the 10 s before it.

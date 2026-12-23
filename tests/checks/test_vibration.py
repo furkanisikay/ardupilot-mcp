@@ -245,3 +245,27 @@ def test_a_helicopter_collective_that_swings_end_to_end_is_critical():
     assert found(calm + [0.05, 0.1, 0.9, 0.95] * 5 + [0.55] * 100) == []  # a two second gust
     assert found(calm + [float("nan")] * 120) == []
     assert len(found(calm + [0.25, 0.25, 0.75, 0.75] * 30)) == 1  # exactly the smallest swing that counts
+
+
+def test_clips_on_the_ground_are_not_a_rise_in_flight():
+    # Forum log 73868_0: most of the clips came as the vehicle lay on the ground.
+    def clip_severity(landed_s: float) -> Severity:
+        counts = [0] * 100 + [5 * i for i in range(100)]  # 10 s calm, then 495 clips in 10 s
+        log = make_flight_log(
+            {
+                "VIBE": _modern({"Clip": counts}, {}, n=200),
+                "EV": [
+                    {"timestamp": 0.0, "Id": 10},
+                    {"timestamp": 1.0, "Id": 28},
+                    {"timestamp": landed_s, "Id": 18},
+                    {"timestamp": 25.0, "Id": 11},
+                ],
+            }
+        )
+        (clip,) = [f for f in VibrationCheck().run(log) if "clipping" in f.title.lower()]
+        assert clip.evidence.samples["total_clips"] == 495
+        return clip.severity
+
+    assert clip_severity(24.0) == Severity.CRITICAL
+    assert clip_severity(12.0) == Severity.WARN  # two seconds of it in flight
+    assert clip_severity(9.0) == Severity.WARN  # none of it

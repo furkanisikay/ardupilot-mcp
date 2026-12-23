@@ -9,8 +9,8 @@ control, so it cannot have caused it. It stays in the report as a WARN that says
 instead of a CRITICAL that reads as a second, independent fault.
 
 The same holds after motors stop driving: the aircraft drops, and the fall moves it in a way
-the EKF's prediction did not expect. The firmware's "Potential Thrust Loss" is not counted: it
-flags saturated motors on a craft that may fly on for minutes (one forum log, 233 s).
+the EKF's prediction did not expect. A thrust-loss CRITICAL counts for its first seconds only: the
+craft may fly on for minutes with a weak motor (one forum log, 233 s).
 
 Design choice; the loss of control is the attitude check's CRITICAL (for Copter, the
 firmware's own loss-of-control line of 30 deg held for 1 s) or the esc check's CRITICAL for
@@ -84,7 +84,12 @@ TUMBLE_TITLES = ("Tipped over at takeoff", "Yaw spin against the controller")
 # Design choice: a released stick that demands this lean or more on the axis that was lost explains the loss.
 TRIM_LEAN_DEG = 10.0
 # The findings that report the RC link loss itself (rcin, firmware and events checks).
-RC_LOSS_TITLES = {"RC signal loss", "Firmware triggered a radio failsafe", "Error: FAILSAFE_RADIO (ECode 1)"}
+RC_LOSS_TITLES = {
+    "RC signal loss",
+    "Firmware triggered a radio failsafe",
+    "Error: FAILSAFE_RADIO (ECode 1)",
+    "Mode changed by radio failsafe",
+}
 # CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
 # (check, title part, what the attitude finding says about it).
 RUNNING_FAULTS = (
@@ -263,12 +268,29 @@ LOSS_OF_CONTROL_CHECKS = {
 }
 
 
-def _loss_of_control(findings: list[Finding]) -> list[tuple[float, float, str, Finding]]:
+# Design choice: a loss of control goes on after its finding ends until the vehicle flies on its targets again, but for
+# no more than this. In the forum logs what followed in the same fall came 2.3 to 6.8 s after the finding's end.
+FALL_S = 10.0
+
+
+def _until_level(log: FlightLog | None, end: float) -> float:
+    """When the vehicle was back on its attitude targets after ``end``, or FALL_S later (or the disarm) if it was not."""
+    if log is None:
+        return end
+    last = min(next((b for a, b in log.armed_intervals() if a <= end <= b), end), end + FALL_S)
+    while end < last and not flew_on_level(log, end):
+        end = min(end + 1.0, last)
+    return end
+
+
+def _loss_of_control(
+    findings: list[Finding], log: FlightLog | None = None
+) -> list[tuple[float, float, str, Finding]]:
     """(start, end, what, finding) for every loss-of-control finding."""
     out = [
         (
             f.evidence.time_start_s,
-            f.evidence.time_end_s or f.evidence.time_start_s,
+            _until_level(log, f.evidence.time_end_s or f.evidence.time_start_s),
             LOSS_OF_CONTROL_CHECKS[f.check_id],
             f,
         )
@@ -299,9 +321,20 @@ def _loss_of_control(findings: list[Finding]) -> list[tuple[float, float, str, F
     return out
 
 
-def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[Finding]:
-    """EKF CRITICALs that began during a loss-of-control CRITICAL become WARNs that say so."""
-    windows = [(a, b, what) for a, b, what, _ in _loss_of_control(findings)]
+def downgrade_rejections_after_loss_of_control(
+    findings: list[Finding], log: FlightLog | None = None
+) -> list[Finding]:
+    """EKF CRITICALs that began during a loss-of-control CRITICAL, or as a motor lost its thrust, become WARNs that say so."""
+    windows = [(a, b, what) for a, b, what, _ in _loss_of_control(findings, log)]
+    # A craft may fly on for minutes with a weak motor, so only the first seconds count, as for the attitude.
+    windows += [
+        (a, min(b, a + THRUST_LOSS_ATTITUDE_S - SLACK_S), "a motor lost its thrust")
+        for f in findings
+        if f.check_id == "thrust_loss"
+        and f.severity == Severity.CRITICAL
+        and (a := f.evidence.time_start_s) is not None
+        and (b := f.evidence.time_end_s) is not None
+    ]
     if not windows:
         return findings
     for f in findings:
@@ -322,10 +355,12 @@ def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[
     return findings
 
 
-def downgrade_rc_loss_after_loss_of_control(findings: list[Finding]) -> list[Finding]:
+def downgrade_rc_loss_after_loss_of_control(
+    findings: list[Finding], log: FlightLog | None = None
+) -> list[Finding]:
     """An RC loss reported well inside a loss of control, or a motor's thrust loss, did not start it: a WARN."""
     windows = [
-        (a, b, what) for a, b, what, f in _loss_of_control(findings) if f.severity == Severity.CRITICAL
+        (a, b, what) for a, b, what, f in _loss_of_control(findings, log) if f.severity == Severity.CRITICAL
     ]
     windows += [
         (f.evidence.time_start_s, f.evidence.time_end_s, "the thrust loss")
@@ -835,7 +870,9 @@ def downgrade_vibration_from_loss(findings: list[Finding], log: FlightLog | None
     return findings
 
 
-def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding]:
+def link_attitude_loss_to_running_fault(
+    findings: list[Finding], log: FlightLog | None = None
+) -> list[Finding]:
     """An attitude CRITICAL that starts while one of RUNNING_FAULTS is under way names it.
 
     A loss on a second axis names the first one: one loss of control, not two faults.
@@ -860,6 +897,8 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
             last = m.evidence.samples.get("last_start_s")
             if last is not None and t > last:  # it came back in a later flight
                 m0, m1 = last, m.evidence.samples["last_end_s"]
+            if m.check_id in ("attitude", "esc") and m0 < t:
+                m1 = _until_level(log, m1)  # the same fall
             if m0 < t <= m1 + SLACK_S and m.title not in f.explained_by:
                 f.explained_by.append(m.title)
                 f.explanation += f" It began {t - m0:.1f} s after {why}"
@@ -1366,6 +1405,71 @@ def downgrade_rc_loss_before_return_disarm(findings: list[Finding]) -> list[Find
                 f" The vehicle was still flying when the radio failsafe cleared at t={clear:.1f}s, so the loss "
                 "itself did not bring it down; the arm/disarm switch did as the link returned (see that finding)."
             )
+    return findings
+
+
+def downgrade_after_impact(
+    findings: list[Finding], armed: list[tuple[float, float]], impact_s: float | None
+) -> list[Finding]:
+    """What only began once the vehicle had hit the ground, and before it was armed again, is a WARN: a wreck's readings."""
+    if impact_s is None:
+        return findings
+    until = min((a for a, _ in armed if a > impact_s), default=float("inf"))
+    for f in findings:
+        t = f.evidence.time_start_s
+        if not f.after_impact or f.severity != Severity.CRITICAL or t is None or t >= until:
+            continue
+        if "crash" in f.title.lower():
+            continue  # the record of the impact itself
+        f.severity = Severity.WARN
+        f.explanation += (
+            f" It began {t - impact_s:.1f} s after the impact at t={impact_s:.1f}s, so it is what the crash left behind and not "
+            "a fault in flight."
+        )
+    return findings
+
+
+# Design choice: a pack still under its critical level this close to the end of a recording that stopped armed may be what
+# stopped it.
+EMPTY_AT_END_S = 30.0
+
+
+def downgrade_critical_battery_flown_out(
+    findings: list[Finding], armed: list[tuple[float, float]], impact_s: float | None
+) -> list[Finding]:
+    """A pack that only just reached its critical level, in a flight that lost no thrust, control or supply, is a WARN.
+
+    The level asks for a landing at once; the pack still held the vehicle up until it was down.
+    """
+    lost = [
+        g.evidence.time_start_s
+        for g in findings
+        if g.check_id in ("attitude", "esc", "thrust_loss", "motors", "integrity")
+        and g.severity == Severity.CRITICAL
+        and g.evidence.time_start_s is not None
+    ]
+    lost += [impact_s] if impact_s is not None else []
+    stopped = [
+        g.evidence.time_start_s
+        for g in findings
+        if g.check_id == "integrity" and g.severity == Severity.WARN and g.evidence.time_start_s is not None
+    ]
+    packs = [f for f in findings if f.check_id == "power" and "critical voltage" in f.title]
+    for f in findings:
+        t, end = f.evidence.time_start_s, f.evidence.time_end_s
+        failsafe = f.check_id == "firmware" and f.title == BATTERY_FAILSAFE_TITLE
+        if f.severity != Severity.CRITICAL or t is None or end is None or not (failsafe or f in packs):
+            continue
+        if not all(_battery_held(p) for p in ([f] if f in packs else packs)):
+            continue
+        took_off = max((a for a, _ in armed if a <= t), default=0.0)
+        if any(x >= took_off for x in lost) or any(0.0 <= x - end <= EMPTY_AT_END_S for x in stopped):
+            continue
+        f.severity = Severity.WARN
+        f.explanation += (
+            " Nothing gave way in that flight: no motor lost its thrust, the attitude held and no impact followed, so the "
+            "pack carried the vehicle to the end of the flight with no margin left."
+        )
     return findings
 
 
