@@ -237,14 +237,18 @@ def slowing_descent(log: FlightLog, ts: float) -> tuple[float, float, float, boo
 
 
 def _one_motor_stands(log: FlightLog, ts: float) -> bool:
-    """Whether the ESC telemetry shows a motor turning at under STANDS_RPM of the median of all in the second before ``ts``."""
-    speeds = []
-    for inst in log.instances("ESC"):
-        t, rpm = log.series("ESC", "RPM", inst)
-        last = rpm[(t >= ts - 1.0) & (t <= ts)]
-        if last.size:
-            speeds.append(float(np.median(last)))
-    return len(speeds) > 2 and min(speeds) < STANDS_RPM * float(np.median(speeds))
+    """Whether the ESC telemetry of the second before ``ts`` shows a motor that gives no thrust: its speed or its current
+    under STANDS_RPM of the median (stopped, or spinning without its propeller)."""
+    for field in ("RPM", "Curr"):
+        levels = []
+        for inst in log.instances("ESC"):
+            t, v = log.series("ESC", field, inst)
+            last = v[(t >= ts - 1.0) & (t <= ts)]
+            if last.size:
+                levels.append(float(np.median(last)))
+        if len(levels) > 2 and min(levels) < STANDS_RPM * float(np.median(levels)):
+            return True
+    return False
 
 
 def configured_channel(log: FlightLog, motor: int) -> str | None:

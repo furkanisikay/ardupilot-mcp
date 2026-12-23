@@ -473,6 +473,13 @@ class PowerCheck(Check):
                         later &= flying  # a pack rests after a crash too
                     runs = intervals_above(times[later], volts[later], float(low), min_duration_s=RECOVERED_S)
                     recovered = max([recovered, *(r.duration_s for r in runs)])
+                flown = times[log.flying_mask(times)] if log.flying_mask(times) is not None else times
+                if (
+                    flown.size
+                    and float(np.median(volts[(times > flown[-1] - RECOVERED_S) & (times <= flown[-1])]))
+                    <= crt
+                ):
+                    recovered = 0.0  # it ended the flight empty
             if recovered:
                 return [
                     make_finding(
@@ -523,7 +530,10 @@ class PowerCheck(Check):
             ]
         if low_run is not None:
             assert low is not None
-            later = volts[(times > t_at_min) & (times >= t_at_min + RECOVERED_AFTER_S)]
+            rest = (times > t_at_min) & (times >= t_at_min + RECOVERED_AFTER_S)
+            if (flying := log.flying_mask(times)) is not None:
+                rest &= flying  # unloaded after the landing, every pack comes back
+            later = volts[rest]
             recovered = later.size > 0 and float(np.median(later)) > low
             guessed = source.startswith("derived")
             return [

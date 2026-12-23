@@ -416,11 +416,16 @@ def _free_fall(log: FlightLog) -> Finding | None:
         return None
     channels, pmin, pmax, spin_min = setup
     tr, pwm = log.series_many("RCOU", [c for c in channels if c in log.fields("RCOU")])
-    t, acc = log.series_many("IMU", ["AccX", "AccY", "AccZ"], min(log.instances("IMU"), default=None))
+    ids: list[int | None] = [*log.instances("IMU")] or [None]
+    imus = [log.series_many("IMU", ["AccX", "AccY", "AccZ"], i) for i in ids]
+    t = imus[0][0]
     flying = log.flying_mask(t)
     if not len(pwm) or tr.size < 2 or t.size < 2 or flying is None:
         return None
-    lift = np.sqrt(np.sum(np.square(acc), axis=0)) / G_MS2
+    # The highest of all sensors: a dead one reads 0 g for good.
+    felt = [np.interp(t, ti, np.sqrt(np.sum(np.square(acc), axis=0))) for ti, acc in imus if ti.size > 1]
+    lift = np.max(felt, axis=0) / G_MS2
+    tc, climb = log.series("CTUN", "CRt")
     out = np.interp(t, tr, np.mean(pwm, axis=0))
     commanded_pwm = pmin + (spin_min + COMMAND_MARGIN) * (pmax - pmin)
     ty, yaw_rate = log.series("RATE", "Y")
@@ -435,6 +440,9 @@ def _free_fall(log: FlightLog) -> Finding | None:
             or _tumbled_at(log, a) is not None
         ):
             continue
+        after = climb[(tc >= a) & (tc <= a + FALL_S)]
+        if after.size and float(after.min()) > float(np.interp(a, tc, climb)) - FALL_MS:
+            continue  # it sank no faster than before: nothing fell
         turning = np.abs(yaw_rate[(ty >= a - FREE_FALL_S) & (ty <= a + FREE_FALL_S)])
         if not turning.size or float(turning.max()) >= FREE_FALL_YAW_DPS:
             continue

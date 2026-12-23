@@ -322,7 +322,7 @@ def _outputs_frozen(log: FlightLog, mask: int) -> Finding | None:
     pinned = (pwm[:, at] >= low + spin_max * (high - low) - 5) | (
         pwm[:, at] <= low + spin_min * (high - low) + 5
     )
-    if pinned.any() and not names:
+    if pinned.sum() > 1 and not names:  # one motor at its limit does not hold the other three
         return None
     return make_finding(
         HealthCheck.id,

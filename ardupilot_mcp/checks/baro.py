@@ -150,6 +150,7 @@ def _airspeed_findings(log: FlightLog) -> list[Finding]:
     climb = (np.interp(t + half, t, height) - np.interp(t - half, t, height)) / CLIMB_SMOOTH_S
     slow, flying = speed < SLOW_MS, (speed > FLYING_MS) & (np.abs(climb) < LEVEL_CLIMB_MS)
     dt = float(np.median(np.diff(t)))
+    ta, air = log.series("ARSP", "Airspeed", _first(log, "ARSP"))
     steps = []
     for k in np.flatnonzero(np.diff((speed > FLYING_MS).astype(int)) == 1):
         before = slow & (t > t[k] - STEP_WINDOW_S) & (t <= t[k])
@@ -157,7 +158,10 @@ def _airspeed_findings(log: FlightLog) -> list[Finding]:
         if min(before.sum(), after.sum()) * dt < STEP_MIN_S:
             continue
         step, v = float(np.median(error[after]) - np.median(error[before])), float(np.median(speed[after]))
-        steps.append((step, step * 2.0 * GRAVITY / v**2, v, float(t[k])))
+        # Wind changes the pressure, not the ground speed: the airspeed sensor knows, where there is one.
+        moving = air[(ta > t[k]) & (ta < t[k] + STEP_WINDOW_S)]
+        wind = float(np.median(moving)) if moving.size and np.median(moving) > SLOW_MS else v
+        steps.append((step, step * 2.0 * GRAVITY / wind**2, v, float(t[k])))
     if not steps:
         return []
     step, ratio, v = (float(np.median([s[i] for s in steps])) for i in range(3))
@@ -180,7 +184,13 @@ def _airspeed_findings(log: FlightLog) -> list[Finding]:
             "a landing or a transition to hover.",
             recommendation="Give the barometer still air: close the gaps around the flight controller bay, cover the barometer "
             "with open-cell foam, or fit one with a static port. On boards that have them, BARO1_WCF_ENABLE 1 and "
-            f"BARO1_WCF_FWD (about {-ratio:+.1f} here, to be checked against the GPS altitude on a test flight) correct what remains. A rangefinder "
+            "BARO1_WCF_FWD "
+            + (
+                f"(about {-ratio:+.1f} here, to be checked"
+                if air.size
+                else "(negative if it reads high in flight, checked"
+            )
+            + " against the GPS altitude on a test flight) correct what remains. A rangefinder "
             "protects the landing.",
             message_types=[
                 "BARO",

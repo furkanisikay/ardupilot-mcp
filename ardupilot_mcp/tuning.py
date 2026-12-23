@@ -78,8 +78,8 @@ def analyze_tuning(
     return out
 
 
-def _loss_start(findings: list[Finding]) -> float:
-    """When control was first lost, or the crash itself came: tracking after it says nothing about the tune."""
+def _losses(findings: list[Finding]) -> list[float]:
+    """When control was lost, or the crash itself came: tracking after it says nothing about the tune."""
     # Imported here: the checks read this package's modules at import.
     from .consequences import _loss_of_control
 
@@ -90,7 +90,16 @@ def _loss_start(findings: list[Finding]) -> float:
         if f.evidence.time_start_s is not None
         and (f.after_impact or (f.severity == Severity.CRITICAL and f.check_id in ("thrust_loss", "motors")))
     ]
-    return min(starts, default=np.inf)
+    return starts
+
+
+def _before_losses(log: FlightLog, t: np.ndarray, starts: list[float]) -> np.ndarray:
+    """Samples not in the rest of a flight (arming) that a loss in ``starts`` ended."""
+    keep = np.ones(t.shape, dtype=bool)
+    for start in starts:
+        end = next((b for a, b in log.armed_intervals() if a <= start <= b), np.inf)
+        keep &= (t < start - PID_LOSS_MARGIN_S) | (t > end)
+    return keep
 
 
 def _analyze_pid(log: FlightLog, findings: list[Finding]) -> list[TuningRecommendation]:
@@ -104,7 +113,7 @@ def _analyze_pid(log: FlightLog, findings: list[Finding]) -> list[TuningRecommen
     from .checks.attitude import GUST_MAX_DEG, AttitudeTrackingCheck
 
     roll_fam, pitch_fam = _PID_FAMILIES[kind]
-    until = _loss_start(findings) - PID_LOSS_MARGIN_S
+    losses = _losses(findings)
     too_much = next((f.title for f in findings if any(k in f.title.lower() for k in _TOO_MUCH_GAIN)), None)
     # (actual field, desired field, axis label, rate-PID param family)
     axes = (
@@ -120,14 +129,13 @@ def _analyze_pid(log: FlightLog, findings: list[Finding]) -> list[TuningRecommen
         keep = log.flying_mask(t_act)  # ground time is not tracking performance
         if keep is None:
             keep = np.ones(t_act.shape, dtype=bool)
-        keep &= t_act < until
+        keep &= _before_losses(log, t_act, losses)
         # Only what the attitude check judges too (no target in some Plane modes, a QuadPlane still
         # standing, stopped motors), and nothing from a tumble on, whatever the diagnosis called it.
         size = np.abs(err)
         keep &= (size == 0.0) | (AttitudeTrackingCheck()._in_flight(log, t_act, size) > 0.0)
-        tumbled = t_act[keep & (size > GUST_MAX_DEG)]
-        if tumbled.size:
-            keep &= t_act < tumbled[0] - PID_LOSS_MARGIN_S
+        while (tumbled := t_act[keep & (size > GUST_MAX_DEG)]).size:
+            keep &= _before_losses(log, t_act, [float(tumbled[0])])
         err = err[keep]
         t_kept = t_act[keep]
         n = int(err.size)  # the samples the RMS is computed over, not the whole log

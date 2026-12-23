@@ -390,6 +390,14 @@ def test_the_motor_interlock_switched_off_in_flight():
     assert f.severity == Severity.CRITICAL and "RC3" not in f.explanation
     (f,) = found(_interlock_log([(20.0, 56), (21.0, 57)], falls=False))  # a practice autorotation
     assert f.severity == Severity.INFO
+    low = _interlock_log(
+        [(20.0, 56), (21.0, 57)], height=10.0
+    )  # too short a fall for the speed to tell: the hit does
+    accz = [-9.8] * 214 + [-120.0] * 3 + [-9.8] * 83
+    imu = build_series(0.0, 10.0, AccX=[0.0] * 300, AccY=[0.0] * 300, AccZ=accz)
+    msgs = {m: low.get(m) for m in ("EV", "BARO", "ATT")} | {"IMU": imu}
+    (f,) = found(make_flight_log(msgs, vehicle_kind="heli"))
+    assert f.severity == Severity.CRITICAL
     # The firmware logs EV 56 with the emergency stop and with every disarm as well.
     assert found(_interlock_log([(20.0, 54), (20.0, 56)])) == []
     assert found(_interlock_log([(20.0, 56), (20.0, 11)])) == []

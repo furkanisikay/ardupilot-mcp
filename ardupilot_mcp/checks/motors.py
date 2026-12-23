@@ -769,8 +769,8 @@ def _zero_throttle_climb_finding(log: FlightLog) -> Finding | None:
             f"{gained:.0f} m, starting at {speed:.1f} m/s. Without thrust it would have risen {coast:.1f} m at most. "
             "The motors never go below MOT_SPIN_MIN in flight"
             + (f" ({spin_min:.2f} here)" if spin_min is not None else "")
-            + ", and roll and pitch corrections add to it: together they carry more than this copter weighs, so no "
-            "altitude-holding mode, landing or closed throttle stick can bring it down.",
+            + ", and roll and pitch corrections add to it: at that moment they carried more than this copter "
+            "weighs, so a closed throttle did not bring it down.",
             recommendation="Lower MOT_SPIN_MIN as far as the motors still turn reliably, and lower the roll and pitch rate "
             "gains if their output oscillates. If that is not enough, add weight or fit smaller props or a battery with fewer "
             "cells.",

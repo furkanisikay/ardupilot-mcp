@@ -462,11 +462,13 @@ def test_a_motor_that_stands_in_the_esc_telemetry_is_a_thrust_loss_even_when_the
         r | {"CRt": -8.0 + 3.0 * (r["timestamp"] - 10.0)} if r["timestamp"] >= 10.0 else r
         for r in log.get("CTUN")
     ]
-    for dead_rpm, slowing in ((5000.0, True), (0.0, False)):
+    for dead_rpm, amps, slowing in ((5000.0, 10.0, True), (0.0, 10.0, False), (13000.0, 1.0, False)):
         esc = [
             r | {"Instance": i}
             for i in range(4)
-            for r in build_series(0.0, 10.0, RPM=[dead_rpm if i == 1 else 5000.0] * 130)
+            for r in build_series(
+                0.0, 10.0, RPM=[dead_rpm if i == 1 else 5000.0] * 130, Curr=[amps if i == 1 else 10.0] * 130
+            )
         ]
         msgs = {m: log.get(m) for m in ("RCOU", "ATT", "EV")} | {"CTUN": ctun, "ESC": esc}
         found = slowing_descent(make_flight_log(msgs, params=log.params, vehicle_kind="copter"), 12.0)

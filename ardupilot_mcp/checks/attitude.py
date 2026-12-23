@@ -36,7 +36,7 @@ import re
 
 import numpy as np
 
-from ..ardupilot_meta import mode_name
+from ..ardupilot_meta import AUX_SWITCH_PWM_HIGH, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -146,6 +146,8 @@ ROLLED_OVER_DEG = 90.0
 ROLLED_OVER_S = 0.2
 ROLLED_OVER_LEAD_S = 3.0
 PLANE_ACRO_MODES = {23}  # QACRO: the pilot commands rates, so rolling over is allowed
+INVERTED_COMMAND = 210  # MAV_CMD_DO_INVERTED_FLIGHT
+PLANE_AUTO = 10
 INVERTED_OPTION = 43  # RC_Channel.h AUX_FUNC INVERTED: upside down on purpose
 TAILSITTER_FRAME_CLASS = 10  # AP_Motors_Class.h MOTOR_FRAME_TAILSITTER
 # ArduPlane VTOL modes run the multicopter attitude controller, not the fixed-wing one.
@@ -1080,8 +1082,15 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         f"moment and the next, around a median of {hover:.0%} (CTUN.ThO). All motors follow it together, so the copter "
         "pumps up and down and the motors and ESCs run hot. The vertical acceleration loop is overcorrecting: "
         f"its gains ({shown}) are too high for this thrust-to-weight ratio, or vibration reaches it through the accelerometers.",
-        recommendation=f"Fly in Stabilize until this is fixed. ArduPilot's initial tuning flight sets {names[0]} from the hover "
-        f"throttle and {names[1]} to twice that: here {gain:.2g} and {2 * gain:.2g}. Check the vibration levels too.",
+        recommendation="Fly in Stabilize until this is fixed. "
+        + (
+            f"Halve {names[0]} and {names[1]} until it stops; they are already at or below what ArduPilot's initial tuning "
+            "flight sets from the hover throttle. "
+            if prm.get(names[0], np.inf) <= gain
+            else f"ArduPilot's initial tuning flight sets {names[0]} from the hover throttle and {names[1]} to twice that: here "
+            f"{gain:.2g} and {2 * gain:.2g}. "
+        )
+        + "Check the vibration levels too.",
         time_start_s=float(t[held][0]),
         time_end_s=float(t[held][-1]),
         message_types=["CTUN", "MODE"],
@@ -1730,13 +1739,29 @@ def _rolled_over_finding(log: FlightLog) -> Finding | None:
     """Plane: banked past any angle its flight mode can ask for, when no axis was critical against its demand."""
     if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
         return None  # nose-up hover: Euler roll means nothing near 90 deg of pitch
-    if any(log.params.get(f"RC{n}_OPTION") == INVERTED_OPTION for n in range(1, 17)):
-        return None
     t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
-    self_flown = ~log.mode_mask(t, PLANE_NO_TARGET_MODES | PLANE_ACRO_MODES)
     flying = log.flying_mask(t)
-    if flying is not None:
-        self_flown &= flying
+    if flying is None or not t.size:
+        return None
+    self_flown = flying & ~log.mode_mask(t, PLANE_NO_TARGET_MODES | PLANE_ACRO_MODES)
+    if log.params.get("SCR_ENABLE") or any(r.get("CId") == INVERTED_COMMAND for r in log.get("CMD")):
+        self_flown &= ~log.mode_mask(
+            t, {PLANE_AUTO}
+        )  # a scripted aerobatic or an inverted leg of the mission
+    switches = [n for n in range(1, 17) if log.params.get(f"RC{n}_OPTION") == INVERTED_OPTION]
+    switches += [int(log.params.get("INVERTEDFLT_CH", 0))]  # before 4.0
+    for n in filter(None, switches):
+        tr, pwm = log.series("RCIN", f"C{n}")
+        if not tr.size:
+            return None
+        self_flown &= np.interp(t, tr, pwm) < AUX_SWITCH_PWM_HIGH
+    tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    if tb.size:
+        arms = np.array([a for a, _ in log.armed_intervals()] or [float(t[0])])
+        armed_at = arms[np.maximum(np.searchsorted(arms, t, side="right") - 1, 0)]
+        self_flown &= (
+            np.interp(t, tb, alt) - np.interp(armed_at, tb, alt) >= STALL_MIN_HEIGHT_M
+        )  # not tipped on the ground
     over = self_flown & (np.abs(roll) > ROLLED_OVER_DEG)
     runs = intervals_above(t, over.astype(float), 0.5, min_duration_s=ROLLED_OVER_S)
     if not runs:

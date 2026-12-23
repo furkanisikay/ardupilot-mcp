@@ -25,6 +25,13 @@ All notable changes to this project are documented here. The format is based on
   craft had tipped over first. Vibration that a motor outlived by a minute is listed after that motor's failure.
 - `esc`: **full throttle without lift-off or current** (Copter, WARN): an ESC limit, a protocol mismatch or no propellers
   (forum log 139328). The loss of motor power is now judged on helicopters too, from the rotor speed output (143932).
+- `esc`, `thrust_loss`: free fall counts only when every accelerometer shows it and the sink grows; a motor that spins without
+  its propeller (almost no current) counts as one that gives no thrust.
+- `attitude` (Plane): "Rolled over in flight" needs an armed flight 5 m above the takeoff point and stays silent for inverted flight
+  by switch (RCx_OPTION 43 or INVERTEDFLT_CH, judged by its position), by mission command and by script (forum log 130573).
+- `power`: a pack that recovered from a sag but was empty at the end of the flight is critical, and the rest after the landing
+  no longer counts as a recovery. `baro`: the airspeed error is judged against the airspeed sensor when there is one.
+- `recommend_tuning`: a crash ends the PID data of its own flight only, not of the flights after it.
 - `events`: **the motor interlock switched off in flight**, with the stick it sits on when it does (forum log 119050). A
   thrust-loss message while the rotor runs up again is no longer a fault, and on a helicopter it names no motor.
 - `thrust_loss`: a firmware detection while even motors were already ending the descent is a warning (forum log 104106).

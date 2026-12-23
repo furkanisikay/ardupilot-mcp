@@ -259,7 +259,7 @@ def test_full_throttle_without_lift_off_or_current_is_reported():
     assert run(2.3, climb=3.0) == []
 
 
-def _fall(*, carried=0.1, out=1700, yaw_rate=2.0, climb=-3.0, curr=None):
+def _fall(*, carried=0.1, out=1700, yaw_rate=2.0, climb=-3.0, curr=None, before=0.0, second_imu=None):
     """12 s in a hover, then half a second in which the propellers carry ``carried`` g."""
     n, k = 500, 300  # 25 Hz
     fall = range(k, k + 13)
@@ -271,9 +271,12 @@ def _fall(*, carried=0.1, out=1700, yaw_rate=2.0, climb=-3.0, curr=None):
         "IMU": build_series(0.0, 25.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=during(-9.8, -9.8 * carried)),
         "RCOU": build_series(0.0, 25.0, **{f"C{m}": during(1450, out) for m in range(1, 5)}),
         "RATE": build_series(0.0, 25.0, Y=during(0.0, yaw_rate)),
-        "CTUN": build_series(0.0, 25.0, CRt=[0.0] * (k + 5) + [climb] * (n - k - 5)),
+        "CTUN": build_series(0.0, 25.0, CRt=[before] * (k + 5) + [climb] * (n - k - 5)),
         "EV": [{"TimeUS": 0, "Id": 10}],
     }
+    if second_imu is not None:
+        other = build_series(0.0, 25.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=during(-9.8, -9.8 * second_imu))
+        msgs["IMU"] = [r | {"I": i} for i, imu in enumerate((msgs["IMU"], other)) for r in imu]
     if curr is not None:
         msgs["BAT"] = build_series(0.0, 25.0, Volt=[22.0] * n, Curr=during(200.0, curr))
     found = EscCheck().run(make_flight_log(msgs, params=PARAMS, vehicle_kind="copter"))
@@ -289,3 +292,5 @@ def test_free_fall_with_the_outputs_up_is_a_loss_of_all_motors():
     assert _fall(yaw_rate=150.0) == []  # one motor stopped and took its yaw torque along: 139836_0
     assert _fall(out=1200) == []  # the throttle was closed: a dive or a drop
     assert _fall(climb=-0.2) == []  # it never fell: the accelerometer is wrong
+    assert _fall(before=-3.0) == []  # nor in a steady descent
+    assert _fall(second_imu=0.1) == lost and _fall(second_imu=1.0) == []  # the first one died

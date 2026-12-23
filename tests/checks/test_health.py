@@ -152,6 +152,9 @@ def test_outputs_pinned_by_full_correction_or_not_on_a_motor_are_not_frozen():
         return [f for f in findings if f.title == "Motor outputs froze in flight"]
 
     assert found({"C1": 1950.0, "C2": 1100.0, "C3": 1500.0, "C4": 1500.0}) == []
+    assert (
+        len(found({"C1": 1950.0, "C2": 1472.0, "C3": 1481.0, "C4": 1491.0})) == 1
+    )  # one at its limit holds no other
     mid = {"C1": 1462.0, "C2": 1472.0, "C3": 1481.0, "C4": 1491.0}
     assert len(found(mid)) == 1
     on_aux = {f"SERVO{n}_FUNCTION": 24.0 + n for n in range(9, 13)}  # motors 1-4 on outputs 9-12

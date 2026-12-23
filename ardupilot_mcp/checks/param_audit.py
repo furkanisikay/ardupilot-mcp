@@ -21,7 +21,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .motors import OVERPOWERED_HOVER, measured_hover
+from .motors import OVERPOWERED_HOVER, THST_HOVER_MIN, measured_hover
 from .util import intervals_above, make_finding
 
 # Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
@@ -211,7 +211,7 @@ def _hover_throttle_too_high(log: FlightLog) -> list[Finding]:
             f"with {param / level:.1f} times the thrust it needs and the copter shoots up until the integrator has caught "
             "up. The firmware corrects the value only in a level hover in one of these modes, so it stays wrong after "
             "flights in Stabilize or short ones.",
-            recommendation=f"Set MOT_THST_HOVER to {level:.2f} and keep MOT_HOVER_LEARN at 2, then hover in AltHold for "
+            recommendation=f"Set MOT_THST_HOVER to {max(level, THST_HOVER_MIN):.3g} and keep MOT_HOVER_LEARN at 2, then hover in AltHold for "
             "half a minute and land; the learned value is saved on disarm.",
             time_start_s=start,
             time_end_s=end,

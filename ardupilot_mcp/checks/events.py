@@ -128,11 +128,14 @@ def _dropped_from_control(log: FlightLog, t: float) -> tuple[float, float] | Non
     return height, end
 
 
-def _fastest_sink(log: FlightLog, start: float, end: float) -> float:
-    """The largest barometric height lost in one second between ``start`` and ``end``, m/s."""
+def _glided(log: FlightLog, start: float, end: float) -> bool:
+    """Whether a helicopter came down between ``start`` and ``end`` on its rotor: never fast, and without a hard hit."""
+    from ..timeline import hard_hits  # late: the timeline reads the checks
+
     tb, alt = log.series("BARO", "Alt", 0 if log.instances("BARO") else None)
     at = np.arange(start, end, 0.1)
-    return float(np.max(np.interp(at, tb, alt) - np.interp(at + 1.0, tb, alt), initial=0.0))
+    fastest = float(np.max(np.interp(at, tb, alt) - np.interp(at + 1.0, tb, alt), initial=0.0))
+    return fastest < GLIDE_MS and not any(start < h <= end + 2.0 for h in hard_hits(log))
 
 
 @register_check
@@ -199,9 +202,7 @@ class EventsCheck(Check):
             (t, d)
             for t, _ in stops
             if (d := _dropped_from_control(log, t)) is not None
-            and not (
-                heli and _fastest_sink(log, t, d[1]) < GLIDE_MS
-            )  # an autorotation came down in one piece
+            and not (heli and _glided(log, t, d[1]))  # an autorotation came down in one piece
         ]
         on_stick = stick_arm_switch(log.params, INTERLOCK_AUX)
         msg = (

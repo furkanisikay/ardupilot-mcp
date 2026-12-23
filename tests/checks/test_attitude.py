@@ -1296,7 +1296,7 @@ def test_roll_demand_jumps_inside_the_loiter_circle_are_the_l1_controller():
     assert not found([(2.0, -45.0), (14.0, -45.0)], width=50)  # a turn
 
 
-def _rolled_over(roll_deg, *, mode=17, params=None, held_s=1.0):
+def _rolled_over(roll_deg, *, mode=17, params=None, held_s=1.0, up_m=30.0, **more):
     """5 s level, then a roll to ``roll_deg`` with the demand copying it, as after a switch into a VTOL mode."""
     roll = [0.0] * 50 + [roll_deg] * int(held_s * 10) + [0.0] * 30
     zeros = [0.0] * len(roll)
@@ -1304,7 +1304,13 @@ def _rolled_over(roll_deg, *, mode=17, params=None, held_s=1.0):
         0.0, 10.0, DesRoll=roll, Roll=roll, DesPitch=zeros, Pitch=zeros, DesYaw=zeros, Yaw=zeros
     )
     return make_flight_log(
-        {"ATT": att, "MODE": [{"TimeUS": 0, "ModeNum": mode}]},
+        {
+            "ATT": att,
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 5 + [up_m] * (len(roll) - 5)),
+            **more,
+        },
         params=params or {},
         vehicle_type="ArduPlane",
         vehicle_kind="plane",
@@ -1340,6 +1346,20 @@ def test_plane_bank_inside_the_limits_or_a_glitch_is_not_rolled_over():
 )
 def test_plane_rolling_on_purpose_is_not_rolled_over(mode, params):
     assert AttitudeTrackingCheck().run(_rolled_over(150.0, mode=mode, params=params)) == []
+
+
+def test_plane_upside_down_on_the_ground_or_by_command_is_not_rolled_over():
+    def titles(**kw):
+        return [f.title for f in AttitudeTrackingCheck().run(_rolled_over(150.0, **kw))]
+
+    assert titles(up_m=1.0) == [] and titles(EV=[]) == []
+    assert titles(mode=10) == ["Rolled over in flight"]
+    assert titles(mode=10, params={"SCR_ENABLE": 1.0}) == []
+    assert titles(mode=10, CMD=[{"TimeUS": 0, "CId": 210}]) == []
+    for name, value in (("RC7_OPTION", 43.0), ("INVERTEDFLT_CH", 7.0)):
+        for pwm, expected in ((1000.0, ["Rolled over in flight"]), (1900.0, [])):
+            rcin = build_series(0.0, 10.0, C7=[pwm] * 90)
+            assert titles(mode=5, params={name: value}, RCIN=rcin) == expected
 
 
 def _spike(peak):
@@ -1398,7 +1418,7 @@ def test_a_loss_a_setting_explains_advises_on_the_setting():
 
 
 def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning():
-    def found(jump, mode=2, seconds=40):
+    def found(jump, mode=2, seconds=40, gain=0.5):
         n = seconds * 10
         flat = dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * n)
         msgs = {
@@ -1407,11 +1427,16 @@ def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning()
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
-        log = make_flight_log(msgs, params={"PSC_ACCZ_P": 0.5, "PSC_ACCZ_I": 1.0}, vehicle_kind="copter")
+        log = make_flight_log(
+            msgs, params={"PSC_ACCZ_P": gain, "PSC_ACCZ_I": 2 * gain}, vehicle_kind="copter"
+        )
         return [f for f in AttitudeTrackingCheck().run(log) if f.title == THROTTLE_NOISE_TITLE]
 
     # Forum log 113149_0: 0.096 on a quad that hovers at 0.13 with the default vertical gains.
     (f,) = found(0.07)
     assert f.severity == Severity.WARN and "PSC_ACCZ_P 0.5" in f.explanation
+    assert "here 0.13 and 0.26" in f.recommendation
+    (f,) = found(0.07, gain=0.1)  # no advice to raise gains that are already lower
+    assert "Halve PSC_ACCZ_P and PSC_ACCZ_I" in f.recommendation and "0.13" not in f.recommendation
     assert found(0.03) == [] and found(0.07, seconds=15) == []
     assert found(0.07, mode=0) == []  # Stabilize: the pilot's own throttle

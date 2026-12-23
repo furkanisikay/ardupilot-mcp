@@ -285,6 +285,17 @@ def test_pid_advice_stops_before_the_first_loss_of_control():
     assert not analyze_tuning(log, "pid", [_finding("attitude", "Attitude tracking failure (roll)", 20.0)])
 
 
+def test_pid_advice_judges_the_flight_after_a_crash():
+    ev = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in ((0, 10), (5, 11), (6, 10))]
+    log = make_flight_log(
+        {"ATT": _att_records(50.0, 1000, roll_err_deg=8.0), "EV": ev}, vehicle_kind="copter"
+    )
+    lost = _finding("attitude", "Attitude tracking failure (roll)", 4.0)
+    assert analyze_tuning(log, "pid", [lost])  # the 14 s of the second flight
+    lost.evidence.time_start_s = 7.0
+    assert not analyze_tuning(log, "pid", [lost])
+
+
 def test_pid_advice_needs_ten_seconds_of_flight():
     assert not analyze_tuning(make_flight_log({"ATT": _att_records(50.0, 400, roll_err_deg=8.0)}), area="pid")
 

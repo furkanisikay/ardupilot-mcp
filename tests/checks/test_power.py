@@ -581,9 +581,17 @@ def test_a_pack_that_only_sagged_is_not_near_depletion():
     assert low(36.5, BATT_LOW_VOLT=31.0).severity == Severity.WARN  # the owner's own level
 
 
-def _sagged(after_v: float, *, params=None):
-    """3S: 20 s at 12.3 V, a 12 s climb at 9.4 V and 25 A, then 40 s of cruise at ``after_v``."""
-    volt = [12.3] * 200 + [9.4] * 120 + [after_v] * 400
+def test_a_drained_pack_that_rests_after_the_landing_did_not_only_sag():
+    volts = [12.3] * 200 + [10.1] * 100 + [11.2] * 600
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 30_000_000, "Id": 11}]
+    log = make_flight_log({"BAT": build_series(0.0, 10.0, Volt=volts), "EV": ev}, vehicle_kind="copter")
+    (f,) = [f for f in PowerCheck().run(log) if f.title == "Battery reached low-voltage threshold"]
+    assert f.severity == Severity.WARN and "sag under load" not in f.explanation
+
+
+def _sagged(after_v: float, *, params=None, end_v: float | None = None):
+    """3S: 20 s at 12.3 V, a 12 s climb at 9.4 V and 25 A, then 40 s of cruise at ``after_v``, the last 15 at ``end_v``."""
+    volt = [12.3] * 200 + [9.4] * 120 + [after_v] * 250 + [end_v or after_v] * 150
     findings = PowerCheck().run(
         _flown(volt, [5.0] * 200 + [25.0] * 120 + [6.0] * 400, kind="plane", params=params)
     )
@@ -598,6 +606,7 @@ def test_a_sag_the_pack_recovers_from_is_a_warning_when_the_level_is_estimated()
 def test_a_pack_that_stays_low_or_a_configured_level_is_still_critical():
     critical = [(Severity.CRITICAL, "Battery reached critical voltage")]
     assert _sagged(10.2) == critical  # 3.4 V per cell: never back above the low level
+    assert _sagged(11.4, end_v=9.5) == critical  # it came back once and was empty at the end
     assert _sagged(11.4, params={"BATT_LOW_VOLT": 10.5, "BATT_CRT_VOLT": 9.9}) == critical
 
 
