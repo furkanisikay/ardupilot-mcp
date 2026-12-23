@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 from ardupilot_mcp.checks.attitude import NOISE_TITLE, AttitudeTrackingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
@@ -1058,13 +1059,15 @@ def _stall_log(
     qtun=None,
     qfield="ThO",
     params=None,
+    lost_roll=110.0,
+    after=0,
 ):
     """60 s of level flight, 5 s at ``slow`` m/s, then the plane rolls off its target for 3 s (forum log 82892_0)."""
-    n = 680
     fast, slow_n, lost = 600, 50, 30
-    speed = [cruise] * fast + [slow] * (slow_n + lost)
-    roll = [0.0] * fast + [bank] * slow_n + [110.0] * lost
-    zero, des = [0.0] * n, [0.0] * fast + [bank] * (slow_n + lost)
+    n = fast + slow_n + lost + after
+    speed = [cruise] * fast + [slow] * (slow_n + lost) + [cruise] * after
+    roll = [0.0] * fast + [bank] * slow_n + [lost_roll] * lost + [0.0] * after
+    zero, des = [0.0] * n, [0.0] * fast + [bank] * (slow_n + lost) + [0.0] * after
     messages = {
         "MODE": [{"TimeUS": 0, "ModeNum": mode}],
         "ATT": build_series(
@@ -1121,3 +1124,22 @@ def test_slow_flight_that_is_not_a_stall():
         assert not _stalls(_stall_log(mode=10, qtun=0.5, qfield=field))  # a VTOL phase of AUTO
     assert not _stalls(_stall_log(cruise=8.0))  # AIRSPEED_MIN does not describe this plane (107732_0)
     assert not _stalls(_stall_log(params={"AIRSPEED_MIN": 0.0}))
+
+
+def test_a_wing_drop_at_the_slowest_speed_of_the_flight_is_a_stall_above_airspeed_min():
+    # Forum log 103274_1: AIRSPEED_MIN 9 on a plane that stalled at 14 m/s in a 40 deg turn.
+    (f,) = _stalls(_stall_log(slow=13.0, cruise=19.0, bank=40.0, lost_roll=-120.0))
+    assert f.severity == Severity.CRITICAL
+    assert "set below the speed this wing stalls at" in f.explanation and "AIRSPEED_MIN" in f.recommendation
+    assert not _stalls(
+        _stall_log(slow=13.0, cruise=19.0, bank=40.0, lost_roll=110.0)
+    )  # rolled on into the turn
+    assert not _stalls(_stall_log(slow=17.0, cruise=19.0, bank=20.0, lost_roll=-120.0))  # at a usual speed
+
+
+def test_a_loss_the_plane_flew_out_of_is_dated_as_recovered():
+    check = AttitudeTrackingCheck()
+    assert check.recovered_at(_stall_log(after=200)) == pytest.approx(68.0, abs=0.2)
+    assert check.recovered_at(_stall_log(after=50)) is None  # the flight ended 5 s later
+    assert check.recovered_at(_stall_log()) is None
+    assert check.recovered_at(_stall_log(after=200, alt=2.0)) is None  # it was down

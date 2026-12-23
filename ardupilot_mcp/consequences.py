@@ -843,6 +843,20 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     return rest[:at] + survived + rest[at:]
 
 
+def downgrade_recovered_attitude_loss(findings: list[Finding], recovered_s: float | None) -> list[Finding]:
+    """A loss of attitude the vehicle recovered from, in a flight that ended without an impact, is a warning."""
+    if recovered_s is None:
+        return findings
+    for f in findings:
+        if f.check_id == "attitude" and f.severity == Severity.CRITICAL:
+            f.severity = Severity.WARN
+            f.explanation += (
+                f" The vehicle was back on its demand by {recovered_s:.1f} s, flew on and came down level, so this did "
+                "not bring it down; it can the next time, with less height to recover in."
+            )
+    return findings
+
+
 def explanations_first(findings: list[Finding]) -> list[Finding]:
     """Move each finding another one names in ``explained_by`` to just before it.
 

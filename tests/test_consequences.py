@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
+    downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
     link_attitude_loss_to_thrust_loss,
     link_faults_to_stopped_unit,
@@ -681,3 +682,11 @@ def test_a_gps_unit_that_stops_in_a_loss_of_control_is_not_the_cause():
     link_faults_to_stopped_unit([_att(10.0, 15.0), unit, ekf])
     assert unit.severity == Severity.WARN and "did not cause it" in unit.explanation
     assert ekf.explained_by == []
+
+
+def test_an_attitude_loss_the_vehicle_recovered_from_is_a_warning():
+    lost = _att(10.0, 12.0)
+    downgrade_recovered_attitude_loss([lost], None)
+    assert lost.severity == Severity.CRITICAL
+    downgrade_recovered_attitude_loss([lost, _ekf(11.0)], 12.0)
+    assert lost.severity == Severity.WARN and "came down level" in lost.explanation

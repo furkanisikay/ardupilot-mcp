@@ -263,6 +263,23 @@ PLANE_PILOT_THROTTLE_MODES = {0, 2, 3, 4, 5, 8}
 # QTUN is logged while the VTOL motors may run; a sample older than this says nothing about now.
 QTUN_MAX_AGE_S = 2.0
 STALL_TITLE = "Stalled: too slow to stay in the air"
+# AIRSPEED_MIN is often left at its default, below the speed the wing really stalls at. Design choice: the plane also
+# stalled when its speed with the load of the bank taken out (V * sqrt(cos bank)) was below the slowest
+# STALL_SLOW_PERCENTILE % of the wing-borne flight before and under STALL_SLOW_SHARE of its median, and the roll then
+# broke STALL_DROP_DEG or more away from the side it was told to (a wing drop) within STALL_DROP_S. Of the 16 plane
+# losses that began in wing-borne flight, this adds 103274_1, a labelled stall (0.65 of the median); 107732_0 (0.69)
+# matches too but stays out, as it flew below its AIRSPEED_MIN most of the time (its rudder worked backwards).
+STALL_SLOW_PERCENTILE = 5.0
+STALL_SLOW_SHARE = 0.8
+STALL_DROP_DEG = 60.0
+STALL_DROP_S = 3.0
+# A loss of attitude the vehicle got out of. Design choice: the last critical excursion ended STALL_MIN_HEIGHT_M or
+# more up, the vehicle then flew on for RECOVERED_FLIGHT_S, and in the last RECOVERED_LEVEL_S before it landed it
+# leaned RECOVERED_LEAN_DEG at most. Of the 74 forum logs with an attitude CRITICAL four do (108252_0, 128317_0,
+# 142285_0, 145765_0); none is a labelled crash, and the crashes without an impact on record end leaning 40 deg or more.
+RECOVERED_FLIGHT_S = 10.0
+RECOVERED_LEVEL_S = 3.0
+RECOVERED_LEAN_DEG = 30.0
 
 # (desired field, actual field, axis label, is-yaw-circular).
 _AXES = (
@@ -302,6 +319,34 @@ class AttitudeTrackingCheck(Check):
             if stall is not None:
                 findings.append(stall)
         return findings
+
+    def recovered_at(self, log: FlightLog) -> float | None:
+        """When the last critical excursion ended, if the vehicle then flew on and came down level; else None."""
+        if log.meta.vehicle_kind in LEAN_KINDS:
+            lean = self._lean_heading_error(log)
+            if lean is None:
+                return None
+            times, err = lean[0], lean[1]
+        else:
+            axes = [self._axis_error(log, d, a, is_yaw=False) for d, a, _, is_yaw in _AXES if not is_yaw]
+            if any(e is None for e in axes):
+                return None
+            times, err = axes[0][0], np.maximum(axes[0][1], axes[1][1])  # type: ignore[index]
+        losses = [
+            iv
+            for iv in intervals_above(times, err, WARN_DEG, min_duration_s=SUSTAINED_S)
+            if iv.peak > CRIT_DEG
+        ]
+        flying = log.flying_mask(times)
+        if not losses or flying is None or not log.has("BARO") or not flying.any():
+            return None
+        end = losses[-1].end_s
+        landed = float(times[flying][-1])
+        height = _held(log, "BARO", "Alt", np.array([end]), min(log.instances("BARO"), default=None))[0]
+        roll, pitch = (_held(log, "ATT", f, times) for f in ("Roll", "Pitch"))
+        last = flying & (times > landed - RECOVERED_LEVEL_S)
+        level = np.nanmax(np.hypot(roll, pitch)[last]) <= RECOVERED_LEAN_DEG
+        return end if height >= STALL_MIN_HEIGHT_M and landed - end >= RECOVERED_FLIGHT_S and level else None
 
     def _multirotor_findings(self, log: FlightLog) -> list[Finding]:
         """Copter/heli: one lean (thrust-vector) finding and one heading finding."""
@@ -1249,7 +1294,8 @@ def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
         wing &= flying
     wing &= ~vtol_motors_on(log, grid)
     at = grid > t0 - STALL_WINDOW_S
-    before = speed[wing & ~at & np.isfinite(speed)]
+    earlier = wing & ~at & np.isfinite(speed)
+    before = speed[earlier]
     if not wing[at].all() or not np.isfinite(speed[at]).any():
         return None
     if np.sum(before > vmin) * STALL_GRID_S < STALL_PRIOR_S or np.median(before) <= vmin:
@@ -1265,22 +1311,43 @@ def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
         if slowest > vmin and stall_speed > 0
         else f"AIRSPEED_MIN {vmin:.0f}"
     )
-    if not (height > STALL_MIN_HEIGHT_M and v < slowest):
+    level = speed * np.sqrt(np.cos(np.radians(np.minimum(np.abs(_held(log, "ATT", "Roll", grid)), 85.0))))
+    # The slowing down itself is no yardstick, so its STALL_PRIOR_S are left out.
+    level_v, level_before = float(np.nanmedian(level[at])), level[earlier & (grid <= t0 - STALL_PRIOR_S)]
+    unusual = (
+        level_before.size * STALL_GRID_S >= STALL_PRIOR_S
+        and level_v < np.percentile(level_before, STALL_SLOW_PERCENTILE)
+        and level_v < STALL_SLOW_SHARE * np.median(level_before)
+        and _wing_drop_deg(log, t0) >= STALL_DROP_DEG
+    )
+    if not (height > STALL_MIN_HEIGHT_M and (v < slowest or unusual)):
         return None
+    below = (
+        f"The slowest ArduPlane takes as safe at that bank is {slowest:.1f} m/s ({limit} m/s, raised for the load of the turn)"
+        if v < slowest
+        else f"In level flight that load equals {level_v:.1f} m/s, slower than {100 - STALL_SLOW_PERCENTILE:.0f}% of the "
+        f"flight before, and the roll then broke away from the side it was told to, as when one wing stalls. {limit} m/s "
+        "did not protect the plane, so it is set below the speed this wing stalls at"
+    )
     pitch = float(np.nanmedian(_held(log, "ATT", "Pitch", grid[at])))
     return make_finding(
         "attitude",
         Severity.CRITICAL,
         STALL_TITLE,
         f"In the last second before control was lost at {t0:.1f} s the plane flew at {v:.1f} m/s, banked {bank:.0f} deg "
-        f"with its nose at {pitch:+.0f} deg, {height:.0f} m up. The slowest ArduPlane takes as safe at that bank is "
-        f"{slowest:.1f} m/s ({limit} m/s, raised for the load of the turn); earlier it had flown at "
+        f"with its nose at {pitch:+.0f} deg, {height:.0f} m up. {below}; earlier it had flown at "
         f"{np.median(before):.0f} m/s. Slower than that the wing can stall: it drops to one side, the nose follows, and the ailerons "
         f"and elevator cannot stop it until the plane is fast again. The speed is {source}.",
         recommendation="Keep the speed up, above all in turns: more throttle or less bank and climb (ROLL_LIMIT_DEG, "
         "PTCH_LIM_MAX_DEG; STALL_PREVENTION limits the bank only as far as the airspeed it reads is right). In FBWA and "
         "AUTOTUNE the pilot's throttle sets the speed; FBWB, CRUISE and AUTO manage it. Fit and enable an airspeed sensor, "
-        "tune with height to spare, and on a QuadPlane set Q_ASSIST_SPEED so the VTOL motors catch a stall.",
+        "tune with height to spare, and on a QuadPlane set Q_ASSIST_SPEED so the VTOL motors catch a stall."
+        + (
+            " AIRSPEED_MIN (ARSPD_FBW_MIN before 4.5) should be 20% above the level stall speed: this flight stalled at "
+            f"about {level_v:.0f} m/s, which gives {1.2 * level_v:.0f} m/s; measure it at height."
+            if v >= slowest
+            else ""
+        ),
         time_start_s=t0 - STALL_WINDOW_S,
         time_end_s=first.evidence.time_end_s,
         message_types=["ATT", "BARO", *mtype],
@@ -1292,6 +1359,17 @@ def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
             "pilot_set_throttle": float(log.mode_mask(np.array([t0]), PLANE_PILOT_THROTTLE_MODES)[0]),
         },
     )
+
+
+def _wing_drop_deg(log: FlightLog, t0: float) -> float:
+    """How far the roll broke away from the demanded side in the STALL_DROP_S after ``t0``."""
+    times, (des, act) = log.series_many("ATT", ["DesRoll", "Roll"])
+    now = (times > t0 - STALL_WINDOW_S) & (times <= t0)
+    after = (times > t0) & (times <= t0 + STALL_DROP_S)
+    if not now.any() or not after.any():
+        return 0.0
+    side = float(np.sign(np.median(des[now])))
+    return float(np.max(side * (des[after] - act[after])))
 
 
 def vtol_motors_on(log: FlightLog, times: np.ndarray) -> np.ndarray:

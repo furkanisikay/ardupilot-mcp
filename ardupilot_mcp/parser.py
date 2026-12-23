@@ -170,6 +170,10 @@ _NP_DTYPES = {
     "E": "<u4", "L": "<i4", "n": "S4", "N": "S16", "Z": "S64",
 }  # fmt: skip
 _NP_SCALE = {"c": 0.01, "C": 0.01, "e": 0.01, "E": 0.01, "L": 1e-7}
+# Some 4.6 development firmware (ArduPlane V4.6.0-dev, 2024-09) writes the EKF test ratios as plain integers in
+# hundredths ("H", with FMTU's 1e-2 multiplier), where every release writes them as "c"
+# (libraries/AP_NavEKF3/LogStructure.h); pymavlink reads them 100 times too large.
+_EKF_RATIOS = {(m, f) for m in ("XKF4", "NKF4") for f in ("SV", "SP", "SH", "SM", "SVT")}
 # Bound the temporary (rows x bytes) gather index to ~32 MB per chunk.
 _GATHER_BYTES = 4_000_000
 
@@ -221,6 +225,8 @@ def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int]:
             v = arr[col]
             if ch in _NP_SCALE:
                 v = v.astype(np.float64) * _NP_SCALE[ch]
+            elif ch == "H" and (fmt.name, col) in _EKF_RATIOS:
+                v = v.astype(np.float64) * 0.01
             elif ch in "nNZ":
                 v = np.array([_cstr(x) for x in v], dtype=object)
             else:

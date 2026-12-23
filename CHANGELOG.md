@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (Plane): the stall finding also fires on a plane whose AIRSPEED_MIN is set below the speed its wing stalls at:
+  the slowest level-equivalent speed of the flight, then a roll away from the commanded side (forum log 103274).
 - `health` (Copter): **motor outputs that froze in flight** (CRITICAL), with the firmware's iomcu_reset or iomcu_fail when it was
   raised: the board's IO processor restarted or died. The attitude, motor-power and RC losses after it name it.
 - `attitude` (Copter): a loss of control that starts while AutoTune runs says so, is dated from its first swing, and points at
@@ -433,6 +435,9 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- EKF test ratios of ArduPlane 4.6 development firmware that logs them as whole hundredths were read 100 times too large and
+  gave four false CRITICALs (forum log 142285).
+- An attitude loss (or stall) the vehicle recovered from, flew on and landed level after is a WARN, not a CRITICAL.
 - The firmware's thrust-loss message while the pilot's emergency stop holds the motors is no longer a thrust loss.
 - A sudden voltage drop that comes while the motors fight a loss of control, in a log without a current reading, is a WARN.
 - A motor emergency stop whose clearing was not logged no longer hides every later flight in the log: arming again

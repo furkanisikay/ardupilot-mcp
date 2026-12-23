@@ -288,3 +288,17 @@ def test_a_corrupt_stretch_does_not_flood_stderr(tmp_path, capfd):
     out, err = capfd.readouterr()
     assert log.meta.integrity == LogIntegrity.PARTIAL
     assert out == "" and "bad header" not in err
+
+
+def test_ekf_ratios_stored_as_whole_hundredths_are_scaled(tmp_path, monkeypatch):
+    # ArduPlane V4.6.0-dev (2024-09, forum log 142285_0): XKF4 is "QBHHHHH..." where releases write "QBccccc...".
+    from tests import synth_bin
+
+    tid = synth_bin.FORMATS["XKF4"][0]
+    monkeypatch.setitem(
+        synth_bin.FORMATS, "XKF4", (tid, "QHHHHHH", ["TimeUS", "SV", "SP", "SH", "SM", "SVT", "FS"])
+    )
+    p = str(tmp_path / "ekf.bin")
+    build_bin(p, [("XKF4", {"TimeUS": i * 100_000, "SV": 17, "FS": 3}) for i in range(20)])
+    (first, *_) = parse_bin(p).get("XKF4")
+    assert first["SV"] == pytest.approx(0.17) and first["FS"] == 3
