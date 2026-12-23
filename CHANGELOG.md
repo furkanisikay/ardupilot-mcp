@@ -490,6 +490,7 @@ All notable changes to this project are documented here. The format is based on
   a disabled acceleration limit from ATC_ACC_R/P/Y_MAX (4.7, in deg/s/s) and unused custom mounting angles from CUST_ROT1_* and
   CUST_ROT2_* (4.2). The check for a copter that was never tuned counts the acceleration limits on 4.7 too.
 - `firmware` (Plane): "GCS Failsafe Off" is the end of a GCS failsafe, not another one.
+- `landing`: the flare pitch is named LAND_PITCH_CD on Plane before 4.5.
 - Events: the fence events of firmware 4.6 and later (altitude, circle and polygon fence on or off) have their names.
 - Copter climb rates are read in m/s from the type the log stores them in, not from the version text: V4.7.0-dev logs carry
   either unit and were read 100 times too large.

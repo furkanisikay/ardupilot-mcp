@@ -39,6 +39,7 @@ def test_a_flare_that_left_the_sink_in_place_is_a_warning():
     assert s["touchdown_s"] == 11.0 and s["final_touchdown_s"] == 11.0
     assert s["touchdown_jolt_ms2"] > 40
     assert "TECS_LAND_SINK 0.25" in f[0].explanation and "LAND_FLARE_SEC 1" in f[0].explanation
+    assert "LAND_PITCH_DEG" in f[0].recommendation
 
 
 def test_a_flare_without_a_descent_is_not_judged():

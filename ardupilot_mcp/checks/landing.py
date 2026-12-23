@@ -141,7 +141,7 @@ class FlareCheck(Check):
                 "The flare starts at LAND_FLARE_ALT, or LAND_FLARE_SEC before the ground at the current sink rate, and the "
                 "right time depends on the aircraft: start it earlier (raise LAND_FLARE_ALT and LAND_FLARE_SEC together, "
                 "keeping LAND_FLARE_ALT close to the height LAND_FLARE_SEC gives), so the pitch has time to arrest the sink, "
-                "and check the aircraft reaches LAND_PITCH_DEG in the flare."
+                f"and check the aircraft reaches {log.param_name('LAND_PITCH_DEG', 'LAND_PITCH_CD')} in the flare."  # renamed in 4.5
             ),
             time_start_s=t_flare,
             time_end_s=touchdown,
