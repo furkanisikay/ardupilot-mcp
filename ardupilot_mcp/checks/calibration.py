@@ -25,13 +25,14 @@ milligauss) is a direct quality signal:
 A compass instance ``n`` is only considered when at least one of its OFS params
 is present in the log and neither ``COMPASS_USE{n}`` nor ``COMPASS_ENABLE`` is 0.
 
-Radio stick centres (Copter, heli)
-----------------------------------
+Radio stick centres (Copter, heli, plane)
+-----------------------------------------
 A stick the pilot is not touching rests at its centre. ArduPilot reads no input while the stick
 is within RCn_TRIM +/- RCn_DZ (``RC_Channel::pwm_to_angle_dz_trim``); outside it, the stick
 commands roll, pitch or yaw. A centre outside that band (a radio calibrated with its trims
 elsewhere, or trims moved on the transmitter later) is a constant input: Loiter drifts, the
-nose turns away during Auto legs. Flagged WARN, see :data:`STICK_REST_SHARE`.
+nose turns away during Auto legs. Flagged WARN, see :data:`STICK_REST_SHARE`. A plane's pilot holds the
+stick more, so there only a rest worth :data:`PLANE_REST_INPUT` of the full input counts.
 
 Accelerometer (INFO only)
 -------------------------
@@ -64,6 +65,7 @@ ACC_DEFAULT_OFFSET = 0.0
 # ArduCopter/radio.cpp, Copter-4.6.3); a helicopter's yaw default is 15.
 STICK_DZ_DEFAULT = {"roll": 20, "pitch": 20, "yaw": 20}
 HELI_YAW_DZ_DEFAULT = 15
+PLANE_DZ_DEFAULT = 30  # Plane::set_control_channels (ArduPlane/radio.cpp, Plane-4.6.2)
 # Design choice: the stick is "at rest" within this many microseconds of its most common armed
 # value (receiver jitter); a rest more than STICK_REST_MAX_OFFSET_US from the trim is a held
 # deflection, not a centre.
@@ -75,6 +77,10 @@ STICK_REST_MAX_OFFSET_US = 150
 # on the labelled channel (143210_0's roll stick is the lowest), forum log 143010_0 0.53; every
 # other log 0.
 STICK_REST_SHARE = 0.02
+# A plane is flown on its trims and its pilot holds the stick more, so there the rest has to command PLANE_REST_INPUT of the full
+# input beyond the deadzone. Design choice: of the forum planes only 70227_0, whose trims were the fault, does (0.19 and 0.13);
+# the next one rests at 0.09 of it.
+PLANE_REST_INPUT = 0.10
 # A trim within the deadzone of RCn_MIN or RCn_MAX leaves the stick travel on one side only (RC_Channel::pwm_to_angle_dz_trim),
 # so a released stick commands about half of the full lean. The arming check only refuses a trim beyond them (AP_Arming.cpp,
 # rc_in_calibration_check). Two of 209 forum copters have it: 116994_0 and 122589_0.
@@ -336,9 +342,9 @@ class CalibrationCheck(Check):
 
 
 def _stick_rest_finding(log: FlightLog) -> Finding | None:
-    """A Copter or heli whose roll, pitch or yaw stick rested outside RCn_TRIM +/- RCn_DZ."""
+    """A Copter, heli or plane whose roll, pitch or yaw stick rested outside RCn_TRIM +/- RCn_DZ."""
     kind = log.meta.vehicle_kind
-    if kind not in ("copter", "heli") or not log.has("RCIN"):
+    if kind not in ("copter", "heli", "plane") or not log.has("RCIN"):
         return None
     p = log.params
     off: list[str] = []
@@ -353,6 +359,8 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
             continue
         t, v = t[armed], v[armed]
         default_dz = HELI_YAW_DZ_DEFAULT if kind == "heli" and axis == "yaw" else STICK_DZ_DEFAULT[axis]
+        if kind == "plane":
+            default_dz = PLANE_DZ_DEFAULT
         dz = p.get(f"RC{ch}_DZ", default_dz)
         values, counts = np.unique(np.round(v), return_counts=True)
         rest = float(values[np.argmax(counts)])
@@ -362,6 +370,10 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
         edge = max(dz - STICK_REST_JITTER_US, STICK_REST_JITTER_US) if axis == "yaw" else dz
         if not edge < abs(rest - trim) <= STICK_REST_MAX_OFFSET_US:
             continue
+        if kind == "plane":
+            end = p.get(f"RC{ch}_{'MAX' if rest > trim else 'MIN'}", 1900.0 if rest > trim else 1100.0)
+            if abs(rest - trim) - dz < PLANE_REST_INPUT * (abs(end - trim) - dz):
+                continue
         outside = (np.abs(v - rest) <= STICK_REST_JITTER_US) & ((v < trim - dz) | (v > trim + dz))
         share = float(np.mean(outside))
         if share < STICK_REST_SHARE:
@@ -385,8 +397,13 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
         f"Stick rests outside its trim deadzone ({axes})",
         "With the stick released, ArduPilot reads no input only within RCn_TRIM +/- RCn_DZ. "
         + "; ".join(o[0].upper() + o[1:] for o in off)
-        + ". Outside that band the resting stick is a constant input: the vehicle drifts or turns "
-        "in modes that take stick input, and Auto takes yaw from it.",
+        + ". Outside that band the resting stick is a constant input: "
+        + (
+            "FBWA and FBWB hold a bank or a pitch nobody asks for, and with STICK_MIXING on it is added to what Auto, RTL and "
+            "Loiter steer, so the plane flies beside its course."
+            if kind == "plane"
+            else "the vehicle drifts or turns in modes that take stick input, and Auto takes yaw from it."
+        ),
         recommendation="Recalibrate the radio (with the transmitter trims centred) so RCn_TRIM matches where "
         "each stick rests, or centre the transmitter trims.",
         time_start_s=first,

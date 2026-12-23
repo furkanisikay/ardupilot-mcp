@@ -132,6 +132,12 @@ CARRIED_SHARE = (
     1.3  # of the median output of the other motors: a craft with six or more flies on with one dead
 )
 LEVEL_FROM_S, LEVEL_TO_S, LEVEL_ERR_DEG = 5.0, 10.0, 15.0
+# With six or more motors a craft can stay level on a dead one, and then nothing reaches the maximum: the motor opposite
+# stops at its minimum, and the dead one is driven far above the others for nothing. Design choice: CARRIED_FULL of the
+# range, CARRIED_LEAD above the median of the motors beside the axis, for CARRIED_S. Of 376 forum logs two pass, both with that
+# motor dead or gone (83521_0 at 0.81, 69170_0). Next below: healthy or merely unbalanced hexacopters at 0.52-0.68 and leads of
+# 0.15-0.19, and two whose runs last 2.4 and 1.6 s.
+CARRIED_FULL, CARRIED_LEAD, CARRIED_S = 0.75, 0.2, 3.0
 # QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
 # quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
 HOVER_SPEED_SHARE = 0.5
@@ -176,8 +182,10 @@ def _onset(detected: float | None, sig: dict | None) -> float | None:
 
 def frame_geometry(log: FlightLog) -> tuple[tuple[float, float], ...] | None:
     """Per-motor (roll, pitch) factors for this frame, or None if the frame is not a known matrix."""
-    q = "Q_" if log.meta.vehicle_kind == "plane" else ""  # a QuadPlane's VTOL frame
-    fc, ft = log.params.get(q + "FRAME_CLASS"), log.params.get(q + "FRAME_TYPE")
+    if log.meta.vehicle_kind == "plane":  # a QuadPlane's VTOL frame
+        fc, ft = log.params.get("Q_FRAME_CLASS"), log.params.get("Q_FRAME_TYPE")
+    else:
+        fc, ft = log.frame()
     if fc is None:
         return None
     geo = FRAME_GEOMETRY.get((int(fc), int(ft if ft is not None else 1)))
@@ -606,8 +614,77 @@ class ThrustLossCheck(Check):
         if plane:
             lost = [e for e in lost if _hovering(log, e["run_start"])]
         if not lost:
-            return self._fallen_corner_findings(log) or ([] if plane else self._yaw_spin_findings(log))
+            return self._fallen_corner_findings(log) or (
+                [] if plane else self._yaw_spin_findings(log) or self._carried_motor_findings(log)
+            )
         return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
+
+    def _carried_motor_findings(self, log: FlightLog) -> list[Finding]:
+        """Six or more motors: level flight with one motor driven far above the rest and its opposite at minimum."""
+        geo = frame_geometry(log)
+        if geo is None or len(geo) < 6 or not log.has_all("RCOU", "ATT"):
+            return []
+        chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+        if not set(chans) <= set(log.fields("RCOU")):
+            return []
+        t, pwm = log.series_many("RCOU", chans)
+        flying = log.flying_mask(t)
+        if flying is None:
+            return []
+        low, high = pwm_range(log)
+        out = np.vstack(
+            [(on_motor_range(log, c, p) - low) / (high - low) for c, p in zip(chans, pwm, strict=True)]
+        )
+        floor = log.params.get(motor_prefix(log) + "SPIN_MIN", SPIN_MIN_DEFAULT) + SPIN_MIN_MARGIN
+        ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+        lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)
+        level = flying & (_hold(ta, lean_err, t) < CRASH_CHECK_ANGLE_DEVIATION_DEG)
+        for k in range(len(geo)):
+            group, opp = same_side(geo, k), opposite_side(geo, k)
+            rest = [j for j in range(len(geo)) if j not in group and j not in opp]
+            if group[0] != k or not opp or not rest:
+                continue
+            driven, others = out[group].min(axis=0), np.median(out[rest], axis=0)
+            carried = (
+                level
+                & (out[opp].max(axis=0) <= floor)
+                & (driven >= np.maximum(CARRIED_FULL, out[rest].max(axis=0)))
+                & (driven - others >= CARRIED_LEAD)
+            )
+            runs = intervals_above(t, carried.astype(float), 0.5, CARRIED_S)
+            if not runs:
+                continue
+            start, end = runs[0].start_s, float(t[carried][-1])
+            inside = carried & (t >= start)
+            lost = ta[
+                (lean_err > CRASH_CHECK_ANGLE_DEVIATION_DEG) & (ta > start) & (ta <= end + LOST_AFTER_S)
+            ]
+            name, opp_txt = same_side_txt(geo, k), "/".join(str(j + 1) for j in opp)
+            return [
+                make_finding(
+                    self.id,
+                    Severity.CRITICAL if lost.size else Severity.WARN,
+                    f"Thrust loss on motor {name}, flown on the other motors",
+                    f"From t={start:.1f}s the craft was held level only by driving motor {name} at "
+                    f"{float(np.median(driven[inside])) * 100:.0f}% of its range with motor {opp_txt} opposite at its minimum, while the "
+                    f"motors beside them ran at {float(np.median(others[inside])) * 100:.0f}% (RCOU, {float(inside.sum() * np.median(np.diff(t))):.0f} s "
+                    "in all). That is a full correction toward one side, and it did not turn the craft over: that motor gave little or no "
+                    "thrust. A load far out on that side would need the same outputs, but from take-off on. Copter's own thrust-loss "
+                    "check waits for a motor at its maximum, so it does not report this."
+                    + (f" The attitude was lost at t={float(lost[0]):.1f}s." if lost.size else ""),
+                    recommendation=f"Check motor {name}: propeller, shaft, bearings, motor wires, solder joints and its ESC, with the "
+                    "propellers off. If it runs well, weigh the craft for a load or a battery that sits toward that motor.",
+                    time_start_s=start,
+                    time_end_s=end,
+                    message_types=["RCOU", "ATT"],
+                    samples={
+                        "motor": float(k + 1),
+                        "output": round(float(np.median(driven[inside])), 2),
+                        "others_output": round(float(np.median(others[inside])), 2),
+                    },
+                )
+            ]
+        return []
 
     def _fallen_corner_findings(self, log: FlightLog) -> list[Finding]:
         """The first loss of attitude began with one corner falling while its motor was at full output.

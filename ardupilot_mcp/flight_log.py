@@ -92,6 +92,21 @@ LEGACY_INSTANCES: dict[str, tuple[str, tuple[str, ...]]] = {
 #: 1: design choice, the geometric middle of the two.
 CENTIDEGREE_RATIO = 10.0
 
+#: Copter up to 3.3 logged the outputs and the throttle under other names: RCOU fields Chan1.. (3.2) or Ch1.. (3.3)
+#: for C1.., CTUN.ThrIn and ThrOut (0-1000) for ThI and ThO (0-1) (libraries/DataFlash/DataFlash.h and
+#: ArduCopter/Log.pde of ArduCopter-3.2.1 and Copter-3.3). Its RATE outputs are not shares either: roll and pitch reach
+#: +/-5000 and yaw +/-4500 (AC_ATTITUDE_RATE_RP/YAW_CONTROLLER_OUT_MAX, AC_AttitudeControl.h), the throttle 1000.
+OLD_OUTPUT_FIELD = re.compile(r"Ch(?:an)?(\d+)")
+OLD_CTUN_THROTTLE = {"ThrIn": "ThI", "ThrOut": "ThO"}
+OLD_RATE_FULL = {"ROut": 5000.0, "POut": 5000.0, "YOut": 4500.0, "AOut": 1000.0}
+#: A share of full output passes 1 by a little when its terms add up; design choice, far from both scales.
+OLD_RATE_MIN = 10.0
+#: "Frame: QUAD" (FRAME_CONFIG_STRING) names the class in logs from before Copter 3.5, whose firmware was built for one
+#: frame and has no FRAME_CLASS. Values: AP_Motors_Class.h.
+OLD_FRAME_CLASS = {
+    "QUAD": 1, "HEXA": 2, "OCTA": 3, "OCTA_QUAD": 4, "Y6": 5, "HELI": 6, "TRI": 7, "SINGLE": 8, "COAX": 9,
+}  # fmt: skip
+
 
 @dataclass
 class LogMeta:
@@ -171,6 +186,15 @@ class _Table:
                 cols[k] = arr
         return cls(cols, n, ints)
 
+    def rename(self, names: dict[str, str]) -> None:
+        self.cols = {names.get(k, k): v for k, v in self.cols.items()}
+        self.int_cols = {names.get(k, k) for k in self.int_cols}
+
+    def scale(self, name: str, factor: float) -> None:
+        if self.cols[name].dtype != object:
+            self.cols[name] = self.cols[name] * factor
+            self.int_cols.discard(name)
+
     def records(self) -> list[Record]:
         """The table as plain dicts (built once, then cached)."""
         if self._records is not None:
@@ -249,6 +273,7 @@ class FlightLog:
         #: Base names whose instances were folded in from pre-4.1 per-instance messages.
         self.merged_legacy: dict[str, list[str]] = self._merge_legacy_instances()
         self._scale_centidegree_rates()
+        self._modernise_old_copter_fields()
         self._rebase_times()
 
     # -- construction helpers ------------------------------------------------
@@ -318,8 +343,24 @@ class FlightLog:
             return
         for k in ("RDes", "R", "PDes", "P", "YDes", "Y"):
             if k in rate.cols and rate.cols[k].dtype != object:
-                rate.cols[k] = rate.cols[k] / 100.0
-                rate.int_cols.discard(k)
+                rate.scale(k, 1.0 / 100.0)
+
+    def _modernise_old_copter_fields(self) -> None:
+        """Give the outputs and throttle of a Copter 3.3 or older log their later names and 0-1 scale."""
+        for name in ("RCOU", "RCIN"):
+            table = self._tables.get(name)
+            if table is not None and "C1" not in table.cols:
+                table.rename({k: f"C{m[1]}" for k in table.cols if (m := OLD_OUTPUT_FIELD.fullmatch(k))})
+        ctun, rate = self._tables.get("CTUN"), self._tables.get("RATE")
+        if ctun is not None and set(OLD_CTUN_THROTTLE) <= set(ctun.cols):  # Plane's CTUN has ThrOut alone
+            for old in OLD_CTUN_THROTTLE:
+                ctun.scale(old, 1.0 / 1000.0)
+            ctun.rename(OLD_CTUN_THROTTLE)
+        if rate is not None and set(OLD_RATE_FULL) <= set(rate.cols):
+            peak = max(float(np.nanmax(np.abs(rate.cols[k]), initial=0.0)) for k in ("ROut", "POut", "YOut"))
+            if peak > OLD_RATE_MIN and float(np.nanmax(rate.cols["AOut"], initial=0.0)) > OLD_RATE_MIN:
+                for k, full in OLD_RATE_FULL.items():
+                    rate.scale(k, 1.0 / full)
 
     #: High-rate flight-controller messages that reliably carry the boot clock.
     #: Used to anchor the flight duration so a message family on a *different*
@@ -446,6 +487,15 @@ class FlightLog:
         """Field names logged for ``mtype`` (excluding the derived ``timestamp``)."""
         tb = self._tables.get(mtype)
         return [k for k in tb.cols if k != "timestamp"] if tb is not None else []
+
+    def frame(self) -> tuple[int | None, int | None]:
+        """Copter's (FRAME_CLASS, FRAME_TYPE), before 3.5 from its "Frame:" message and the FRAME parameter."""
+        cls, kind = self.params.get("FRAME_CLASS"), self.params.get("FRAME_TYPE")
+        if cls is None and "FRAME" in self.params:
+            texts = (str(r.get("Message", "")).strip() for r in self.get("MSG"))
+            names = (t.removeprefix("Frame: ") for t in texts if t.startswith("Frame: "))
+            cls, kind = OLD_FRAME_CLASS.get(next(names, "")), self.params["FRAME"]
+        return (None if cls is None else int(cls)), (None if kind is None else int(kind))
 
     def param_name(self, *names: str) -> str:
         """Which of a renamed parameter's ``names`` (newest first) this log's firmware has; the newest if none."""

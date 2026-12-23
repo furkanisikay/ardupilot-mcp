@@ -32,7 +32,7 @@ from ..model import Finding, Severity
 from ..profile import HOVER_UNDERPOWERED, _hover_throttle
 from .attitude import PLANE_Q_MODES
 from .base import Check, register_check
-from .util import fraction_at_or_above, intervals_above, make_finding
+from .util import Interval, fraction_at_or_above, intervals_above, make_finding
 
 # Channels RCOU may carry; we only inspect the ones present and active.
 MOTOR_CHANNELS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8")
@@ -71,6 +71,10 @@ TRI_MOTOR_CHANNELS = ("C1", "C2", "C4")
 YAW_BIAS_OUT = 0.12
 YAW_PAIR_TITLE = "Motor output imbalance: one spin direction works harder"
 YAW_BIAS_SHARE = 0.90
+# A strong one shows although gusts and heading changes swing the output across the middle: a median of YAW_BIAS_STRONG and
+# three quarters of the flight beyond YAW_BIAS_OUT. Of 376 forum logs 7 more pass (0.20-0.43): five whose thread names a yaw
+# imbalance or a twisted frame, one that lost a motor and a V-tail QuadPlane that reports none. Next below: median 0.19, quartile 0.09.
+YAW_BIAS_STRONG, YAW_BIAS_STRONG_SHARE = 0.20, 0.75
 # Reversed yaw: with the props or motors turning the other way from what FRAME_TYPE says (a
 # props-out build on a props-in frame type, swapped motor directions), the yaw controller's
 # torque turns the copter the wrong way, so its correction feeds the error and the copter spins
@@ -140,7 +144,7 @@ class MotorsCheck(Check):
     @staticmethod
     def _motor_channels(log: FlightLog) -> tuple[list[str], bool]:
         """(RCOU channel names that drive motors, identified-from-config?)."""
-        tri = log.params.get("FRAME_CLASS") == FRAME_TRI
+        tri = log.frame()[0] == FRAME_TRI
         motor_functions = MOTOR_FUNCTIONS - {TRI_SERVO_FUNCTION} if tri else MOTOR_FUNCTIONS
         by_function = [
             f"C{n}"
@@ -151,7 +155,7 @@ class MotorsCheck(Check):
             return by_function, True
         if tri:
             return list(TRI_MOTOR_CHANNELS), True
-        count = meta.motor_count_for_frame(log.params.get("FRAME_CLASS"))
+        count = meta.motor_count_for_frame(log.frame()[0])
         if count:
             return [f"C{n}" for n in range(1, count + 1)], True
         return list(MOTOR_CHANNELS), False
@@ -160,7 +164,14 @@ class MotorsCheck(Check):
         yaw = _yaw_reversed_finding(log) or _yaw_spin_in_flight_finding(log)
         if log.meta.vehicle_kind == "plane":
             tip = _tip_over_finding(log) if log.params.get("Q_ENABLE") else None
-            lift = (tip, yaw, _lift_motor_at_maximum_finding(log), _quadplane_hover_finding(log))
+            lift = (
+                tip,
+                yaw,
+                _yaw_bias_finding(log),
+                _lift_motor_at_maximum_finding(log),
+                _diagonal_at_maximum_finding(log),
+                _quadplane_hover_finding(log),
+            )
             return [f for f in lift if f is not None]
         # Collect aligned (times, values) for every motor channel that is logged and active.
         from .thrust_loss import on_motor_range
@@ -201,6 +212,7 @@ class MotorsCheck(Check):
             _tip_over_finding(log),
             yaw,
             _yaw_bias_finding(log),
+            _diagonal_at_maximum_finding(log),
             _underpowered_finding(log),
             _esc_range_finding(log, channels) if configured else None,
             _zero_throttle_climb_finding(log) or _overpowered_finding(log),
@@ -329,39 +341,66 @@ def _name_the_yaw_torque(f: Finding, pair: list[str]) -> None:
     )
 
 
+def _slow_vtol(log: FlightLog, t: np.ndarray) -> np.ndarray:
+    """At which of ``t`` a QuadPlane was in a VTOL mode and not moving fast over the ground."""
+    vtol = log.mode_mask(t, PLANE_Q_MODES)
+    if log.has("GPS"):
+        tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+        if tg.size:
+            vtol = vtol & (np.interp(t, tg, speed) < QHOVER_MAX_SPEED_MS)
+    return vtol
+
+
 def _yaw_bias_finding(log: FlightLog) -> Finding | None:
-    """A yaw controller output held to one side for most of the flight."""
+    """A yaw controller output held to one side for most of the flight (QuadPlane: of its hover)."""
     if not log.has("RATE"):
         return None
     if not yaws_by_torque(log):
         return None
+    plane = log.meta.vehicle_kind == "plane"
     t, out = log.series("RATE", "YOut")
     flying = log.flying_mask(t)
     if flying is not None:
         t, out = t[flying], out[flying]
+    if plane:
+        hover = _slow_vtol(log, t)
+        t, out = t[hover], out[hover]
     if out.size < 50:
         return None
-    low, high = np.percentile(out, [100 * (1 - YAW_BIAS_SHARE), 100 * YAW_BIAS_SHARE])
-    if low < YAW_BIAS_OUT and high > -YAW_BIAS_OUT:
-        return None
-    held = float(low if low >= YAW_BIAS_OUT else high)
     median = float(np.median(out))
+    size = np.sign(median) * out
+    for share in (YAW_BIAS_SHARE, YAW_BIAS_STRONG_SHARE):
+        held = float(np.percentile(size, 100 * (1 - share)))
+        if held >= YAW_BIAS_OUT and (share == YAW_BIAS_SHARE or abs(median) >= YAW_BIAS_STRONG):
+            break
+    else:
+        return None
     side = "clockwise" if median > 0 else "counter-clockwise"
+    where = "slow flight in the VTOL modes" if plane else "flight"
     return make_finding(
         "motors",
         Severity.WARN,
         "Yaw imbalance: constant yaw correction in flight",
-        f"For {YAW_BIAS_SHARE * 100:.0f}% of the flight the yaw controller's output stayed beyond "
-        f"{abs(held):.2f} {side} (median {median:+.2f} of full yaw authority, RATE.YOut): the motors were "
+        f"For {share * 100:.0f}% of the {where} the yaw controller's output stayed beyond "
+        f"{held:.2f} {side} (median {median:+.2f} of full yaw authority, RATE.YOut): the motors were "
         "fighting a constant yaw torque instead of only correcting disturbances. Twisted or misaligned motor "
         "mounts, a motor or prop making more torque than the others, or a badly calibrated ESC do this, and the "
-        "yaw headroom left for control shrinks by the same amount.",
+        "yaw headroom left for control shrinks by the same amount."
+        + (
+            " A steady wind on the fin does it too, if the aircraft was not left to turn its nose into the wind."
+            if plane
+            else ""
+        ),
         recommendation="Check that every motor is mounted straight (a few degrees of twist is enough), the props "
         "match, and the ESCs are calibrated; the motor outputs (RCOU) show which pair runs higher.",
         time_start_s=float(t[0]),
         time_end_s=float(t[-1]),
         message_types=["RATE"],
-        samples={"yaw_out_median": round(median, 3), "yaw_out_held": round(held, 3)},
+        samples={
+            "yaw_out_median": round(median, 3),
+            "yaw_out_held": round(float(np.sign(median)) * held, 3),
+            **({"vtol_only": 1.0} if plane else {}),
+        },
     )
 
 
@@ -510,10 +549,10 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
 
 
 def yaws_by_torque(log: FlightLog) -> bool:
-    q = "Q_" if log.meta.vehicle_kind == "plane" else ""
-    if q and not log.params.get("Q_ENABLE"):
+    plane = log.meta.vehicle_kind == "plane"
+    if plane and not log.params.get("Q_ENABLE"):
         return False
-    frame = int(log.params.get(q + "FRAME_CLASS") or 0)
+    frame = int((log.params.get("Q_FRAME_CLASS") if plane else log.frame()[0]) or 0)
     return frame not in YAW_SERVO_FRAME_CLASSES and not log.params.get("Q_TILT_ENABLE")
 
 
@@ -682,6 +721,10 @@ QHOVER_MIN_HEIGHT_M, QHOVER_MAX_SPEED_MS = 1.5, 4.0
 # motor alone there for LIFT_ALONE_S, the others all under LIFT_OTHERS_MAX, is a standing load and no correction. Of the
 # 27 forum QuadPlane logs with such data 140119_0 (centre of gravity over the rear motor) held it 24 s, no other over 2.7 s.
 LIFT_MAX_SLACK, LIFT_OTHERS_MAX, LIFT_ALONE_S = 0.02, 0.75, 5.0
+# A quad's two motors of one spin direction (a diagonal) at Q_M_SPIN_MAX/MOT_SPIN_MAX less DIAGONAL_SLACK, both others at most
+# DIAGONAL_OTHERS_MAX: only a yaw demand does that, and seconds of it is a torque the craft cannot hold. Design choice, from 376
+# forum logs: a tailsitter blamed on its airframe holds it for 20, 12 and 11 s; the longest anywhere else is 1.7 s.
+DIAGONAL_SLACK, DIAGONAL_OTHERS_MAX, DIAGONAL_S = 0.03, 0.80, 5.0
 
 
 def _underpowered_finding(log: FlightLog) -> Finding | None:
@@ -734,13 +777,9 @@ def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
         return None
     t, pwm = log.series_many("RCOU", list(motors))
     armed = log.armed_mask(t)
-    vtol = log.mode_mask(t, PLANE_Q_MODES)
     if armed is None or not t.size:
         return None
-    if log.has("GPS"):
-        tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
-        if tg.size:
-            vtol = vtol & (np.interp(t, tg, speed) < QHOVER_MAX_SPEED_MS)
+    vtol = _slow_vtol(log, t)
     level = (np.array(pwm) - low) / (high - low)
     top = params.get("Q_M_SPIN_MAX", 0.95) - LIFT_MAX_SLACK
     worst: tuple[float, float, float, int] | None = None
@@ -772,6 +811,73 @@ def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
         time_end_s=b,
         message_types=["RCOU"],
         samples={"at_max_s": round(b - a, 1), "others_level": round(others, 2)},
+    )
+
+
+def _diagonal_at_maximum_finding(log: FlightLog) -> Finding | None:
+    """Quad (copter, QuadPlane or tailsitter): both motors of one spin direction at maximum while the others have power left."""
+    from .thrust_loss import (
+        SPIN_MAX_DEFAULT,
+        frame_geometry,
+        motor_channel,
+        motor_prefix,
+        on_motor_range,
+        opposite_side,
+        pwm_range,
+    )
+
+    geo = frame_geometry(log)
+    if geo is None or len(geo) != 4 or not yaws_by_torque(log):
+        return None
+    chans = [motor_channel(log, k + 1) for k in range(4)]
+    if not set(chans) <= set(log.fields("RCOU")):
+        return None
+    t, pwm = log.series_many("RCOU", chans)
+    flying = log.flying_mask(t)
+    low, high = pwm_range(log)
+    level = np.array(
+        [(on_motor_range(log, c, p) - low) / (high - low) for c, p in zip(chans, pwm, strict=True)]
+    )
+    top = log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT) - DIAGONAL_SLACK
+    found: tuple[list[Interval], list[int], list[int]] | None = None
+    for k in range(4):
+        pair = sorted({k, *opposite_side(geo, k)})
+        rest = [j for j in range(4) if j not in pair]
+        if pair[0] != k or len(pair) != 2:
+            continue
+        held = (level[pair].min(axis=0) >= top) & (level[rest].max(axis=0) <= DIAGONAL_OTHERS_MAX)
+        if flying is not None:
+            held &= flying
+        runs = intervals_above(t, held.astype(float), 0.5, DIAGONAL_S)
+        if runs and (found is None or runs[0].start_s < found[0][0].start_s):
+            found = runs, pair, rest
+    if found is None:
+        return None
+    runs, pair, rest = found
+    total = sum(r.duration_s for r in runs)
+    inside = np.any([(t >= r.start_s) & (t <= r.end_s) for r in runs], axis=0)
+    others = float(level[rest][:, inside].mean())
+    names, other_names = (" and ".join(str(j + 1) for j in g) for g in (pair, rest))
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        f"Motors {names} (one spin direction) held at maximum output",
+        f"For {total:.0f} s in flight, in {len(runs)} stretch(es) of at least {DIAGONAL_S:.0f} s, motors {names} both ran at "
+        f"their maximum while motors {other_names} averaged {others * 100:.0f}% of the range (RCOU). The two sit on one diagonal "
+        "and turn the same way, so this lifts no side: it is a yaw correction, at its limit. Something turns the craft about its "
+        "thrust axis all the time: a twisted motor mount, wing or arm, motors that are not parallel, or a propeller or motor of "
+        "the other pair that makes more torque. Meanwhile the craft has no yaw control left in that direction, and roll and "
+        "pitch corrections can only come from lowering a motor.",
+        recommendation="Check that all four motors point exactly the same way and that wing, fins and arms are straight, then "
+        "compare the propellers and motors of the two pairs. Balance it until the four outputs are close in steady flight.",
+        time_start_s=runs[0].start_s,
+        time_end_s=runs[-1].end_s,
+        message_types=["RCOU"],
+        samples={
+            "at_max_s": round(total, 1),
+            "stretches": float(len(runs)),
+            "others_level": round(others, 2),
+        },
     )
 
 

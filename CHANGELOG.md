@@ -7,6 +7,22 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `rcin` (Plane): **a radio failsafe in flight is reported from the firmware's own message** ("Throttle failsafe on"), because many receivers
+  repeat their last stick values and RCIN then looks healthy. A plane lost while the failsafe was still on names it (forum log 110938).
+- `sensors` (Plane): **an airspeed sensor the firmware disables again and again in flight** ("Airspeed sensor 1 failure. Disabling"), with
+  the limits it broke and how to tell a wrong ratio from a blocked tube (forum log 139620).
+- `param_audit` (Plane): **SCALING_SPEED at half the speed flown or less**: the surfaces and gains are scaled down so far that the plane
+  turns late and overshoots its waypoints, also when it never passes AIRSPEED_MAX (forum log 143682).
+- `motors`: **a yaw imbalance is now also found on QuadPlanes**, in their hover, and when gusts interrupt a strong one: a median of 0.2 of the
+  yaw output with three quarters of the flight on one side (forum logs 146551, 121620, 98592, 20896, 144361).
+- `motors`: **both motors of one spin direction held at maximum** for 5 s or more while the other two have power left: a twist in the
+  airframe that uses up the yaw control (forum log 146571, a tailsitter).
+- `thrust_loss`: **a hexacopter or octocopter flown level on a dead motor**: that motor is driven far above the others and its opposite sits
+  at its minimum, although nothing reaches the maximum (forum log 83521). CRITICAL when the attitude is lost with it, else a warning.
+- `calibration` (Plane): a roll, pitch or yaw stick that rests a tenth of its full input or more off its trim (forum log 70227).
+- Logs from Copter 3.3 and older, the 3DR Solo included: the outputs (`Ch1`), the throttle (`ThrIn`, `ThrOut`), the rate outputs (0-5000) and
+  the frame ("Frame: QUAD" with `FRAME`) are read as their later names and scales, so the motor and frame checks no longer pass such a log
+  by. A helicopter built before FRAME_CLASS is told apart from a copter.
 - `integrity`: **a recording that stops while the vehicle still flies as told is critical**: the autopilot lost its supply (or restarted)
   in the air, no crash cut the log (forum logs 146149, 133132, 142836 and eleven more). The finding is now dated at the end of the log.
   An incomplete copy of the file ends the same way, which the advice names first.

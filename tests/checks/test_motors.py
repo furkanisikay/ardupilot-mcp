@@ -580,3 +580,54 @@ def test_motors_that_stand_still_until_half_output_have_an_uncalibrated_esc():
     assert found(9999) == []  # never starts: a bench run without a flight battery
     assert found(1550, {"MOT_PWM_TYPE": 6}) == []  # DShot has no range to learn
     assert found(1550, rest=0.5) == []  # shaken on the ground: nothing to compare with
+
+
+def test_a_strong_yaw_bias_that_gusts_interrupt_is_still_one():
+    def found(out):
+        return [f for f in MotorsCheck().run(_yaw_log(out)) if f.title.startswith("Yaw imbalance")]
+
+    (f,) = found([-0.3] * 80 + [0.1] * 20)  # 146551_0, 121620_0: past 0.12 in 75% of the flight, not in 90%
+    assert f.explanation.startswith("For 75% of the flight") and f.evidence.samples["yaw_out_median"] == -0.3
+    assert not found([-0.17] * 80 + [0.1] * 20)  # weak and not steady
+    assert not found([-0.3] * 70 + [0.1] * 30)
+
+
+def _quadplane_quad(yaw_out=0.0, *, outputs=(1500.0,) * 4, mode=19, speed=1.0, seconds=20.0, **params):
+    n = int(seconds * 10)
+    log = make_flight_log(
+        {
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+            "RATE": build_series(0.0, 10.0, YOut=[yaw_out] * n),
+            "GPS": build_series(0.0, 10.0, Spd=[speed] * n, Status=[3] * n),
+            "RCOU": build_series(0.0, 10.0, **{f"C{5 + i}": [v] * n for i, v in enumerate(outputs)}),
+        },
+        params={
+            "Q_ENABLE": 1.0,
+            "Q_FRAME_CLASS": 1.0,
+            "Q_FRAME_TYPE": 1.0,
+            "Q_M_PWM_MIN": 1000.0,
+            "Q_M_PWM_MAX": 2000.0,
+            **{f"SERVO{5 + i}_FUNCTION": 33.0 + i for i in range(4)},
+            **params,
+        },
+        vehicle_kind="plane",
+    )
+    return [f.title.split(":")[0] for f in MotorsCheck().run(log)]
+
+
+def test_a_quadplane_hover_shows_a_yaw_imbalance():
+    assert _quadplane_quad(0.3) == ["Yaw imbalance"]  # 146551_0
+    assert _quadplane_quad(0.3, mode=5) == []  # on the wing the rudder holds the heading
+    assert _quadplane_quad(0.3, speed=15.0) == []
+    assert _quadplane_quad(0.3, Q_TILT_ENABLE=1.0) == []  # yaws by tilting its motors
+
+
+def test_both_motors_of_one_spin_direction_at_their_maximum():
+    title = "Motors 1 and 2 (one spin direction) held at maximum output"
+    pinned = (1950.0, 1940.0, 1650.0, 1670.0)
+    assert _quadplane_quad(outputs=pinned, mode=10, speed=36.0) == [title]  # 146571_0, a tailsitter in AUTO
+    assert _quadplane_quad(outputs=pinned, seconds=4.0) == []  # a turn on the spot
+    assert _quadplane_quad(outputs=(1950.0, 1940.0, 1900.0, 1890.0)) == []  # all near the top: too heavy
+    assert _quadplane_quad(outputs=(1950.0, 1650.0, 1940.0, 1670.0)) == []  # one side: a pitch or roll demand

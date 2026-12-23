@@ -225,3 +225,24 @@ def test_the_gyro_that_froze_is_named_while_the_craft_really_spins():
     assert "(IMU1)" in f.title
     (f,) = _gyros(spin, spin, lambda t: 0.01 * (int(t * 10) % 2))  # not frozen, but alone against two
     assert "(IMU2)" in f.title
+
+
+def test_an_airspeed_sensor_the_firmware_keeps_disabling():
+    def found(*said):
+        text = {True: "Airspeed sensor 2 failure. Disabling", False: "Airspeed sensor 2 now OK. Re-enabled"}
+        log = make_flight_log(
+            {
+                "STAT": build_series(0.0, 10.0, isFlying=[0] * 100 + [1] * 900),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+                "MSG": [{"TimeUS": int(t * 1e6), "Message": text[off]} for t, off in said],
+            },
+            vehicle_type="ArduPlane",
+            vehicle_kind="plane",
+        )
+        return [f for f in SensorsCheck().run(log) if f.title.startswith("Airspeed sensor")]
+
+    (f,) = found((20.0, True), (40.0, False), (50.0, True))  # 139620_0
+    assert f.title == "Airspeed sensor 2 disabled in flight 2 times" and f.severity == Severity.WARN
+    assert (f.evidence.time_start_s, f.evidence.time_end_s) == (20.0, 50.0)
+    assert not found((20.0, True), (40.0, False))  # once: 121573_0, in its crash
+    assert not found((2.0, True), (5.0, True), (20.0, True))  # the others on the ground

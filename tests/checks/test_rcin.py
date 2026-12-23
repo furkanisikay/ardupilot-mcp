@@ -415,3 +415,50 @@ def test_the_manual_throttle_drop_is_not_a_descent_or_an_rc_loss_that_was_over()
     assert title not in found(back_at=20.3)  # the stick was on its way up
     assert found(lost=(16.5, 17.5))[title] == Severity.CRITICAL  # the link was back
     assert title in found(step=True)
+
+
+def test_a_plane_that_never_gets_its_radio_back():
+    from ardupilot_mcp.checks.util import make_finding
+    from ardupilot_mcp.consequences import link_attitude_loss_to_plane_failsafe
+
+    def found(*said, disarm=None, kind="plane", took_over=True):
+        n = 1000  # the receiver repeats its last values: RCIN shows nothing
+        sticks = {f"C{i}": [1500.0] * n for i in (1, 2, 4)} | {"C3": [1600.0] * n}
+        log = make_flight_log(
+            {
+                "RCIN": build_series(0.0, 10.0, **sticks),
+                "STAT": build_series(0.0, 10.0, isFlying=[0] * 100 + [1] * 900),
+                "MODE": [{"TimeUS": 0, "ModeNum": 10, "Rsn": 1}]
+                + [{"TimeUS": int(t * 1e6), "ModeNum": 1, "Rsn": 3} for t, on in said if on and took_over],
+                "EV": [{"TimeUS": 0, "Id": 10}]
+                + ([{"TimeUS": int(disarm * 1e6), "Id": 11}] if disarm else []),
+                "MSG": [
+                    {"TimeUS": int(t * 1e6), "Message": f"Throttle failsafe {'on' if on else 'off'}"}
+                    for t, on in said
+                ],
+            },
+            vehicle_type="ArduPlane",
+            vehicle_kind=kind,
+        )
+        return [f for f in RCInputCheck().run(log) if f.title == "Radio failsafe in flight"]
+
+    (f,) = found((20.0, True))  # 110938_0
+    assert f.severity == Severity.WARN and f.evidence.time_start_s == 20.0
+    assert f.evidence.samples["failsafe_s"] > 79 and "never got it back" in f.explanation
+    lost = make_finding(
+        "attitude", Severity.CRITICAL, "Attitude tracking failure (roll)", "x.", time_start_s=90.0
+    )
+    link_attitude_loss_to_plane_failsafe([lost, f])
+    assert lost.explained_by == [f.title] and "for 70 s" in lost.explanation
+
+    (f,) = found((20.0, True), (40.0, False))  # it came back: a later loss is another matter
+    assert f.evidence.samples["failsafe_s"] == 20.0
+    lost.explained_by.clear()
+    link_attitude_loss_to_plane_failsafe([lost, f])
+    assert lost.explained_by == []
+
+    assert not found((20.0, True), (24.8, False))  # 137589_0: shorter than the long failsafe
+    assert not found((5.0, True))  # on the ground
+    assert not found((60.0, True), disarm=50.0)  # the transmitter switched off after the flight
+    assert not found((20.0, True), kind="copter")
+    assert not found((20.0, True), took_over=False)  # 145846_0: a mission flown on without a pilot

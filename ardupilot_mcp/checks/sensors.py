@@ -17,6 +17,8 @@ flags a sensor whose configuration and data clearly disagree:
   flag (1 = healthy, 0 = unhealthy). A healthy compass reads 1 almost always, so
   a large unhealthy fraction (> 20 %) indicates a failing/disconnected magnetometer.
   WARN.
+* **Airspeed** — the firmware itself says each time it stops using an airspeed sensor that disagrees
+  with the GPS or the EKF. Two or more times in one flight: WARN.
 
 This check always runs (``requires`` is empty) and guards every source
 individually: a missing parameter or message simply skips that part, so the
@@ -25,6 +27,8 @@ config/data cross-check it is deliberately conservative to avoid false positives
 """
 
 from __future__ import annotations
+
+import re
 
 import numpy as np
 
@@ -64,6 +68,12 @@ GYRO_STEP_S, GYRO_APART_DPS, GYRO_APART_S = 0.5, 100.0, 3.0
 GYRO_MAG_SAMPLES = 10  # compass samples needed to say which of two gyros is right
 GYRO_TITLE = "Gyro failed"
 
+# AP_Airspeed::check_sensor_ahrs_wind_max_failures (AP_Airspeed_Health.cpp, Plane-4.6.2) stops using a sensor that
+# disagrees with the GPS speed by more than ARSPD_WIND_MAX, or with the EKF by more than ARSPD_WIND_GATE, and takes it back
+# when it agrees again. Once is a gust, a stall or a crash; design choice: two times in one flight are a sensor that does not fit.
+AIRSPEED_DISABLED = re.compile(r"Airspeed sensor (\d+) failure\. Disabling")
+AIRSPEED_DISABLED_MIN = 2
+
 
 @register_check
 class SensorsCheck(Check):
@@ -71,7 +81,7 @@ class SensorsCheck(Check):
     title = "Sensor presence & health"
     category = "sensors"
     requires: set[str] = set()  # always runs; each source is guarded inside run()
-    description = "Configured-but-silent sensors, unhealthy sensors and a gyro that failed, from params + RFND/GPS/MAG/IMU."
+    description = "Configured-but-silent sensors, unhealthy sensors, a gyro that failed and an airspeed sensor disabled in flight, from params + RFND/GPS/MAG/IMU/MSG."
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
@@ -81,8 +91,7 @@ class SensorsCheck(Check):
             findings.extend(self._rangefinder_finding(log))
             findings.extend(self._gps_finding(log))
         findings.extend(self._compass_health_finding(log))
-        gyro = _failed_gyro_finding(log)
-        return findings + ([gyro] if gyro else [])
+        return findings + [f for f in (_failed_gyro_finding(log), _airspeed_disabled_finding(log)) if f]
 
     # -- Rangefinder: configured (TYPE>0) but no RFND/RNGFND data -------------
 
@@ -203,6 +212,39 @@ class SensorsCheck(Check):
             if val is not None and val > 0:
                 return float(val)
         return None
+
+
+def _airspeed_disabled_finding(log: FlightLog) -> Finding | None:
+    """Plane stopped using an airspeed sensor again and again in flight because it disagreed with the other speeds."""
+    said: dict[int, list[float]] = {}
+    for t, rec in zip(log.times("MSG"), log.get("MSG"), strict=True):
+        if m := AIRSPEED_DISABLED.search(str(rec.get("Message", ""))):
+            said.setdefault(int(m[1]), []).append(float(t))
+    for number, times in sorted(said.items(), key=lambda kv: -len(kv[1])):
+        flying = log.flying_mask(np.array(times))
+        at = [t for t, up in zip(times, flying, strict=True) if up] if flying is not None else times
+        if len(at) < AIRSPEED_DISABLED_MIN:
+            continue
+        limits = {k: v for k in ("ARSPD_WIND_MAX", "ARSPD_WIND_GATE") if (v := log.params.get(k))}
+        return make_finding(
+            SensorsCheck.id,
+            Severity.WARN,
+            f"Airspeed sensor {number} disabled in flight {len(at)} times",
+            f"Between t={at[0]:.0f}s and t={at[-1]:.0f}s the firmware stopped using airspeed sensor {number} {len(at)} times "
+            '("Airspeed sensor failure. Disabling"). It does so when the measured airspeed stays too far from the GPS speed or '
+            "from what the EKF expects"
+            + (f" ({', '.join(f'{k}={v:g}' for k, v in limits.items())})" if limits else "")
+            + ". A sensor that is dropped again and again reads wrong most of the time: its ratio is off, the pitot tube "
+            "or a hose leaks, is blocked or sits in disturbed air, or the sensor fails. A strong wind above the limit does it too.",
+            recommendation="Compare ARSP.Airspeed with the GPS speed over a full circle. If it is off by a constant factor, "
+            "calibrate the ratio (ARSPD_AUTOCAL, ARSPD_RATIO); otherwise check the tube, the hoses and the zero offset on the "
+            "ground. If the readings are right, raise ARSPD_WIND_MAX to more than the strongest wind you fly in.",
+            time_start_s=at[0],
+            time_end_s=at[-1],
+            message_types=["MSG"],
+            samples={"sensor": float(number), "disabled_count": float(len(at))},
+        )
+    return None
 
 
 def _compass_agrees(log: FlightLog, rates: dict[int, np.ndarray], start: float, end: float) -> int | None:

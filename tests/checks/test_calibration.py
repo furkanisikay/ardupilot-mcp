@@ -674,3 +674,16 @@ def test_a_roll_against_the_ailerons_that_is_over_in_seconds_or_only_fast_over_g
     assert _runaway(110, recovers=True) == []
     [f] = _runaway(110, wind=None)
     assert f.severity == Severity.WARN and "with a tailwind the wing may simply have stalled" in f.explanation
+
+
+def test_a_plane_whose_sticks_rest_well_off_their_trims():
+    def found(rest, params=()):
+        ends = {f"RC{ch}_{end}": v for ch in (1, 2, 4) for end, v in (("MIN", 982.0), ("MAX", 2006.0))}
+        log = _sticks([rest] * 80 + [1300.0] * 20, [1500.0] * 100, _TRIMS | ends | dict(params), kind="plane")
+        return [f for f in CalibrationCheck().run(log) if f.title.startswith("Stick rests")]
+
+    (f,) = found(1622.0)  # 70227_0: a fifth of the full input, with the default deadzone of 30
+    assert f.severity == Severity.WARN and "FBWA" in f.explanation and "RC1_DZ 30" in f.explanation
+    assert not found(1537.0)  # 100406_0: outside the deadzone, but worth 2 % of the input
+    assert not found(1537.0, {"RC1_DZ": 5.0})
+    assert not found(1700.0)  # a held stick

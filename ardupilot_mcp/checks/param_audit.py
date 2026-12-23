@@ -49,6 +49,10 @@ THST_EXPO_DEFAULT = 0.65
 # configured speed range. On the benchmark planes the share was 0.33-0.86 where the thread
 # found the airspeed parameters wrong and at most 0.04 elsewhere.
 AIRSPEED_OVER_MAX_FRACTION = 0.20
+# At twice SCALING_SPEED the speed scaler is at 0.5, the firmware's own lower limit unless AIRSPEED_MAX is above SCALING_SPEED
+# (Plane::calc_speed_scaler, Plane-4.6.2). Median airspeed at or above AIRSPEED_MIN over SCALING_SPEED in 376 forum
+# logs: 2.4 to 3.3 on the three planes whose thread blames it, at most 1.98 on the others.
+SCALING_SPEED_FAR = 2.0
 # Design choice: a plane whose airspeed sensor read below AIRSPEED_MIN while the throttle output
 # (CTUN.ThO) sat at THR_MAX, in flight, for this long without a break could not reach the slowest
 # speed it was set to fly. Benchmark and 4 forum pools (29 plane logs): forum 143696 (an expert
@@ -510,7 +514,7 @@ class ParamAuditCheck(Check):
             return out
         envelope = flew_above_airspeed_max(log)
         if envelope is None:
-            return out
+            return out + _scaling_speed_too_low(log)
         max_name, vmax, frac, times, aspd = envelope
         over = aspd > vmax
         scaling = _p(p, "SCALING_SPEED")
@@ -948,6 +952,14 @@ class ParamAuditCheck(Check):
         return out
 
 
+def _inflight_airspeed(log: FlightLog) -> tuple[np.ndarray, np.ndarray]:
+    """Times and values of the airspeed estimate (CTUN.As) in flight."""
+    times, aspd = log.series("CTUN", "As")
+    flying = log.flying_mask(times)
+    ok = np.isfinite(aspd) if flying is None else np.isfinite(aspd) & flying
+    return times[ok], aspd[ok]
+
+
 def flew_above_airspeed_max(log: FlightLog) -> tuple[str, float, float, np.ndarray, np.ndarray] | None:
     """A plane that spent AIRSPEED_OVER_MAX_FRACTION of its flight above AIRSPEED_MAX.
 
@@ -959,12 +971,7 @@ def flew_above_airspeed_max(log: FlightLog) -> tuple[str, float, float, np.ndarr
     vmax = _p(p, max_name)
     if not vmax or vmax <= 0:
         return None
-    times, aspd = log.series("CTUN", "As")
-    flying = log.flying_mask(times)
-    if flying is not None:
-        times, aspd = times[flying], aspd[flying]
-    ok = np.isfinite(aspd)
-    times, aspd = times[ok], aspd[ok]
+    times, aspd = _inflight_airspeed(log)
     if aspd.size < 20:
         return None
     frac = float(np.mean(aspd > vmax))
@@ -987,6 +994,44 @@ def speed_scaler(log: FlightLog, aspd: np.ndarray) -> np.ndarray:
     hi = max(2.0, scaling / (0.7 * max(vmin or 0.0, 1.0)))
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.clip(scaling / aspd, lo, hi)
+
+
+def _scaling_speed_too_low(log: FlightLog) -> list[Finding]:
+    """Plane: the usual airspeed is so far above SCALING_SPEED that the surfaces are scaled down to a small part."""
+    scaling = _p(log.params, "SCALING_SPEED")
+    times, aspd = _inflight_airspeed(log)
+    wing = aspd >= (
+        log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN") or 0.0
+    )  # not a taxi run, a take-off roll or a hover
+    times, aspd = times[wing], aspd[wing]
+    if not scaling or scaling <= 0 or aspd.size < 20:
+        return []
+    speed = float(np.median(aspd))
+    if speed < SCALING_SPEED_FAR * scaling:
+        return []
+    scaler = float(np.median(speed_scaler(log, aspd)))
+    cruise = log.param_name("AIRSPEED_CRUISE", "TRIM_ARSPD_CM")
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            f"SCALING_SPEED ({scaling:.0f} m/s) far below the speed flown",
+            f"Above the minimum airspeed the plane flew at a median {speed:.0f} m/s (CTUN.As), {speed / scaling:.1f} times SCALING_SPEED = {scaling:.1f} m/s. "
+            f"The surfaces are scaled by SCALING_SPEED / airspeed, so they got a median {scaler:.2f}x of the deflection, and the "
+            f"rate P and I terms {scaler**2:.2f}x of the effect, they have at SCALING_SPEED. Unless the gains were raised to make "
+            "up for it, the plane answers roll and pitch demands weakly, turns late and overshoots its waypoints.",
+            recommendation=f"Set SCALING_SPEED to the normal cruise speed ({cruise}), then tune again: it scales every roll, pitch "
+            "and yaw gain, so do not raise it on gains that were tuned with the low value.",
+            time_start_s=float(times[0]),
+            time_end_s=float(times[-1]),
+            message_types=["CTUN"],
+            samples={
+                "scaling_speed": round(scaling, 1),
+                "median_airspeed": round(speed, 1),
+                "median_speed_scaler": round(scaler, 2),
+            },
+        )
+    ]
 
 
 def _inflight_yaw_reset(log: FlightLog) -> tuple[float, float | None, float | None] | None:
