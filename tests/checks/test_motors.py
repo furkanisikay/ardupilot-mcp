@@ -437,6 +437,38 @@ def test_a_level_copter_that_spins_against_its_yaw_output_in_flight():
     assert run(tilt=60.0) == []  # the attitude is lost already
 
 
+def test_a_spin_with_one_motor_alone_at_its_maximum_names_that_motor():
+    # Forum log 98067_0: motor 4 pinned while the others had room. In 128873_2 (twisted mounts) both motors of one spin
+    # direction rose together and none reached its maximum.
+    def run(*pwm):
+        n = 1000
+        spin = np.array([1.0 if 12.0 <= i * 0.02 < 13.8 else 0.0 for i in range(n)])
+        zero = np.zeros(n)
+        msgs = {
+            "RATE": build_series(
+                0.0, 50.0, Y=97.0 * spin, YDes=-80.0 * spin, YOut=-0.7 * spin, AOut=zero + 0.4
+            ),
+            "ATT": build_series(0.0, 50.0, Roll=zero, DesRoll=zero, Pitch=zero, DesPitch=zero),
+            "RCOU": build_series(
+                0.0, 50.0, **{f"C{k + 1}": 1500.0 + (v - 1500.0) * spin for k, v in enumerate(pwm)}
+            ),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params={"FRAME_CLASS": 1, "FRAME_TYPE": 1}, vehicle_kind="copter")
+        (f,) = [x for x in MotorsCheck().run(log) if x.title == SPIN_IN_FLIGHT_TITLE]
+        return f
+
+    dead = run(1560.0, 1540.0, 1500.0, 1950.0)
+    assert dead.evidence.samples["pinned_motor"] == 4
+    assert "Motor 4 (C4) alone" in dead.explanation and dead.recommendation.startswith("Check motor 4 first")
+    for pwm in (
+        (1200.0, 1150.0, 1650.0, 1620.0),
+        (1200.0, 1150.0, 1950.0, 1950.0),
+    ):  # a mount; no yaw power left
+        twisted = run(*pwm)
+        assert "pinned_motor" not in twisted.evidence.samples and "mount or arm" in twisted.explanation
+
+
 def test_a_hover_below_the_firmwares_hover_floor_is_overpowered():
     def found(out, **params):
         msgs = {

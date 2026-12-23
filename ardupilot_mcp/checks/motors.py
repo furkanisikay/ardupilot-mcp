@@ -96,6 +96,9 @@ YAW_REV_PEAK_DPS = 90.0
 # no torque to turn it with) means the yaw torque is gone: 101517_0 (motor mount came loose), 128873_2 (twisted
 # mounts) and four logs with a stopped motor, no other forum log. Only frames that yaw by motor torque: a tricopter
 # or tiltrotor (145690_12, 143955_0) yaws with servos.
+# One motor alone at its maximum during such a spin (pinned_motor) is that motor failing: AP_MotorsMatrix adds the yaw
+# output to all motors of a spin direction together. Of 18 forum logs with the spin 11 have one, all labelled with a failed
+# motor or ESC; none of the 6 other labelled ones is (mount, arm, vibration, centre of gravity, a tree).
 YAW_SPIN_DPS = 60.0
 YAW_SPIN_S = 1.0
 YAW_SPIN_OUT = 0.4
@@ -559,6 +562,8 @@ def yaws_by_torque(log: FlightLog) -> bool:
 
 def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
     """A level multirotor turning against a strong yaw output, long after it had held its heading."""
+    from .thrust_loss import ThrustLossCheck, motor_channel
+
     if not log.has_all("RATE", "ATT") or not yaws_by_torque(log):
         return None
     t, (rate, demand, out, throttle) = log.series_many("RATE", ["Y", "YDes", "YOut", "AOut"])
@@ -585,23 +590,38 @@ def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
         if mean < YAW_SPIN_DPS:
             continue
         share = min(float(np.mean(np.abs(out[window]))), 1.0)
+        motor = ThrustLossCheck._only_motor_at_maximum(log, iv.start_s, iv.end_s)
+        cause = (
+            f"Motor {motor} ({motor_channel(log, motor)}) alone stood at its maximum meanwhile. A yaw correction drives all "
+            "motors of one spin direction together, so one that is asked for everything by itself is not giving its share: "
+            "that motor, its ESC or its propeller is the first suspect."
+            if motor
+            else "The motors' torque no longer holds the heading: a motor mount or arm that has turned and now pushes the "
+            "craft round, or a motor or propeller that stopped pulling its share."
+        )
         return make_finding(
             "motors",
             Severity.CRITICAL,
             SPIN_IN_FLIGHT_TITLE,
             f"From t={iv.start_s:.1f}s the craft turned at {mean:.0f} deg/s for {iv.end_s - iv.start_s:.1f} s while the "
             f"yaw controller pushed the other way with {share * 100:.0f}% of full output (RATE.Y, RATE.YOut) and roll and "
-            "pitch still followed their demand. The motors' torque no longer holds the heading: a motor mount or arm "
-            "that has turned and now pushes the craft round, or a motor or propeller that stopped pulling its share.",
+            f"pitch still followed their demand. {cause}",
             recommendation=(
-                "Check each motor mount and arm for rotation: every motor shaft must stand square to the frame, and "
+                f"Check motor {motor} first: its three phase wires and connectors, its ESC and its propeller. Spin it by hand "
+                "and in the motor test, and look whether its mount or arm has turned."
+                if motor
+                else "Check each motor mount and arm for rotation: every motor shaft must stand square to the frame, and "
                 "clamps on round arms need a pin or a screw through the tube. Then spin each motor by hand and in the "
                 "motor test, and look for a loose or broken propeller."
             ),
             time_start_s=float(iv.start_s),
             time_end_s=float(iv.end_s),
-            message_types=["RATE", "ATT"],
-            samples={"mean_yaw_rate_dps": round(mean), "opposing_output": round(share, 2)},
+            message_types=["RATE", "ATT", "RCOU"] if motor else ["RATE", "ATT"],
+            samples={
+                "mean_yaw_rate_dps": round(mean),
+                "opposing_output": round(share, 2),
+                **({"pinned_motor": motor} if motor else {}),
+            },
         )
     return None
 
