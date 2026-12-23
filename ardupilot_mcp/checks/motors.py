@@ -24,8 +24,6 @@ output and would dilute a real imbalance.
 
 from __future__ import annotations
 
-import re
-
 import numpy as np
 
 from .. import ardupilot_meta as meta
@@ -569,14 +567,15 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
     """Copter: it hovers on less throttle than the firmware can take as its hover throttle."""
     if log.meta.vehicle_kind != "copter" or not (log.has("CTUN") and log.has("BARO")):
         return None
-    t, (out, climb) = log.series_many("CTUN", ["ThO", "CRt"])
+    t, out = log.series("CTUN", "ThO")
     tb, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
     flying, armed = log.flying_mask(t), log.armed_intervals()
     if t.size == 0 or tb.size == 0 or flying is None or not armed:
         return None
-    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
-    in_ms = (int(m[1]), int(m[2])) >= (4, 7) if m else np.nanmax(np.abs(climb)) <= 20
-    climb = climb if in_ms else climb / 100.0  # CTUN.CRt is in cm/s before 4.7
+    tc, climb = log.climb_rate()
+    if tc.size == 0:
+        return None
+    climb = np.interp(t, tc, climb)
     up = np.interp(t, tb, alt) - np.interp(armed[0][0], tb, alt) > 1.5
     hover = flying & up & (np.abs(climb) < 0.5) & (out > 0.02)
     if (

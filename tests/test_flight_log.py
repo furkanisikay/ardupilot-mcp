@@ -313,3 +313,18 @@ def test_a_later_flight_whose_arm_was_not_logged_is_an_armed_interval():
     assert log.armed_intervals() == [(0.0, 20.0), (pytest.approx(50.0), 70.0)]
     ground = make_flight_log({"ATT": att, "EV": ev[:2] + ev[3:], "ARM": arm}, vehicle_kind="copter")
     assert ground.armed_intervals() == [(0.0, 20.0)]  # nothing took off before the second disarm
+
+
+def test_the_climb_rate_is_in_metres_per_second_before_and_since_4_7():
+    # ArduCopter/Log.cpp: CTUN.CRt is an int16 in cm/s up to 4.6 and a float in m/s from 4.7.
+    def rate(version, value):
+        log = make_flight_log({"CTUN": build_series(0.0, 10.0, CRt=[value] * 3)}, vehicle_kind="copter")
+        log.meta.firmware_version = version
+        return log.climb_rate()[1].tolist()
+
+    assert (
+        rate("ArduCopter V4.6.3", -150.0)
+        == rate("ArduCopter V4.7.0", -1.5)
+        == rate(None, -150.0)
+        == [-1.5] * 3
+    )

@@ -217,10 +217,10 @@ def slowing_descent(log: FlightLog, ts: float) -> tuple[float, float, float] | N
     The firmware's check asks only whether the craft sinks, not whether the sink grows.
     """
     n = len(frame_geometry(log) or [])
-    tc, climb = log.series("CTUN", "CRt")
+    tc, climb = log.climb_rate()
     if not n or tc.size < 2 or not tc[0] <= ts - 1.0 or not log.has("RCOU"):
         return None
-    was, now = (-float(np.interp(x, tc, climb)) / 100.0 for x in (ts - 1.0, ts))
+    was, now = (-float(np.interp(x, tc, climb)) for x in (ts - 1.0, ts))
     pmin, pmax = pwm_range(log)
     out = []
     for motor in range(1, n + 1):

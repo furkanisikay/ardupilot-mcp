@@ -385,12 +385,10 @@ def _lying_still(log: FlightLog, t: float) -> bool:
 
 def _held_up(log: FlightLog, t: float) -> bool:
     """Whether the vehicle never fell in the FALL_S (HELI_FALL_S) after ``t`` (False when no climb rate is logged)."""
-    # QTUN logs m/s (ArduPlane/quadplane.cpp), Copter's CTUN cm/s (ArduCopter/Log.cpp).
-    name, per_ms = ("QTUN", 1.0) if log.meta.vehicle_kind == "plane" else ("CTUN", 100.0)
-    tc, climb = log.series(name, "CRt")
+    tc, climb = log.series("QTUN", "CRt") if log.meta.vehicle_kind == "plane" else log.climb_rate()
     window = HELI_FALL_S if log.meta.vehicle_kind == "heli" else FALL_S
     after = climb[(tc >= t) & (tc <= t + window)]
-    return after.size > 0 and float(after.min()) > -FALL_MS * per_ms
+    return after.size > 0 and float(after.min()) > -FALL_MS
 
 
 def _tumbled_at(log: FlightLog, t: float) -> float | None:
