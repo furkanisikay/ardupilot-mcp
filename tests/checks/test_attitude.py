@@ -10,6 +10,7 @@ import pytest
 from ardupilot_mcp.checks.attitude import (
     NOISE_TITLE,
     OSC_AT_LOSS,
+    SLOW_RATE_TITLE,
     SLUGGISH_TITLE,
     THROTTLE_NOISE_TITLE,
     AttitudeTrackingCheck,
@@ -1116,6 +1117,60 @@ def test_a_helicopter_that_tracks_well_or_shows_too_little_is_not_sluggish():
     assert _late_heli(0.25, 0.25, size=0.5) == []  # hardly asked to move
     assert _late_heli(0.25, 0.25, ATC_RATE_FF_ENAB=0.0) == []  # lags by design
     assert _late_heli(0.25, 0.25, vehicle="copter") == []
+
+
+def _late_copter(
+    late_roll, late_pitch, *, seconds=90, hz=10.0, size=5.0, vehicle="copter", lost_at=None, **params
+):
+    """Turn-rate targets that wander at 0.1 to 0.6 Hz, followed the given times later."""
+    t = np.arange(int(seconds * hz)) / hz
+    want = lambda x: size * (np.sin(0.7 * x) + np.sin(1.9 * x + 1) + 0.7 * np.sin(3.6 * x))  # noqa: E731
+    late = np.where(t < (lost_at or np.inf), 1.0, 0.0)  # in step with its target from the loss of attitude on
+    rate = {
+        "RDes": want(t),
+        "R": want(t - late_roll * late),
+        "PDes": want(t + 9),
+        "P": want(t + 9 - late_pitch * late),
+    }
+    zero = [0.0] * t.size
+    roll = zero if lost_at is None else [0.0 if x < lost_at else 60.0 for x in t]
+    msgs = {
+        "RATE": build_series(0.0, hz, **{k: v.tolist() for k, v in rate.items()}, ROut=zero, POut=zero),
+        "ATT": build_series(
+            0.0, hz, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero
+        ),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    gains = {"ATC_RAT_RLL_P": 0.1, "ATC_RAT_PIT_P": 0.1, "ATC_ANG_RLL_P": 4.5, **params}
+    log = make_flight_log(msgs, vehicle_kind=vehicle, params=gains)
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title == SLOW_RATE_TITLE]
+
+
+@pytest.mark.parametrize("hz", [10.0, 400.0])
+def test_a_multicopter_with_low_rate_gains_and_a_late_turn_rate_names_the_gains(hz):
+    # Forum log 107280_2: 0.22 and 0.24 s on a rate P of 0.10.
+    (f,) = _late_copter(0.24, 0.26, hz=hz)
+    assert f.severity is Severity.WARN
+    assert f.evidence.samples == {"roll_rate_lag_s": 0.24, "pitch_rate_lag_s": 0.26}
+    assert "ATC_RAT_RLL_P 0.1, ATC_RAT_PIT_P 0.1" in f.explanation and "about 0.22 s" in f.explanation
+
+
+def test_a_late_turn_rate_without_low_gains_or_enough_flight_names_no_gain():
+    assert _late_copter(0.12, 0.14) == []  # 143560_1
+    assert _late_copter(0.30, 0.10) == []  # one axis only
+    # At the default (a float32) or above it: a heavy craft or a failing motor (51962_1, 137474_0).
+    default = float(np.float32(0.135))
+    assert _late_copter(0.30, 0.30, ATC_RAT_RLL_P=default, ATC_RAT_PIT_P=default) == []
+    assert _late_copter(0.30, 0.30, ATC_RAT_PIT_P=0.16) == []
+    assert _late_copter(0.30, 0.30, seconds=40) == []
+    assert _late_copter(0.30, 0.30, size=0.5) == []  # hardly asked to turn
+    assert _late_copter(0.30, 0.30, vehicle="heli") == []  # a helicopter flies on its feed-forward
+
+
+def test_only_the_flight_before_the_loss_of_attitude_is_measured_for_a_late_turn_rate():
+    assert _late_copter(0.30, 0.30, seconds=90, lost_at=45.0) == []
+    (f,) = _late_copter(0.30, 0.30, seconds=300, lost_at=80.0)
+    assert f.evidence.time_end_s < 80.0 and f.evidence.samples["roll_rate_lag_s"] == 0.3
 
 
 def test_an_output_that_oscillates_all_flight_is_a_warning():

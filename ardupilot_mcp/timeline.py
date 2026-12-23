@@ -26,7 +26,7 @@ from __future__ import annotations
 import numpy as np
 
 from .ardupilot_meta import ERR_EKF_PRIMARY, err_subsystem_name, ev_name, mode_name
-from .checks.attitude import NOISE_TITLE, SLUGGISH_TITLE, flew_on_level
+from .checks.attitude import NOISE_TITLE, SLOW_RATE_TITLE, SLUGGISH_TITLE, flew_on_level
 from .checks.firmware import FAILSAFE_REASONS, verdict_for
 from .checks.gps import FIX_3D
 from .flight_log import FlightLog
@@ -131,7 +131,13 @@ def _in_armed(t: float, armed: list[tuple[float, float]], never_armed: bool = Fa
 # message), not a moment in the flight. They are reported as conditions, never as onset.
 _CONDITION_CHECKS = {"compass", "calibration", "config", "param_audit", "sensors", "prearm"}
 # Statistics of a whole flight reported by a check that otherwise reports events.
-_CONDITION_TITLES = (NOISE_TITLE, SLUGGISH_TITLE, "Overpowered: hovers at", "Underpowered: hovers at")
+_CONDITION_TITLES = (
+    NOISE_TITLE,
+    SLUGGISH_TITLE,
+    SLOW_RATE_TITLE,
+    "Overpowered: hovers at",
+    "Underpowered: hovers at",
+)
 # Design choice: a finding present from the start of the flight (window opening
 # within the first CONDITION_START_SHARE of armed time) and covering at least
 # CONDITION_SHARE of it is a flight-long condition, not an event.

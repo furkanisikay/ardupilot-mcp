@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (Copter): **rate gains too low for the airframe**: the roll and the pitch rate follow their targets 0.22 s late or more, as slow as
+  the angle loop around them, on rate P gains under the firmware's default (forum logs 107280, 69999, 98528, 113718).
 - `thrust_loss`, `attitude`: **a dead motor on a tricopter or tilt-rotor tricopter plane is named** when its corner falls while it is driven to
   full output (forum log 145153). QuadPlane logs from Plane 3.7 and older, and those with Q_FRAME_CLASS 0, are read with their own frame
   numbers and output names, so the motor checks run on them too.

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.attitude import SLUGGISH_TITLE
+import pytest
+
+from ardupilot_mcp.checks.attitude import SLOW_RATE_TITLE, SLUGGISH_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.orchestrator import diagnose
@@ -362,7 +364,11 @@ def test_a_hard_touchdown_the_plane_went_around_from_is_no_impact():
     assert impact(0.0, stat=False) == 20.0  # it may as well stand on the runway, armed
 
 
-def test_a_helicopter_that_follows_late_all_flight_is_a_condition_and_not_the_onset():
-    late = make_finding("attitude", Severity.WARN, SLUGGISH_TITLE, "x.", time_start_s=30.0, time_end_s=60.0)
+@pytest.mark.parametrize("title", [SLUGGISH_TITLE, SLOW_RATE_TITLE])
+def test_a_craft_that_follows_late_all_flight_is_a_condition_and_not_the_onset(title):
+    late = make_finding("attitude", Severity.WARN, title, "x.", time_start_s=30.0, time_end_s=60.0)
     timeline = build_timeline(_crash_log(), [late])
-    assert SLUGGISH_TITLE in timeline.conditions and timeline.onset_s != 30.0
+    assert title in timeline.conditions and timeline.onset_s != 30.0
+    late.title = "Sustained attitude tracking error (roll)"  # an event at the same moment is the onset
+    timeline = build_timeline(_crash_log(), [late])
+    assert late.title not in timeline.conditions and timeline.onset_s == 30.0
