@@ -320,7 +320,8 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
         dz = p.get(f"RC{ch}_DZ", default_dz)
         values, counts = np.unique(np.round(v), return_counts=True)
         rest = float(values[np.argmax(counts)])
-        if abs(rest - trim) > STICK_REST_MAX_OFFSET_US:
+        # The rest value itself has to be outside: with a narrow or zero deadzone its jitter always is.
+        if not dz < abs(rest - trim) <= STICK_REST_MAX_OFFSET_US:
             continue
         outside = (np.abs(v - rest) <= STICK_REST_JITTER_US) & ((v < trim - dz) | (v > trim + dz))
         share = float(np.mean(outside))

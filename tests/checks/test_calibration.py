@@ -315,6 +315,14 @@ def test_a_stick_resting_inside_its_deadzone_is_clean():
     ]
 
 
+def test_a_rest_on_the_trim_is_clean_whatever_the_deadzone():
+    roll = [1490.0] * 60 + [1491.0] * 20 + [1489.0] * 20  # 94127_0: RC1_TRIM 1490, RC1_DZ 0
+    params = {**_TRIMS, "RC1_TRIM": 1490.0, "RC1_DZ": 0.0}
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, params)) if "Stick" in x.title
+    ]
+
+
 def test_a_set_deadzone_param_is_used():
     roll = [1470.0] * 100
     params = {**_TRIMS, "RC1_DZ": 40.0}
