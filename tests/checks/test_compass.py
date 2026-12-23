@@ -203,3 +203,17 @@ def test_an_unstable_compass_the_ekf_switched_to_stays_critical():
 def test_without_ekf_compass_messages_an_unstable_compass_stays_critical():
     f = [x for x in CompassCheck().run(_two_compasses([])) if "compass 2" in x.title]
     assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def test_an_unstable_compass_xkfs_never_selected_is_a_warning():
+    # Forum log 142017: no MSG names the compass, XKFS.MI stays on the first one all flight.
+    for selected, severity in ((0, Severity.WARN), (1, Severity.CRITICAL)):
+        log = _two_compasses([])
+        log = make_flight_log(
+            {
+                "MAG": log.get("MAG"),
+                "XKFS": build_series(0.0, 10.0, C=[0] * 50, MI=[0] * 40 + [selected] * 10),
+            }
+        )
+        f = [x for x in CompassCheck().run(log) if "compass 2" in x.title]
+        assert [x.severity for x in f] == [severity]

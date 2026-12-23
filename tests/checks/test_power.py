@@ -105,6 +105,29 @@ def test_sudden_drop_warn():
     assert drop[0].evidence.samples["drop_volt"] == 3.0
 
 
+def test_a_critical_level_set_above_a_healthy_cell_is_a_warning():
+    # Forum log 144295: 15.2 V on a 4S pack that never went under 3.6 V per cell.
+    volts = [15.9] * 100 + [14.5] * 200
+    for crt, full, severity in (
+        (15.2, 16.8, Severity.WARN),
+        (15.2, 21.0, Severity.CRITICAL),  # a 5S pack that was empty all along
+        (13.2, 16.8, None),
+    ):
+        log = make_flight_log(
+            {"BAT": build_series(0.0, 10.0, Volt=volts)},
+            params={"BATT_CRT_VOLT": crt, "MOT_BAT_VOLT_MAX": full},
+        )
+        f = [x for x in PowerCheck().run(log) if x.title == "Battery reached critical voltage"]
+        assert [x.severity for x in f] == ([severity] if severity else [])
+
+    deep = make_flight_log(
+        {"BAT": build_series(0.0, 10.0, Volt=[*volts, *([15.4] * 50), *([12.0] * 200)])},
+        params={"BATT_CRT_VOLT": 15.2, "MOT_BAT_VOLT_MAX": 16.8},
+    )
+    f = [x for x in PowerCheck().run(deep) if x.title == "Battery reached critical voltage"]
+    assert [x.severity for x in f] == [Severity.CRITICAL]  # it emptied later in the flight
+
+
 def test_sudden_drop_critical():
     # A -5V fast collapse that stays down -> CRITICAL sudden-drop finding.
     volt = [16.0] * 25 + [11.0] * 25  # 5 V fast collapse, sustained

@@ -96,6 +96,34 @@ RUNNING_FAULTS = (
         "the attitude was lost on another axis (see that finding): the same loss of control, not a second fault.",
     ),
 )
+# Findings that begin while another is under way (or up to SLACK_S after it) and follow from it:
+# ((check, title part), (cause's check, title part), what the finding says about it). Severity stays.
+RUNNING_CAUSES = (
+    # The rate loops pass the shaking on to the motors, and the mixer serves roll and pitch before yaw: it caps
+    # yaw at the room they leave, at least MOT_YAW_HEADROOM (AP_MotorsMatrix::output_armed_stabilizing, yaw_allowed).
+    (
+        ("motors", "Yaw spin against the controller"),
+        ("vibration", "vibration"),
+        "into critical vibration: the rate controllers pass the shaking on to the motors, and the mixer gives roll "
+        "and pitch the thrust range first, so little is left to hold the yaw. Fix the vibration first, then check "
+        "the motor directions if the copter still spins.",
+    ),
+    # SLT_Transition::update leaves TRANSITION_AIRSPEED_WAIT only above AIRSPEED_MIN (ArduPlane/quadplane.cpp).
+    (
+        ("firmware", "QuadPlane transition to forward flight failed"),
+        ("param_audit", "at full throttle"),
+        "after the plane had reached full forward throttle and was still too slow: the transition ends only above "
+        "that airspeed, so the forward thrust is what failed (see that finding).",
+    ),
+    # Altitude-holding modes fly the EKF height, not the barometer (AC_PosControl).
+    (
+        ("events", "in flight"),
+        ("ekf", "height variance (SH)"),
+        "after the EKF began to reject the barometer, and it still did. If the mode was one that holds altitude, it "
+        "flew the EKF's height and not the real one, and the stop may have been the pilot's answer to a craft that "
+        "no longer followed the throttle stick. Look at the height estimate first.",
+    ),
+)
 # Checks whose CRITICAL is a loss of control: attitude lost, or motors that stopped driving
 # (the esc check's other CRITICAL, a plane's forward motor, leaves the plane gliding under control).
 LOSS_OF_CONTROL_CHECKS = {
@@ -453,6 +481,25 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
         if (stall.evidence.time_start_s or 0.0) < t <= end + SLACK_S:
             f.explained_by.insert(0, stall.title)
             f.explanation += " The plane was too slow to fly when control was lost (see the stall finding)."
+    return findings
+
+
+def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
+    """A CRITICAL that begins while one of its RUNNING_CAUSES is under way names it."""
+    for (check, title), (cause_check, cause_title), why in RUNNING_CAUSES:
+        for f in findings:
+            t = f.evidence.time_start_s
+            if f.check_id != check or title not in f.title or f.severity != Severity.CRITICAL or t is None:
+                continue
+            for c in findings:
+                c0, c1 = c.evidence.time_start_s, c.evidence.time_end_s
+                if c.check_id != cause_check or cause_title not in c.title or c0 is None or c1 is None:
+                    continue
+                if c.severity != Severity.CRITICAL and cause_check != "param_audit":
+                    continue
+                if c0 < t <= c1 + SLACK_S and c.title not in f.explained_by:
+                    f.explained_by.append(c.title)
+                    f.explanation += f" It came {t - c0:.1f} s {why}"
     return findings
 
 

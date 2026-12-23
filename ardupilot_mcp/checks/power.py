@@ -408,15 +408,32 @@ class PowerCheck(Check):
         # Critical takes precedence over low.
         if crt_run is not None:
             assert crt is not None
+            # The deepest voltage from there on, whichever run it is in.
+            deepest = min(
+                float(volts[m].min())
+                for a, b in segments
+                if (m := (times >= max(a, t_start)) & (times <= b)).any()
+            )
+            per_cell = meta.least_cell_voltage(deepest, safe_max(all_volts), log.params)
+            healthy = per_cell is not None and per_cell > PER_CELL_LOW_V
             return [
                 make_finding(
                     self.id,
-                    Severity.CRITICAL,
+                    Severity.WARN if healthy else Severity.CRITICAL,
                     "Battery reached critical voltage",
-                    f"{what} fell to {vmin:.2f} V, at or below the critical-voltage level "
-                    f"({crt:.2f} V, {source}). At this point ArduPilot's critical battery action "
-                    "(typically land/RTL) is warranted; flying below it risks an in-air power loss.",
-                    recommendation="Land/recover immediately on this threshold; recharge and inspect the pack before flying again.",
+                    f"{what} fell to {vmin:.2f} V, at or below the critical-voltage level ({crt:.2f} V, {source}). "
+                    + (
+                        f"The pack was not empty: it never went below {per_cell:.2f} V per cell under load, and a LiPo is "
+                        f"low at about {PER_CELL_LOW_V:.1f} V. The level is set too high for this pack, so the failsafe "
+                        "can fire in the middle of a good flight."
+                        if healthy
+                        else "At this point ArduPilot's critical battery action (typically land/RTL) is warranted; flying "
+                        "below it risks an in-air power loss."
+                    ),
+                    recommendation="Set the critical voltage from the pack's cell count (about "
+                    f"{PER_CELL_CRIT_V:.1f} V per cell), below the low level."
+                    if healthy
+                    else "Land/recover immediately on this threshold; recharge and inspect the pack before flying again.",
                     # From the first sample at the threshold (what the failsafe timer counts
                     # from) to the lowest voltage.
                     time_start_s=t_start,

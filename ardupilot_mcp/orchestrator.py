@@ -31,6 +31,7 @@ from .consequences import (
     link_rejections_to_gps_height,
     link_rejections_to_vibration,
     link_thrust_loss_to_underpowered,
+    link_to_running_cause,
     link_velocity_rejections_to_late_vz,
     note_oscillation_on_power_loss,
     survived_faults_last,
@@ -98,6 +99,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_velocity_rejections_to_late_vz(findings)
     # EKF rejections that begin during critical vibration name it.
     findings = link_rejections_to_vibration(findings)
+    # A yaw spin, a failed transition or an in-flight disarm that begins inside the fault behind it names it.
+    findings = link_to_running_cause(findings)
     # The EKF rejects a compass that motor current moves.
     findings = link_compass_rejection_to_interference(findings)
     # A velocity/position rejection inside an earlier compass rejection on the same core names it.

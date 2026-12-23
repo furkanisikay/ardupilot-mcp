@@ -18,8 +18,8 @@ estimator on the bench or after a crash is not navigating anything):
   > 1.0 for 1 s or more -> CRITICAL (sensor was being rejected, as long as the
                                      firmware's own EKF failsafe waits)
   > 1.0 briefly, > 0.8  -> WARN     (variance high, approaching or touching rejection)
-A compass (SM) rejection while velocity and position stay under FS_EKF_THRESH is a WARN:
-the firmware's EKF check never acts on the compass alone (ekf_over_threshold).
+A compass (SM) rejection is a WARN unless velocity or position are bad with it for long enough
+to trip the firmware's EKF check, which never acts on the compass alone (ekf_over_threshold).
 We prefer XKF4 and fall back to NKF4; if neither is present the check is a no-op.
 
 Cores: EKF3 runs one core ("lane") per IMU and logs them all under XKF4, told
@@ -120,6 +120,8 @@ class EKFCheck(Check):
                     continue
                 if field == "SM" and f.severity == Severity.CRITICAL:
                     _compass_alone(log, f, times, cols, primary)
+                if field == "SV" and f.severity == Severity.CRITICAL:
+                    findings.extend(_source_switch(log, f, core, times[primary], vals[primary]))
                 if len(cores) > 1:
                     f.title += f" (core {core})"
                     f.evidence.samples["ekf_core"] = core
@@ -306,18 +308,69 @@ FS_EKF_THRESH_DEFAULT = 0.8
 
 
 def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, primary: np.ndarray) -> None:
-    """CRITICAL -> WARN when the compass was rejected while velocity and position stayed trusted."""
+    """CRITICAL -> WARN when the firmware's own EKF check would not have acted on the rejection."""
     thresh = float(log.params.get("FS_EKF_THRESH", FS_EKF_THRESH_DEFAULT) or FS_EKF_THRESH_DEFAULT)
-    sm, sv, sp = cols["SM"], cols.get("SV"), cols.get("SP")
-    rejecting = primary & np.isfinite(sm) & (sm > CRIT_RATIO)
-    if sv is None or sp is None or not rejecting.any():
+    if not (np.isfinite(cols["SV"]).any() and np.isfinite(cols["SP"]).any()):
         return
-    others = (np.nan_to_num(sv[rejecting]) >= thresh) | (np.nan_to_num(sp[rejecting]) >= thresh)
-    if others.any():
+    sm, sv, sp = (np.nan_to_num(cols[k][primary]) for k in ("SM", "SV", "SP"))
+    over = (sm >= thresh) & ((sv >= thresh) | (sp >= thresh))  # the compass counts as one of the two
+    held = longest_run_above(times[primary], over.astype(float), 0.5)
+    if held >= CRIT_MIN_DURATION_S:
         return
     f.severity = Severity.WARN
-    f.explanation += (
-        f" Velocity and position stayed trusted throughout (SV and SP under FS_EKF_THRESH {thresh:.2f}), and the "
-        "firmware's EKF check never acts on the compass alone, so navigation carried on from GPS and the "
-        "IMU: a compass problem to fix, not an estimator failure."
+    stayed = (
+        f"passed FS_EKF_THRESH {thresh:.2f} with it for only {held:.1f} s"
+        if over.any()
+        else f"never passed FS_EKF_THRESH {thresh:.2f} with it"
     )
+    f.explanation += (
+        f" Velocity and position {stayed}, and the firmware's EKF check never acts on the compass alone nor in under "
+        f"{CRIT_MIN_DURATION_S:.0f} s, so navigation carried on from GPS and the IMU: a compass problem to fix, not an "
+        "estimator failure."
+    )
+
+
+# Changing the EKF source set resets the position to the new source but not the velocity
+# (posxy_source_reset -> ResetPositionNE, NavEKF3_core::SelectVelPosFusion, Copter-4.6.3), so a velocity
+# rejection that starts right there measures how far the two sources disagreed. Design choice: "right there" is
+# within 1 s; the three rejections of forum log 144361 start 0.1 to 0.3 s after the switch.
+SOURCE_SWITCH_S = 1.0
+SOURCE_SWITCH_TITLE = "EKF source switch between velocities that disagree"
+
+
+def _source_switch(
+    log: FlightLog, f: Finding, core: int | None, t: np.ndarray, sv: np.ndarray
+) -> list[Finding]:
+    """The source-set changes behind a velocity CRITICAL, when every lasting rejection starts at one."""
+    t_set, source_set = log.series("XKFS", "SS", core)
+    at = np.flatnonzero(np.diff(source_set)) + 1
+    runs = intervals_above(t, sv, CRIT_RATIO, min_duration_s=CRIT_MIN_DURATION_S)
+    behind = [at[(t_set[at] <= r.start_s) & (t_set[at] >= r.start_s - SOURCE_SWITCH_S)] for r in runs]
+    if not behind or any(b.size == 0 for b in behind):
+        return []
+    first = behind[0][-1]
+    when = float(t_set[first])
+    old, new = int(source_set[first - 1]) + 1, int(source_set[first]) + 1
+    f.explained_by.append(SOURCE_SWITCH_TITLE)
+    f.explanation += (
+        f" Every rejection of {CRIT_MIN_DURATION_S:.0f} s or more began within {SOURCE_SWITCH_S:.0f} s of a change of "
+        "EKF source set (see that finding): it is the jump from one velocity source to the other."
+    )
+    return [
+        make_finding(
+            EKFCheck.id,
+            Severity.WARN,
+            SOURCE_SWITCH_TITLE,
+            f"At t={when:.1f}s the EKF went from source set {old} to {new} (XKFS.SS) and at once began to reject the "
+            f"new velocity: set {old} (EK3_SRC{old}_VELXY={log.params.get(f'EK3_SRC{old}_VELXY', 0):.0f}) and set {new} "
+            f"(EK3_SRC{new}_VELXY={log.params.get(f'EK3_SRC{new}_VELXY', 0):.0f}) disagreed about how fast the craft was "
+            "moving. A switch resets the position to the new source but not the velocity, so until the EKF gives in, "
+            "the position controller flies on the old one.",
+            recommendation="Find out which source was wrong before you switch in flight again: compare XKF1.VN and VE "
+            "with GPS.Spd and the external navigation's own velocity (VISV) just before the switch.",
+            time_start_s=when,
+            time_end_s=float(t_set[behind[-1][-1]]),
+            message_types=["XKFS", "XKF4", "PARM"],
+            samples={"source_set_from": old, "source_set_to": new, "switches": len(runs)},
+        )
+    ]

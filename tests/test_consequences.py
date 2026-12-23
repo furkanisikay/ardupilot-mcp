@@ -6,6 +6,7 @@ from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
     downgrade_rejections_after_loss_of_control,
     link_attitude_loss_to_thrust_loss,
+    link_to_running_cause,
     link_velocity_rejections_to_late_vz,
     note_oscillation_on_power_loss,
 )
@@ -637,3 +638,34 @@ def test_a_stall_after_the_forward_motor_stopped_is_its_effect():
     ekf = _crit("ekf", "EKF velocity variance (SV)", 1200.0, 1210.0)
     downgrade_rejections_after_loss_of_control([motor, ekf])
     assert ekf.severity == Severity.CRITICAL
+
+
+def test_a_finding_that_began_inside_the_fault_behind_it_names_it():
+    # Forum logs 129116 (yaw spin in vibration), 140907 (transition at full throttle, too slow) and
+    # 115319 (disarmed while the EKF's height had left the barometer).
+    slow = make_finding(
+        "param_audit",
+        Severity.WARN,
+        "Flew below AIRSPEED_MIN at full throttle",
+        "x.",
+        time_start_s=55.5,
+        time_end_s=74.2,
+    )
+    pairs = (
+        (
+            _crit("motors", "Yaw spin against the controller right after takeoff", 16.3, 16.9),
+            _crit("vibration", "Elevated VibeZ vibration", 15.1, 19.4),
+        ),
+        (_crit("firmware", "QuadPlane transition to forward flight failed", 74.5, 74.5), slow),
+        (
+            _crit("events", "Disarmed in flight (RC switch)", 132.4, 136.0),
+            _crit("ekf", "EKF height variance (SH)", 115.4, 132.4),
+        ),
+    )
+    for effect, cause in pairs:
+        link_to_running_cause([effect, cause])
+        assert effect.explained_by == [cause.title] and effect.severity == Severity.CRITICAL
+
+    later = _crit("vibration", "Elevated VibeZ vibration", 16.5, 19.4)  # the spin shook it, not the reverse
+    spin = _crit("motors", "Yaw spin against the controller in flight", 16.3, 16.9)
+    assert link_to_running_cause([spin, later])[0].explained_by == []

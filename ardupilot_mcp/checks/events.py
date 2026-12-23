@@ -213,8 +213,8 @@ class EventsCheck(Check):
             elif commanded and dropped is not None:
                 msg += (
                     f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
-                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so the disarm itself brought it down: no loss of control had "
-                    "come first. Find out who or what gave the command: the arm/disarm switch (RCx_OPTION) and what "
+                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so the disarm itself brought it down: no loss of attitude "
+                    "control had come first. Find out who or what gave the command: the arm/disarm switch (RCx_OPTION) and what "
                     "the receiver outputs on that channel when the link drops, rudder disarm (ARMING_RUDDER), or the "
                     "ground station. If it was a deliberate emergency stop, look at what led to it."
                 )

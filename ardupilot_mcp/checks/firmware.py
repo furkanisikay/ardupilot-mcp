@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ..ardupilot_meta import mode_name
+from ..ardupilot_meta import least_cell_voltage, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -342,7 +342,10 @@ class FirmwareVerdictsCheck(Check):
                 samples["motor" if "Thrust Loss" in v.pattern.pattern else "value_pct"] = int(m.group(1))
             when = f" first at t={min(times):.1f}s" if times else ""
             sev = v.severity
-            if v.title == "Firmware triggered a battery failsafe" and low_battery_failsafe(log, times):
+            low_level = v.title == "Firmware triggered a battery failsafe" and low_battery_failsafe(
+                log, times
+            )
+            if low_level:
                 sev = Severity.WARN
             recovered = (
                 v.title == "Firmware triggered a radio failsafe"
@@ -367,6 +370,7 @@ class FirmwareVerdictsCheck(Check):
                     f'The autopilot logged "{first_text}"{when}'
                     + (f" ({len(seen)} times)" if len(seen) > 1 else "")
                     + f": {v.meaning}. This is the firmware's own on-board conclusion, not an inference."
+                    + (LOW_LEVEL_TXT if low_level else "")
                     + (RECOVERED_TXT if recovered else "")
                     + (VTOL_CLIMBED_TXT if climbed else "")
                     + note,
@@ -424,8 +428,12 @@ class FirmwareVerdictsCheck(Check):
 
 # AP_BattMonitor::check_failsafes: "Battery %d is %s %.2fV used %.0f mAh", %s "low" or "critical",
 # sent just before the vehicle announces the failsafe and logs ERR FAILSAFE_BATT.
-_BATTERY_STATUS = re.compile(r"Battery \d+ is (low|critical)")
+_BATTERY_STATUS = re.compile(r"Battery (\d+) is (low|critical)(?: ([\d.]+)V)?")
 BATTERY_STATUS_LOOKBACK_S = 1.0
+LOW_LEVEL_TXT = (
+    " It came from the low-battery level, or from a critical level set too high for a pack that was still healthy "
+    "and with no action chosen, so it is not an emergency by itself."
+)
 
 
 def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
@@ -433,6 +441,8 @@ def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
 
     The low level's failsafe is the planned end of a pack (land or return), not an emergency. With
     no status line, or no time, the level is unknown and the failsafe is not taken as the low one.
+    A critical level with no action set, reached by voltage while every cell was still above PER_CELL_LOW_V,
+    counts as low: the threshold is set too high, and the failsafe did nothing (do_failsafe_action, NONE).
     """
     status: list[tuple[float, str]] = []
     for r in log.get("MSG"):
@@ -442,7 +452,7 @@ def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
             and isinstance(ts, (int, float))
             and (m := _BATTERY_STATUS.match(text.strip()))
         ):
-            status.append((float(ts), m.group(1)))
+            status.append((float(ts), "low" if _healthy_pack(log, int(m[1]), m[3]) else m[2]))
     if not times:
         return False
     for t in times:
@@ -450,6 +460,18 @@ def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
         if near != {"low"}:
             return False
     return True
+
+
+def _healthy_pack(log: FlightLog, battery: int, volts: str | None) -> bool:
+    """Whether a "Battery N is critical" line had no effect and no cause but a voltage level set too high."""
+    from .power import PER_CELL_LOW_V  # here: the checks list order follows the module imports
+
+    prefix = "BATT_" if battery == 1 else f"BATT{battery}_"
+    if volts is None or log.params.get(prefix + "FS_CRT_ACT") != 0 or log.params.get(prefix + "CRT_MAH"):
+        return False
+    _, v = log.series("BAT", "Volt", battery - 1 if log.instances("BAT") else None)
+    per_cell = least_cell_voltage(float(volts), float(v.max()) if v.size else None, log.params)
+    return per_cell is not None and per_cell > PER_CELL_LOW_V
 
 
 def vtol_climbed(log: FlightLog, ts: float) -> bool:

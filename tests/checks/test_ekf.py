@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.ekf import EKFCheck
+from ardupilot_mcp.checks.ekf import SOURCE_SWITCH_TITLE, EKFCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -186,6 +186,30 @@ def test_compass_rejected_with_velocity_stays_critical():
     recs = build_series(0.0, 10.0, SV=sv, SP=[0.2] * n, SH=[0.1] * n, SM=sm)
     f = [x for x in EKFCheck().run(_xkf4(recs)) if "SM" in x.title]
     assert [x.severity for x in f] == [Severity.CRITICAL]
+
+
+def test_compass_rejection_with_a_velocity_blip_is_a_warning():
+    # Forum log 143268: 95 s of compass rejection; velocity joined it only for 0.6 s, as the motors cut out.
+    n = 50
+    for joint, severity in ((6, Severity.WARN), (12, Severity.CRITICAL)):
+        sv = [0.1] * (40 - joint) + [1.4] * joint + [0.1] * 10
+        recs = build_series(0.0, 10.0, SV=sv, SP=[0.1] * n, SH=[0.1] * n, SM=[0.2] * 5 + [9.0] * 45)
+        f = [x for x in EKFCheck().run(_xkf4(recs)) if "SM" in x.title]
+        assert [x.severity for x in f] == [severity]
+
+
+def test_a_velocity_rejection_that_starts_at_a_source_switch_names_it():
+    # Forum log 144361: set 3 (ExternalNav) to set 1 (GPS), then 2 s of velocity rejection.
+    n = 100
+    sv = [0.1] * 50 + [1.6] * 20 + [0.1] * 30
+    ekf = build_series(0.0, 10.0, SV=sv, SP=[0.1] * n, SH=[0.1] * n, SM=[0.1] * n)
+    for switch, linked in ((49, True), (20, False)):  # just before the rejection; 3 s before it
+        sets = build_series(0.0, 10.0, SS=[2] * switch + [0] * (n - switch))
+        found = EKFCheck().run(make_flight_log({"XKF4": ekf, "XKFS": sets}))
+        f = next(x for x in found if "(SV)" in x.title)
+        assert f.severity == Severity.CRITICAL
+        assert f.explained_by == ([SOURCE_SWITCH_TITLE] if linked else [])
+        assert any(x.title == SOURCE_SWITCH_TITLE for x in found) is linked
 
 
 def _spin_up(shift, climb, velz=0.0, idle_s=5.0):
