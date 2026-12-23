@@ -29,6 +29,7 @@ from .consequences import (
     link_recording_end_to_loss_of_control,
     link_rejections_to_earlier_compass,
     link_rejections_to_gps_height,
+    link_rejections_to_turned_external_nav,
     link_rejections_to_vibration,
     link_rejections_to_vibration_trigger,
     link_thrust_loss_to_underpowered,
@@ -91,6 +92,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_rejections_after_loss_of_control(findings)
     # A GPS and a compass that stopped at one moment explain what the EKF and the firmware did next.
     findings = link_faults_to_stopped_unit(findings)
+    # Rejections on an external position whose axes do not match the heading are its effect.
+    findings = link_rejections_to_turned_external_nav(findings)
     # An EKF position rejection the GPS rate finding traced to late frames names it as its cause.
     findings = link_position_rejections_to_late_gps(findings)
     # EKF rejections of a GPS that lost its altitude while it was the height source name it.

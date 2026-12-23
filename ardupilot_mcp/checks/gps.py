@@ -262,8 +262,8 @@ class GpsCheck(Check):
     category = "gps"
     requires = {"GPS"}
     description = (
-        "GPS fix quality, satellite count and HDOP; update rate, reported accuracy and a vertical "
-        "velocity lagging the altitude."
+        "GPS fix quality, satellite count and HDOP; update rate, reported accuracy, a vertical "
+        "velocity lagging the altitude, and a GPS and compass that stop together."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:

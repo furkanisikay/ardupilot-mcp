@@ -25,6 +25,7 @@ from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE
 from .checks.calibration import RUDDER_REVERSED_TITLE, SURFACE_TITLES
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
+from .checks.ekf import EXTNAV_TITLE
 from .checks.esc import POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, STOPPED_TITLE, VZ_LAG_TITLE
@@ -281,6 +282,19 @@ def link_rejections_to_vibration_trigger(findings: list[Finding]) -> list[Findin
                 f"measured on this lane's IMU ({cause.title.lower()}): the EKF integrates the accelerometers, so shaken "
                 "ones make its prediction disagree with the GPS and the barometer. Fix the vibration first."
             )
+    return findings
+
+
+def link_rejections_to_turned_external_nav(findings: list[Finding]) -> list[Finding]:
+    """Position and velocity rejections on an external position turned against the heading name it."""
+    if any(f.title == EXTNAV_TITLE for f in findings):
+        for f in findings:
+            if f.check_id == "ekf" and f.title.startswith(("EKF position variance", "EKF velocity variance")):
+                f.explained_by.append(EXTNAV_TITLE)
+                f.explanation += (
+                    " The external navigation position is turned against the heading, so it cannot agree with the "
+                    "accelerometers: fix that first."
+                )
     return findings
 
 

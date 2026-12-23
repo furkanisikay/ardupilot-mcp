@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.ekf import EKFCheck
+from ardupilot_mcp.checks.ekf import EXTNAV_TITLE, EKFCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -256,3 +256,37 @@ def test_vibration_that_came_with_the_fall_or_the_event_is_not_named():
     ):
         ekf = [f for f in diagnose(log).findings if f.title.startswith("EKF velocity variance")]
         assert ekf and all(not f.explained_by for f in ekf)
+
+
+def _external_nav(turn_deg, posxy=6.0):
+    """40 s of flight heading 30 deg, surging north and east; the external position is turned by turn_deg."""
+    n = 2000
+    t = np.arange(n) / 50.0
+    accel = np.sin(t) + 0.7j * np.sin(1.7 * t)  # north + i east
+    pos = -np.sin(t) - 0.7j * np.sin(1.7 * t) / 1.7**2
+    body = accel * np.exp(-1j * np.radians(30.0))
+    seen = pos * np.exp(1j * np.radians(turn_deg))
+    seen[1000] = np.nan  # a lost frame
+    ratios = {"SV": [0.1] * n, "SH": [0.1] * n, "SM": [0.1] * n}
+    sp = np.where((t > 20) & (t < 23), 2.0, 0.1)
+    msgs = {
+        "VISP": build_series(0.0, 50.0, PX=seen.real, PY=seen.imag),
+        "IMU": build_series(0.0, 50.0, AccX=body.real, AccY=body.imag, AccZ=[-9.81] * n),
+        "ATT": build_series(0.0, 50.0, Roll=[0.0] * n, Pitch=[0.0] * n, Yaw=[30.0] * n),
+        "XKF4": build_series(0.0, 50.0, SP=sp, **ratios),
+    }
+    return diagnose(make_flight_log(msgs, params={"EK3_SRC1_POSXY": posxy}, vehicle_kind="copter")).findings
+
+
+def test_an_external_position_turned_against_the_heading_leads_the_rejections():
+    # Forum log 113798_0: motion capture set up 90 deg off.
+    findings = _external_nav(-90.0)
+    assert findings[0].title == EXTNAV_TITLE and findings[0].severity == Severity.CRITICAL
+    assert findings[0].evidence.samples["turned_deg"] == -90
+    rejected = next(f for f in findings if f.title.startswith("EKF position variance"))
+    assert rejected.explained_by == [EXTNAV_TITLE]
+
+
+def test_an_aligned_or_unused_external_position_is_not_reported():
+    for findings in (_external_nav(10.0), _external_nav(-90.0, posxy=3.0)):
+        assert not [f for f in findings if f.title == EXTNAV_TITLE]

@@ -62,6 +62,20 @@ SPIN_MIN_S = 1.6
 SPIN_SHIFT_MSS = 0.08
 SPIN_CLIMB_MS = 0.15
 
+# External navigation (motion capture, visual odometry) as the horizontal position source: EK3_SRCn_POSXY 6.
+SRC_EXTERNAL_NAV = 6
+# Past this angle the external position's axes are nearer to another quarter turn than to north, and position
+# corrections push sideways or backwards. VISO_ORIENT and a motion-capture frame are set in quarter turns.
+EXTNAV_TURN_DEG = 45.0
+# Design choices: the acceleration in the external position and the one the IMU measured, turned to north
+# and east with ATT, are compared as averages over EXTNAV_SPAN_S for EXTNAV_MIN_S of flight or more, and
+# must match this well once turned. Three forum logs do: 113798_0 at -83 deg (0.91; labelled as a frame 90
+# deg off), 146149_0 at 1 deg (0.96) and 146546_0 at -5 deg (0.83).
+EXTNAV_SPAN_S = 1.0
+EXTNAV_MIN_S = 10.0
+EXTNAV_MIN_CORR = 0.8
+EXTNAV_TITLE = "External navigation position is turned against the heading"
+
 # EKF3 message preferred; EKF2 (NKF4) is the legacy fallback. Same field layout.
 PREFERRED_MSG = "XKF4"
 FALLBACK_MSG = "NKF4"
@@ -88,7 +102,10 @@ class EKFCheck(Check):
     category = "estimator"
     # Multi-source: runs always and guards each message type inside run().
     requires: set[str] = set()
-    description = "EKF innovation/variance test ratios (XKF4/NKF4) per sensor."
+    description = (
+        "EKF innovation/variance test ratios (XKF4/NKF4) per sensor; an external navigation position "
+        "turned against the heading."
+    )
 
     def run(self, log: FlightLog) -> list[Finding]:
         # Prefer EKF3 (XKF4); fall back to EKF2 (NKF4); otherwise nothing to do.
@@ -130,6 +147,7 @@ class EKFCheck(Check):
                 findings.append(f)
         findings.extend(self._lane_switch(log, mtype))
         findings.extend(self._spin_up_height_drift(log, mtype))
+        findings.extend(self._external_nav_turned(log))
         return findings
 
     def _field_finding(
@@ -230,6 +248,73 @@ class EKFCheck(Check):
                 time_end_s=float(times[changes[-1]]),
                 message_types=[mtype],
                 samples={"lane_switches": int(changes.size)},
+            )
+        ]
+
+    def _external_nav_turned(self, log: FlightLog) -> list[Finding]:
+        """The external position's north and east do not match the heading: a frame or calibration turned."""
+        external = any(log.params.get(f"EK3_SRC{n}_POSXY") == SRC_EXTERNAL_NAV for n in (1, 2, 3))
+        if not external or not log.has_all("VISP", "ATT", "IMU"):
+            return []
+        t, (north, east) = log.series_many("VISP", ["PX", "PY"])
+        good = np.isfinite(north) & np.isfinite(east)
+        t, pos = t[good], north[good] + 1j * east[good]
+        imus = log.instances("IMU")
+        ti, (ax, ay, az) = log.series_many("IMU", ["AccX", "AccY", "AccZ"], imus[0] if imus else None)
+        ta, (roll, pitch, yaw) = log.series_many("ATT", ["Roll", "Pitch", "Yaw"])
+        if min(t.size, ti.size, ta.size) < 2:
+            return []
+        yaw = np.unwrap(np.radians(yaw))
+        r, p, y = (
+            np.interp(ti, ta, np.radians(roll)),
+            np.interp(ti, ta, np.radians(pitch)),
+            np.interp(ti, ta, yaw),
+        )
+        forward = np.cos(p) * ax + np.sin(p) * (np.sin(r) * ay + np.cos(r) * az)
+        measured = (forward + 1j * (np.cos(r) * ay - np.sin(r) * az)) * np.exp(1j * y)
+        w = 20  # grid samples in EXTNAV_SPAN_S
+        dt = EXTNAV_SPAN_S / w
+        grid = np.arange(max(t[0], ti[0]), min(t[-1], ti[-1]), dt)
+        if grid.size <= 4 * w:
+            return []
+        at = np.interp(grid, t, pos)
+        # A second difference over w samples is exactly the triangular average of the acceleration.
+        moved = (at[2 * w :] - 2 * at[w:-w] + at[: -2 * w]) / EXTNAV_SPAN_S**2
+        box = np.ones(w) / w
+        felt = np.convolve(np.interp(grid, ti, measured), np.convolve(box, box), "same")[w:-w]
+        grid = grid[w:-w]
+        j = np.clip(np.searchsorted(t, grid), 1, t.size - 1)
+        use = t[j] - t[j - 1] < EXTNAV_SPAN_S / 2
+        flying = log.flying_mask(grid)
+        if flying is not None:
+            use &= flying
+        if use.sum() * dt < EXTNAV_MIN_S:
+            return []
+        grid, moved, felt = grid[use], moved[use] - moved[use].mean(), felt[use] - felt[use].mean()
+        size = float(np.linalg.norm(moved) * np.linalg.norm(felt))
+        match = complex(np.vdot(felt, moved)) / size if size > 0 else 0j
+        turn = float(np.degrees(np.angle(match)))
+        if abs(match) < EXTNAV_MIN_CORR or abs(turn) <= EXTNAV_TURN_DEG:
+            return []
+        return [
+            make_finding(
+                self.id,
+                Severity.CRITICAL,
+                EXTNAV_TITLE,
+                f"The external navigation position (VISP) moves {abs(turn):.0f} deg {'clockwise' if turn > 0 else 'anticlockwise'} "
+                "from the direction the accelerometers and the heading (ATT) say the craft accelerates, through the "
+                f"flight (match {abs(match):.2f} of 1 once turned). Its north and east are not those of the heading, so a "
+                "correction for a position error pushes the craft sideways or away, and the EKF rejects the "
+                "position whenever the two part too far.",
+                recommendation=(
+                    "Align the external frame with the heading: check the axes of the motion-capture calibration and of "
+                    "the rigid body, the frame conversion in the bridge, and VISO_ORIENT. Then carry the craft north and "
+                    "east by hand and check that VISP.PX and VISP.PY grow in turn before you fly in Loiter or land."
+                ),
+                time_start_s=float(grid[0]),
+                time_end_s=float(grid[-1]),
+                message_types=["VISP", "IMU", "ATT", "PARM"],
+                samples={"turned_deg": round(turn), "match": round(abs(match), 2)},
             )
         ]
 

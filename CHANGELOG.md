@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `ekf`: **an external navigation position turned against the heading** (CRITICAL): motion capture or visual
+  odometry whose north and east are more than 45 deg from the ones the accelerometers and the heading
+  give. The position and velocity rejections name it (forum log 113798, a frame set up 90 deg off).
 - `gps`: **a GPS and a compass that stop at the same moment** (CRITICAL) point to the unit, the cable or the
   supply they share; the report says when both are the same CAN node. The EKF variance, compass and GPS
   errors that follow name it (forum log 91009, a broken CAN cable). In a loss of control it is a warning.

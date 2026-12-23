@@ -5,8 +5,8 @@ from __future__ import annotations
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
     downgrade_rejections_after_loss_of_control,
-    link_faults_to_stopped_unit,
     link_attitude_loss_to_thrust_loss,
+    link_faults_to_stopped_unit,
     link_velocity_rejections_to_late_vz,
     note_oscillation_on_power_loss,
 )
