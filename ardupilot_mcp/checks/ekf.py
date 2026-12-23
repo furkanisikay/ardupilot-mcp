@@ -173,7 +173,7 @@ def _note_wrong_gps(log: FlightLog, f: Finding) -> None:
             worst = float(np.nanmax(acc)) if np.isfinite(acc).any() else 0.0
             if moved < GPS_STEP_M and worst < SPEED_ACC_BAD:
                 continue
-            f.evidence.samples["gps_wrong_at_s"] = round(at, 1)
+            f.evidence.samples["gps_doubtful_at_s"] = round(at, 1)
             if moved >= GPS_STEP_M:
                 f.evidence.samples["gps_position_step_m"] = round(moved, 1)
             if worst >= SPEED_ACC_BAD:

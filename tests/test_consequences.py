@@ -982,7 +982,7 @@ def test_rejections_of_a_receiver_that_was_wrong_itself_name_the_gps():
         link_rejections_to_wrong_gps([ekf, gps, *others])
         return ekf, gps
 
-    wrong = {"gps_wrong_at_s": 233.8, "gps_position_step_m": 17.8}
+    wrong = {"gps_doubtful_at_s": 233.8, "gps_position_step_m": 17.8}
     ekf, gps = linked(**wrong)
     assert ekf.explained_by == [gps.title] and "stepped 18 m" in ekf.explanation
     assert ekf.severity == Severity.CRITICAL and gps.severity == Severity.WARN

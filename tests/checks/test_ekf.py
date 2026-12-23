@@ -238,13 +238,13 @@ def test_a_rejection_records_a_receiver_that_was_wrong_itself():
 
     assert noted() == {}
     assert noted(step_m=2.0) == {}
-    assert noted(step_m=17.8) == {"gps_wrong_at_s": 5.0, "gps_position_step_m": 17.8}
-    assert noted(sacc=4.6) == {"gps_wrong_at_s": 5.0, "gps_speed_accuracy_mps": 4.6}
+    assert noted(step_m=17.8) == {"gps_doubtful_at_s": 5.0, "gps_position_step_m": 17.8}
+    assert noted(sacc=4.6) == {"gps_doubtful_at_s": 5.0, "gps_speed_accuracy_mps": 4.6}
     assert noted(step_m=17.8, EK3_SRC1_POSXY=6) == {}  # the EKF flew on an external position
     # Forum log 108252_0: poor accuracy as the rejection began, the worst of it long after. The worst moment counts.
     sp[60] = 2.5
     ekf = build_series(0.0, 10.0, SV=[0.1] * n, SP=sp, SH=[0.1] * n, SM=[0.1] * n)
-    assert noted(sacc=4.6)["gps_wrong_at_s"] == 6.0
+    assert noted(sacc=4.6)["gps_doubtful_at_s"] == 6.0
 
 
 def _spin_up(shift, climb, velz=0.0, idle_s=5.0):

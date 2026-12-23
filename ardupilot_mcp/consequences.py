@@ -1616,7 +1616,7 @@ def link_rejections_to_wrong_gps(findings: list[Finding]) -> list[Finding]:
     upsets = [(a, b) for a, b, _, _ in _loss_of_control(findings)]
     for f in findings:
         seen = f.evidence.samples
-        t = seen.get("gps_wrong_at_s")
+        t = seen.get("gps_doubtful_at_s")
         # An antenna that no longer sees the sky goes wrong too.
         if f.check_id != "ekf" or t is None or f.explained_by or any(a <= t <= b for a, b in upsets):
             continue
