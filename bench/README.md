@@ -67,6 +67,9 @@ only then did it join the benchmark. These rows are never re-measured.
 | Batch | Code | Top-1 | Top-3 | Strict first | Strict top-3 | False criticals |
 |---|---|---|---|---|---|---|
 | 16 forum crashes, December 2026 | `638b65b` | 7 / 16 | 10 / 16 | 4 / 12 | 7 / 12 | 10 |
+| 16 forum flights, 5 of them without a fault, December 2026 | `1fb0e53` | 5 / 9 | 8 / 9 | 1 / 2 | 1 / 2 | 10 |
+
+Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
 
 ## Results
 

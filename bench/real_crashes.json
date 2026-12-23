@@ -2187,6 +2187,287 @@
      "rudder"
     ]
    ]
+  },
+  {
+   "id": "115319_0",
+   "topic_url": "https://discuss.ardupilot.org/t/115319",
+   "title": "Motors maxing out when flight",
+   "source_url": "https://drive.usercontent.google.com/download?id=1USnzdvxkFXAHN72Z7Gcxb_cTUd_A7RWJ&export=download&confirm=t",
+   "sha256": "308c82884e5117de0c7e721947984f023a9c492c3c77d9adc8872e80e2bcd111",
+   "bytes": 3043328,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Janno",
+   "label_post": "https://discuss.ardupilot.org/t/115319/19",
+   "rationale": "Severe X and Y vibration with about 13,000 clipping events upset the altitude estimate, so the copter climbed on its own in AltHold; a second helper agreed and the OP accepted that the vibration must be fixed first."
+  },
+  {
+   "id": "143910_0",
+   "topic_url": "https://discuss.ardupilot.org/t/143910",
+   "title": "Oscillations when stopping / braking in althold",
+   "source_url": "https://www.dropbox.com/scl/fi/z8uqvg9vaukmz1p619cir/2026-05-19-14-58-50.bin?rlkey=qcx3r6bb8jmr8myba0y9n9o63&dl=1",
+   "sha256": "d8e596eac42ebab84e85296b9fd564632ed7b2d0393d1d927b7baf114709c7f3",
+   "bytes": 86118400,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "tuning_oscillation",
+    "mechanical_frame"
+   ],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/143910/2",
+   "rationale": "Mechanical vibration from a flexible frame was very high and clipped the IMU, and the braking oscillation could not be tuned out on top of it; the OP agreed and is building a stiffer frame."
+  },
+  {
+   "id": "139172_0",
+   "topic_url": "https://discuss.ardupilot.org/t/139172",
+   "title": "Compass Magnetic field interference",
+   "source_url": "https://drive.usercontent.google.com/download?id=1piPZtUSEa5mY68HjKXsze9fAJDB-tiUz&export=download&confirm=t",
+   "sha256": "fa4ffc3d7b439aaa2ad7628275e4d052d5c5b4eabdcbe4fde1c6475f35698f63",
+   "bytes": 5793549,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "compass_interference",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "Matteo_Pisciotta",
+   "label_post": "https://discuss.ardupilot.org/t/139172/5",
+   "rationale": "The magnetic field at the compass followed the battery current because the batteries and power lines sat close to it, and the quadplane yawed on takeoff; moving and turning the batteries plus motor compensation reduced it.",
+   "cause": [
+    [
+     "compass",
+     "interference|unstable"
+    ],
+    [
+     "ekf",
+     "magnetometer|compass"
+    ]
+   ]
+  },
+  {
+   "id": "138125_3",
+   "topic_url": "https://discuss.ardupilot.org/t/138125",
+   "title": "GPS in RTK mode suddenly glitching",
+   "source_url": "https://www.dropbox.com/scl/fi/7u1q9l0e7sfn4xn93wdm2/2025-08-21-15-34-31.bin?rlkey=z6j00u9btd0h7931bnw220lor&dl=1",
+   "sha256": "59d12aa65728bf5cea5f00c4acf15b56eafb239ce38fb0250fa51814d1dec560",
+   "bytes": 2392064,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "gps",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "blank-supportgis",
+   "label_post": "https://discuss.ardupilot.org/t/138125/8",
+   "rationale": "The LTE antenna of the companion computer jammed the GPS, so the satellite count fell and the position glitched on the ground; a metal shield between the two antennas stopped the glitches at once."
+  },
+  {
+   "id": "107723_3",
+   "topic_url": "https://discuss.ardupilot.org/t/107723",
+   "title": "Near Crash in QHover after GPS Loss",
+   "source_url": "https://drive.usercontent.google.com/download?id=1fRAgvudlVAVAgrtM_ttrvGptkZ2tGdjx&export=download&confirm=t",
+   "sha256": "5ef1e4c43f74fcee8ff0daee3b6ccb92497d1e602a634053c65854c105721162",
+   "bytes": 119062165,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "gps",
+   "secondary": [
+    "firmware_bug"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "robertlong13",
+   "label_post": "https://discuss.ardupilot.org/t/107723/4",
+   "rationale": "The quadplane lost its GPS in flight and fell back to DCM, which cannot estimate climb rate without a GPS fix, so the climb-rate value froze and the aircraft climbed out of control; the poster traced it in the code and reproduced it."
+  },
+  {
+   "id": "133889_0",
+   "topic_url": "https://discuss.ardupilot.org/t/133889",
+   "title": "Jumps with gaining altitude when changed mode from RTL to LOITER",
+   "source_url": "https://drive.usercontent.google.com/download?id=13lfZaei71RO8Gb14TVUASrybqzKvA_tl&export=download&confirm=t",
+   "sha256": "0105d8ca4911445259b6d3fdf4199b72a2f8167a25220a7f4a7199154c2810f6",
+   "bytes": 14028800,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "ekf",
+   "secondary": [
+    "vibration"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "rmackay9",
+   "label_post": "https://discuss.ardupilot.org/t/133889/4",
+   "rationale": "Barometer interference from the propellers misled the EKF height estimate, which caused a lane switch, the vibration failsafe and climbing jumps in Loiter; a developer said so and the OP had reached the same view."
+  },
+  {
+   "id": "98076_0",
+   "topic_url": "https://discuss.ardupilot.org/t/98076",
+   "title": "EKF3 Yaw alignment on V4.4 dev brought my plane down",
+   "source_url": "http://uav.tridgell.net/GSF-failures/00000071.BIN",
+   "sha256": "1291152ff29b763e498a692cb9fdca4bd755fc3de1143094798289a3918e2786",
+   "bytes": 1568768,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "ekf",
+   "secondary": [
+    "firmware_bug"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "tridge",
+   "label_post": "https://discuss.ardupilot.org/t/98076/2",
+   "rationale": "With no compass fitted, the EKF took its yaw from the GSF estimator after launch and got it badly wrong, so attitude and heading failed and the plane crashed; the lead developer opened a bug for it."
+  },
+  {
+   "id": "144973_0",
+   "topic_url": "https://discuss.ardupilot.org/t/144973",
+   "title": "Plane enters spiral/toilet-bowl loop during roll in AutoTune (Factory PIDs)",
+   "source_url": "https://drive.usercontent.google.com/download?id=1vv30dRS_bemJAMzsmpvzKj8HTJCAGXsl&export=download&confirm=t",
+   "sha256": "eba5c7eb9aa5759984368f5fbf975721fa72c9cf36cb92ece7d874fbf1f50091",
+   "bytes": 28770304,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "handsome_shrek",
+   "label_post": "https://discuss.ardupilot.org/t/144973/6",
+   "rationale": "The aileron servo travel was set too small, so the plane had too little roll authority and kept circling the wrong way in AUTOTUNE; widening the servo range to the mechanical limit fixed it."
+  },
+  {
+   "id": "145765_0",
+   "topic_url": "https://discuss.ardupilot.org/t/145765",
+   "title": "Severe 60° Right Roll Post-Transition & Questions on V-Tail Trim Offsets (25kg Gas QuadPlane)",
+   "source_url": "https://drive.usercontent.google.com/download?id=1VDQteMTAzOhfOHTt-82HoYnHgy2t1LB0&export=download&confirm=t",
+   "sha256": "9a00576d23947eb11bdd9bc549e53f9311ef23e6983724f6226a09fa3c2e27a3",
+   "bytes": 32884242,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "mechanical_frame",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "YongUK_KIM",
+   "label_post": "https://discuss.ardupilot.org/t/145765/3",
+   "rationale": "A paper label taped on the right wing had peeled at its front edge and spoiled the airflow over the right aileron, so the quadplane rolled hard right after every transition despite full left commands."
+  },
+  {
+   "id": "106039_0",
+   "topic_url": "https://discuss.ardupilot.org/t/106039",
+   "title": "High-speed dive into the ground while in LOITER mode",
+   "source_url": "https://www.dropbox.com/scl/fi/6zy2falvq8pc0ntw3z62e/00000055.BIN?rlkey=i7c6adp17l6xnyncyk0wad67x&dl=1",
+   "sha256": "87595a4536c376cf28306b159297306df13fcf654da7def0cbbd53d9c477ece7",
+   "bytes": 46895104,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "pilot_error",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "Yuri_Rage",
+   "label_post": "https://discuss.ardupilot.org/t/106039/6",
+   "rationale": "The pitch stick was held fully nose-down for about four seconds in LOITER with stick mixing on, and the plane could not recover from the dive in the height left; a developer called it pilot error and the OP did not dispute it."
+  },
+  {
+   "id": "102748_0",
+   "topic_url": "https://discuss.ardupilot.org/t/102748",
+   "title": "Crash due to signal disconnected between Transmitter and Receiver & Failsafe Error EKF",
+   "source_url": "https://drive.usercontent.google.com/download?id=12gkJ_yxocFD2NyMTd616HnOSpBeUMk7G&export=download&confirm=t",
+   "sha256": "4a36e71c317746c68a131c374f0667f728d407cde8dbe5f627f54783738b4511",
+   "bytes": 1609728,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "pilot_error",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "Yuri_Rage",
+   "label_post": "https://discuss.ardupilot.org/t/102748/5",
+   "rationale": "The arm/disarm switch was toggled at height, which stopped the motors and dropped the hexacopter; the log showed no RC signal loss before it, and the OP said that was correct, although he went on asking about signal loss.",
+   "cause": [
+    [
+     "events|config|param_audit",
+     "disarmed in flight \\(RC"
+    ]
+   ]
+  },
+  {
+   "id": "134726_5",
+   "topic_url": "https://discuss.ardupilot.org/t/134726",
+   "title": "5 inch quad initial tuning",
+   "source_url": "https://drive.usercontent.google.com/download?id=1ZCc1n3CZAzjLEffzR9mMUNw5yDf-2rbp&export=download&confirm=t",
+   "sha256": "07dcfd114d71e1edce0d92cb12ddaf73f781df874b219d2f86d5ebdd4c4edb6f",
+   "bytes": 2961408,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/134726/6",
+   "rationale": "The OP thought he heard oscillation while tuning, but the developer found none in pitch or roll and had already called the attitude control excellent; the OP carried on with a long flight and called control precise, while still asking about oscillation on throttle punches."
+  },
+  {
+   "id": "107914_0",
+   "topic_url": "https://discuss.ardupilot.org/t/107914",
+   "title": "Quad-Plane Throttle Dropped Out During Transition",
+   "source_url": "https://drive.usercontent.google.com/download?id=1yGbqi2nn0gMwpWaJ009WmmyKQWtYqkvw&export=download&confirm=t",
+   "sha256": "665686314d2acfde4f84cad6087316a0ad24c63636c3c83be6125d7e002dd1c4",
+   "bytes": 70048487,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "hatnac",
+   "label_post": "https://discuss.ardupilot.org/t/107914/2",
+   "rationale": "The throttle drop right after the transition was the normal height controller reacting to excess altitude; the OP said that made sense and later that they had found nothing wrong."
+  },
+  {
+   "id": "145690_12",
+   "topic_url": "https://discuss.ardupilot.org/t/145690",
+   "title": "Unexpected \"Landing\" voice triggered mid-flight",
+   "source_url": "https://drive.usercontent.google.com/download?id=1Q6UmtdmwmqKySEGBCNfvHExMNuPWz_jq&export=download&confirm=t",
+   "sha256": "5b3dbe108815822dc914880330c0f356f08f47d66824cd35a80351b259fc0997",
+   "bytes": 72581120,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Rolf",
+   "label_post": "https://discuss.ardupilot.org/t/145690/4",
+   "rationale": "The transmitter announced Landing in mid-flight, but a developer read the log and called the flight uneventful, pointing to the transmitter's scripts; the OP also found nothing in the log."
+  },
+  {
+   "id": "126872_5",
+   "topic_url": "https://discuss.ardupilot.org/t/126872",
+   "title": "Is my drone resonating too much?",
+   "source_url": "https://drive.usercontent.google.com/download?id=1ksxWT2bZlSiBoIP-__Okaldt4NfHmeJ_&export=download&confirm=t",
+   "sha256": "50046fa5760723f8bfec553c6808a704f0ca71acf29a615fa027644e3c73e47c",
+   "bytes": 1495040,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/126872/6",
+   "rationale": "The flight after the rate gains had been lowered: the helper said the motor outputs now look good, and the OP moved on to the notch filter."
+  },
+  {
+   "id": "118420_6",
+   "topic_url": "https://discuss.ardupilot.org/t/118420",
+   "title": "Recommended logging settings for HNTCH and ACRO PID tuning",
+   "source_url": "https://drive.usercontent.google.com/download?id=1VaM16qo0h9uKdAoUsu8T7AIevRMtrb93&export=download&confirm=t",
+   "sha256": "7b15aac78d5f0d8fb0f0e193ab51a21111a8837f27c1af6f348497563d3eb827",
+   "bytes": 10223616,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "andyp1per",
+   "label_post": "https://discuss.ardupilot.org/t/118420/7",
+   "rationale": "A logging-settings question with a flight log that the developer said looks OK; the complaint came from the web filter tool, not from the aircraft."
   }
  ]
 }
