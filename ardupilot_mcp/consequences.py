@@ -320,10 +320,10 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             if not m0 - THRUST_LOSS_LEAD_S <= t <= last or m.title in f.explained_by:
                 continue
             f.explained_by.append(m.title)
-            lost = "the heading" if f.check_id == "motors" else "the attitude"
+            what = "the heading" if f.check_id == "motors" else "the attitude"
             when = f"had begun {t - m0:.1f} s before" if t - m0 >= 0.05 else "began at the same moment"
             f.explanation += (
-                f" The thrust loss {when} (see the thrust-loss finding): {lost} "
+                f" The thrust loss {when} (see the thrust-loss finding): {what} "
                 "was lost because that motor stopped producing its share of thrust."
             )
     return findings
