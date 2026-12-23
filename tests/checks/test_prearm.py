@@ -267,12 +267,17 @@ def test_what_the_firmware_gives_up_in_flight_is_told():
     text = "PrecLand: Target Lost"
     assert _in_flight_titles((30, text)) == [f"In-flight note: {text}"]
     assert _in_flight_titles((3, text)) == []  # on the ground it changes nothing
+    assert _in_flight_titles((30, "No Crash Detected!")) == []
 
 
 def test_a_long_list_of_startup_lines_does_not_hide_one_in_flight():
     ground = [(1 + i / 10, f"PreArm: problem number {i}") for i in range(8)]
     titles = _in_flight_titles(*ground, (30, "Parachute: Released"))
     assert titles[-1] == "In-flight note: Parachute: Released" and len(titles) == 7
+    routine = [
+        (20 + i, f"IMU0 fast fifo reset {i}") for i in range(4)
+    ]  # says nothing about the flight's course
+    assert len(_in_flight_titles(*ground, *routine)) == 6
 
 
 def test_a_refused_mode_with_its_error_record_is_left_to_the_events_check():

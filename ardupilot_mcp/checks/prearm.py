@@ -114,8 +114,8 @@ _PUT_AWAY = re.compile(
     re.IGNORECASE,
 )
 
-# Maximum number of findings emitted for the lines on the ground, and again for those in flight; if more distinct
-# notable lines exist we emit this many and note the overflow on the last finding.
+# Maximum number of findings emitted, and again for the IN_FLIGHT_TOKENS lines that come after them; if more distinct
+# notable lines exist we note the overflow on the last finding.
 MAX_FINDINGS = 6
 
 # Matches an 8-hex-digit token (board id / silicon serial words).
@@ -148,6 +148,11 @@ def _is_routine(low: str) -> bool:
 def _in_flight(log: FlightLog, text: str, ts: float | None) -> bool:
     airborne = log.flying_mask(np.array([ts])) if ts is not None else None
     return airborne is not None and bool(airborne[0]) and not _is_arming_failure(text.strip().lower())
+
+
+def _gives_up(low: str) -> bool:
+    # Plane also says "No Crash Detected!".
+    return any(tok in low for tok in IN_FLIGHT_TOKENS) and not low.startswith("no ")
 
 
 def _is_notable(low: str) -> bool:
@@ -187,11 +192,10 @@ class StartupMessagesCheck(Check):
             return []
 
         total = len(notable)
-        # A long list of startup lines must not push out what the firmware said in the air.
+        # A long list of startup lines must not push out what the firmware gave up in the air.
         up = [_in_flight(log, text, ts) for text, ts, _ in notable]
-        kept = [
-            i for side in (False, True) for i in [k for k, u in enumerate(up) if u == side][:MAX_FINDINGS]
-        ]
+        gave_up = [i for i, (text, _, _) in enumerate(notable) if up[i] and _gives_up(text.lower())]
+        kept = {*range(total)[:MAX_FINDINGS], *gave_up[:MAX_FINDINGS]}
         capped = [(*notable[i], up[i]) for i in sorted(kept)]
         findings: list[Finding] = []
         arms = _arm_times(log)
@@ -254,9 +258,7 @@ class StartupMessagesCheck(Check):
             if not stripped:
                 continue
             low = stripped.lower()
-            if not _is_notable(low) and not (
-                any(tok in low for tok in IN_FLIGHT_TOKENS) and _in_flight(log, stripped, ts)
-            ):
+            if not _is_notable(low) and not (_gives_up(low) and _in_flight(log, stripped, ts)):
                 continue
             if verdict_for(stripped) is not None:
                 continue  # reported by the firmware-verdicts check

@@ -134,7 +134,7 @@ PLANE_LEAN_DEG = 30.0
 # gone within REZERO_S at a speed nothing falls with is that, and the fall itself cannot be read from it.
 REZERO_S = 0.5
 # Design choice: whoever commands a mode again within CONTEST_S of the pilot leaving it, CONTEST_S or less after commanding it
-# the first time, is working against the pilot. Of 783 forum logs with 87 where the ground station changed the mode in flight
+# the first time, is working against the pilot. Of 783 forum logs, 146 with a mode commanded from outside,
 # this happened in 43291_0 alone, twice: the pilot left LAND after 0.1 and 3.3 s, and it came back after 2.0 and 1.7 s. The next
 # nearest is 69983_0 (5.6 and 4.4 s), then 111627_2, a normal flight (20 and 7.1 s).
 CONTEST_S = 5.0
@@ -735,7 +735,7 @@ class EventsCheck(Check):
                 "Besides the mode switch, these were asked for in flight (seconds): "
                 + "; ".join(lines[:COMMAND_LINES])
                 + (f"; and {more} other kind(s)" if more > 0 else "")
-                + ". A switch nobody meant to move shows here too.",
+                + ". HIGH is the position that turns most functions on. A switch nobody meant to move shows here too.",
                 time_start_s=given[0][0],
                 time_end_s=given[-1][0],
                 message_types=[
@@ -1121,7 +1121,8 @@ def _stood_through(log: FlightLog, t: float, tb: np.ndarray, alt: np.ndarray, ar
     height = float(np.interp(t, tb, alt))
     if least < FELL_ACC or height - float(np.interp(armed, tb, alt)) >= DISARM_MIN_HEIGHT_M:
         return False
-    if height - float(np.min(fell_to)) >= STOOD_DROP_M:
+    # Plane sets its barometric height to zero as it disarms, so a drop says nothing there.
+    if log.meta.vehicle_kind != "plane" and height - float(np.min(fell_to)) >= STOOD_DROP_M:
         return False
     tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
     around = speed[np.abs(tg - t) <= 1.0]

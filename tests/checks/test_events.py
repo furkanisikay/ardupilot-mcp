@@ -704,4 +704,5 @@ def test_a_disarm_whose_motors_carried_nothing_was_on_the_ground():
     assert found(force=1.0)  # it fell, from half a metre
     assert found(drop=3.0) and found(speed=15.0) and found(height=30.0)
     assert not found(gps=False) and found(gps=False, kind="plane")  # a wing carries the plane
+    assert not found(drop=3.0, kind="plane")  # Plane sets its height to zero as it disarms
     assert found(hz=5.0)  # too few samples to see a short fall
