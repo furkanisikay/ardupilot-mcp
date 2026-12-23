@@ -187,7 +187,7 @@ LAND_ALOFT_M = 10.0
 LAND_FALL_M, LAND_FALL_S = 3.0, 10.0
 HAND_MODES = {0, 1}  # STABILIZE and ACRO: the collective follows the stick
 AUTOROTATE = 26  # Copter mode: it lowers the collective on purpose
-EV_ARMED, EV_DISARMED, EV_LAND_COMPLETE = 10, 11, 18  # LogEvent, AP_Logger.h
+EV_DISARMED, EV_LAND_COMPLETE = 11, 18  # LogEvent, AP_Logger.h
 LANDED_ALOFT_TITLE = "Landing detected in the air"
 COLLECTIVE_FLOOR_TITLE = "Lowest collective in flight set above the hover collective"
 # The same floor had other names before 4.2: H_COL_MID in 4.0 and 4.1, H_LAND_COL_MIN (a tenth of a percent of the travel) up to
@@ -699,8 +699,8 @@ def _collective_floor(log: FlightLog) -> list[Finding]:
                 if held_s >= FLOOR_HELD_S
                 else ""
             )
-            + " Above the floor it cannot descend, whatever the controller asks for, and it can shut its controls down as landed "
-            "while it is in the air.",
+            + " With that floor it does not come down when the controller asks for it, and it can relax its roll and pitch control as if "
+            "landed while it is in the air.",
             recommendation="Set the blades with a pitch gauge. "
             + (
                 "H_COL_LAND_MIN belongs a little below zero degrees, well under the hover collective."
@@ -852,8 +852,8 @@ def _lean_limit(log: FlightLog) -> list[Finding]:
             Severity.WARN,
             f"{LEAN_LIMIT_TITLE}: {name} is {limits[name]:g} deg",
             f"For {run.duration_s:.0f} s on end in AUTO, GUIDED or RTL the lean target stood at the {limits[name]:g} deg limit while the "
-            f"position controller asked for {want:.1f} m/s and the craft flew {got:.1f} (PSCN, PSCE, ATT). At that lean the "
-            "drag, or a headwind, takes all the push there is, so it cannot get faster.",
+            f"position controller asked for {want:.1f} m/s and the craft flew {got:.1f} (PSCN, PSCE, ATT). That lean gives "
+            "all the push it gets: the craft gains speed slowly and stops gaining where drag or a headwind equals it.",
             recommendation=f"Raise {name} if the frame and its power margin allow a steeper lean (the default is 30 deg), or set the "
             "route speed to what it can reach.",
             time_start_s=run.start_s,

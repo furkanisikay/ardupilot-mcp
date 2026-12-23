@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.param_audit import COLLECTIVE_ANGLE_TITLE, FLYBAR_TITLE, ParamAuditCheck
+from ardupilot_mcp.checks.param_audit import (
+    COLLECTIVE_ANGLE_TITLE,
+    COLLECTIVE_FLOOR_TITLE,
+    FLYBAR_TITLE,
+    ParamAuditCheck,
+)
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -487,6 +492,121 @@ def test_collective_blade_angles_left_at_their_defaults():
     assert (
         "refuses to arm" not in found(-80.0, 90.0, ARMING_CHECK=8.0)[0].explanation
     )  # it only compares the defaults
+
+
+def _heli(msgs, **params):
+    angles = {"H_COL_ANG_MIN": -10.0, "H_COL_ANG_MAX": 12.0, "H_COL_LAND_MIN": -2.0}
+    log = make_flight_log(
+        {"EV": [{"TimeUS": 0, "Id": 10}]} | msgs,
+        params={k: v for k, v in (angles | params).items() if v is not None},
+        vehicle_kind="heli",
+    )
+    return ParamAuditCheck().run(log)
+
+
+def test_a_collective_floor_above_the_hover_collective():
+    def found(collective=0.5, mode=0, speed=0.5, sink=0.0, seconds=60, **params):
+        n = seconds * 10
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=[collective] * n, Alt=[90 - sink * i / 10 for i in range(n)]),
+            "GPS": build_series(0.0, 5.0, Spd=[speed] * (n // 2), Status=[3] * (n // 2)),
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        }
+        return [f for f in _heli(msgs, **params) if f.title.startswith(COLLECTIVE_FLOOR_TITLE)]
+
+    old = {
+        "H_COL_ANG_MIN": None,
+        "H_COL_ANG_MAX": None,
+        "H_COL_MIN": 1300.0,
+        "H_COL_MAX": 1800.0,
+        "H_COL_MID": 1627.0,
+    }
+    (f,) = found(**old)  # forum log 68137_0, flown by hand
+    assert f.severity == Severity.CRITICAL and "H_COL_MID is 1627" in f.title and "65%" in f.explanation
+    assert "median of 50%" in f.explanation
+    (f,) = found(mode=5, **old)  # and in Loiter, as 75270_0
+    assert "For 60 s in such a mode" in f.explanation
+    assert found(collective=0.4, H_COL_ANG_MIN=None, H_LAND_COL_MIN=450.0)[0].title.endswith(
+        "H_LAND_COL_MIN is 450"
+    )  # up to 3.6
+    assert found(H_COL_LAND_MIN=3.0)
+    assert not found() and not found(mode=5)  # the floor is 36% of the travel
+    assert not found(collective=0.7, **old)
+    assert not found(mode=5, sink=1.0, **old)  # a descent
+    assert not found(mode=5, speed=8.0, **old)  # no floor in forward flight
+    assert not found(mode=26, **old)  # Autorotate lowers the collective on purpose
+    assert not found(mode=5, seconds=8, **old)
+
+
+def test_a_helicopter_that_takes_itself_for_landed_in_the_air():
+    def found(height=38.0, falls=15.0, disarmed=None):
+        alt = [height - falls * (i >= 310) for i in range(600)]
+        events = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 30e6, "Id": 18}]
+        if disarmed:
+            events.append({"TimeUS": disarmed * 1e6, "Id": 11})
+        msgs = {"CTUN": build_series(0.0, 10.0, ThO=[0.5] * 600, Alt=alt), "EV": events}
+        return [f for f in _heli(msgs) if f.title.startswith("Landing detected in the air")]
+
+    (f,) = found()  # forum log 143468_0, in RTL
+    assert f.severity == Severity.CRITICAL and "38 m up" in f.title and "H_COL_LAND_MIN -2" in f.explanation
+    assert not found(height=5.0) and not found(falls=0.5)
+    assert not found(disarmed=30.1)  # disarming logs a landing of its own
+
+
+def test_a_rotor_that_slows_as_the_collective_rises():
+    def found(low, high, mode=1.0, runup=True, **params):
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=[0.35] * 300 + [0.75] * 300, Alt=[20.0] * 600),
+            "RPM": build_series(0.0, 10.0, rpm1=[low] * 300 + [high] * 300),
+            "EV": [{"TimeUS": 0, "Id": 10}, *([{"TimeUS": 1e6, "Id": 58}] if runup else [])],
+        }
+        found = _heli(msgs, H_RSC_MODE=mode, H_RSC_GOV_RPM=1500.0, H_RSC_GOV_RANGE=100.0, **params)
+        return [f for f in found if f.title.startswith("Rotor speed not held")]
+
+    (f,) = found(1260.0, 980.0)  # forum log 129104_0
+    assert f.severity == Severity.WARN and "from 1260 to 980 rpm" in f.title
+    assert "30-40% collective" in f.explanation and "transmitter channel" in f.explanation
+    (f,) = found(1300.0, 1290.0, mode=4.0)  # forum log 111928_0: the governor never took over
+    assert "governor set to 1500 rpm" in f.title
+    assert not found(1300.0, 1290.0, mode=2.0)  # H_RSC_GOV_RPM is not used
+    assert not found(1505.0, 1495.0, mode=4.0)
+    assert not found(1260.0, 1180.0) and not found(980.0, 1260.0)
+    assert not found(1260.0, 980.0, runup=False)
+
+
+def test_helicopter_autotune_past_its_frequency_limit():
+    def found(text, **params):
+        msgs = {"MSG": [{"TimeUS": 94e6, "Message": text}]}
+        return [f for f in _heli(msgs, **params) if "frequency range" in f.title]
+
+    (f,) = found("AutoTune: Exceeded frequency range", AUTOTUNE_FRQ_MAX=70.0)  # forum log 91915_0
+    assert f.severity == Severity.WARN and "AUTOTUNE_FRQ_MAX 70" in f.title
+    assert not found("AutoTune: Max Gain Determination Failed")
+
+
+def test_a_lean_limit_that_holds_the_speed_down():
+    def found(lean=15.0, asked=16.0, flown=13.0, mode=3, limit=None, kind="heli"):
+        n = 300
+        msgs = {
+            "ATT": build_series(0.0, 10.0, DesRoll=[0.0] * n, DesPitch=[-lean] * n),
+            "PSCN": build_series(0.0, 10.0, DVN=[asked] * n, VN=[flown] * n),
+            "PSCE": build_series(0.0, 10.0, DVE=[0.0] * n, VE=[0.0] * n),
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params=limit or {"ANGLE_MAX": 1500.0}, vehicle_kind=kind)
+        return [f for f in ParamAuditCheck().run(log) if f.title.startswith("Lean angle limit")]
+
+    (f,) = found()  # forum log 132302_0
+    assert f.severity == Severity.WARN and f.title.endswith("ANGLE_MAX is 15 deg")
+    assert "asked for 16.0 m/s and the craft flew 13.0" in f.explanation
+    assert found(kind="copter", limit={"ATC_ANGLE_MAX": 15.0})[0].title.endswith("ATC_ANGLE_MAX is 15 deg")
+    assert found(limit={"ANGLE_MAX": 3000.0, "PSC_ANGLE_MAX": 15.0})[0].title.endswith(
+        "PSC_ANGLE_MAX is 15 deg"
+    )
+    assert not found(lean=12.0) and not found(flown=15.5)
+    assert not found(flown=20.0)  # blown along faster than asked
+    assert not found(mode=5) and not found(kind="plane")
 
 
 def test_custom_mounting_angle_that_the_firmware_ignores():
