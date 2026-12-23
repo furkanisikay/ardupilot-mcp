@@ -687,3 +687,42 @@ def test_a_gps_unit_that_stops_in_a_loss_of_control_is_not_the_cause():
     link_faults_to_stopped_unit([_att(10.0, 15.0), unit, ekf])
     assert unit.severity == Severity.WARN and "did not cause it" in unit.explanation
     assert ekf.explained_by == []
+
+
+def test_rejections_as_the_gps_fix_is_lost_name_the_gps():
+    # Forum log 140808_0: the velocity ratio rose 1 s before the receiver reported the lost fix.
+    from ardupilot_mcp.consequences import link_velocity_rejections_to_gps_loss
+
+    def explained(t, *others):
+        gps = make_finding(
+            "gps",
+            Severity.CRITICAL,
+            "GPS lost 3D fix during the flight",
+            "x",
+            time_start_s=76.3,
+            time_end_s=100.0,
+        )
+        ekf = make_finding("ekf", Severity.CRITICAL, "EKF velocity variance (SV)", "x.", time_start_s=t)
+        link_velocity_rejections_to_gps_loss([ekf, gps, *others])
+        return bool(ekf.explained_by)
+
+    assert explained(75.3) and explained(77.0) and not explained(60.0)
+    tumble = make_finding(
+        "attitude", Severity.CRITICAL, "Attitude tracking failure (roll)", "x", time_start_s=75.0
+    )
+    assert not explained(75.3, tumble)
+
+
+def test_a_flight_stick_that_disarmed_the_vehicle_puts_its_switch_first():
+    # Forum log 144992_0: RC4_OPTION 153 on the yaw stick.
+    from ardupilot_mcp.checks.config import STICK_ARM_TITLE
+    from ardupilot_mcp.consequences import link_disarm_to_stick_switch
+
+    def run(severity):
+        setup = make_finding("config", Severity.WARN, STICK_ARM_TITLE, "x.")
+        disarm = make_finding("events", severity, "Disarmed in flight (RC switch)", "x.", time_start_s=176.0)
+        link_disarm_to_stick_switch([disarm, setup])
+        return setup.severity, setup.evidence.time_start_s, disarm.explained_by
+
+    assert run(Severity.CRITICAL) == (Severity.CRITICAL, 176.0, [STICK_ARM_TITLE])
+    assert run(Severity.INFO) == (Severity.WARN, None, [])

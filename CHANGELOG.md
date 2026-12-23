@@ -830,6 +830,8 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- An EKF rejection that begins as the GPS fix is lost names the GPS. An arm/disarm switch on a flight stick that did
+  disarm the vehicle in the air is CRITICAL and comes before the disarm.
 - `ekf`: a compass variance names a velocity or position rejection only when it was high in the 10 s before it.
 - `power`: a sudden voltage drop with a current surge, or after the vehicle had already tipped past 60 degrees, is a WARN.
   `events`: so is an EKF failsafe before the takeoff. `motors`: the tip-over test takes the peak rate, and a yaw imbalance
