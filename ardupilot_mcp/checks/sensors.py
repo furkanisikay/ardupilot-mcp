@@ -851,16 +851,19 @@ def _failed_accel_finding(log: FlightLog, shift: Finding | None) -> Finding | No
     flying = log.flying_mask(edges[:-1])
     if flying is None:
         return None
+    flying = flying & (
+        edges[:-1] < _lean_lost(log)
+    )  # what units read in a crash says nothing about the flight
     steps = {i: _step_medians(t, xyz, edges) for i, (t, xyz) in units.items()}
     apart = []
     for a in steps:
         for b in steps:
             if a < b:
-                gap = np.where(flying, np.nan_to_num(np.linalg.norm(steps[a] - steps[b], axis=0)), 0.0)
-                apart += [
-                    (r.start_s, a, b, r)
-                    for r in intervals_above(edges[:-1], gap, ACCEL_APART_MS2, ACCEL_APART_S)
-                ]
+                gap = np.nan_to_num(np.linalg.norm(steps[a] - steps[b], axis=0))
+                for r in intervals_above(edges[:-1], gap, ACCEL_APART_MS2, ACCEL_APART_S):
+                    aloft = flying & (edges[:-1] >= r.start_s) & (edges[:-1] <= r.end_s)
+                    if np.count_nonzero(aloft) * GYRO_STEP_S >= ACCEL_APART_S:
+                        apart.append((r.start_s, a, b, r))
     if not apart:
         return None
     _, a, b, run = min(apart, key=lambda x: x[0])
@@ -875,7 +878,7 @@ def _failed_accel_finding(log: FlightLog, shift: Finding | None) -> Finding | No
     return make_finding(
         SensorsCheck.id,
         Severity.INFO if core is None else Severity.WARN,
-        f"Accelerometer of IMU{bad} failed in flight",
+        f"Accelerometer of IMU{bad} failed",
         f"From t={run.start_s:.1f}s the accelerometer of IMU{bad} read {', '.join(f'{v:.0f}' for v in reading[bad])} m/s^2 on X, Y and Z "
         f"for {run.duration_s + GYRO_STEP_S:.0f} s, while IMU{good} read {', '.join(f'{v:.0f}' for v in reading[good])} m/s^2. Both are fixed to one "
         "board, so they have to agree; the firmware refuses to arm from a difference of 0.75 m/s^2 on (ARMING_ACCTHRESH). "

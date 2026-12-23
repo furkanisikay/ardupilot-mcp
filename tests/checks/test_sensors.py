@@ -609,7 +609,7 @@ def test_an_airspeed_that_jumps_while_the_ground_speed_stays():
     assert not _plane_airspeed(rush, ground=rush)  # the GPS sees it too
 
 
-def _accels(*units, params=None):
+def _accels(*units, params=None, lean=lambda t: 0.0):
     """Copter in flight at 10 Hz for 20 s; each unit is a function time -> (x, y, z) in m/s^2."""
     recs = [
         {"TimeUS": i * 100_000, "I": n, "AccX": a[0], "AccY": a[1], "AccZ": a[2]}
@@ -618,7 +618,16 @@ def _accels(*units, params=None):
         for a in [unit(i / 10)]
     ]
     log = make_flight_log(
-        {"IMU": recs, "EV": [{"TimeUS": 0, "Id": 10}]},
+        {
+            "IMU": recs,
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "ATT": build_series(
+                0.0,
+                10.0,
+                Roll=[lean(i / 10) for i in range(200)],
+                **dict.fromkeys(("DesRoll", "Pitch", "DesPitch"), [0.0] * 200),
+            ),
+        },
         params={"EK3_ENABLE": 1.0, "EK3_IMU_MASK": 3.0} | (params or {}),
         vehicle_kind="copter",
     )
@@ -634,10 +643,11 @@ def test_an_accelerometer_that_fails_in_flight():
         return (8.0, 7.0, -17.0) if t >= 10 else good(t)
 
     (f,) = _accels(good, bad)
-    assert (f.title, f.severity) == ("Accelerometer of IMU1 failed in flight", Severity.WARN)
+    assert (f.title, f.severity) == ("Accelerometer of IMU1 failed", Severity.WARN)
     assert f.evidence.time_start_s == 10.0 and f.evidence.samples["ekf_core"] == 1
     (f,) = _accels(good, good, bad)  # 128352_0: no core runs on the third unit
     assert f.severity == Severity.INFO and "ekf_core" not in f.evidence.samples
     assert not _accels(good, bad, params={"INS_USE2": 0.0})
     assert not _accels(good, lambda t: bad(t) if t < 12 else good(t))  # a knock
     assert not _accels(bad, bad) and not _accels(bad)
+    assert not _accels(good, bad, lean=lambda t: 120.0 if t >= 9 else 0.0)  # 81739_0: after control was lost
