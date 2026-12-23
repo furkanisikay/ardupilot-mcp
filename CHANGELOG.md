@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `baro` (Copter): **a barometer altitude that jumps as the propellers spin up**: at take-off it moves 6 m or more while the GPS altitude
+  stays. A warning when the height the autopilot flies on follows, else a note (forum logs 133891, 133889, 142695).
 - `config`: **settings the firmware's own arming checks refuse, found on a craft that flew with them**, as notes: one switch function on two
   channels, FS_THR_VALUE at the throttle stick's lowest position or under 910 (Copter, heli), and a QuadPlane with Q_ASSIST_SPEED left at 0,
   whose lift motors do not help it out of a stall (forum logs 144295, 105481, 57706).
@@ -679,6 +681,10 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `gps`: **a GPS altitude and a barometer that move apart no longer put the blame on the GPS** unless the receiver doubted itself in that
+  time (speed accuracy worse than 1.5 m/s, EKF3's limit) or, without that figure in the log, its position jumped. Otherwise the finding is called "altitude and the barometer moved apart", says
+  that the log does not tell which one was wrong, and sends you to the barometer first (forum logs 85880, 134825). It is critical only when
+  the EKF took its height from a receiver that doubted itself.
 - `motors`: a yaw spin the craft came back from and flew on for a minute or more is a warning and names no motor (forum log 54786).
 - `vibration`: a log with tens of thousands of messages is read in seconds instead of minutes (forum log 96429).
 - An attitude loss is no longer blamed on a thrust loss that began minutes before it and had stopped in between (forum log 144361).

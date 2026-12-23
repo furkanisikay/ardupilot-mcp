@@ -774,3 +774,43 @@ def test_a_lost_fix_the_flight_depended_on_stays_critical():
     assert _lost_fix(2, err_s=22.0) == {Severity.CRITICAL}  # 113381_0: the EKF failsafe acted
     assert _lost_fix(2, err_s=18.0) == {Severity.CRITICAL}  # it acted just before the fix went
     assert _lost_fix(2, reason=6) == {Severity.CRITICAL}  # and chose the mode the loss was flown in
+
+
+def _apart(sacc, *, gps_step=0.0, baro_step=0.0, jump_deg=0.0, params=None):
+    """60 s of flight in which one altitude climbs away between 20 s and 28 s."""
+    n = 300
+    ramp = np.clip((np.arange(n) / 5.0 - 20.0) / 8.0, 0.0, 1.0)
+    gps = build_series(
+        0.0, 5.0, Status=[3] * n, NSats=[12] * n, HDop=[0.8] * n, Alt=list(100 + gps_step * ramp)
+    )
+    for r, lat in zip(gps, 40 + jump_deg * (ramp > 0.5), strict=True):
+        r.update(Lat=float(lat), Lng=30.0, Spd=0.0, GCrs=0.0)
+    baro = build_series(0.0, 5.0, Alt=list(baro_step * ramp))
+    msgs = {"GPS": gps, "BARO": baro, "EV": [{"TimeUS": 0, "Id": 10}]}
+    if sacc is not None:
+        msgs["GPA"] = build_series(
+            0.0, 5.0, Delta=[200.0] * n, SAcc=list(np.where(ramp > 0.1, sacc, min(sacc, 0.3)))
+        )
+    findings = GpsCheck().run(make_flight_log(msgs, params=params))
+    return [f for f in findings if "the barometer" in f.title]
+
+
+def test_a_receiver_that_doubted_itself_is_named_for_an_altitude_that_ran_away():
+    [f] = _apart(5.0, gps_step=80.0)
+    assert (f.severity, f.title) == (Severity.WARN, "GPS altitude ran away from the barometer")
+    assert "its own speed accuracy at 5.0 m/s" in f.explanation
+    assert _apart(5.0, gps_step=80.0, params={"EK3_SRC1_POSZ": 3})[0].severity == Severity.CRITICAL
+    assert _apart(5.0, gps_step=20.0) == []
+
+
+def test_a_barometer_that_moves_away_from_a_good_receiver_does_not_blame_the_gps():
+    # Forum logs 85880_0 (barometer under tape, SAcc 1.2 at worst) and 134825_0 (0.4).
+    [f] = _apart(1.2, baro_step=80.0, params={"EK3_SRC1_POSZ": 3})
+    assert (f.severity, f.title) == (Severity.WARN, "GPS altitude and the barometer moved apart")
+    assert "does not say which" in f.explanation and "Check the barometer" in f.recommendation
+    assert "receiver:" not in f.recommendation
+    for unknown in (None, 0.0):  # no GPA, or zeros as old builds log it (33955_0)
+        [f] = _apart(unknown, baro_step=80.0)
+        assert f.title.endswith("moved apart") and "no accuracy from the receiver" in f.explanation
+        [f] = _apart(unknown, gps_step=80.0, jump_deg=1e-4)
+        assert f.title.endswith("ran away from the barometer") and "stepped 11 m" in f.explanation

@@ -117,3 +117,52 @@ def test_plane_barometer_with_a_usual_pressure_error_is_clean():
 
 def test_copter_is_not_judged_by_its_airspeed():
     assert BaroThrustCheck().run(_transition(0.75, kind="copter")) == []
+
+
+def _take_off(
+    baro_jump: float,
+    *,
+    ekf_follows: bool = True,
+    climb: float = 1.0,
+    ground_drift: float = 0.0,
+    start: float = 0.0,
+):
+    """On the ground until 10 s, then a hover; the barometer reads ``baro_jump`` off from the spin-up for 5 s."""
+    n = 300  # 30 s at 10 Hz
+    t = np.arange(n) / 10.0
+    height = climb * np.clip((t - 10.0) / 2.0, 0.0, 1.0)
+    jump = np.where((t >= 10.0) & (t < 15.0), baro_jump, 0.0)
+    msgs = {
+        "GPS": build_series(
+            0.0, 10.0, Alt=list(100 + height + ground_drift * np.minimum(t, 10.0)), Status=[3] * n
+        ),
+        "BARO": build_series(0.0, 10.0, Alt=list(height + jump)),
+        "CTUN": build_series(
+            0.0,
+            10.0,
+            ThO=list(np.where(t >= 10.0, 0.3, 0.0)),
+            Alt=list(height + (jump if ekf_follows else 0.0)),
+        ),
+        "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 10_000_000, "Id": 28}],
+    }
+    for name in ("GPS", "BARO", "CTUN"):
+        msgs[name] = msgs[name][round(start * 10) :]
+    return BaroThrustCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+
+
+def test_a_barometer_that_jumps_at_take_off_warns_when_the_height_follows():
+    # Forum logs 133891_1 (up 7 m on a whoop) and 142695_2 (down 12 m).
+    for jump in (8.0, -12.0):
+        [f] = _take_off(jump)
+        assert (f.severity, f.title) == (Severity.WARN, "Barometer altitude jumped as the propellers spun up")
+        assert abs(f.evidence.samples["barometer_moved_m"] - jump) < 1.5
+        assert abs(f.evidence.time_start_s - 10.0) < 0.5
+    [f] = _take_off(-9.0, ekf_follows=False)  # 133248_0: the EKF took its height from the GPS
+    assert f.severity == Severity.INFO
+
+
+def test_a_usual_take_off_or_a_drifting_gps_is_no_barometer_jump():
+    assert _take_off(-4.0) == []  # the ground effect EKF3 allows for
+    assert _take_off(0.0, climb=30.0) == []  # a fast climb moves both
+    assert _take_off(8.0, ground_drift=1.0) == []  # the GPS altitude was not steady before take-off
+    assert _take_off(8.0, start=8.5) == []  # half a second of ground is no reference (126872_5)

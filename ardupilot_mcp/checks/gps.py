@@ -46,7 +46,16 @@ from ..ardupilot_meta import COPTER_MODES
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .ekf import EKF_CHECK_LAG_S, EKF_CHECK_SUBSYS, FALLBACK_MSG, PREFERRED_MSG, SPEED_ACC_BAD, WARN_RATIO
+from .ekf import (
+    EKF_CHECK_LAG_S,
+    EKF_CHECK_SUBSYS,
+    FALLBACK_MSG,
+    GPS_STEP_M,
+    PREFERRED_MSG,
+    SPEED_ACC_BAD,
+    WARN_RATIO,
+    gps_position_step,
+)
 from .rcin import FLEW_ON_S, flew_on_after
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
 
@@ -158,10 +167,15 @@ VZ_LAG_WARN_S = 0.3  # every qualifying window shows at least this lag
 
 VZ_LAG_TITLE = "vertical velocity lags its altitude"
 ALT_RUNAWAY_TITLE = "altitude ran away from the barometer"
+ALT_APART_TITLE = "altitude and the barometer moved apart"
 # GPS altitude against the barometer: with a 3D fix, the difference between them moves by this much in
 # this time,
 # for at least LOSS_MIN_DURATION_S, and no other receiver moves with this one (then the barometer is wrong).
 ALT_RUNAWAY_M, ALT_RUNAWAY_WINDOW_S = 40.0, 10.0
+# The receiver is named as the wrong one only when it doubted itself then: EKF3 stops calling the GPS speed accuracy
+# good above this (m/s, sAccFilterState2 in NavEKF3_core::calcGpsGoodForFlight, AP_NavEKF3_VehicleStatus.cpp,
+# Copter-4.6.3), or, when it logs no accuracy, when its position stepped GPS_STEP_M past its own speed. https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_NavEKF3/AP_NavEKF3_VehicleStatus.cpp
+ALT_DOUBT_SACC = 1.5
 
 
 # A receiver that sends nothing for GPS_TIMEOUT_MS is logged once with no fix and no satellites (AP_GPS.cpp
@@ -650,48 +664,82 @@ class GpsCheck(Check):
         ivs = intervals_above(t, moved, ALT_RUNAWAY_M)
         start = max(float(t[k]) - ALT_RUNAWAY_WINDOW_S, float(t[0]))
         ta, acc = log.series("GPA", "SAcc", inst if log.instances("GPA") else None)
-        # It began to go wrong when its speed accuracy was last good for a whole second.
-        good = intervals_above(ta[ta <= t[k]], -acc[ta <= t[k]], -SPEED_ACC_BAD, LOSS_MIN_DURATION_S)
-        if good:
-            start = good[-1].end_s
         fused = log.params.get("EK3_SRC1_POSZ") == 3
         peak = float(moved.max())
+        end = float(ivs[-1].end_s)
+        # Old builds log GPA with zeros when the receiver reports no accuracy.
+        near = acc[(ta >= t[k] - ALT_RUNAWAY_WINDOW_S) & (ta <= end) & (acc > 0)]
+        worst = float(near.max()) if near.size else None
+        stepped = gps_position_step(log, inst, float(t[k]) - ALT_RUNAWAY_WINDOW_S, end) or 0.0
+        doubted = stepped >= GPS_STEP_M if worst is None else worst > ALT_DOUBT_SACC
+        # A receiver began to go wrong when its speed accuracy was last good for a whole second.
+        good = intervals_above(ta[ta <= t[k]], -acc[ta <= t[k]], -SPEED_ACC_BAD, LOSS_MIN_DURATION_S)
+        if doubted and good:
+            start = good[-1].end_s
+        samples: dict[str, float] = {
+            "max_change_m": round(peak),
+            "threshold_m": ALT_RUNAWAY_M,
+            "window_s": ALT_RUNAWAY_WINDOW_S,
+            "height_source": int(fused),
+        }
+        if worst is None:
+            samples["position_step_m"] = round(stepped, 1)
+        else:
+            samples["worst_speed_accuracy_mps"] = round(worst, 2)
         return make_finding(
             self.id,
-            Severity.CRITICAL if fused else Severity.WARN,
-            f"{label} {ALT_RUNAWAY_TITLE}",
+            Severity.CRITICAL if fused and doubted else Severity.WARN,
+            f"{label} {ALT_RUNAWAY_TITLE if doubted else ALT_APART_TITLE}",
             f"{label} still reported a 3D fix, but within {ALT_RUNAWAY_WINDOW_S:.0f} s its altitude moved up to "
             f"{peak:.0f} m against the barometer (first past {ALT_RUNAWAY_M:.0f} m at t={t[k]:.1f}s). The aircraft "
             "cannot have moved for one sensor and not for the other: "
             + (
-                "the receiver's solution was wrong, as with jamming, a blocked antenna or a failing receiver. "
-                if len(receivers) > 1 or len(log.instances("BARO")) > 1
-                else "most likely the receiver's solution was wrong, as with jamming, a blocked antenna or a failing "
-                "receiver, but with one receiver and one barometer the log cannot rule out the barometer. "
+                "most likely the receiver's solution was wrong, because in that time "
+                + (
+                    f"it rated its own speed accuracy at {worst:.1f} m/s (GPA.SAcc; EKF3 calls it bad above "
+                    f"{ALT_DOUBT_SACC:.1f})"
+                    if worst is not None
+                    else f"its position stepped {stepped:.0f} m further than its own speed allows"
+                )
+                + ", as with jamming, a blocked antenna or a failing receiver. "
+                if doubted
+                else (
+                    f"one of them was wrong, and the log does not say which. The receiver rated its own speed accuracy at "
+                    f"{worst:.1f} m/s or better all that time (GPA.SAcc; EKF3 calls it bad above {ALT_DOUBT_SACC:.1f}), so the "
+                    "receiver saw nothing wrong with itself: look at the barometer first. "
+                    if worst is not None
+                    else "one of them was wrong, and the log does not say which, because it holds no accuracy from the receiver. "
+                )
             )
             + (
-                "EK3_SRC1_POSZ is 3 (GPS), so EKF3 took its height from this receiver and any height-controlled mode "
-                "followed the error."
+                "EK3_SRC1_POSZ is 3 (GPS), so EKF3 took its height from this receiver"
+                + (" and any height-controlled mode followed the error." if doubted else ".")
                 if fused
-                else "EKF3 took its height from another source, but GPS velocity and position came from the same solution."
+                else "EKF3 took its height from another source"
+                + (", but GPS velocity and position came from the same solution." if doubted else ".")
             ),
             recommendation=(
                 "Use the barometer (or a rangefinder) as the height source, EK3_SRC1_POSZ = 1, unless an RTK fix is "
                 "guaranteed for the whole flight. "
-                if fused
+                if fused and doubted
                 else ""
             )
-            + "Find what degraded the receiver: check satellite count and GPA accuracy around this time, the antenna "
-            "and its cable, and radio transmitters or jamming near the site.",
+            + (
+                ""
+                if doubted
+                else "Check the barometer: its opening must be free (no tape, glue or water), covered with open-cell foam and out of "
+                "the airflow of the propellers and the flight. A closed body needs a vent. "
+            )
+            + (
+                ""
+                if worst is not None and not doubted
+                else "Find what degraded the receiver: check satellite count and GPA accuracy around this time, the antenna "
+                "and its cable, and radio transmitters or jamming near the site."
+            ),
             time_start_s=start,
-            time_end_s=float(ivs[-1].end_s),
+            time_end_s=end,
             message_types=["GPS", "BARO"],
-            samples={
-                "max_change_m": round(peak),
-                "threshold_m": ALT_RUNAWAY_M,
-                "window_s": ALT_RUNAWAY_WINDOW_S,
-                "height_source": int(fused),
-            },
+            samples=samples,
         )
 
     def _vz_lag_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
