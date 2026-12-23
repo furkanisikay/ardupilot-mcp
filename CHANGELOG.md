@@ -452,7 +452,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 - `gps`: a fix that never comes back counts to the end of the flight; a gap in the log itself is no silent receiver.
-- `ekf`: the compass-only downgrade counts like the firmware's own EKF check and does not apply once that check acted.
+- `ekf`: the compass-only downgrade counts like the firmware's own EKF check.
 - A later flight in a log whose arm was not recorded (LOG_DISARMED 0) counts as armed, so its checks run.
 - The firmware's thrust-loss message while the pilot's emergency stop holds the motors is no longer a thrust loss.
 - A sudden voltage drop that comes while the motors fight a loss of control, in a log without a current reading, is a WARN.

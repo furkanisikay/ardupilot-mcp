@@ -428,13 +428,6 @@ def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, pr
         count = max(count + (min(dt, 1.0) if bad else -dt), 0.0)
         if count >= CRIT_MIN_DURATION_S:
             return
-    if held >= CRIT_MIN_DURATION_S or any(
-        r.get("Subsys") in (16, 17)
-        and r.get("ECode")
-        and float(r.get("timestamp", -1.0)) >= (f.evidence.time_start_s or 0.0)
-        for r in log.get("ERR")
-    ):
-        return
     f.severity = Severity.WARN
     stayed = (
         f"passed FS_EKF_THRESH {thresh:.2f} with it for only {held:.1f} s"
