@@ -2,28 +2,28 @@
  "summary": {
   "logs": 74,
   "scored": 66,
-  "top1_hits": 45,
+  "top1_hits": 48,
   "top3_hits": 54,
-  "logs_with_false_critical": 25,
-  "false_criticals_total": 35,
+  "logs_with_false_critical": 20,
+  "false_criticals_total": 30,
   "false_criticals_by_check": {
-   "attitude": 20,
+   "attitude": 17,
    "ekf": 5,
    "vibration": 3,
-   "firmware": 2,
    "rcin": 1,
-   "events": 1,
    "motors": 1,
+   "firmware": 1,
    "gps": 1,
    "thrust_loss": 1
   },
-  "false_criticals_before_impact": 30,
-  "cause_scored": 67,
-  "cause_top1": 43,
-  "cause_top3": 50,
+  "false_criticals_before_impact": 25,
+  "false_criticals_explained": 13,
+  "cause_scored": 69,
+  "cause_top1": 49,
+  "cause_top3": 52,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "627d14f"
+   "revision": "55ea42b"
   },
   "unavailable": [
    "144203_1",
@@ -50,6 +50,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 1,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -72,6 +73,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 1,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -88,6 +90,7 @@
    "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -105,6 +108,7 @@
    "onset_check": "esc",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -127,6 +131,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -150,6 +155,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 2,
+   "false_criticals_explained": 2,
    "cause_top1": false,
    "cause_top3": true
   },
@@ -166,6 +172,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -182,6 +189,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -197,6 +205,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -213,6 +222,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -233,6 +243,7 @@
    "onset_check": "mode",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -249,6 +260,7 @@
    "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -256,16 +268,17 @@
    "id": "141884_0",
    "category": "pilot_error",
    "expected": [],
-   "top_check": "attitude",
+   "top_check": "launch",
    "hit": null,
    "top3": null,
-   "onset_check": "attitude",
+   "onset_check": "launch",
    "false_criticals": [
     "attitude"
    ],
    "false_criticals_before_impact": 1,
-   "cause_top1": null,
-   "cause_top3": null
+   "false_criticals_explained": 1,
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "142129_0",
@@ -286,6 +299,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -308,6 +322,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -324,6 +339,7 @@
    "onset_check": "gps",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -342,6 +358,7 @@
     "ekf"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -366,6 +383,7 @@
     "rcin"
    ],
    "false_criticals_before_impact": 2,
+   "false_criticals_explained": 2,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -389,6 +407,7 @@
     "ekf"
    ],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -404,6 +423,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
   },
@@ -417,6 +437,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
   },
@@ -431,31 +452,29 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "events",
-   "hit": false,
+   "top_check": "calibration",
+   "hit": true,
    "top3": true,
    "onset_check": "attitude",
-   "false_criticals": [
-    "events"
-   ],
-   "false_criticals_before_impact": 1,
-   "cause_top1": false,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
    "id": "143223_0",
    "category": "pilot_error",
    "expected": [],
-   "top_check": "attitude",
+   "top_check": "launch",
    "hit": null,
    "top3": null,
-   "onset_check": "gps",
-   "false_criticals": [
-    "attitude"
-   ],
-   "false_criticals_before_impact": 1,
-   "cause_top1": null,
-   "cause_top3": null
+   "onset_check": "launch",
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "143837_0",
@@ -471,6 +490,7 @@
    "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -486,6 +506,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -503,6 +524,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -520,6 +542,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -535,6 +558,7 @@
    "onset_check": "err",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -550,6 +574,7 @@
    "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -572,6 +597,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -589,6 +615,7 @@
    "onset_check": "thrust_loss",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -609,6 +636,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -625,6 +653,7 @@
    "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -640,6 +669,7 @@
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -656,6 +686,7 @@
    "onset_check": "gps",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -676,6 +707,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -696,6 +728,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -712,6 +745,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -728,6 +762,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -743,6 +778,7 @@
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -759,6 +795,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -775,6 +812,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -791,6 +829,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -804,6 +843,7 @@
    "onset_check": "gps",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
   },
@@ -820,6 +860,7 @@
    "onset_check": "events",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -836,6 +877,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -849,6 +891,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
   },
@@ -869,6 +912,7 @@
    "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -884,10 +928,9 @@
    "hit": true,
    "top3": true,
    "onset_check": "vibration",
-   "false_criticals": [
-    "attitude"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -905,6 +948,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -920,10 +964,9 @@
    "hit": true,
    "top3": true,
    "onset_check": "thrust_loss",
-   "false_criticals": [
-    "attitude"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -938,15 +981,14 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "firmware",
+   "top_check": "events",
    "hit": false,
    "top3": true,
    "onset_check": "err",
-   "false_criticals": [
-    "firmware"
-   ],
-   "false_criticals_before_impact": 1,
-   "cause_top1": false,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -965,6 +1007,7 @@
     "ekf"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -982,6 +1025,7 @@
    "onset_check": "esc",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -997,6 +1041,7 @@
    "onset_check": "esc",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": true
   },
@@ -1012,6 +1057,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1027,6 +1073,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1041,13 +1088,14 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "rcin",
-   "hit": false,
+   "top_check": "config",
+   "hit": true,
    "top3": true,
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
+   "false_criticals_explained": 0,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -1061,13 +1109,14 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "firmware",
-   "hit": false,
+   "top_check": "config",
+   "hit": true,
    "top3": true,
    "onset_check": "err",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
-   "cause_top1": false,
+   "false_criticals_explained": 0,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -1084,6 +1133,7 @@
    "onset_check": "thrust_loss",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1104,6 +1154,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 2,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": true
   },
@@ -1124,6 +1175,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -1139,6 +1191,7 @@
    "onset_check": "vibration",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1157,6 +1210,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 2,
+   "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1172,6 +1226,7 @@
    "onset_check": "vibration",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1187,6 +1242,7 @@
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -1202,6 +1258,7 @@
    "onset_check": "vibration",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1221,6 +1278,7 @@
     "firmware"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -1240,6 +1298,7 @@
     "vibration"
    ],
    "false_criticals_before_impact": 5,
+   "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
   },
@@ -1257,6 +1316,7 @@
    "onset_check": "power",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -1276,6 +1336,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 1,
+   "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1296,6 +1357,7 @@
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1311,6 +1373,7 @@
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -1327,6 +1390,7 @@
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": false
   }
