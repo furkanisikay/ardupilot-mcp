@@ -57,6 +57,11 @@ LYING_GYRO_RADS = 0.1
 # carried the load and the battery idled at 0-8 A in a hover (sinking at 0.5 m/s at most); on the other 13 forum
 # logs with a cut the sink rate passes 1.2 m/s within the two seconds.
 FALL_MS, FALL_S = 1.0, 2.0
+# Nor can a craft without motor power still be in the air this long after. Design choice: it is when it then stands
+# STILL_ALOFT_M or more above where that flight ended and does not fall (FALL_MS). Of the 30 forum logs with a cut 28
+# are on the ground (0.3 m at most) or their flight has ended by then; 91678_1 (4.4 m) flew a hover for 138 s more (its
+# monitor reads 0 A at a low throttle) and 20763_0 (38 m) hovered down for 60 s on lift motors that its monitor does not see.
+STILL_ALOFT_S, STILL_ALOFT_M = 30.0, 2.0
 # A helicopter's rotor carries it on its stored energy at first: 143932_0 sank at 1 m/s 2.2 s after its motor stopped.
 HELI_FALL_S = 5.0
 HELI_RSC = 31  # SRV_Channel::k_heli_rsc, the main rotor's speed output
@@ -216,7 +221,7 @@ class EscCheck(Check):
             commanded = (out_t >= t) & (out_t < t_end) & (out_mean >= commanded_pwm)
             if not commanded.any() or _lying_still(log, t):
                 continue
-            if _held_up(log, t):
+            if _held_up(log, t) or _still_aloft(log, t):
                 return None  # the monitor does not see the motors' current, so it cannot show a cut either
             outs = out_mean[commanded].tolist()
             return self._cut_finding(
@@ -442,6 +447,18 @@ def _held_up(log: FlightLog, t: float) -> bool:
     window = HELI_FALL_S if log.meta.vehicle_kind == "heli" else FALL_S
     after = climb[(tc >= t) & (tc <= t + window)]
     return after.size > 0 and float(after.min()) > -FALL_MS
+
+
+def _still_aloft(log: FlightLog, t: float) -> bool:
+    """Whether the vehicle was still in the air, and not falling, STILL_ALOFT_S after ``t``."""
+    later = t + STILL_ALOFT_S
+    over = next((b for a, b in log.armed_intervals() if a <= t <= b), t)
+    baro = log.instances("BARO")
+    tb, alt = log.series("BARO", "Alt", baro[0] if baro else None)
+    then, last = alt[(tb >= later) & (tb < later + 1.0)], alt[(tb > over - 1.0) & (tb <= over)]
+    if later > over - 1.0 or not then.size or not last.size:
+        return False
+    return float(np.nanmedian(then) - np.nanmedian(last)) >= STILL_ALOFT_M and _held_up(log, later)
 
 
 def _free_fall(log: FlightLog) -> Finding | None:

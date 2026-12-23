@@ -50,7 +50,7 @@ from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
 from .checks.ekf import CRIT_RATIO, EXTNAV_TITLE, LANE_BARO_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
-from .checks.events import DISARMED_TITLE, INTERLOCK_TITLE, MOTOR_STOP_TITLE
+from .checks.events import DISARMED_TITLE, ERR_CRASH_CHECK, INTERLOCK_TITLE, MOTOR_STOP_TITLE
 from .checks.firmware import BATTERY_FAILSAFE_TITLE
 from .checks.gps import (
     ALT_RUNAWAY_TITLE,
@@ -61,6 +61,7 @@ from .checks.gps import (
     VZ_LAG_TITLE,
 )
 from .checks.health import FROZEN_TITLE
+from .checks.integrity import CUT_UNDER_CONTROL_TITLE
 from .checks.motors import NO_HEADROOM_TITLE, SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE, ZERO_CLIMB_TITLE
 from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
@@ -72,9 +73,10 @@ from .checks.param_audit import (
     WEAK_PITCH_TITLE,
     WEAK_ROLL_TITLE,
 )
-from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE
+from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE, PER_CELL_CRIT_V
 from .checks.rcin import (
     DROP_TITLE,
+    FLEW_ON_S,
     IDLE_IN_AIR_TITLE,
     PLANE_FAILSAFE_TITLE,
     PROTOCOL_TITLE,
@@ -1215,11 +1217,17 @@ THROTTLE_CUT_LEAN_DEG = (
 CELL_EMPTY_V = 2.8
 
 
-def _battery_held(f: Finding) -> bool:
-    """Whether a "critical voltage" finding's pack stayed near its critical level: too much voltage left to stop a motor."""
+def _battery_held(f: Finding, by_cells: bool = False) -> bool:
+    """Whether a "critical voltage" finding's pack stayed near its critical level: too much voltage left to stop a motor.
+
+    ``by_cells``: a level set higher than PER_CELL_CRIT_V per cell says nothing about the pack, so that is the level then.
+    """
     low, crit = f.evidence.samples.get("min_volt"), f.evidence.samples.get("crit_volt")
-    if f.evidence.samples.get("min_cell_volt", CELL_EMPTY_V + 1.0) <= CELL_EMPTY_V:
+    cell = f.evidence.samples.get("min_cell_volt")
+    if cell is not None and cell <= CELL_EMPTY_V:
         return False  # whatever the level is set to
+    if by_cells and low and crit and cell:
+        crit = min(crit, PER_CELL_CRIT_V * low / cell)
     return low is not None and crit is not None and low > BATTERY_COLLAPSED * crit
 
 
@@ -1918,7 +1926,7 @@ def downgrade_critical_battery_flown_out(
         failsafe = f.check_id == "firmware" and f.title == BATTERY_FAILSAFE_TITLE
         if f.severity != Severity.CRITICAL or t is None or end is None or not (failsafe or f in packs):
             continue
-        if not packs or not all(_battery_held(p) for p in ([f] if f in packs else packs)):
+        if not packs or not all(_battery_held(p, by_cells=True) for p in ([f] if f in packs else packs)):
             continue
         took_off = max((a for a, _ in armed if a <= t), default=0.0)
         if any(x >= took_off for x in lost) or any(0.0 <= x - end <= EMPTY_AT_END_S for x in stopped):
@@ -1926,8 +1934,15 @@ def downgrade_critical_battery_flown_out(
         f.severity = Severity.WARN
         f.explanation += (
             " Nothing gave way in that flight: no motor lost its thrust, the attitude held and no impact followed, so the "
-            "pack carried the vehicle to the end of the flight with no margin left."
+            "pack carried the vehicle to the end of the flight"
         )
+        if f in packs and not _battery_held(f):
+            f.explanation += (
+                f". It still held {f.evidence.samples['min_cell_volt']:.2f} V per cell: the configured level is above "
+                f"{PER_CELL_CRIT_V:.1f} V per cell for this pack, so check the level and the cell count it was set for."
+            )
+        else:
+            f.explanation += " with no margin left."
     return findings
 
 
@@ -1973,6 +1988,87 @@ def downgrade_rejections_flown_through(
             f" The last lasting rejection ended at t={end:.1f}s, and after each one the vehicle stayed in the air for "
             f"{s['flown_on_s']:.0f} s or more. {quiet}{'no' if quiet else 'No'} control was lost in the {FLOWN_THROUGH_S:.0f} s after it, so it was "
             "flown through: a sensor to look at, not what ended the flight."
+        )
+    return findings
+
+
+OVER_NOTE = "It was over by"
+# What acts on a flight only while it lasts: an EKF rejection and the firmware's word on it, a fence breach, a pack at its
+# critical level, a climb with the throttle closed. A dead sensor, motor or GPS stays a fault however the flight ended, and a
+# radio or GPS loss is judged by its own check.
+_PASSING = (
+    ("ekf", " variance ("),
+    ("firmware", "EKF variance"),
+    ("events", "FAILSAFE_FENCE"),
+    ("power", "critical voltage"),
+    ("motors", ZERO_CLIMB_TITLE),
+)
+
+
+def downgrade_flown_out(
+    findings: list[Finding], log: FlightLog, impact_s: float | None, hits: Sequence[float] = ()
+) -> list[Finding]:
+    """A passing fault that was over FLEW_ON_S before its flight ended, with nothing lost from its start to the end, is a WARN.
+
+    A recording that stops in the air under control ends the flight too, except for a pack: that may be what stopped it.
+    """
+    if (
+        log.is_telemetry
+        or not log.flight_state_logged
+        or log.meta.vehicle_kind not in ("copter", "heli", "plane")
+    ):
+        return findings  # it cannot tell how the flight ended, or no check tells whether control was lost
+    lost = [
+        g
+        for g in findings
+        if g.severity == Severity.CRITICAL
+        and (
+            g.check_id in ("attitude", "esc", "thrust_loss", "motors")
+            or g.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE, INTERLOCK_TITLE, IDLE_IN_AIR_TITLE))
+        )
+    ]
+    crashes = [
+        float(r["timestamp"])
+        for r in log.get("ERR")
+        if r.get("Subsys") == ERR_CRASH_CHECK and r.get("ECode") and "timestamp" in r
+    ]
+    cut = any(f.title == CUT_UNDER_CONTROL_TITLE for f in findings)
+    stopped = cut and impact_s is not None and impact_s >= (log.meta.duration_s or 0.0)
+    over_at: list[tuple[Finding, float, float]] = []
+    lasting: set[str] = (
+        set()
+    )  # the same fault came more than once and one of them was not flown through: all stay as they are
+    for f in findings:
+        t0 = f.evidence.time_start_s
+        if f.severity != Severity.CRITICAL or t0 is None:
+            continue
+        if not any(f.check_id == check and part in f.title for check, part in _PASSING):
+            continue
+        if f.check_id == "power" and (stopped or not _battery_held(f)):
+            lasting.add(f.title)
+            continue
+        end = f.evidence.time_end_s or t0
+        on = flown_after(log, end)
+        over = next((b for a, b in log.armed_intervals() if a <= end <= b), end) + SLACK_S
+        after = [g.evidence.time_start_s for g in lost if g is not f and g.evidence.time_start_s is not None]
+        after += crashes + ([impact_s] if impact_s is not None and not stopped else [])
+        if (
+            on < FLEW_ON_S
+            or any(t0 - SLACK_S <= x <= over for x in after)
+            # A jolt it flew on from for as long was no crash either.
+            or any(t0 - SLACK_S <= h <= end + FLEW_ON_S and flown_after(log, h) < FLEW_ON_S for h in hits)
+        ):
+            lasting.add(f.title)
+        else:
+            over_at.append((f, end, on))
+    for f, end, on in over_at:
+        if f.title in lasting:
+            continue
+        f.severity = Severity.WARN
+        f.explanation += (
+            f" {OVER_NOTE if f.evidence.time_end_s else 'It came at'} {end:.1f}s and the vehicle flew on for {on:.0f} s. From "
+            "its start to the end of that flight no attitude, motor or thrust was lost and no crash followed, so it did not bring "
+            "the vehicle down. What set it off is still there: find it before the next flight."
         )
     return findings
 
@@ -2057,7 +2153,8 @@ def flown_through_warnings(findings: list[Finding], log: FlightLog, impact_s: fl
         on = flown_after(log, end, impact_s)
         if on >= SURVIVED_GAP_S and not f.explained_by and NOT_BACK_NOTE not in f.explanation:
             flown.add(f.title)
-            f.explanation += f" It was over by {end:.1f}s and the vehicle flew on for {on:.0f} s."
+            if OVER_NOTE not in f.explanation:
+                f.explanation += f" {OVER_NOTE} {end:.1f}s and the vehicle flew on for {on:.0f} s."
     return flown
 
 
