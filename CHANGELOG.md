@@ -679,6 +679,21 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- **A tool that fails now says why.** A wrong path, a folder, an empty file, a file without read permission or a file that is no log only gave the
+  client "Error executing tool analyze_log"; the reason stayed in the server's own log. Pipes and devices are refused instead of opened.
+- **Corrupt timestamps no longer upset the diagnosis.** One damaged time in a log put a sample years ahead: checks then failed with a request
+  for terabytes, or ran for minutes. Records whose time does not fit the ones around them (corrupt data, blocks out of order or written twice, the
+  end of another log) are left out, and the log integrity finding says how many. Two of 524 forum logs have such records (146712, 104106);
+  their findings are the same, and 146712 is now timed from its real start.
+- A damaged format record that turns a number into text, or takes a sensor's instance number away, no longer makes every tool fail on the log, and
+  a log whose clock stands still or repeats a time no longer breaks the `gps`, `attitude` and `baro` checks.
+- Two logs analysed at the same moment could leave the server without its error output and book one log's corruption on the other; logs are now read
+  one at a time. What the decoder prints for each unreadable record no longer fills the client's server log.
+- `query_timeseries`: one answer holds at most 5000 numbers, and each is as short as it was logged (0.02, not 0.019999999552965164), which halves the
+  answer. `max_points=0` on a 270 MB log tried to send every sample.
+- A log that is replaced by one of the same size and modification time is read again.
+- **Large logs open faster**: reading a log of 200 to 450 MB takes a quarter to a third less time, and a 50 MB log whose card left long runs of
+  zeros opens in 12 s instead of 28. The results are the same.
 - `motors`: a yaw spin the craft came back from and flew on for a minute or more is a warning and names no motor (forum log 54786).
 - `vibration`: a log with tens of thousands of messages is read in seconds instead of minutes (forum log 96429).
 - An attitude loss is no longer blamed on a thrust loss that began minutes before it and had stopped in between (forum log 144361).

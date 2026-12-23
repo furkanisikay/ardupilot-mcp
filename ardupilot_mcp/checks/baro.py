@@ -99,7 +99,10 @@ class BaroThrustCheck(Check):
         # throttle, so a lag alone would make the difference follow the throttle. Judge the
         # throttle with the climb rate held out: the partial correlation, and the throttle's
         # coefficient in a fit on both.
-        climb = np.gradient(np.interp(t, tb[okb], balt[okb]), t)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            climb = np.gradient(np.interp(t, tb[okb], balt[okb]), t)
+        ok = np.isfinite(climb)  # no rate where a damaged log repeats a time
+        t, throttle, residual, climb = t[ok], throttle[ok], residual[ok], climb[ok]
         design = np.column_stack([throttle, climb, np.ones_like(t)])
         coef = np.linalg.lstsq(design, residual, rcond=None)[0]
         slope = float(coef[0])

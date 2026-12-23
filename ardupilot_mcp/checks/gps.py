@@ -189,7 +189,7 @@ def _vz_lag_windows(log: FlightLog, inst: int) -> list[tuple[float, float, float
     t, (status, alt, vz) = log.series_many("GPS", ["Status", "Alt", "VZ"], inst)
     fix = status >= FIX_3D
     t, alt, vz = t[fix], alt[fix], vz[fix]
-    if t.size < 50 or float(np.median(np.diff(t))) > VZ_LAG_MAX_SPACING_S:
+    if t.size < 50 or t[-1] <= t[0] or float(np.median(np.diff(t))) > VZ_LAG_MAX_SPACING_S:
         return []
     dt = 1.0 / VZ_LAG_GRID_HZ
     grid = np.arange(t[0], t[-1], dt)

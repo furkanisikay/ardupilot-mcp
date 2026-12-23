@@ -67,3 +67,13 @@ def test_the_server_identifies_itself():
     server = asyncio.run(info())
     assert server is not None
     assert (server.name, server.version) == ("ardupilot-mcp", __version__)
+
+
+def test_the_client_reads_why_a_tool_failed(tmp_path):
+    async def session() -> str:
+        async with Client(mcp) as client:
+            result = await client.call_tool("analyze_log", {"path": str(tmp_path / "gone.bin")})
+            assert result.is_error
+            return result.content[0].text
+
+    assert "log file not found" in asyncio.run(session())

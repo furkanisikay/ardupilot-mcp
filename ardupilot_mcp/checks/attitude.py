@@ -1571,7 +1571,7 @@ def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None)
     t, rate = log.series(
         "IMU", {"roll": "GyrX", "pitch": "GyrY"}[axis], primary_imu(log, log.instances("IMU"))
     )
-    if min(tr.size, ta.size, t.size) < TONE_MIN_SAMPLES:
+    if min(tr.size, ta.size, t.size) < TONE_MIN_SAMPLES or np.median(np.diff(tr)) <= 0:
         return None
     rate, source = np.degrees(rate), "IMU"
     if np.median(np.diff(tr)) <= np.median(np.diff(t)):
@@ -1771,7 +1771,7 @@ def _unfolded_hz(
 
 def _jump_level(t: np.ndarray, out: np.ndarray, min_s: float = NOISE_MIN_S) -> float | None:
     """Rms jump of an output from one NOISE_STEP_S to the next, median over its windows (NOISE_*); None if too short."""
-    if t.size < 2:
+    if t.size < 2 or t[-1] <= t[0]:
         return None
     t, out = _every_step(t, out)
     close = np.diff(t) < 3 * NOISE_STEP_S
@@ -1791,6 +1791,8 @@ def _every_step(t: np.ndarray, out: np.ndarray) -> tuple[np.ndarray, np.ndarray]
 
 def _short_jump_level(t: np.ndarray, out: np.ndarray) -> float | None:
     """The same jump over a few seconds: from the median jump, so that one step or a take-off does not count."""
+    if t.size < 2 or t[-1] <= t[0]:
+        return None
     t, out = _every_step(t, out)
     jumps = np.abs(np.diff(out))[np.diff(t) < 3 * NOISE_STEP_S]
     if jumps.size * NOISE_STEP_S < THROTTLE_SHORT_S:
