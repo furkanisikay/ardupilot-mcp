@@ -474,3 +474,24 @@ def test_a_climb_that_a_closed_throttle_does_not_stop_is_lifted_by_the_minimum_o
     assert found([180.0], out=0.05) == []  # still asked for thrust
     assert found([600.0], height=3.0) == []  # 6 m/s coasts 1.8 m without any thrust
     assert found([-100.0], height=-4.0) == []
+
+
+def test_a_dash_traded_for_height_is_not_lifted_by_the_minimum_output():
+    n = 300
+    rise = [5.0 + 9.0 * min(1.0, max(0.0, (i - 200) / 50)) for i in range(n)]
+
+    def titles(speed):
+        msgs = {
+            "CTUN": build_series(
+                0.0,
+                10.0,
+                ThO=[0.2] * 200 + [0.0] * 50 + [0.2] * 50,
+                CRt=[0.0] * 200 + [180.0] * 50 + [0.0] * 50,
+            ),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + rise[10:]),
+            "GPS": build_series(0.0, 10.0, Spd=[speed] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        return [f.title for f in MotorsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))]
+
+    assert titles(1.0) == [ZERO_CLIMB_TITLE] and titles(15.0) == []  # 15 m/s is worth 11 m

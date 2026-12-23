@@ -533,8 +533,9 @@ THST_HOVER_MIN = 0.125
 # Design choice: a median hover throttle (at least 1.5 m up, climb rate within 0.5 m/s) a fifth below that floor, over
 # HOVER_MIN_SAMPLES samples.
 OVERPOWERED_HOVER, HOVER_MIN_SAMPLES = 0.1, 50
-# Without thrust a climb at v ends after v^2/2g. Design choice: one that goes on for ZERO_CLIMB_S at ZERO_CLIMB_MS or more
-# with the throttle output under ZERO_THROTTLE, and gains ZERO_CLIMB_M more than that, is lifted by the motors' minimum.
+# Without thrust a craft at v rises v^2/2g at most, its speed over the ground included (145555_0 traded a dash at 74 deg of
+# pitch for height). Design choice: a climb that goes on for ZERO_CLIMB_S at ZERO_CLIMB_MS or more with the throttle output
+# under ZERO_THROTTLE, and gains ZERO_CLIMB_M more than that by barometer and EKF, is lifted by the motors' minimum.
 ZERO_THROTTLE, ZERO_CLIMB_S, ZERO_CLIMB_MS, ZERO_CLIMB_M = 0.01, 1.0, 0.5, 2.0
 ZERO_CLIMB_TITLE = "Climbs with the throttle at zero: the minimum motor output lifts the copter"
 # A QuadPlane hovers when it is in a VTOL mode, off the ground and slow. Design choice: faster than this its wing carries
@@ -697,7 +698,12 @@ def _zero_throttle_climb_finding(log: FlightLog) -> Finding | None:
     for run in intervals_above(t, closed.astype(float), 0.5, ZERO_CLIMB_S):
         a, b = float(run.start_s), float(run.end_s)
         speed = float(np.interp(a, t, climb))
-        gained = float(np.interp(b, tb, alt) - np.interp(a, tb, alt))
+        th, height = log.series("CTUN", "Alt")
+        rises = [np.interp(b, x, h) - np.interp(a, x, h) for x, h in ((tb, alt), (th, height)) if x.size]
+        gained = float(min(rises))
+        tg, ground_speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+        if tg.size:
+            speed = float(np.hypot(speed, np.interp(a, tg, ground_speed)))
         coast = speed**2 / (2 * 9.80665)
         if gained < coast + ZERO_CLIMB_M:
             continue
@@ -709,7 +715,7 @@ def _zero_throttle_climb_finding(log: FlightLog) -> Finding | None:
             Severity.CRITICAL,
             ZERO_CLIMB_TITLE,
             f"From t={a:.1f}s the throttle output was at zero (CTUN.ThO) for {b - a:.1f} s and the copter still climbed "
-            f"{gained:.0f} m (BARO.Alt), starting at {speed:.1f} m/s. Without thrust it would have stopped after {coast:.1f} m. "
+            f"{gained:.0f} m, starting at {speed:.1f} m/s. Without thrust it would have risen {coast:.1f} m at most. "
             "The motors never go below MOT_SPIN_MIN in flight"
             + (f" ({spin_min:.2f} here)" if spin_min is not None else "")
             + ", and roll and pitch corrections add to it: together they carry more than this copter weighs, so no "
