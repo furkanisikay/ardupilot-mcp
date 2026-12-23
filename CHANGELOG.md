@@ -13,6 +13,12 @@ All notable changes to this project are documented here. The format is based on
   - **a rangefinder that reads 0 m in the air and calls it good**, which a minimum distance of 0 allows (forum log 86311).
   - **an airspeed that jumps again and again** on the wing while the GPS speed stays (forum logs 32941, 143068).
   - **an accelerometer that contradicts another one** of the board for seconds in flight (forum logs 26675, 53229).
+- **`event_snapshot`**, a new tool: the seconds around one moment in a table of 20 rows, with the mode, altitude, asked and actual attitude,
+  sticks, every motor and control surface by name, battery and shake, and the events of the same seconds. Without a time it takes the
+  impact, else the first critical finding, else the onset.
+- `list_events` shows three records that say the same and counts the rest (one forum log went from 3346 records to 162), filters by text
+  (`contains`) and says what an error code means, such as which fence was breached.
+- `vehicle_profile` names what each output drives and where each lift motor sits, QuadPlanes included.
 - `calibration` (Plane): **a stick off its trim that steered the automatic modes**, with the bank and pitch it added through STICK_MIXING. A
   warning, measured over the automatic flight alone, so a stick far off its trim counts too (forum log 68946).
 - `param_audit` (Plane): **a throttle stick above the middle that sped up the whole automatic flight** (THROTTLE_NUDGE), as a note with the

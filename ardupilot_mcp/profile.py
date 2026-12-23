@@ -15,6 +15,7 @@ from . import ardupilot_docs as docs
 from . import ardupilot_meta as meta
 from .flight_log import FlightLog
 from .model import VehicleProfile
+from .snapshot import motor_places, output_channels
 
 PLAUSIBLE_MIN_V = 4.0
 PLAUSIBLE_MAX_V = 70.0
@@ -81,6 +82,7 @@ def build_profile(log: FlightLog) -> VehicleProfile:
     fcn = meta.frame_class_name(fc)
     ftn = meta.frame_type_name(ft)
     nominal_v = cells * 3.7 if cells else None
+    places = motor_places(log)
 
     assessment: list[str] = []
     notes: list[str] = []
@@ -139,6 +141,10 @@ def build_profile(log: FlightLog) -> VehicleProfile:
         frame_type=int(ft) if ft is not None else None,
         frame_type_name=ftn,
         motor_count=motor_count,
+        outputs={
+            what + (f" ({places[what]})" if places.get(what) else ""): f"RCOU.{channel}"
+            for what, channel in output_channels(log).items()
+        },
         battery_cells=cells,
         battery_capacity_mah=float(capacity) if capacity else None,
         nominal_voltage_v=nominal_v,

@@ -278,6 +278,29 @@ def test_list_events_skips_a_corrupt_record(monkeypatch):
     assert names == ["COMPASS error (ECode 2)", "FLIGHT_MODE: could not switch to STABILIZE"]
 
 
+def test_list_events_folds_what_repeats_and_says_what_a_code_means(monkeypatch):
+    from ardupilot_mcp import server
+    from tests.helpers import make_flight_log
+
+    second = 1_000_000
+    log = make_flight_log(
+        {
+            "ERR": [{"TimeUS": i * second, "Subsys": 9, "ECode": 3 * (i % 2)} for i in range(1, 11)],
+            "MSG": [{"TimeUS": (20 + i) * second, "Message": f"AutoTune: P {i}.5"} for i in range(6)],
+            "MODE": [{"TimeUS": (30 + i) * second, "Mode": 5, "ModeNum": 5} for i in range(5)],
+        }
+    )
+    monkeypatch.setattr(server, "_load", lambda _p: log)
+    found = list_events("x.bin")
+    assert found.total == 21 and [e.kind for e in found.events].count("MODE") == 5
+    breach = [e for e in found.events if e.name.startswith("FAILSAFE_FENCE error")]
+    assert breach[0].name == "FAILSAFE_FENCE error (ECode 3: maximum altitude and circle breached)"
+    assert (len(breach), breach[-1].more, breach[-1].last_s) == (3, 2, 8.0)
+    tuned = list_events("x.bin", contains="autotune")
+    assert (len(tuned.events), tuned.events[-1].more, tuned.total) == (3, 3, 6)
+    assert [e.more for e in list_events("x.bin", ["MSG"], 22, 24).events] == [0, 0, 0]
+
+
 def test_recommend_tuning_accepts_an_area_with_spaces(mem_log):
     from ardupilot_mcp.server import recommend_tuning
 
