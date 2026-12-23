@@ -33,6 +33,12 @@ All notable changes to this project are documented here. The format is based on
 - `thrust_loss`: **a motor that stops while the copter stays level** shows as a yaw spin against the
   controller at full throttle (forum log 139836, a broken motor wire), and **a motor that grips again**
   after its opposite had run out of travel throws the craft the other way (forum log 137474).
+- `param_audit` (Plane): **pitch control too weak: elevator barely used** (WARNING). When a plane loses
+  pitch first, at flying speed, and the autopilot asked for less than a quarter of the elevator while
+  the nose was not coming back, the finding says so and names what the log shows held it back:
+  MIXING_GAIN on a V-tail or elevon plane, the speed scaler, the integrator, or AUTOTUNE having cut the
+  pitch gain in flight. The attitude loss names it. Forum logs 117787 (both), 142491, 102244 and 128317
+  now lead with it.
 - `calibration`: **two compasses in use that point different ways** (CRITICAL). When they differ by
   more than the firmware's own 60 degree limit, steadily and with the craft disarmed on the ground,
   an orientation parameter is wrong. The finding names the compass and the missing turn when the

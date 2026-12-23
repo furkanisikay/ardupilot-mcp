@@ -29,7 +29,12 @@ from .checks.esc import POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, VZ_LAG_TITLE
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
-from .checks.param_audit import COLLECTIVE_RANGE_TITLE, DEAD_INTEGRATOR_TITLE, UNTUNED_TITLE
+from .checks.param_audit import (
+    COLLECTIVE_RANGE_TITLE,
+    DEAD_INTEGRATOR_TITLE,
+    UNTUNED_TITLE,
+    WEAK_PITCH_TITLE,
+)
 from .model import Finding, Severity
 
 # Design choice: an EKF rejection up to this long after a loss of control ends still
@@ -393,7 +398,8 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
 
 def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding]:
     """The first attitude CRITICAL names a control path set up wrong: a dead integrator, a
-    reversed surface, no cyclic, no tune at all (unless another fault already explains the loss)."""
+    reversed surface, no cyclic, an elevator hardly used, no tune at all (unless another fault already
+    explains the loss)."""
     texts = {
         DEAD_INTEGRATOR_TITLE: "with a rate integrator switched off (see the parameter finding): it could not trim out "
         "a steady disturbance",
@@ -406,6 +412,7 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         SURFACE_TITLES[
             "pitch"
         ]: "with an elevator that works backwards (see that finding): every correction pitched it further",
+        WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
         # Last: the others are faults, this one only a missing step.
         UNTUNED_TITLE: "on firmware-default tuning (see the parameter finding), a starting point that may not hold "
         "this airframe",
@@ -425,7 +432,8 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
     first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
     if wrong[0].title == UNTUNED_TITLE and first.explained_by:
         return findings
-    first.explained_by.append(wrong[0].title)
+    # In front of the speed note's finding: the set-up fault is the more specific explanation.
+    first.explained_by.insert(0, wrong[0].title)
     first.explanation += f" This vehicle flew {wrong[1]}, so correct that before looking further."
     return findings
 

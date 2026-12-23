@@ -492,6 +492,19 @@ def test_the_first_attitude_loss_names_a_reversed_rudder():
     assert loss.explained_by == [rudder.title] and "wrong way" in loss.explanation
 
 
+def test_a_weak_pitch_loop_is_named_before_the_airspeed_range():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
+
+    weak = make_finding(
+        "param_audit", Severity.WARN, "Pitch control too weak: elevator barely used (MIXING_GAIN)", "x."
+    )
+    loss = _att(14.0, 18.4)  # forum log 117787_1
+    loss.explained_by = ["Flew far above AIRSPEED_MAX"]
+    link_attitude_loss_to_control_setup([weak, loss])
+    assert loss.explained_by == [weak.title, "Flew far above AIRSPEED_MAX"]
+    assert loss.severity == Severity.CRITICAL
+
+
 def test_an_unexplained_attitude_loss_names_a_missing_tune():
     from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
 

@@ -366,3 +366,75 @@ def test_custom_mounting_angle_that_the_firmware_ignores():
     assert run(0, 180) == ["Custom board mounting angle is set but not used"]
     assert run(100, 180) == []
     assert run(0, 0) == []
+
+
+def _pitch_loss_log(*, elev=300.0, aspd=26.0, rate=-5.0, mode=5, i_term=0.0, params=None, atrp=None):
+    """10 s of level flight, then the nose 30 deg below its target for 3 s (forum log 117787_1)."""
+    n, t = 130, 100
+    level, lost = [0.0] * t, n - t
+    return make_flight_log(
+        {
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "ATT": build_series(0.0, 10.0, DesRoll=[0.0] * n, Roll=[0.0] * n, DesPitch=level + [10.0] * lost,
+                                Pitch=level + [-20.0] * lost),
+            "AETR": build_series(0.0, 10.0, Ail=[0.0] * n, Elev=level + [elev] * lost, SS=[0.5] * n),
+            "CTUN": build_series(0.0, 10.0, As=[aspd] * n),
+            "PIDP": build_series(0.0, 10.0, Tar=level + [35.0] * lost, Act=level + [rate] * lost, P=[0.0] * n,
+                                 I=[i_term] * n, D=[0.0] * n, FF=[1.0] * n),
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            **({"ATRP": atrp} if atrp else {}),
+        },
+        params={"AIRSPEED_MIN": 9.0, "AIRSPEED_MAX": 30.0, "SCALING_SPEED": 13.0, **(params or {})},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )  # fmt: skip
+
+
+def _weak(log):
+    return [f for f in ParamAuditCheck().run(log) if f.title.startswith("Pitch control too weak")]
+
+
+def test_a_plane_that_hardly_used_its_elevator_while_losing_pitch():
+    (f,) = _weak(_pitch_loss_log())
+    assert f.severity == Severity.WARN and f.title == "Pitch control too weak: elevator barely used"
+    assert f.evidence.samples["elevator_used_toward_target"] == 0.07
+
+
+def test_the_v_tail_mixer_and_the_speed_scaler_are_named_when_they_held_the_elevator_back():
+    vtail = {"SERVO2_FUNCTION": 79.0, "SERVO4_FUNCTION": 80.0, "MIXING_GAIN": 0.5}
+    assert _weak(_pitch_loss_log(params=vtail))[0].title.endswith("(MIXING_GAIN)")
+    assert _weak(_pitch_loss_log(params={**vtail, "MIXING_GAIN": 1.0}))[0].title.endswith("barely used")
+    # MIXING_GAIN drives nothing on a plane with a conventional tail.
+    assert _weak(_pitch_loss_log(params={"SERVO2_FUNCTION": 19.0, "MIXING_GAIN": 0.5}))[0].title.endswith(
+        "used"
+    )
+    assert _weak(_pitch_loss_log(params={"AIRSPEED_MAX": 22.0}))[0].title.endswith("(SCALING_SPEED)")
+
+
+def test_an_integrator_that_held_the_elevator_the_other_way_is_named():
+    (f,) = _weak(_pitch_loss_log(elev=-300.0, i_term=-13.0))  # forum log 128317_1
+    assert f.title.endswith("(integrator)") and "in the opposite direction" in f.explanation
+
+
+def test_an_autotune_that_cut_the_pitch_gain_is_named():
+    def atrp(last_p, axis=1, n=100):
+        return build_series(0.0, 10.0, Axis=[axis] * n, P=[0.072] * 50 + [last_p] * (n - 50))
+
+    (f,) = _weak(_pitch_loss_log(mode=8, atrp=atrp(0.019)))  # forum log 102244_0
+    assert "AUTOTUNE cut its gain" in f.title and "0.072 to 0.019" in f.explanation
+    earlier = [
+        r for r in atrp(0.019) if not 4.9 < r["TimeUS"] / 1e6 < 7.0
+    ]  # a new session began on the low gain
+    # Kept, roll, ended 2 s earlier, an earlier session.
+    for other in (atrp(0.070), atrp(0.019, axis=0), atrp(0.019, n=80), earlier):
+        assert "AUTOTUNE" not in _weak(_pitch_loss_log(mode=8, atrp=other))[0].title
+
+
+def test_a_pitch_loss_with_another_picture_is_not_a_weak_pitch_loop():
+    assert not _weak(_pitch_loss_log(elev=4500.0))  # full travel: a stall, a linkage, a reversed surface
+    assert not _weak(_pitch_loss_log(elev=1800.0))  # forum log 106039_0
+    assert not _weak(_pitch_loss_log(rate=30.0))  # turning as asked: a lag, not a loss of authority
+    assert not _weak(_pitch_loss_log(aspd=6.0))  # below AIRSPEED_MIN: a stall
+    assert not _weak(_pitch_loss_log(mode=0))  # MANUAL: the pilot moved the elevator
+    assert not _weak(_pitch_loss_log(mode=18))  # QHOVER: the motors hold the attitude
