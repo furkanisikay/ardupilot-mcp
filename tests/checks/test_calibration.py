@@ -704,7 +704,10 @@ def test_a_trim_at_the_end_of_the_stick_travel_is_a_warning():
     assert found() == [] and found(RC2_TRIM=1040) == []
     assert found(RC2_TRIM=1000, stick=1005.0) == []  # the stick does rest there
     assert found(RC2_TRIM=1000, stick=0.0) == []  # no receiver
-    assert found(kind="plane", RC2_TRIM=1000) == []
+    assert (
+        "the plane banks or pitches that way" in found(kind="plane", RC2_TRIM=1000)[0].explanation
+    )  # 119353_0
+    assert found(kind="rover", RC2_TRIM=1000) == []
     assert found(RC2_TRIM=1000, RC2_MIN=1000, RC2_MAX=1000) == []  # never calibrated: no range
 
 

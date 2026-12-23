@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `param_audit` (Plane, QuadPlane): **settings the flight shows to be wrong**. Warnings, each with the effect measured in the log: lift motors that
+  keep helping because Q_ASSIST_SPEED is above the speed flown; a VTOL landing that overshoots because the plane brakes less than Q_TRANS_DECEL
+  assumes; a roll limit given in degrees where the parameter takes centidegrees; STALL_PREVENTION that holds the bank down in a long turn; a loiter
+  radius the roll limit cannot fly; a tilt-rotor with Q_TILT_TYPE 2 and no Q_TILT_YAW_ANGLE; yaw left out of AUTOTUNE by ACRO_YAW_RATE 0.
+  A note: Q_ASSIST_SPEED above AIRSPEED_MIN (forum logs 103296, 94698, 135525, 29581, 79479, 18167,
+  28875, 56689, 104226, 141417, 138468).
+- `calibration`: **a stick centre stored at the end of its travel** is found on planes too (forum log 119353).
 - `baro` (Copter): **a barometer altitude that jumps as the propellers spin up**: at take-off it moves 6 m or more while the GPS altitude
   stays. A warning when the height the autopilot flies on follows, else a note (forum logs 133891, 133889, 142695).
 - `config`: **settings the firmware's own arming checks refuse, found on a craft that flew with them**, as notes: one switch function on two
