@@ -519,6 +519,7 @@ All notable changes to this project are documented here. The format is based on
 - `gps`: a fix or satellite loss after which the vehicle flew on for a minute is a warning (forum logs 129644 and 108252).
 - `compass`: motor interference in CompassMot's grey zone is a warning once the EKF rejects the compass, and that rejection names it
   (forum log 28290).
+- `vibration`: accelerometer clipping that starts only after the attitude was lost is a warning that names the loss (forum log 131743).
 - **Parameters that newer firmware renamed are read again**: `config` reports disabled arming checks from ARMING_SKIPCHK (4.7), `param_audit`
   a disabled acceleration limit from ATC_ACC_R/P/Y_MAX (4.7, in deg/s/s) and unused custom mounting angles from CUST_ROT1_* and
   CUST_ROT2_* (4.2). The check for a copter that was never tuned counts the acceleration limits on 4.7 too.

@@ -365,7 +365,7 @@ def test_an_attitude_loss_one_sample_before_the_motor_saturates_names_the_thrust
 
 
 def test_vibration_that_starts_with_a_thrust_loss_is_its_effect():
-    from ardupilot_mcp.consequences import downgrade_vibration_from_thrust_loss
+    from ardupilot_mcp.consequences import downgrade_vibration_from_loss
 
     loss = make_finding(
         "thrust_loss", Severity.CRITICAL, "Thrust loss on motor 4", "x.", time_start_s=317.8, time_end_s=325.4
@@ -374,13 +374,13 @@ def test_vibration_that_starts_with_a_thrust_loss_is_its_effect():
         make_finding("vibration", Severity.CRITICAL, "Elevated VibeX vibration", "x.", time_start_s=t)
         for t in (317.7, 314.9)
     )
-    downgrade_vibration_from_thrust_loss([with_it, before, loss])
+    downgrade_vibration_from_loss([with_it, before, loss])
     assert with_it.severity == Severity.WARN and with_it.explained_by == [loss.title]
     assert before.severity == Severity.CRITICAL and before.explained_by == []  # it may be the cause
     # Thrust boost stayed logged for minutes: what begins to shake later has its own cause.
     later = make_finding("vibration", Severity.CRITICAL, "Elevated VibeX vibration", "x.", time_start_s=400.0)
     loss.evidence.time_end_s = 540.0
-    downgrade_vibration_from_thrust_loss([later, loss])
+    downgrade_vibration_from_loss([later, loss])
     assert later.severity == Severity.CRITICAL and later.explained_by == []
 
 
@@ -988,3 +988,16 @@ def test_grey_zone_interference_is_a_warning_once_the_ekf_rejects_the_compass():
 
     assert run(Severity.CRITICAL) == (Severity.WARN, ["Compass interference from motors/current (compass 1)"])
     assert run(Severity.WARN) == (Severity.INFO, [])
+
+
+def test_clipping_that_starts_after_the_attitude_loss_is_its_effect():
+    from ardupilot_mcp.consequences import downgrade_vibration_from_loss
+
+    def run(t):
+        lost = _crit("attitude", "Attitude tracking failure (roll)", 391.3, 401.6)  # forum log 131743_0
+        clip = _crit("vibration", "Accelerometer clipping (IMU0)", t, 482.4)
+        downgrade_vibration_from_loss([lost, clip])
+        return clip.severity, clip.explained_by
+
+    assert run(391.5) == (Severity.WARN, ["Attitude tracking failure (roll)"])
+    assert run(391.0) == (Severity.CRITICAL, [])

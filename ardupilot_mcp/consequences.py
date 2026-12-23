@@ -680,8 +680,9 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
-def downgrade_vibration_from_thrust_loss(findings: list[Finding]) -> list[Finding]:
-    """A vibration CRITICAL that starts with a motor's thrust loss is its effect: a WARN naming it."""
+def downgrade_vibration_from_loss(findings: list[Finding]) -> list[Finding]:
+    """A vibration CRITICAL that starts with a motor's thrust loss, or clipping that starts after an attitude loss, is
+    its effect: a WARN naming it."""
     losses = [f for f in findings if f.check_id == "thrust_loss" and f.severity == Severity.CRITICAL]
     for f in findings:
         t = f.evidence.time_start_s
@@ -705,6 +706,21 @@ def downgrade_vibration_from_thrust_loss(findings: list[Finding]) -> list[Findin
                 "tumble after it, shake the airframe. Fix the motor first."
             )
             break
+        if f.severity != Severity.CRITICAL or not f.title.startswith("Accelerometer clipping"):
+            continue
+        # Clipping that was not there before an attitude loss is the tumble's.
+        for lost in findings:
+            t0, t1 = lost.evidence.time_start_s, lost.evidence.time_end_s
+            if lost.check_id != "attitude" or lost.severity != Severity.CRITICAL or t0 is None or t1 is None:
+                continue
+            if t0 < t <= t1 + SLACK_S:
+                f.severity = Severity.WARN
+                f.explained_by.append(lost.title)
+                f.explanation += (
+                    f" The first clip came {t - t0:.1f} s after the attitude was lost at t={t0:.1f}s, so the vibration "
+                    "did not cause the loss: a tumbling airframe overloads its accelerometers."
+                )
+                break
     return findings
 
 
