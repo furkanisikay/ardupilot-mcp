@@ -18,6 +18,9 @@ still-air pressure by a share of the dynamic pressure, which grows with the squa
 models it as BARO1_WCF_FWD, "the ratio of static pressure error to dynamic pressure" (AP_Baro_Wind.cpp,
 Plane-4.6.3). A share k moves the altitude by k * v^2 / 2g: 20 m at 20 m/s for k = 1. The plane check takes that
 step where the plane speeds up from a hover or a standstill to flying speed.
+
+On a copter the same air shows at take-off, however short the flight: the barometer moves by metres as the propellers
+spin up while the GPS altitude stays where it was.
 """
 
 from __future__ import annotations
@@ -54,6 +57,18 @@ SLOW_MS, FLYING_MS, LEVEL_CLIMB_MS = 5.0, 12.0, 3.0
 STEP_WINDOW_S, STEP_MIN_S = 30.0, 3.0
 MIN_SPEED_STEP_M, MIN_PRESSURE_RATIO = 10.0, 0.4
 CLIMB_SMOOTH_S = 2.0
+
+# Copter: from SPIN_UP_BEFORE_S (start, end) before take-off to SPIN_UP_AFTER_S after it the barometer moves at least
+# SPIN_UP_STEP_M against the GPS altitude for SPIN_UP_HOLD_S, and more than twice as far as the GPS altitude itself, which
+# lay within SPIN_UP_GROUND_M on the ground. Design choices. EKF3 ignores a fall of up to 4 m in the ground effect
+# (EK3_GND_EFF_DZ, AP_NavEKF3.cpp, Copter-4.6.3). On 524 real logs five pass, 7.8 m to 13.2 m (142695_2, 142695_3,
+# 133889_0, 133891_1, 133248_0); then come the two logs of the ducted 145480, 5.7 m and 4.8 m, and the rest are at 4.4 m or less.
+SPIN_UP_BEFORE_S, SPIN_UP_AFTER_S, SPIN_UP_HOLD_S = (7.0, 1.0), 8.0, 1.0
+SPIN_UP_STEP_M, SPIN_UP_GROUND_M = 6.0, 3.0
+SPIN_UP_GROUND_S = 2.0  # the log must show at least this much of the ground before the take-off
+# The height the copter flies on (CTUN.Alt) followed when it left the GPS altitude by half of that, up to 4 s later.
+SPIN_UP_FOLLOW_S = 4.0
+SPIN_UP_TITLE = "Barometer altitude jumped as the propellers spun up"
 GRAVITY = 9.80665
 SPEED_TITLE = "Barometer altitude changes with the airspeed"
 
@@ -66,13 +81,16 @@ class BaroThrustCheck(Check):
     requires = {"BARO", "GPS", "CTUN"}
     vehicles = {"copter", "plane"}
     description = (
-        "Barometer altitude that rises and falls with the throttle (Copter) or steps with the airspeed (Plane) against "
+        "Barometer altitude that follows the throttle or jumps at take-off (Copter), or steps with the airspeed (Plane), against "
         "the GPS altitude: prop wash, duct airflow or the slipstream on the barometer."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
         if log.meta.vehicle_kind == "plane":
             return _airspeed_findings(log)
+        return self._throttle_findings(log) or _spin_up_findings(log)
+
+    def _throttle_findings(self, log: FlightLog) -> list[Finding]:
         tg, (galt, status) = log.series_many("GPS", ["Alt", "Status"], _first(log, "GPS"))
         tb, balt = log.series("BARO", "Alt", _first(log, "BARO"))
         tc, tho = log.series("CTUN", "ThO")
@@ -130,6 +148,78 @@ class BaroThrustCheck(Check):
                 },
             )
         ]
+
+
+def _spin_up_findings(log: FlightLog) -> list[Finding]:
+    """Copter: the barometer jumps at take-off while the GPS altitude stays; the largest jump of the log."""
+    tg, (alt, status) = log.series_many("GPS", ["Alt", "Status"], _first(log, "GPS"))
+    tb, balt = log.series("BARO", "Alt", _first(log, "BARO"))
+    te, ekf = log.series("CTUN", "Alt")
+    flying = log.flying_mask(tg)
+    if flying is None or tb.size < 2 or te.size < 2:
+        return []
+    baro = np.interp(tg, tb, balt)
+    apart = baro - alt
+    best: tuple[float, float, float, float, float] | None = None
+    for t0 in tg[1:][flying[1:] & ~flying[:-1]]:
+        before = (tg > t0 - SPIN_UP_BEFORE_S[0]) & (tg < t0 - SPIN_UP_BEFORE_S[1])
+        after = (tg > t0 - SPIN_UP_BEFORE_S[1]) & (tg < t0 + SPIN_UP_AFTER_S)
+        if after.sum() < 8 or not before.any() or np.ptp(tg[before]) < SPIN_UP_GROUND_S:
+            continue
+        if not (status[before | after] >= FIX_3D).all():
+            continue
+        if np.ptp(alt[before]) > SPIN_UP_GROUND_M:
+            continue
+        hold = max(2, int(round(SPIN_UP_HOLD_S / float(np.median(np.diff(tg[after]))))))
+        if after.sum() <= hold:
+            continue
+        runs = np.lib.stride_tricks.sliding_window_view(apart[after] - np.median(apart[before]), hold)
+        steps = np.maximum(runs.min(axis=1), (-runs).min(axis=1))  # held on one side for the whole run
+        j = int(np.argmax(steps))
+        moved, climbed = (
+            float(np.median(x[after][j : j + hold]) - np.median(x[before])) for x in (baro, alt)
+        )
+        if steps[j] < SPIN_UP_STEP_M or abs(moved) <= 2 * abs(climbed) or (best and steps[j] <= best[0]):
+            continue
+        ground = (te > t0 - SPIN_UP_BEFORE_S[0]) & (te < t0 - SPIN_UP_BEFORE_S[1])
+        up = (te >= t0) & (te < t0 + SPIN_UP_AFTER_S + SPIN_UP_FOLLOW_S)
+        if not ground.any() or not up.any():
+            continue
+        off = ekf[up] - np.median(ekf[ground]) - (np.interp(te[up], tg, alt) - np.median(alt[before]))
+        best = float(steps[j]), float(t0), moved, climbed, float(np.max(np.abs(off)))
+    if best is None:
+        return []
+    step, t0, moved, climbed, followed = best
+    felt = followed >= SPIN_UP_STEP_M / 2
+    return [
+        make_finding(
+            "baro",
+            Severity.WARN if felt else Severity.INFO,
+            SPIN_UP_TITLE,
+            f"At the take-off at t={t0:.1f}s the barometer altitude moved {moved:+.1f} m while the GPS altitude moved "
+            f"{climbed:+.1f} m. The air the propellers push onto the barometer, or under the craft near the ground, changes the pressure "
+            "it reads. "
+            + (
+                f"The height the autopilot flew on (CTUN.Alt) went up to {followed:.1f} m away from the GPS altitude, so a mode that "
+                "holds the height climbs, sinks or jumps after take-off."
+                if felt
+                else f"The height the autopilot flew on (CTUN.Alt) stayed within {followed:.1f} m of the GPS altitude, so the flight did "
+                "not feel it."
+            ),
+            recommendation=(
+                "Shield the barometer from the airflow: open-cell foam over it, and a body closed towards the propellers. On firmware "
+                "and boards that have BARO1_THST_SCALE, it subtracts a pressure proportional to thrust."
+            ),
+            time_start_s=t0,
+            time_end_s=t0 + SPIN_UP_AFTER_S,
+            message_types=["BARO", "GPS", "CTUN"],
+            samples={
+                "barometer_moved_m": round(moved, 1),
+                "gps_moved_m": round(climbed, 1),
+                "height_error_m": round(followed, 1),
+            },
+        )
+    ]
 
 
 def _airspeed_findings(log: FlightLog) -> list[Finding]:

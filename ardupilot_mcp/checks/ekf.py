@@ -143,6 +143,25 @@ GPS_STEP_MAX_GAP_S = 1.0  # a longer gap between two positions is a missing fix,
 METRES_PER_DEG = 1.1132e5
 
 
+def gps_position_step(log: FlightLog, inst: int | None, start: float, end: float) -> float | None:
+    """How far (m) a receiver's position moved at most beyond what its own velocity accounts for, with a 3D fix; None
+    without two positions to compare."""
+    t, (status, lat, lng, speed, course) = log.series_many(
+        "GPS", ["Status", "Lat", "Lng", "Spd", "GCrs"], inst
+    )
+    fixed = (t >= start) & (t <= end) & (status >= FIX_3D)
+    pair, dt = fixed[1:] & fixed[:-1], np.diff(t)
+    k = np.flatnonzero(pair & (dt > 0) & (dt < GPS_STEP_MAX_GAP_S))
+    if k.size == 0:
+        return None
+    north, east = speed * np.cos(np.radians(course)), speed * np.sin(np.radians(course))
+    step = np.hypot(
+        np.diff(lat)[k] * METRES_PER_DEG - (north[k] + north[k + 1]) / 2 * dt[k],
+        np.diff(lng)[k] * METRES_PER_DEG * np.cos(np.radians(lat[k])) - (east[k] + east[k + 1]) / 2 * dt[k],
+    )
+    return float(np.nanmax(step)) if np.isfinite(step).any() else 0.0
+
+
 def _note_wrong_gps(log: FlightLog, f: Finding) -> None:
     """Record what a receiver's own data show as the rejection is at its worst, or else begins, if they show it wrong."""
     if log.params.get("EK3_SRC1_POSXY", 3) != 3:
@@ -153,22 +172,9 @@ def _note_wrong_gps(log: FlightLog, f: Finding) -> None:
         if at is None:
             continue
         for inst in receivers:
-            t, (status, lat, lng, speed, course) = log.series_many(
-                "GPS", ["Status", "Lat", "Lng", "Spd", "GCrs"], inst
-            )
-            near = (t >= at - GPS_WRONG_BEFORE_S) & (t <= at + GPS_WRONG_AFTER_S)
-            fixed = near & (status >= FIX_3D)
-            pair, dt = fixed[1:] & fixed[:-1], np.diff(t)
-            k = np.flatnonzero(pair & (dt > 0) & (dt < GPS_STEP_MAX_GAP_S))
-            if k.size == 0:
+            moved = gps_position_step(log, inst, at - GPS_WRONG_BEFORE_S, at + GPS_WRONG_AFTER_S)
+            if moved is None:
                 continue
-            north, east = speed * np.cos(np.radians(course)), speed * np.sin(np.radians(course))
-            step = np.hypot(
-                np.diff(lat)[k] * METRES_PER_DEG - (north[k] + north[k + 1]) / 2 * dt[k],
-                np.diff(lng)[k] * METRES_PER_DEG * np.cos(np.radians(lat[k]))
-                - (east[k] + east[k + 1]) / 2 * dt[k],
-            )
-            moved = float(np.nanmax(step)) if np.isfinite(step).any() else 0.0
             ta, acc = log.series("GPA", "SAcc", inst if inst in accuracy else None)
             acc = acc[(ta >= at - GPS_WRONG_BEFORE_S) & (ta <= at + GPS_WRONG_AFTER_S)]
             worst = float(np.nanmax(acc)) if np.isfinite(acc).any() else 0.0
