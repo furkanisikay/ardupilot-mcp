@@ -213,6 +213,15 @@ OSC_LOOKBACK_S = 10.0
 # WARN_DEG away, and that does not move over the ground, stands on it until it turns: nothing in the air holds that still (140119_0,
 # which never lifted off, has a 25 deg pitch demand at a quarter of the lift throttle).
 STANDING_MIN_S, STANDING_MAX_DEG, STANDING_MAX_MS = 1.0, 2.0, 1.0
+# A copter that stands on the ground with a tilt demand is not reported landed: the land detector waits while the demand is over
+# 15 deg or the error over 30 deg (LAND_CHECK_LARGE_ANGLE_CD, LAND_CHECK_ANGLE_ERROR_DEG). The rest of its test is used here:
+# throttle near its minimum and acceleration within LAND_DETECTOR_ACCEL_MAX of gravity for LAND_DETECTOR_TRIGGER_SEC (1 s). A
+# craft that lies over 15 deg off level has crashed (CRASH_CHECK_ANGLE_MIN_DEG), unless it was armed like that.
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/ArduCopter/land_detector.cpp (config.h, crash_check.cpp)
+RESTING_ACCEL_MSS, RESTING_LEAN_DEG = 1.0, 15.0
+# Design choice: under half the least hover throttle the firmware uses (AP_MOTORS_THST_HOVER_MIN 0.125, AP_MotorsMulticopter.h) the
+# propellers carry no craft, so one that does not fall stands on something.
+RESTING_THROTTLE = 0.0625
 # AP_L1_Control::update_loiter, inside the circle: the outward demand (crosstrack error x gain) is limited to MAX(.., 0) while
 # the plane moves outwards and around the centre against the loiter direction, so it switches between nothing and the roll
 # limit as that direction changes sign. Design choice: a jump from under BLIP_LEVEL_DEG to BLIP_DEG or more and back within
@@ -628,7 +637,55 @@ class AttitudeTrackingCheck(Check):
             "roll": self._in_flight(log, times, np.abs(wrap_180(r - dr))),
             "pitch": self._in_flight(log, times, np.abs(p - dp)),
         }
-        return times, self._in_flight(log, times, lean), self._in_flight(log, times, heading), axis_errs
+        lean = self._in_flight(log, times, lean)
+        heading = self._in_flight(log, times, heading)
+        resting = self._resting(log, times, r, p, lean)
+        if resting.any():
+            lean, heading = np.where(resting, 0.0, lean), np.where(resting, 0.0, heading)
+            axis_errs = {axis: np.where(resting, 0.0, err) for axis, err in axis_errs.items()}
+        return times, lean, heading, axis_errs
+
+    def _resting(
+        self, log: FlightLog, times: np.ndarray, roll: np.ndarray, pitch: np.ndarray, lean_err: np.ndarray
+    ) -> np.ndarray:
+        """Copter: where a lean error is only a demand the craft could not follow because it stood on the ground."""
+        resting = np.zeros(times.shape, dtype=bool)
+        tc, throttle = log.series("CTUN", "ThO")
+        if log.meta.vehicle_kind != "copter" or not tc.size:
+            return resting
+        idle = np.interp(times, tc, throttle) <= RESTING_THROTTLE
+        upright = np.cos(np.radians(roll)) * np.cos(np.radians(pitch)) >= math.cos(
+            math.radians(RESTING_LEAN_DEG)
+        )
+        for armed, _ in log.armed_intervals():
+            tilt = [np.abs(a - np.interp(armed, times, a)) for a in (roll, pitch)]
+            moved = (times >= armed) & (np.hypot(*tilt) > STANDING_MAX_DEG)
+            upright |= (times >= armed) & (np.cumsum(moved) == 0)  # it lies as it was armed
+        ti, acc = log.series_many("IMU", ["AccX", "AccY", "AccZ"])
+        for iv in intervals_above(times, lean_err, WARN_DEG, STANDING_MIN_S):
+            at = np.flatnonzero((times >= iv.start_s) & (times <= iv.end_s) & idle & upright)
+            first = 0
+            for k in range(1, at.size + 1):
+                if (
+                    k < at.size
+                    and at[k] == at[k - 1] + 1
+                    and math.hypot(roll[at[k]] - roll[at[first]], pitch[at[k]] - pitch[at[first]])
+                    <= STANDING_MAX_DEG
+                ):
+                    continue
+                still, first = at[first:k], k
+                if times[still[-1]] - times[still[0]] < STANDING_MIN_S:
+                    continue
+                during = (ti >= times[still[0]]) & (ti <= times[still[-1]])
+                felt = math.sqrt(sum(float(a[during].mean()) ** 2 for a in acc)) if during.any() else None
+                if felt is None or abs(felt - GRAVITY_MSS) <= RESTING_ACCEL_MSS:
+                    resting[still] = True
+        # Between two such stretches it rocked or was turned by hand: with that throttle it did not fly in between.
+        for run in np.split(np.arange(times.size), np.flatnonzero(np.diff(idle & upright)) + 1):
+            on_ground = run[resting[run]]
+            if on_ground.size:
+                resting[on_ground[0] : on_ground[-1] + 1] = True
+        return resting
 
     def _in_flight(self, log: FlightLog, times: np.ndarray, abs_err: np.ndarray) -> np.ndarray:
         # Judge flight only: on the ground (before take-off, after landing, a crashed
