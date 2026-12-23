@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
+    downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
     link_attitude_loss_to_thrust_loss,
     link_faults_to_stopped_unit,
@@ -716,6 +717,14 @@ def test_a_thrust_loss_after_the_motors_lost_power_names_it():
     thrust = _crit("thrust_loss", "Thrust loss", 191.7, 192.7)
     link_to_running_cause([thrust, power])
     assert thrust.explained_by == [power.title] and power.explained_by == []
+
+
+def test_an_attitude_loss_the_vehicle_recovered_from_is_a_warning():
+    lost = _att(10.0, 12.0)
+    downgrade_recovered_attitude_loss([lost], None)
+    assert lost.severity == Severity.CRITICAL
+    downgrade_recovered_attitude_loss([lost, _ekf(11.0)], 12.0)
+    assert lost.severity == Severity.WARN and "came down level" in lost.explanation
 
 
 def test_rejections_as_the_gps_fix_is_lost_name_the_gps():

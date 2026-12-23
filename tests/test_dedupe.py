@@ -168,3 +168,12 @@ def test_reworded_title_does_not_change_the_topic():
         "events", Severity.CRITICAL, "Radio failsafe ERR", "x", time_start_s=1.0, samples={"Subsys": 5}
     )
     assert topic(err) == "radio"
+
+
+def test_an_internal_error_record_joins_the_finding_that_decodes_it():
+    # Forum log 136161_0: ERR INTERNAL_ERROR 3 s before the PM record with the mask.
+    err = _f("events", Severity.WARN, "Error: INTERNAL_ERROR (ECode 1)", 10.0)
+    health = _f("health", Severity.WARN, "Autopilot raised internal errors", 13.0)
+    health.evidence.samples["internal_error_mask"] = 1024.0
+    assert merge_duplicates([err, health]) == [health]
+    assert health.evidence.time_start_s == 10.0 and health.severity == Severity.WARN

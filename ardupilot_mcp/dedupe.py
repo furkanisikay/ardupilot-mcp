@@ -67,6 +67,7 @@ _ERR_TOPICS: dict[int, str] = {
     24: _LANE,  # EKF_PRIMARY
     25: "thrust_loss",  # THRUST_LOSS_CHECK
     29: "vibration",  # FAILSAFE_VIBE
+    30: "internal_error",  # INTERNAL_ERROR
 }
 # ModeReason -> topic (checks/firmware.FAILSAFE_REASONS, AP_Vehicle/ModeReason.h).
 _MODE_REASON_TOPICS: dict[int, str] = {
@@ -115,6 +116,8 @@ def topic(f: Finding) -> str | None:
     if f.check_id == "power":
         return _POWER_BATTERY if f.title.lower().startswith("battery") else None
     s = f.evidence.samples
+    if f.check_id == "health":
+        return "internal_error" if "internal_error_mask" in s else None
     if f.check_id == "events":
         sub = s.get("Subsys")
         return _ERR_TOPICS.get(int(sub)) if sub is not None else None

@@ -276,11 +276,17 @@ class PowerCheck(Check):
             # LogAnalyzer's FAIL level, which this project reports as WARN (as for PM long loops).
             # A low rail and a recording that then stops while armed is the brown-out itself: the
             # autopilot lost its supply in flight.
-            from ..timeline import log_ended_armed  # local: timeline imports the checks package
+            from ..timeline import (
+                ended_after_landing,
+                log_ended_armed,
+            )  # local: timeline imports the checks package
 
             low_share = float(np.mean(vcc < VCC_MIN_V))
             browned_out = (
-                log_ended_armed(log) and low_share >= VCC_BROWNOUT_LOW_SHARE and not _ended_tumbling(log)
+                log_ended_armed(log)
+                and low_share >= VCC_BROWNOUT_LOW_SHARE
+                and not _ended_tumbling(log)
+                and not ended_after_landing(log)
             )
             return [
                 make_finding(

@@ -11,9 +11,11 @@ never invents findings the engine did not produce.
 from __future__ import annotations
 
 from . import ardupilot_docs as docs
+from .checks.attitude import AttitudeTrackingCheck
 from .checks.base import Check, get_checks
 from .consequences import (
     downgrade_rc_loss_before_return_disarm,
+    downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
     downgrade_vibration_from_thrust_loss,
     downgrade_voltage_drop_after_loss_of_control,
@@ -147,6 +149,11 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_recording_end_to_loss_of_control(findings)
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
+    # An attitude loss the vehicle recovered from and landed after did not bring it down.
+    if timeline.impact_s is None and any(
+        f.check_id == "attitude" and f.severity == Severity.CRITICAL for f in findings
+    ):
+        findings = downgrade_recovered_attitude_loss(findings, AttitudeTrackingCheck().recovered_at(log))
     critical = {f.title for f in findings if f.severity == Severity.CRITICAL}
     findings.sort(key=lambda f: _finding_sort_key(f, critical))
     # A navigation fault the vehicle had flown through is not the first suspect for a loss of control.

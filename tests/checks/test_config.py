@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.config import ConfigSafetyCheck
 from ardupilot_mcp.model import CheckStatus, Severity
-from tests.helpers import make_flight_log
+from tests.helpers import build_series, make_flight_log
 
 
 def _run(params, vehicle_kind="copter"):
@@ -221,3 +221,66 @@ def test_an_emergency_stop_switch_alone_does_not_explain_a_disarm():
 
 def test_a_switch_disarm_long_after_the_link_returned_is_not_tied_to_it():
     assert _rc_return(_rc_return_log(15.0)) == []
+
+
+def _low_return(*, rally=None, end=5.0, mode=21, kind="plane", **params):
+    """60 s at 100 m, then an RTL that comes down to ``end`` m over 40 s."""
+    n = 100
+    messages = {
+        "MODE": [{"TimeUS": 0, "ModeNum": 10}, {"TimeUS": 60_000_000, "ModeNum": mode}],
+        "BARO": build_series(
+            0.0, 1.0, Alt=[100.0] * 60 + [100.0 + (end - 100.0) * i / 39 for i in range(40)]
+        ),
+        "GPS": build_series(0.0, 1.0, Lat=[53.0] * n, Lng=[-1.0] * n),
+    }
+    if rally is not None:
+        messages["RALY"] = [
+            {
+                "TimeUS": 0,
+                "Tot": len(rally),
+                "Seq": i,
+                "Lat": 53.0 + d,
+                "Lng": -1.0,
+                "Alt": alt,
+                "Flags": flags,
+            }
+            for i, (d, alt, flags) in enumerate(rally)
+        ]
+    base = {"Q_ENABLE": 1.0, "Q_RTL_ALT": 40.0, "Q_RTL_MODE": 1.0, "RALLY_LIMIT_KM": 5.0}
+    log = make_flight_log(messages, params={**base, **params}, vehicle_kind=kind)
+    return [f for f in ConfigSafetyCheck().run(log) if f.title.startswith("RTL ")]
+
+
+def test_an_rtl_to_a_rally_point_on_the_ground_is_reported():
+    (f,) = _low_return(rally=[(0.01, 0, 12)])  # Flags 12: frame valid, above home (forum log 136161_0)
+    assert f.severity == Severity.WARN and "rally point 0 m above home" in f.title
+    assert f.evidence.time_start_s == 60.0
+    assert _low_return(rally=[(0.02, 60, 12), (0.01, 0, 12)])  # the nearest one counts
+    assert not _low_return(rally=[(0.01, 60, 12), (0.02, 0, 12)])
+    assert not _low_return(rally=[(0.01, 0, 4)])  # above sea level: its height over home is not known
+    assert not _low_return(rally=[(0.1, 0, 12)])  # 11 km away, past RALLY_LIMIT_KM
+    assert not _low_return(rally=[(0.01, 0, 12)], RALLY_INCL_HOME=1.0)  # home may have been nearer
+    assert not _low_return(rally=[(0.01, 0, 12)], kind="copter")
+
+
+def test_a_quadplane_rtl_that_ends_at_a_low_q_rtl_alt_is_reported():
+    (f,) = _low_return(mode=11, Q_RTL_MODE=2.0, Q_RTL_ALT=0.0)  # forum log 142285_0
+    assert "Q_RTL_ALT, 0 m" in f.title
+    assert not _low_return(mode=11, Q_RTL_MODE=0.0, Q_RTL_ALT=0.0)  # a plain RTL circles at RTL_ALTITUDE
+    assert not _low_return(Q_ENABLE=0.0, Q_RTL_ALT=0.0)
+    assert not _low_return()  # 40 m
+    assert not _low_return(Q_RTL_ALT=0.0, end=95.0)  # the pilot took over before it came down
+
+
+def test_an_airspeed_calibration_that_ran_into_its_limit_is_reported():
+    def found(**params):
+        base = {"ARSPD_TYPE": 8.0, "ARSPD_AUTOCAL": 1.0, "ARSPD_RATIO": 4.0}  # forum log 101680_0
+        log = make_flight_log({}, params={**base, **params}, vehicle_kind="plane")
+        return [f for f in ConfigSafetyCheck().run(log) if f.title.startswith("Airspeed sensor calibration")]
+
+    (f,) = found()
+    assert f.severity == Severity.WARN and "ARSPD_RATIO 4" in f.title
+    assert found(ARSPD_RATIO=1.0)
+    assert not found(ARSPD_RATIO=2.6)
+    assert not found(ARSPD_AUTOCAL=0.0)  # set by hand
+    assert not found(ARSPD_TYPE=0.0)

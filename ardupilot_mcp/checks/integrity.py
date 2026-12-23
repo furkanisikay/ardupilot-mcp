@@ -64,20 +64,31 @@ class IntegrityCheck(Check):
         # record at all says nothing about how it ended.
         if not log.has("EV") and not log.has("ARM"):
             return []
-        from ..timeline import log_ended_armed  # local: timeline imports the checks package
+        from ..timeline import (
+            ended_after_landing,
+            log_ended_armed,
+        )  # local: timeline imports the checks package
 
         if not log_ended_armed(log, ivs):
             return []
         start = ivs[-1][0]
+        landed = ended_after_landing(log)
         return [
             make_finding(
                 "integrity",
-                Severity.WARN,
+                Severity.INFO if landed else Severity.WARN,
                 "Recording ended while armed",
                 f"The vehicle armed at t={start:.0f}s and the log stops at t={log.meta.duration_s:.0f}s "
-                "without a disarm. A flight normally ends with a disarm, so the recording was cut while "
-                "the motors were armed — typical of an in-flight power loss, brown-out or crash.",
-                recommendation=(
+                "without a disarm. "
+                + (
+                    "By then it had landed, so the power was most likely unplugged without disarming."
+                    if landed
+                    else "A flight normally ends with a disarm, so the recording was cut while "
+                    "the motors were armed — typical of an in-flight power loss, brown-out or crash."
+                ),
+                recommendation="Disarm before unplugging the battery."
+                if landed
+                else (
                     "Look at the last seconds of the log (power, attitude, motor outputs); check battery "
                     "connector, power module and the SD card."
                 ),
