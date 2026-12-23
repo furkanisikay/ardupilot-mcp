@@ -40,7 +40,7 @@ from ..ardupilot_meta import mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import Interval, intervals_above, make_finding, safe_max
+from .util import Interval, intervals_above, make_finding, safe_max, wrap_180
 
 # A divergence held this long is "sustained" rather than a transient spike.
 SUSTAINED_S = 1.0
@@ -50,6 +50,14 @@ CRIT_DEG = 25.0
 WARN_DEG = 15.0
 # A brief error above this still warrants a warning even if it self-corrects.
 BRIEF_WARN_DEG = 30.0
+# Design choice: a tracking error past a quarter turn is an aircraft on its side or beyond, not a gust.
+GUST_MAX_DEG = 90.0
+# Checks whose findings are settings: parameters, calibration, what is wired or reversed.
+SETTING_CHECKS = {"param_audit", "calibration", "config"}
+AIRFRAME_ADVICE = (
+    "Inspect the airframe for mechanical failure (motor/ESC/prop, control linkage) and "
+    "review whether the craft is overweight or under-powered for the demanded maneuvers."
+)
 # RCOU PWM (us) at or above which a motor output is treated as saturated/maxed-out,
 # the same level as the motors check.
 MOTOR_SATURATION_US = 1950.0
@@ -424,11 +432,7 @@ class AttitudeTrackingCheck(Check):
         times, (des_v, act_v) = log.series_many("ATT", [des_field, act_field])
         if times.size == 0:
             return None
-        err = act_v - des_v
-        if is_yaw:
-            # Yaw is circular: wrap error into [-180, 180].
-            err = ((err + 180.0) % 360.0) - 180.0
-        return times, self._in_flight(log, times, np.abs(err))
+        return times, self._in_flight(log, times, np.abs(wrap_180(act_v - des_v)))
 
     def _lean_heading_error(
         self, log: FlightLog
@@ -468,7 +472,7 @@ class AttitudeTrackingCheck(Check):
         )
         heading = np.where(lean > THRUST_ERROR_YAW_LIMIT_DEG, 0.0, heading)
         axis_errs = {
-            "roll": self._in_flight(log, times, np.abs(r - dr)),
+            "roll": self._in_flight(log, times, np.abs(wrap_180(r - dr))),
             "pitch": self._in_flight(log, times, np.abs(p - dp)),
         }
         return times, self._in_flight(log, times, lean), self._in_flight(log, times, heading), axis_errs
@@ -600,10 +604,7 @@ class AttitudeTrackingCheck(Check):
                 f"{what} The aircraft could not achieve the commanded attitude — consistent with "
                 "loss of control, a mechanical failure, or an underpowered/overweight craft."
             )
-            rec = (
-                "Inspect the airframe for mechanical failure (motor/ESC/prop, control linkage) and "
-                "review whether the craft is overweight or under-powered for the demanded maneuvers."
-            )
+            rec = AIRFRAME_ADVICE
         elif lagged:
             worst, (step, toward) = max(lagged, key=lambda x: (x[0].peak, x[0].duration_s))
             sev = Severity.INFO
@@ -649,11 +650,20 @@ class AttitudeTrackingCheck(Check):
             dur = worst.duration_s if worst else 0.0
             msg = (
                 f"{axis.capitalize()} tracking error briefly spiked to {peak_err:.0f} deg "
-                f"(>{BRIEF_WARN_DEG:.0f} deg) for under {SUSTAINED_S:.1f} s ({dur:.2f} s). A short "
-                "excursion like this is usually a gust or aggressive input rather than a failure, "
-                "but it is worth a glance."
+                f"(>{BRIEF_WARN_DEG:.0f} deg) for under {SUSTAINED_S:.1f} s ({dur:.2f} s). "
             )
-            rec = "Likely a transient (gust/aggressive input); review if it recurs across flights."
+            if peak_err > GUST_MAX_DEG:
+                msg += (
+                    "An error this large is no gust: the aircraft was rolling over, as in a tumble or a crash, "
+                    "or the attitude estimate jumped."
+                )
+                rec = "Look at what happened just before this moment; the spike itself is not the cause."
+            else:
+                msg += (
+                    "A short excursion like this is usually a gust or aggressive input rather than a failure, "
+                    "but it is worth a glance."
+                )
+                rec = "Likely a transient (gust/aggressive input); review if it recurs across flights."
         else:
             # Peak is 25-30 deg but only briefly, and nothing sustained: not
             # severe enough to flag.
@@ -781,7 +791,7 @@ def _autotune_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, flo
         return None
     t, (des_r, roll, des_p, pitch) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
     win = (t >= t0 - SWING_GAP_S) & (t <= t0 + AUTOTUNE_LOOK_S)
-    errs = {"roll": (roll - des_r)[win], "pitch": (pitch - des_p)[win]}
+    errs = {"roll": wrap_180(roll - des_r)[win], "pitch": (pitch - des_p)[win]}
     text = (
         " AutoTune was running: it throws the craft from side to side on purpose and changes the rate gains between "
         "throws, so the gains in use then, not a flight demand, are the first suspect."
@@ -930,7 +940,7 @@ def _vtol_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
         return None
     hover = flying & log.mode_mask(t, PLANE_Q_MODES)
     errors = {
-        "roll": np.where(hover, (roll - des_r + 180.0) % 360.0 - 180.0, 0.0),
+        "roll": np.where(hover, wrap_180(roll - des_r), 0.0),
         "pitch": np.where(hover, pitch - des_p, 0.0),
     }
     lost = min(
@@ -1132,7 +1142,7 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
     if not set(chans) <= set(log.fields("RCOU")):
         return None
     ta, aa = log.aligned("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
-    err = np.hypot(aa["Roll"] - aa["DesRoll"], aa["Pitch"] - aa["DesPitch"])
+    err = np.hypot(wrap_180(aa["Roll"] - aa["DesRoll"]), aa["Pitch"] - aa["DesPitch"])
     past = np.flatnonzero((ta >= t0 - 3.0) & (ta <= t0 + 1.0) & (err > LEAN_CRIT_DEG))
     onset = float(ta[past[0]]) if past.size else t0
     t, cols = log.aligned("RCOU", chans)
@@ -1325,7 +1335,7 @@ def _plane_surfaces_note(
         return None
     times, (des, act) = log.series_many("ATT", ["DesRoll", "Roll"])
     win = (times >= t0) & (times <= t1)
-    times, err = times[win], np.abs(act[win] - des[win])
+    times, err = times[win], np.abs(wrap_180(act[win] - des[win]))
     flat = (
         (err > WARN_DEG)
         & (np.abs(_held(log, "AETR", "Ail", times)) < AILERON_FLAT_FRACTION * AILERON_FULL_SCALE)
@@ -1351,7 +1361,8 @@ def _plane_surfaces_note(
     scaler = _median(_held(log, "AETR", "SS", inside))
     aspd = _median(_held(log, "CTUN", "As", inside))
     gspd = _median(_held(log, "GPS", "Spd", inside, gps[0] if gps else None))
-    vmin = log.params.get("AIRSPEED_MIN", log.params.get("ARSPD_FBW_MIN"))  # renamed in Plane 4.5
+    min_name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")  # renamed in Plane 4.5
+    vmin = log.params.get(min_name)
     if scaler is None:
         return None
     if scaler > SPEED_SCALER_FLOOR:
@@ -1360,7 +1371,7 @@ def _plane_surfaces_note(
         return None  # the floor at hover speed is the firmware holding the surfaces by design
     text += (
         f" The speed scaler (AETR.SS) sat at its floor ({scaler:.3f}), which the firmware applies in VTOL "
-        "modes and VTOL-assisted flight when the airspeed estimate is below half AIRSPEED_MIN: the estimate "
+        "modes and VTOL-assisted flight when the airspeed estimate is below half {min_name}: the estimate "
         f"(CTUN.As) was {aspd:.1f} m/s while the GPS ground speed was {gspd:.1f} m/s."
     )
     samples.update(
@@ -1511,7 +1522,8 @@ def _velocity_loop_finding(log: FlightLog, check_id: str) -> Finding | None:
 
 def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
     """Plane: the first attitude CRITICAL began below the slowest speed its bank allows."""
-    vmin = log.params.get("AIRSPEED_MIN", log.params.get("ARSPD_FBW_MIN"))
+    min_name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")  # renamed in Plane 4.5, as the limits below
+    vmin = log.params.get(min_name)
     first = min(
         (f for f in losses if f.severity == Severity.CRITICAL and f.evidence.time_start_s is not None),
         key=lambda f: f.evidence.time_start_s or 0.0,
@@ -1543,7 +1555,7 @@ def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
     limit = (
         f"AIRSPEED_STALL {stall_speed:.0f}"
         if slowest > vmin and stall_speed > 0
-        else f"AIRSPEED_MIN {vmin:.0f}"
+        else f"{min_name} {vmin:.0f}"
     )
     level = speed * np.sqrt(np.cos(np.radians(np.minimum(np.abs(_held(log, "ATT", "Roll", grid)), 85.0))))
     # The slowing down itself is no yardstick, so its STALL_PRIOR_S are left out.
@@ -1572,12 +1584,13 @@ def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
         f"with its nose at {pitch:+.0f} deg, {height:.0f} m up. {below}; earlier it had flown at "
         f"{np.median(before):.0f} m/s. Slower than that the wing can stall: it drops to one side, the nose follows, and the ailerons "
         f"and elevator cannot stop it until the plane is fast again. The speed is {source}.",
-        recommendation="Keep the speed up, above all in turns: more throttle or less bank and climb (ROLL_LIMIT_DEG, "
-        "PTCH_LIM_MAX_DEG; STALL_PREVENTION limits the bank only as far as the airspeed it reads is right). In FBWA and "
+        recommendation="Keep the speed up, above all in turns: more throttle or less bank and climb "
+        f"({log.param_name('ROLL_LIMIT_DEG', 'LIM_ROLL_CD')}, {log.param_name('PTCH_LIM_MAX_DEG', 'LIM_PITCH_MAX')}; "
+        "STALL_PREVENTION limits the bank only as far as the airspeed it reads is right). In FBWA and "
         "AUTOTUNE the pilot's throttle sets the speed; FBWB, CRUISE and AUTO manage it. Fit and enable an airspeed sensor, "
         "tune with height to spare, and on a QuadPlane set Q_ASSIST_SPEED so the VTOL motors catch a stall."
         + (
-            " AIRSPEED_MIN (ARSPD_FBW_MIN before 4.5) should be 20% above the level stall speed: this flight stalled at "
+            f" {min_name} should be 20% above the level stall speed: this flight stalled at "
             f"about {level_v:.0f} m/s, which gives {1.2 * level_v:.0f} m/s; measure it at height."
             if v >= slowest
             else ""
@@ -1691,3 +1704,19 @@ def _plane_speed(log: FlightLog, times: np.ndarray) -> tuple[np.ndarray, str, li
             wind,
         ],
     )
+
+
+def advise_on_named_setting(findings: list[Finding]) -> list[Finding]:
+    """An attitude CRITICAL that a setting explains advises on that setting, not on a hunt through the airframe."""
+    settings = {f.title for f in findings if f.check_id in SETTING_CHECKS}
+    failures = {
+        f.title for f in findings if f.severity == Severity.CRITICAL and f.check_id not in SETTING_CHECKS
+    }
+    for f in findings:
+        named = [t for t in f.explained_by if t in settings]
+        if f.check_id != "attitude" or not named or failures & set(f.explained_by):
+            continue
+        f.recommendation = (f.recommendation or "").replace(
+            AIRFRAME_ADVICE, f"Correct the setting first: see the finding '{named[0]}' and its advice."
+        )
+    return findings

@@ -12,7 +12,7 @@ import math
 
 import numpy as np
 
-from ardupilot_mcp.model import TuningArea
+from ardupilot_mcp.model import Evidence, Finding, Severity, TuningArea
 from ardupilot_mcp.tuning import analyze_tuning
 from tests.helpers import build_series, make_flight_log
 
@@ -112,7 +112,7 @@ def test_notch_no_recommendation_for_quiet_gyro():
 
 def test_pid_flags_high_rms_tracking_error():
     # Constant 8 deg roll error -> RMS 8 deg > 5 deg threshold.
-    recs = _att_records(50.0, 200, roll_err_deg=8.0)
+    recs = _att_records(50.0, 600, roll_err_deg=8.0)
     log = make_flight_log({"ATT": recs})
     pid = [r for r in analyze_tuning(log, area="pid") if r.area == TuningArea.PID]
     assert pid, "expected a PID recommendation for high RMS tracking error"
@@ -125,7 +125,7 @@ def test_pid_flags_high_rms_tracking_error():
 
 def test_pid_clean_tracking_no_recommendation():
     # 1 deg error -> below 5 deg threshold -> no recommendation.
-    recs = _att_records(50.0, 200, roll_err_deg=1.0)
+    recs = _att_records(50.0, 600, roll_err_deg=1.0)
     log = make_flight_log({"ATT": recs})
     pid = [r for r in analyze_tuning(log, area="pid") if r.area == TuningArea.PID]
     assert pid == []
@@ -139,12 +139,16 @@ def test_pid_skipped_without_att():
 # --- AUTOTUNE ----------------------------------------------------------------
 
 
-def test_autotune_from_params():
-    log = make_flight_log({}, params={"AUTOTUNE_AGGR": 0.1, "AUTOTUNE_AXES": 7.0})
-    rec = analyze_tuning(log, area="autotune")
-    auto = [r for r in rec if r.area == TuningArea.AUTOTUNE]
-    assert auto, "expected an AUTOTUNE recommendation when AUTOTUNE_* params exist"
-    assert auto[0].evidence.samples["autotune_params"] == 2.0
+def test_autotune_parameters_alone_are_no_autotune_data():
+    # Every firmware with autotune built in has them; only a run is worth a pointer.
+    log = make_flight_log({}, params={"AUTOTUNE_AGGR": 0.1, "AUTOTUNE_AXES": 7.0}, flight_modes=["LOITER"])
+    assert analyze_tuning(log, area="autotune") == []
+
+
+def test_autotune_from_the_flight_mode():
+    log = make_flight_log({}, flight_modes=["LOITER", "AUTOTUNE"])
+    (rec,) = analyze_tuning(log, area="autotune")
+    assert rec.area == TuningArea.AUTOTUNE and "AUTOTUNE" in rec.explanation
 
 
 def test_autotune_from_atun_message():
@@ -165,10 +169,10 @@ def test_autotune_skipped_when_absent():
 
 def test_area_none_runs_all_analyses():
     imu = _gyro_imu_records(1000.0, 2048, tone_hz=80.0, amp=30.0)
-    att = _att_records(50.0, 200, roll_err_deg=8.0)
+    att = _att_records(50.0, 600, roll_err_deg=8.0)
     log = make_flight_log(
         {"IMU": imu, "ATT": att},
-        params={"AUTOTUNE_AGGR": 0.1},
+        flight_modes=["AUTOTUNE"],
     )
     recs = analyze_tuning(log, area=None)
     areas = {r.area for r in recs}
@@ -184,7 +188,7 @@ def test_empty_log_returns_no_recommendations():
 
 def test_area_filter_isolates_single_analysis():
     imu = _gyro_imu_records(1000.0, 2048, tone_hz=80.0, amp=30.0)
-    att = _att_records(50.0, 200, roll_err_deg=8.0)
+    att = _att_records(50.0, 600, roll_err_deg=8.0)
     log = make_flight_log({"IMU": imu, "ATT": att})
     # Only notch requested -> no PID even though ATT error is high.
     recs = analyze_tuning(log, area="notch")
@@ -202,7 +206,7 @@ def test_pid_advice_ignores_a_missing_demand_sample():
 
 
 def test_pid_advice_names_the_vehicles_own_parameters():
-    recs = _att_records(50.0, 200, roll_err_deg=8.0)
+    recs = _att_records(50.0, 600, roll_err_deg=8.0)
     copter = analyze_tuning(make_flight_log({"ATT": recs}, vehicle_kind="copter"), area="pid")
     plane = analyze_tuning(
         make_flight_log({"ATT": recs}, vehicle_type="ArduPlane", vehicle_kind="plane"), area="pid"
@@ -214,28 +218,85 @@ def test_pid_advice_names_the_vehicles_own_parameters():
 def test_no_pid_advice_for_rover_or_sub():
     # A rover's roll follows the terrain against a 0 demand; Rover and Sub have no
     # ATC_RAT_RLL_P to review (bundled parameter metadata).
-    recs = _att_records(50.0, 200, roll_err_deg=8.0)
+    recs = _att_records(50.0, 600, roll_err_deg=8.0)
     for kind in ("rover", "sub"):
         assert analyze_tuning(make_flight_log({"ATT": recs}, vehicle_kind=kind), area="pid") == []
 
 
 def test_plane_stabilize_is_not_tuning_evidence():
     # In STABILIZE, Plane logs a 0 roll target while the pilot banks (mode_stabilize.cpp).
-    recs = _att_records(50.0, 200, roll_err_deg=8.0)
+    recs = _att_records(50.0, 600, roll_err_deg=8.0)
     mode = [{"TimeUS": 0, "Mode": 2, "ModeNum": 2, "Rsn": 1}]
     log = make_flight_log({"ATT": recs, "MODE": mode}, vehicle_type="ArduPlane", vehicle_kind="plane")
     assert analyze_tuning(log, area="pid") == []
 
 
 def test_pid_advice_counts_only_the_samples_it_judged():
-    # 900 samples in MANUAL (no target) and 100 in FBWA: the RMS uses 100 and must say so.
-    recs = _att_records(50.0, 1000, roll_err_deg=8.0)
+    # 900 samples in MANUAL (no target) and 600 in FBWA: the RMS uses 600 and must say so.
+    recs = _att_records(50.0, 1500, roll_err_deg=8.0)
     mode = [
         {"TimeUS": 0, "Mode": 0, "ModeNum": 0, "Rsn": 1},
         {"TimeUS": 18_000_000, "Mode": 5, "ModeNum": 5, "Rsn": 1},
     ]
     log = make_flight_log({"ATT": recs, "MODE": mode}, vehicle_type="ArduPlane", vehicle_kind="plane")
     rec = analyze_tuning(log, area="pid")
-    assert rec and rec[0].evidence.samples["samples"] == 100.0
-    assert "over 100 samples" in rec[0].explanation
+    assert rec and rec[0].evidence.samples["samples"] == 600.0
+    assert "over 600 samples" in rec[0].explanation
     assert rec[0].evidence.time_start_s >= 18.0
+
+
+def _finding(check_id, title, t0):
+    return Finding(
+        check_id=check_id,
+        severity=Severity.CRITICAL,
+        title=title,
+        explanation="",
+        evidence=Evidence(time_start_s=t0, time_end_s=t0 + 1.0),
+    )
+
+
+def test_the_crash_itself_is_not_poor_tuning():
+    # 20 s of good tracking, then a tumble (forum log 145571_0: 0.6 deg RMS before the loss).
+    n, lost = 1100, 100
+    att = build_series(
+        0.0,
+        50.0,
+        DesRoll=[0.0] * n,
+        Roll=[0.5] * (n - lost) + [120.0] * lost,
+        DesPitch=[0.0] * n,
+        Pitch=[0.0] * n,
+    )
+    log = make_flight_log({"ATT": att})
+    assert not analyze_tuning(log, area="pid")  # past 90 deg it is a tumble even with no finding to say so
+
+
+def test_pid_advice_stops_before_the_first_loss_of_control():
+    n, lost = 1100, 100
+    att = build_series(
+        0.0,
+        50.0,
+        DesRoll=[0.0] * n,
+        Roll=[0.5] * (n - lost) + [60.0] * lost,
+        DesPitch=[0.0] * n,
+        Pitch=[0.0] * n,
+    )
+    log = make_flight_log({"ATT": att})
+    assert analyze_tuning(log, area="pid")
+    assert not analyze_tuning(log, "pid", [_finding("attitude", "Attitude tracking failure (roll)", 20.0)])
+
+
+def test_pid_advice_needs_ten_seconds_of_flight():
+    assert not analyze_tuning(make_flight_log({"ATT": _att_records(50.0, 400, roll_err_deg=8.0)}), area="pid")
+
+
+def test_pid_advice_wraps_the_roll_error():
+    n = 600
+    att = build_series(0.0, 50.0, DesRoll=[179.0] * n, Roll=[-179.0] * n, DesPitch=[0.0] * n, Pitch=[0.0] * n)
+    assert not analyze_tuning(make_flight_log({"ATT": att}), area="pid")
+
+
+def test_pid_advice_never_asks_for_gain_against_an_oscillation():
+    log = make_flight_log({"ATT": _att_records(50.0, 600, roll_err_deg=8.0)})
+    title = "Rate controller output oscillates (roll)"
+    (rec,) = analyze_tuning(log, "pid", [_finding("vibration", title, 1.0)])
+    assert "under-tuned" not in rec.explanation and title in rec.explanation

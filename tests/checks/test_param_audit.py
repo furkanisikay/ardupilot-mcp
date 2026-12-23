@@ -176,6 +176,9 @@ def test_pre_4_5_airspeed_parameter_names():
     log = _plane_log([28.0] * 300, params)
     f = [x for x in ParamAuditCheck().run(log) if x.title.startswith("Flew far above")]
     assert f and f[0].title == "Flew far above ARSPD_FBW_MAX"
+    log = _plane_log([28.0] * 300, {**params, "TRIM_ARSPD_CM": 1200.0})
+    (f,) = [x for x in ParamAuditCheck().run(log) if x.title.startswith("Flew far above")]
+    assert "TRIM_ARSPD_CM" in f.recommendation and "AIRSPEED_CRUISE" not in f.recommendation
 
 
 def test_gps_and_rangefinder_height_sources_are_noted():

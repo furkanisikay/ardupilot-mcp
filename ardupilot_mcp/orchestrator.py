@@ -11,7 +11,7 @@ never invents findings the engine did not produce.
 from __future__ import annotations
 
 from . import ardupilot_docs as docs
-from .checks.attitude import AttitudeTrackingCheck
+from .checks.attitude import AttitudeTrackingCheck, advise_on_named_setting
 from .checks.base import Check, get_checks
 from .consequences import (
     downgrade_rc_loss_before_return_disarm,
@@ -139,6 +139,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_control_setup(findings)
     # An attitude loss after a launch too steep to fly is the stall that launch caused.
     findings = link_attitude_loss_to_steep_launch(findings)
+    # A loss that a setting explains advises on the setting, not on the airframe.
+    findings = advise_on_named_setting(findings)
     # The in-flight disarm a switch made as the RC link returned names that finding.
     findings = link_disarm_to_rc_return(findings)
     # One made by a flight stick names the switch on that stick's channel.

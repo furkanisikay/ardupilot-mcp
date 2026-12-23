@@ -86,8 +86,12 @@ def parse_bin(path: str) -> FlightLog:
     log.meta.firmware_version = fw
     log.meta.flight_modes = _extract_modes(log, kind)
     log.meta.max_altitude_m = _extract_max_alt(log)
+    sampled = any(
+        f.name == "ISBH" and tid < len(reader.offsets) and len(reader.offsets[tid])
+        for tid, f in reader.formats.items()
+    )
     _close(reader)
-    if columns is not None:
+    if columns is not None and sampled:
         # Decoded on first use: re-reading the file then costs one index pass, which only
         # the notch advice pays, instead of every tool holding the raw batches in memory.
         log._batch_loader = functools.partial(_load_batches, path)

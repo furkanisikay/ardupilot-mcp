@@ -285,3 +285,10 @@ def test_sticks_that_fall_to_one_impossible_value_are_a_receiver_glitch():
     msgs = {"RCIN": build_series(0.0, 10.0, C1=[1494.0] * 200, C2=dead, C3=[1500.0] * 200, C4=dead)}
     found = RCInputCheck().run(make_flight_log(msgs, vehicle_kind="rover"))
     assert not [f for f in found if f.title.startswith("RC glitches")]
+
+
+def test_the_failsafe_parameter_is_the_vehicles_own():
+    (plane,) = RCInputCheck().run(_flag_loss([], vehicle_kind="plane"))
+    (copter,) = RCInputCheck().run(_flag_loss([]))
+    assert "THR_FAILSAFE" in plane.recommendation and "FS_THR_ENABLE" not in plane.recommendation
+    assert "FS_THR_ENABLE" in copter.recommendation and "RC_FS_TIMEOUT" not in copter.recommendation
