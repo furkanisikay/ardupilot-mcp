@@ -283,3 +283,20 @@ def test_motor_output_not_logged_skips_the_pattern():
     # Motor 2 wired to output 15, which RCOU (C1..C14) does not log.
     log = _flight(params={"SERVO2_FUNCTION": 0, "SERVO15_FUNCTION": 34})
     assert ThrustLossCheck().run(log) == []
+
+
+def test_a_hovering_quadplane_tipped_over_by_a_pinned_motor():
+    # Forum logs 140907_0 (motor 4) and 144100_0 (motor 3).
+    def titles(speed, **extra):
+        copter = _flight(thr_in=0.4, thr_out=0.4, roll=-60.0)
+        n = len(copter.get("RCOU"))
+        messages = {k: copter.get(k) for k in ("RCOU", "ATT", "EV")}
+        messages["CTUN"] = build_series(0.0, 20.0, As=[speed] * n)
+        params = {"Q_ENABLE": 1, "Q_FRAME_CLASS": 1, "Q_FRAME_TYPE": 0, "AIRSPEED_MIN": 14.0, **extra}
+        log = make_flight_log(messages, params=params, vehicle_kind="plane")
+        return [f.title for f in ThrustLossCheck().run(log)]
+
+    assert titles(4.0) == ["Thrust loss on motor 2"]
+    assert titles(12.0) == []  # near flying speed the wing can tip it over too
+    assert titles(4.0, Q_TILT_MASK=3) == []
+    assert titles(4.0, Q_ENABLE=0) == []

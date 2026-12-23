@@ -20,6 +20,12 @@ All notable changes to this project are documented here. The format is based on
   (WARNING at the end of the 1000-2000 us servo travel, CRITICAL past it). H_COL_MIN or H_COL_MAX
   there takes the servos to their end on collective alone. Forum log 138795 (H_COL_MAX 2100), which
   tipped over at takeoff, now leads with it.
+- `thrust_loss` (QuadPlane): **a VTOL motor that fails in the hover and tips the plane over**
+  (CRITICAL). The Copter test on the motor outputs now reads the Q_ frame and motor parameters. It
+  is applied below half of AIRSPEED_MIN, where the wing cannot tip the plane, and not to tilting
+  motors. Forum logs 140907 (motor 4) and 144100 (motor 3) now lead with the motor.
+- **An attitude loss on a copter that was never tuned names that**, when no other finding explains it.
+  Forum log 146609, flown and lost on firmware defaults, now leads with the missing tune.
 - `gps`: **a GPS altitude that ran away from the barometer** while the receiver still claimed a 3D
   fix: 40 m of change between the two within 10 s (WARNING; CRITICAL when EK3_SRC1_POSZ makes the
   GPS the height source). EKF rejections that begin during it name it. Forum log 141345, where the

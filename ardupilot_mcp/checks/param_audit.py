@@ -90,6 +90,7 @@ EKF_YAW_RESET_EV = 62
 YAW_JUMP_WINDOW_S = 1.0
 
 DEAD_INTEGRATOR_TITLE = "Rate integrator switched off"
+UNTUNED_TITLE = "Initial tuning parameters never set"
 COLLECTIVE_RANGE_TITLE = "Collective range leaves the swashplate no cyclic travel"
 # AP_MotorsHeli scales the collective from H_COL_MIN..H_COL_MAX onto the servos' 1000-2000 us, adds the
 # cyclic on top and holds the sum inside that travel. H_SW_TYPE 1 (H1) drives the collective on its own servo.
@@ -350,7 +351,7 @@ class ParamAuditCheck(Check):
             make_finding(
                 self.id,
                 Severity.WARN,
-                "Initial tuning parameters never set",
+                UNTUNED_TITLE,
                 f"All {len(last)} parameters ArduPilot's tuning guide sets before the first flight (rate PIDs, "
                 "gyro filter, MOT_THST_EXPO, MOT_BAT_VOLT_MAX/MIN, acceleration limits, harmonic notch) are at "
                 "their firmware defaults (PARM.Default). Defaults are a starting point, not a tune for this "

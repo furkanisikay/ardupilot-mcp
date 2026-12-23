@@ -416,6 +416,19 @@ def test_the_first_attitude_loss_names_a_reversed_rudder():
     assert loss.explained_by == [rudder.title] and "wrong way" in loss.explanation
 
 
+def test_an_unexplained_attitude_loss_names_a_missing_tune():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
+
+    untuned = make_finding("param_audit", Severity.WARN, "Initial tuning parameters never set", "x.")
+    loss = _att(51.3, 54.5)  # forum log 146609_0
+    link_attitude_loss_to_control_setup([loss, untuned])
+    assert loss.explained_by == [untuned.title]
+    explained = _att(51.3, 54.5)
+    explained.explained_by = ["Thrust loss on motor 2"]
+    link_attitude_loss_to_control_setup([explained, untuned])
+    assert explained.explained_by == ["Thrust loss on motor 2"]
+
+
 def test_a_navigation_fault_the_vehicle_flew_through_is_listed_after_the_loss_of_control():
     from ardupilot_mcp.consequences import survived_faults_last
 

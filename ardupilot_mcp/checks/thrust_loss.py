@@ -30,7 +30,7 @@ down before the check can fire. When neither the firmware nor the gated signatur
 same motor pattern (without the throttle, descent and attitude gates) is reported CRITICAL when
 the attitude was still under control as that motor first reached maximum and the lean error then
 passed ``CRASH_CHECK_ANGLE_DEVIATION_DEG`` tilting toward that motor's side, naming the first
-motor that showed it.
+motor that showed it. A QuadPlane is judged by this last test alone, while it hovers.
 
 Sources (Copter-4.6.3): ArduCopter/crash_check.cpp (thrust_loss_check and its
 constants), libraries/AP_Motors/AP_MotorsMatrix.cpp (frame geometry,
@@ -83,6 +83,9 @@ OPPOSITE_MAX_COS = -0.7
 # before the run started (the motor failed first, not a tumble that pinned it).
 LOST_AFTER_S = 1.0
 CONTROL_BEFORE_S = 0.5
+# QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
+# quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
+HOVER_SPEED_SHARE = 0.5
 # Design choice: an output-signature episode corroborates the firmware's detection when it
 # overlaps the detection time within this slack (the firmware fires after 1 s of the pattern).
 DETECTION_SLACK_S = 2.0
@@ -103,6 +106,15 @@ def _hold(src_t: np.ndarray, src_v: np.ndarray, t: np.ndarray) -> np.ndarray:
     return out
 
 
+def _hovering(log: FlightLog, t: float) -> bool:
+    """A QuadPlane slow enough at ``t`` that its motors, not its wing, hold it up and level."""
+    times, speed = log.series("CTUN", "As")
+    vmin = log.params.get("AIRSPEED_MIN") or log.params.get("ARSPD_FBW_MIN")
+    if not times.size or not vmin:
+        return False
+    return float(np.interp(t, times, speed)) <= HOVER_SPEED_SHARE * vmin
+
+
 def _onset(detected: float | None, sig: dict | None) -> float | None:
     """When the thrust loss began: the firmware fires only after THRUST_LOSS_CHECK_TRIGGER_SEC of
     the pattern, so it started at least that long before the detection (or when the corroborating
@@ -115,7 +127,8 @@ def _onset(detected: float | None, sig: dict | None) -> float | None:
 
 def frame_geometry(log: FlightLog) -> tuple[tuple[float, float], ...] | None:
     """Per-motor (roll, pitch) factors for this frame, or None if the frame is not a known matrix."""
-    fc, ft = log.params.get("FRAME_CLASS"), log.params.get("FRAME_TYPE")
+    q = "Q_" if log.meta.vehicle_kind == "plane" else ""  # a QuadPlane's VTOL frame
+    fc, ft = log.params.get(q + "FRAME_CLASS"), log.params.get(q + "FRAME_TYPE")
     if fc is None:
         return None
     geo = FRAME_GEOMETRY.get((int(fc), int(ft if ft is not None else 1)))
@@ -144,6 +157,11 @@ def same_side(geo: tuple[tuple[float, float], ...], motor: int) -> list[int]:
     return [j for j, w in enumerate(geo) if np.allclose(w, v, atol=1e-3)]
 
 
+def motor_prefix(log: FlightLog) -> str:
+    """Prefix of the AP_MotorsMulticopter parameters: Q_M_ on a QuadPlane, MOT_ on Copter."""
+    return "Q_M_" if log.meta.vehicle_kind == "plane" else "MOT_"
+
+
 def pwm_range(log: FlightLog) -> tuple[float, float]:
     """PWM the motors output at actuator 0 and 1.
 
@@ -151,8 +169,9 @@ def pwm_range(log: FlightLog) -> tuple[float, float]:
     MOT_PWM_MAX"), so an armed flight with 0 here comes from older firmware, where 0 meant
     "use the throttle channel's RC3_MIN/RC3_MAX".
     """
-    pmin = float(log.params.get("MOT_PWM_MIN", PWM_MIN_DEFAULT))
-    pmax = float(log.params.get("MOT_PWM_MAX", PWM_MAX_DEFAULT))
+    mot = motor_prefix(log)
+    pmin = float(log.params.get(mot + "PWM_MIN", PWM_MIN_DEFAULT))
+    pmax = float(log.params.get(mot + "PWM_MAX", PWM_MAX_DEFAULT))
     if 1 <= pmin < pmax:
         return pmin, pmax
     rmin, rmax = log.params.get("RC3_MIN"), log.params.get("RC3_MAX")
@@ -184,7 +203,9 @@ class ThrustLossCheck(Check):
     # Heli too: Copter runs thrust_loss_check on every frame, and the firmware-verdicts check
     # leaves this message to this check. The output signature needs a matrix frame, so on a
     # heli only the firmware's own detection is reported.
-    vehicles = {"copter", "heli"}
+    # Plane: only a QuadPlane's motor that fails and tips it over; the firmware-verdicts check
+    # reports Plane's own "Potential VTOL Thrust Loss".
+    vehicles = {"copter", "heli", "plane"}
     description = (
         "Firmware thrust-loss detection (message, ERR, MOTB thrust boost) and the same signature in the "
         "motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle, or "
@@ -192,8 +213,11 @@ class ThrustLossCheck(Check):
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
-        firmware = self._firmware_evidence(log)
-        episodes = self._signature_episodes(log)
+        plane = log.meta.vehicle_kind == "plane"
+        if plane and (not log.params.get("Q_ENABLE") or log.params.get("Q_TILT_MASK")):
+            return []  # tilted motors drive the aircraft forward: maximum output says nothing there
+        firmware = None if plane else self._firmware_evidence(log)
+        episodes = [] if plane else self._signature_episodes(log)
         if firmware is not None:
             # Only an episode around the detection corroborates it; one elsewhere in the
             # flight (e.g. later, while thrust boost was already on) is a different event.
@@ -216,6 +240,8 @@ class ThrustLossCheck(Check):
             for e in self._signature_episodes(log, firmware_gate=False)
             if e["peak_err_deg"] > CRASH_CHECK_ANGLE_DEVIATION_DEG and e["controlled_before"] and e["toward"]
         ]
+        if plane:
+            lost = [e for e in lost if _hovering(log, e["run_start"])]
         if not lost:
             return []
         return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
@@ -335,7 +361,12 @@ class ThrustLossCheck(Check):
         toward that motor's side (``toward``).
         """
         geo = frame_geometry(log)
-        if geo is None or not log.has("RCOU") or not log.has("CTUN") or not log.has("ATT"):
+        if (
+            geo is None
+            or not log.has("RCOU")
+            or not log.has("ATT")
+            or (firmware_gate and not log.has("CTUN"))
+        ):
             return []
         n = len(geo)
         chans = [motor_channel(log, k + 1) for k in range(n)]
@@ -345,26 +376,25 @@ class ThrustLossCheck(Check):
         if t.size < 2:
             return []
         pmin, pmax = pwm_range(log)
-        spin_max = float(log.params.get("MOT_SPIN_MAX", SPIN_MAX_DEFAULT))
+        spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
         act = np.vstack([(cols[c] - pmin) / (pmax - pmin) for c in chans])  # motors x samples
 
-        tc, cc = log.aligned("CTUN", ["ThI", "ThO", "CRt"])
         ta, aa = log.aligned("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
-        thi, tho, crt = (_hold(tc, cc[k], t) for k in ("ThI", "ThO", "CRt"))
         dr, r, dp, p = (_hold(ta, aa[k], t) for k in ("DesRoll", "Roll", "DesPitch", "Pitch"))
-        with np.errstate(invalid="ignore"):
-            thr = np.fmax(thi, tho)
-            gate = (
-                (thr >= THRUST_LOSS_CHECK_MINIMUM_THROTTLE)
-                & (thi >= THRUST_LOSS_CHECK_LOW_THROTTLE)
-                & (crt < 0)
-                & (np.hypot(dr, dp) <= THRUST_LOSS_CHECK_ANGLE_DEVIATION_DEG)
-                & (np.hypot(r - dr, p - dp) < CRASH_CHECK_ANGLE_DEVIATION_DEG)
-            )
+        gate = np.ones(t.shape, dtype=bool)
+        if firmware_gate:
+            tc, cc = log.aligned("CTUN", ["ThI", "ThO", "CRt"])
+            thi, tho, crt = (_hold(tc, cc[k], t) for k in ("ThI", "ThO", "CRt"))
+            with np.errstate(invalid="ignore"):
+                gate = (
+                    (np.fmax(thi, tho) >= THRUST_LOSS_CHECK_MINIMUM_THROTTLE)
+                    & (thi >= THRUST_LOSS_CHECK_LOW_THROTTLE)
+                    & (crt < 0)
+                    & (np.hypot(dr, dp) <= THRUST_LOSS_CHECK_ANGLE_DEVIATION_DEG)
+                    & (np.hypot(r - dr, p - dp) < CRASH_CHECK_ANGLE_DEVIATION_DEG)
+                )
         roll_err = (r - dr + 180.0) % 360.0 - 180.0
         lean_err = np.hypot(roll_err, p - dp)
-        if not firmware_gate:
-            gate = np.ones(t.shape, dtype=bool)
         flying = log.flying_mask(t)
         if flying is not None:
             gate &= flying
@@ -434,7 +464,7 @@ class ThrustLossCheck(Check):
                 f"then passed {CRASH_CHECK_ANGLE_DEVIATION_DEG:.0f} deg tilting toward that motor's side and reached "
                 f"{sig['peak_err_deg']:.0f} deg: the controller asked that motor for everything it had and its side "
                 "still dropped. The motor, its ESC or its propeller stopped producing thrust. The firmware's own "
-                "thrust-loss check only judges a level, controlled copter sinking at high throttle, so it stayed "
+                "thrust-loss check only judges a level, controlled vehicle sinking at high throttle, so it stayed "
                 "silent here."
             ),
             recommendation=(
