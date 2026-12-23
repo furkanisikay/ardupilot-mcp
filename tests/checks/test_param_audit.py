@@ -567,14 +567,14 @@ def test_a_hover_throttle_below_the_firmware_minimum_is_a_warning():
 
 
 def test_a_high_minimum_motor_output_that_motors_sat_on_is_named():
-    def found(spin_min, low, kind="copter", prefix="MOT_", others=1500.0, roll=5.0):
+    def found(spin_min, low, kind="copter", prefix="MOT_", others=1500.0, roll=5.0, up=5.0):
         motors = {f"C{n}": [1500.0] * 100 + [others] * 100 for n in range(1, 5)}
         motors["C2"] = [1500.0] * 100 + [low] * 100
         log = make_flight_log(
             {
                 "RCOU": build_series(0.0, 10.0, **motors),
                 "ATT": build_series(0.0, 10.0, Roll=[roll] * 200, Pitch=[0.0] * 200),
-                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [5.0] * 190),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [5.0] * 90 + [up] * 100),
                 "EV": [{"TimeUS": 0, "Id": 10}],
             },
             params={f"{prefix}SPIN_MIN": spin_min, "Q_ENABLE": 1.0}
@@ -590,4 +590,5 @@ def test_a_high_minimum_motor_output_that_motors_sat_on_is_named():
     assert found(0.3, 1000.0) == []  # stopped, not held at the floor
     assert found(0.3, 1300.0, others=1300.0) == []  # all on the floor: the throttle is closed
     assert found(0.3, 1300.0, roll=80.0) == []  # tumbling
+    assert found(0.3, 1300.0, up=0.2) == []  # it stands, and the firmware has not seen the landing yet
     assert found(0.15, 1150.0) == []

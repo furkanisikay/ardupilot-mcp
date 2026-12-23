@@ -41,7 +41,7 @@ from ..model import Finding, Severity
 from .base import Check, register_check
 from .power import lean_error_before
 from .util import intervals_above, longest_run_above, make_finding
-from .vibration import lane_imu, vibration_triggers
+from .vibration import CRIT_MS2, lane_imu, vibration_triggers
 
 # Variance test ratios are normalised: 1.0 is the rejection boundary, so a peak
 # above it means the EKF actually distrusted/rejected that sensor's data.
@@ -105,6 +105,7 @@ SENSOR_FIELDS: tuple[tuple[str, str], ...] = (
 LANE_SWITCHES, LANE_WINDOW_S, LANE_HEIGHT_MIN, LANE_HEIGHT_RATIO = 3, 10.0, 0.2, 2.0
 LANE_LEAN_DEG = 30.0  # off target in the 5 s before: Copter's CRASH_CHECK_ANGLE_DEVIATION_DEG
 LANE_BARO_TITLE = "EKF lane switches driven by the barometer height"
+AFFINITY_BARO = 2  # EK3_AFFINITY bit 1, EnableBaroAffinity
 SRC_BARO = 1  # AP_NavEKF_Source::SourceZ::BARO
 
 
@@ -135,7 +136,7 @@ def _yaw_realigned_before(log: FlightLog, core: int, onset: float) -> float | No
         for rec in log.get("MSG")
         if "timestamp" in rec
         and (m := YAW_REALIGNED_RE.search(str(rec.get("Message"))))
-        and int(m.group(1)) == core
+        and int(m.group(1)) == lane_imu(log, core)
         and 0.0 <= onset - float(rec["timestamp"]) <= YAW_REALIGNED_S
     ]
     return min(since, default=None)
@@ -304,6 +305,19 @@ class EKFCheck(Check):
         # EK3_ALT_SOURCE (before 4.1): 0 is the barometer.
         source = log.params.get("EK3_SRC1_POSZ", log.params.get("EK3_ALT_SOURCE", 0.0) + SRC_BARO)
         by_baro = len(height) == len(errors) >= LANE_SWITCHES and source == SRC_BARO
+        if by_baro:
+            switched = times[airborne]
+            ts, source_set = log.series("XKFS", "SS", min(log.instances("XKFS"), default=None))
+            tv, shake = log.series("VIBE", "VibeZ", min(log.instances("VIBE"), default=None))
+            shaken = [
+                shake[(tv > s - LANE_WINDOW_S) & (tv <= s)].max(initial=0.0) > CRIT_MS2 for s in switched
+            ]
+            # Not with a barometer for each core, on another source set, or while vibration upsets the vertical speed.
+            by_baro = not (
+                int(log.params.get("EK3_AFFINITY", 0)) & AFFINITY_BARO
+                or (ts.size and np.interp(switched, ts, source_set).any())
+                or any(shaken)
+            )
         return [
             make_finding(
                 self.id,

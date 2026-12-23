@@ -59,6 +59,10 @@ HIT_CALM_S = 2.0
 LAUNCH_S = 0.5  # design choice: a plane that the firmware called flying (STAT.isFlying) this long before is not being launched
 STOP_SINK_MS = 4.0
 STOP_SINK_LOOKBACK_S = 3.0
+EV_NOT_LANDED = 28
+# Design choice: motors at less than half of the flight's median output do not carry the craft, and one hit in its last minute
+# may hang in a tree.
+IDLE_SHARE, HIT_BEFORE_END_S = 0.5, 60.0
 # Design choice: a plane log that stops while the plane is still flying and sinking stopped within
 # a fraction of a second of the impact (before or after it), so the end of the recording is the
 # impact: in its last END_DIVE_WINDOW_S the first GPS receiver, holding a 3D fix, read a ground
@@ -187,7 +191,7 @@ def ended_after_landing(log: FlightLog) -> bool:
 
 
 def stopped_under_control(log: FlightLog) -> bool:
-    """The recording stopped armed, off the ground, with the attitude on target and nothing that looks like an impact."""
+    """The recording stopped armed, in recorded flight, with the attitude on target and nothing that looks like an impact."""
     end, armed = log.meta.duration_s, log.armed_intervals()
     if end is None or log.is_telemetry or log.meta.vehicle_kind not in ("copter", "heli", "plane"):
         return False
@@ -200,7 +204,20 @@ def stopped_under_control(log: FlightLog) -> bool:
     des_roll, roll, des_pitch, pitch = (c[last] for c in cols)
     off = max(np.abs((roll - des_roll + 180.0) % 360.0 - 180.0).max(), np.abs(pitch - des_pitch).max())
     flying = log.flying_mask(t)
-    if off > UNDER_CONTROL_DEG or flying is None or not flying[last].any():
+    took_off = log.series("STAT", "isFlying")[1].size > 0 or any(
+        r.get("Id") == EV_NOT_LANDED and float(r.get("timestamp", 0.0)) >= armed[-1][0] for r in log.get("EV")
+    )
+    if off > UNDER_CONTROL_DEG or flying is None or not flying[t < end][-1:].any() or not took_off:
+        return False
+    if log.meta.vehicle_kind == "copter":
+        tm, out = log.series("CTUN", "ThO")
+        up = log.flying_mask(tm)
+        carried = out[up] if up is not None else out
+        if carried.size and tm[-1] > end - UNDER_CONTROL_S:
+            now = float(np.median(out[tm > end - UNDER_CONTROL_S]))
+            if now < IDLE_SHARE * float(np.median(carried)):
+                return False  # the motors idle: it stands somewhere
+    if any(h > end - HIT_BEFORE_END_S for h in hard_hits(log)):
         return False
     baro = log.instances("BARO")
     tb, alt = log.series("BARO", "Alt", baro[0] if baro else None)

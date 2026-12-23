@@ -54,8 +54,8 @@ from .checks.param_audit import (
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
 )
-from .checks.power import DROP_TILT_DEG
-from .checks.rcin import IDLE_IN_AIR_TITLE, THROTTLE_CUT_TITLE
+from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE
+from .checks.rcin import DROP_TITLE, IDLE_IN_AIR_TITLE, THROTTLE_CUT_TITLE
 from .checks.sensors import GYRO_TITLE
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .flight_log import FlightLog
@@ -77,6 +77,10 @@ SURVIVED_GAP_S, SURVIVED_RUN_S = 10.0, 60.0
 # Design choice: a quad has at most two motors on one side, so three numbers in the thrust-loss messages are not one
 # weak motor, nor one side.
 MOTORS_NAMED_MIN = 3
+# The firmware reports a lost RC link RC_FS_TIMEOUT (1 s) after the last good frame.
+RC_REPORT_S = 1.0
+# The motors findings in which the craft is already turning over or spinning.
+TUMBLE_TITLES = ("Tipped over at takeoff", "Yaw spin against the controller")
 # Design choice: a released stick that demands this lean or more on the axis that was lost explains the loss.
 TRIM_LEAN_DEG = 10.0
 # The findings that report the RC link loss itself (rcin, firmware and events checks).
@@ -84,6 +88,11 @@ RC_LOSS_TITLES = {"RC signal loss", "Firmware triggered a radio failsafe", "Erro
 # CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
 # (check, title part, what the attitude finding says about it).
 RUNNING_FAULTS = (
+    (
+        "power",
+        FEED_CUT_TITLE,
+        "the battery feed was cut (see that finding): without power no motor holds the attitude.",
+    ),
     (
         "power",
         "critical voltage",
@@ -152,6 +161,12 @@ RUNNING_CAUSES = (
         "after the motors had gone to idle in the air (see that finding): nothing was left to hold the attitude.",
     ),
     (
+        ("attitude", "Attitude tracking failure"),
+        ("rcin", DROP_TITLE),
+        "after a switch to a manual throttle mode with the stick down (see that finding): the motors were at idle, where "
+        "they hold the attitude only weakly.",
+    ),
+    (
         ("integrity", "in the air and under control"),
         ("power", "Sudden voltage drop"),
         "after the pack voltage collapsed (see that finding), which took the autopilot's supply with it.",
@@ -181,6 +196,11 @@ RUNNING_CAUSES = (
         ("power", "critical voltage"),
         "after the battery fell below its critical voltage: a collapsing battery cannot turn any motor at full speed, "
         "and the one driven hardest runs out first. Fix the power before looking at that motor.",
+    ),
+    (
+        ("thrust_loss", "Thrust loss"),
+        ("power", FEED_CUT_TITLE),
+        "after the battery feed was cut (see that finding): no motor turns without it, so do not look at that motor first.",
     ),
     # The IO processor drives the outputs and decodes the RC receiver (AP_IOMCU).
     (
@@ -299,6 +319,42 @@ def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[
             "caused it: an aircraft out of control makes the estimator's innovations jump."
         )
         f.evidence.samples["after_loss_of_control_s"] = round(t - onset, 1)
+    return findings
+
+
+def downgrade_rc_loss_after_loss_of_control(findings: list[Finding]) -> list[Finding]:
+    """An RC loss reported well inside a loss of control, or a motor's thrust loss, did not start it: a WARN."""
+    windows = [
+        (a, b, what) for a, b, what, f in _loss_of_control(findings) if f.severity == Severity.CRITICAL
+    ]
+    windows += [
+        (f.evidence.time_start_s, f.evidence.time_end_s, "the thrust loss")
+        for f in findings
+        if f.check_id == "thrust_loss"
+        and f.severity == Severity.CRITICAL
+        and f.evidence.time_start_s is not None
+        and f.evidence.time_end_s is not None
+    ]
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.title not in RC_LOSS_TITLES or f.severity != Severity.CRITICAL or t is None or f.explained_by:
+            continue
+        if any(f.title in other.explained_by for other in findings):
+            continue
+        if (
+            f.evidence.samples.get("occurrences", 1.0) > 1.0
+            or f.evidence.samples.get("loss_windows", 1.0) > 1.0
+        ):
+            continue  # the link was lost at other times too
+        hit = [(a, what) for a, b, what in windows if a + RC_REPORT_S < t <= b + SLACK_S]
+        if hit:
+            onset, what = min(hit)
+            f.severity = Severity.WARN
+            f.explanation += (
+                f" It came {t - onset:.1f} s after {what} began at t={onset:.1f}s, so it did not start it: a tumbling "
+                "or crashed vehicle loses its link."
+            )
+            f.evidence.samples["after_loss_of_control_s"] = round(t - onset, 1)
     return findings
 
 
@@ -729,8 +785,8 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
 
 
 def downgrade_vibration_from_loss(findings: list[Finding], log: FlightLog | None = None) -> list[Finding]:
-    """A vibration CRITICAL that starts with a motor's thrust loss, or clipping that starts after an attitude loss, is
-    its effect: a WARN naming it."""
+    """A vibration CRITICAL that starts with a motor's thrust loss, or after control was lost, is its effect: a WARN
+    naming it."""
     losses = [f for f in findings if f.check_id == "thrust_loss" and f.severity == Severity.CRITICAL]
     for f in findings:
         t = f.evidence.time_start_s
@@ -754,21 +810,25 @@ def downgrade_vibration_from_loss(findings: list[Finding], log: FlightLog | None
                 "tumble after it, shake the airframe. Fix the motor first."
             )
             break
-        if f.severity != Severity.CRITICAL or not f.title.startswith("Accelerometer clipping"):
+        if f.severity != Severity.CRITICAL:
             continue
-        # Clipping that was not there before an attitude loss is the tumble's.
+        # Vibration that was not there before a loss of control is the tumble's.
         for lost in findings:
             t0, t1 = lost.evidence.time_start_s, lost.evidence.time_end_s
-            if lost.check_id != "attitude" or lost.severity != Severity.CRITICAL or t0 is None or t1 is None:
+            tumble = lost.check_id == "attitude" or (
+                lost.check_id == "motors" and any(w in lost.title for w in TUMBLE_TITLES)
+            )
+            if not tumble or lost.severity != Severity.CRITICAL or t0 is None or t1 is None:
                 continue
             last = f.evidence.time_end_s or t
             if log is not None and last > t1 + LEVEL_AGAIN_S and flew_on_level(log, t1):
-                continue  # it flew on level and went on clipping: no tumble
+                continue  # it flew on level and went on shaking: no tumble
             if t0 < t <= t1 + SLACK_S:
                 f.severity = Severity.WARN
                 f.explained_by.append(lost.title)
+                what = "The first clip came" if f.title.startswith("Accelerometer clipping") else "It began"
                 f.explanation += (
-                    f" The first clip came {t - t0:.1f} s after the attitude was lost at t={t0:.1f}s, so the vibration "
+                    f" {what} {t - t0:.1f} s after control was lost at t={t0:.1f}s, so the vibration "
                     "did not cause the loss: a tumbling airframe overloads its accelerometers."
                 )
                 break
@@ -791,6 +851,10 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
                 continue
             if m.check_id == "power" and _battery_held(m):
                 continue
+            if m.title.startswith(FEED_CUT_TITLE) and any(
+                r.title == ROLLS_AGAINST_TITLE and (r.evidence.time_start_s or 0.0) < m0 for r in findings
+            ):
+                continue  # the pack came off in the crash
             if m.check_id == "rcin" and "RCI2" not in m.evidence.message_types:
                 continue  # only values the receiver sent as good input were flown as sticks
             last = m.evidence.samples.get("last_start_s")
@@ -805,7 +869,13 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
     if stall is None:
         return findings
     # A stalled wing drops against its ailerons too, and the stall finding measured the speed.
-    findings = [f for f in findings if f.title != ROLLS_AGAINST_TITLE]
+    s0, s1 = stall.evidence.time_start_s or 0.0, stall.evidence.time_end_s or float("inf")
+    findings = [
+        f
+        for f in findings
+        if f.title != ROLLS_AGAINST_TITLE
+        or not s0 - STALL_DROP_S <= (f.evidence.time_start_s or 0.0) <= s1 + SLACK_S
+    ]
     for f in findings:
         t, end = f.evidence.time_start_s, stall.evidence.time_end_s
         if (
@@ -822,17 +892,25 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
     return findings
 
 
+# Design choice: the wing may drop this long before the stall finding's first sample.
+STALL_DROP_S = 2.0
 # Design choice: vibration explains a yaw spin only when it ran for this long before; a propeller or a motor that breaks
 # starts both within a fraction of a second.
 SHAKEN_LEAD_S = 1.0
 # Design choice: a pack takes the motors' thrust away when it falls this far under its critical voltage (3.0 V per cell for
 # a level of 3.3). The packs of the forum logs that did are at 0.02 to 0.71 of it.
 BATTERY_COLLAPSED = 0.9
+THROTTLE_CUT_LEAN_DEG = (
+    10.0  # design choice: off target by more than this before the cut, control was going already
+)
+CELL_EMPTY_V = 3.0
 
 
 def _battery_held(f: Finding) -> bool:
     """Whether a "critical voltage" finding's pack stayed near its critical level: too much voltage left to stop a motor."""
     low, crit = f.evidence.samples.get("min_volt"), f.evidence.samples.get("crit_volt")
+    if f.evidence.samples.get("min_cell_volt", CELL_EMPTY_V + 1.0) <= CELL_EMPTY_V:
+        return False  # whatever the level is set to
     return low is not None and crit is not None and low > BATTERY_COLLAPSED * crit
 
 
@@ -928,6 +1006,36 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
     return findings
 
 
+# Design choice: a failure at most this long before the switch had the copter falling already.
+DROP_AFTER_FAILURE_S = 10.0
+
+
+def downgrade_manual_throttle_drop_after_failure(findings: list[Finding]) -> list[Finding]:
+    """A copter switched to Stabilize with the stick down while it was already failing did not fall through the switch."""
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.title != DROP_TITLE or t is None:
+            continue
+        earlier = [
+            (m.evidence.time_start_s, m.title)
+            for m in findings
+            if m.check_id in ("attitude", "thrust_loss", "esc", "motors", "power", "sensors")
+            and m.severity == Severity.CRITICAL
+            and m.evidence.time_start_s is not None
+            and t - DROP_AFTER_FAILURE_S <= m.evidence.time_start_s < t
+            and not (m.check_id == "power" and _battery_held(m))
+        ]
+        if earlier:
+            t0, title = min(earlier)
+            f.severity = Severity.WARN
+            f.explained_by.append(title)
+            f.explanation += (
+                f" The copter was in trouble {t - t0:.1f} s before the switch (see '{title}'), so the switch did not start "
+                "the fall."
+            )
+    return findings
+
+
 def link_attitude_loss_to_steep_launch(findings: list[Finding]) -> list[Finding]:
     """Attitude CRITICALs from a too steep or too slow launch until the aircraft next left the ground name it.
 
@@ -942,6 +1050,9 @@ def link_attitude_loss_to_steep_launch(findings: list[Finding]) -> list[Finding]
             if f.check_id != "attitude" or f.severity != Severity.CRITICAL or t is None:
                 continue
             if m0 is None or m1 is None or until is None or not m0 <= t <= float(until):
+                continue
+            if m.severity != Severity.CRITICAL and t <= m1:
+                f.explanation += f" It began {t - m0:.1f} s after a launch that may have been too {how} (see that finding)."
                 continue
             f.explained_by.append(m.title)
             if t > m1:
@@ -1097,7 +1208,9 @@ def note_oscillation_on_power_loss(findings: list[Finding]) -> list[Finding]:
 def link_disarm_to_battery_failsafe(findings: list[Finding]) -> list[Finding]:
     """An in-flight disarm soon after a battery failsafe took the vehicle over names it, and the setting behind it."""
     failsafe = next(
-        (f for f in findings if f.check_id == "firmware" and f.title == BATTERY_FAILSAFE_TITLE), None
+        (f for f in findings if f.check_id == "firmware" and f.title == BATTERY_FAILSAFE_TITLE),
+        # A pack that really was low has taken the failsafe in (dedupe.py).
+        next((f for f in findings if any(BATTERY_FAILSAFE_TITLE in r for r in f.related)), None),
     )
     start = failsafe.evidence.time_start_s if failsafe is not None else None
     if failsafe is None or start is None:
@@ -1124,9 +1237,22 @@ def link_disarm_to_battery_failsafe(findings: list[Finding]) -> list[Finding]:
 def link_attitude_loss_to_throttle_cut(findings: list[Finding]) -> list[Finding]:
     """An attitude CRITICAL that begins after the throttle input was cut off, and while it still is, names the cut."""
     cut = next((f for f in findings if f.check_id == "rcin" and f.title == THROTTLE_CUT_TITLE), None)
-    if cut is None:
+    # A pilot closes the throttle on a craft that is already going down.
+    t0, t1 = (cut.evidence.time_start_s, cut.evidence.time_end_s) if cut is not None else (None, None)
+    if (
+        cut is None
+        or t0 is None
+        or cut.evidence.samples.get("lean_error_before_deg", 0.0) > THROTTLE_CUT_LEAN_DEG
+    ):
         return findings
-    t0, t1 = cut.evidence.time_start_s, cut.evidence.time_end_s
+    if any(
+        m.check_id in ("thrust_loss", "esc", "motors")
+        and m.severity == Severity.CRITICAL
+        and m.evidence.time_start_s is not None
+        and m.evidence.time_start_s <= t0
+        for m in findings
+    ):
+        return findings
     for f in findings:
         t = f.evidence.time_start_s
         if f.check_id != "attitude" or f.severity != Severity.CRITICAL or None in (t, t0, t1):
@@ -1135,7 +1261,7 @@ def link_attitude_loss_to_throttle_cut(findings: list[Finding]) -> list[Finding]
             f.explained_by.append(cut.title)
             f.explanation += (
                 f" The throttle input had been cut off {t - t0:.1f} s before and stayed at the bottom: "  # type: ignore[operator]
-                "the copter was sent down as fast as it goes and tips over on the first thing it touches."
+                "the copter was sent down, with little thrust left to hold its attitude."
             )
     return findings
 

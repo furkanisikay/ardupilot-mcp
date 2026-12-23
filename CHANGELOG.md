@@ -9,10 +9,12 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 - `integrity`: **a recording that stops while the vehicle still flies as told is critical**: the autopilot lost its supply (or restarted)
   in the air, no crash cut the log (forum logs 146149, 133132, 142836 and eleven more). The finding is now dated at the end of the log.
+  An incomplete copy of the file ends the same way, which the advice names first.
 - `power`: **a battery feed that was cut** is told apart from an empty pack: voltage and current fall together, while an empty pack recovers
-  when its load goes (forum log 97012, a burnt switch).
+  when its load goes (forum log 97012, a burnt switch). A vehicle that flew on lost only its monitor or one of its packs (WARN).
+  The attitude or thrust that went after the cut names it.
 - `power`: a pack held **below MOT_BAT_VOLT_MIN** is critical although the battery failsafe is set lower: the firmware no longer makes up
-  for the falling voltage. A thrust loss that begins then names it (forum log 103338).
+  for the falling voltage, by the resting voltage the mixer uses. A thrust loss that begins then names it (forum log 103338).
 - `ekf`: **lane switches driven by the barometer height**: three or more in flight, each with the height error on top of the EKF's own error
   score in both cores, point to the barometer and not to one IMU (forum log 102980, an autopilot in a sealed body).
 - An EKF velocity or position rejection soon after "ground mag anomaly, yaw re-aligned" names **motor interference on the compass** the
@@ -24,15 +26,18 @@ All notable changes to this project are documented here. The format is based on
 - Order of findings: an attitude loss in which the recording ended comes before sensor warnings and settings it does not name (145571), and a
   recording that stopped in the air names the voltage drop before it (97012, 120700).
 - `launch` (Plane): **a launch too slow to fly**: control was lost within 3 s of the launch, before AIRSPEED_MIN was ever reached, and the
-  aircraft came straight back down (CRITICAL). The attitude loss names it (forum logs 68125, 102892).
+  aircraft came straight back down and stopped (CRITICAL; a warning when only the ground speed is known). It says so when the motor
+  drew no current. The attitude loss names it (forum logs 68125, 102892).
 - `calibration` (Plane): **the plane rolls away faster the further its ailerons are held against the roll**, in flight above
-  AIRSPEED_MIN (CRITICAL): reversed, loose or too soft ailerons or elevons (forum logs 122289, 123223).
+  AIRSPEED_MIN (CRITICAL, a warning on ground speed alone): reversed, loose or too soft ailerons or elevons (forum logs 122289, 123223).
 - `attitude` (QuadPlane): a loss of attitude that begins **as the lift motors stop at the end of a transition** says so, with the speed
   at that moment and what to check (forum log 140403).
 - `vibration` (heli): **the collective swings from end to end while the height is held** (CRITICAL), with the vertical vibration before and
   during it: a rotor head that has come loose or broken, or vertical gains too high. The attitude loss names it (forum log 145101).
 - `rcin` (Copter): **switched to Stabilize or Acro in flight with the throttle stick at zero**, after which the copter fell (forum logs
-  104106, 141295).
+  104106, 141295). A warning when the copter was already failing before the switch.
+- An RC link lost more than a second into a loss of control, and vibration that begins in a tip-over or yaw spin, are warnings: the
+  tumbling caused them (forum logs 82430, 81739, 132839).
 - `param_audit` (Copter, QuadPlane): **MOT_SPIN_MIN set to what ArduPilot calls high (0.25 or more)** is named when a motor sat on that
   floor in flight and could not be slowed further (forum log 83840).
 - `motors`: a tip-over or yaw spin at takeoff **names the frame type the log is set to** ("FRAME_TYPE 4, V-Tail"), so a wrong one shows

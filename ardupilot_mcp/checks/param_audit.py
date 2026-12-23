@@ -274,6 +274,7 @@ def _hover_throttle_below_floor(log: FlightLog) -> list[Finding]:
 
 def _spin_min_too_high(log: FlightLog) -> list[Finding]:
     """MOT_SPIN_MIN at the value ArduPilot calls high or above, and motors that sat on it in flight."""
+    from .attitude import height_over_takeoff
     from .esc import _motor_setup
     from .thrust_loss import on_motor_range
 
@@ -295,7 +296,11 @@ def _spin_min_too_high(log: FlightLog) -> list[Finding]:
     pwm = np.array([on_motor_range(log, c, v) for c, v in zip(channels, outs, strict=True)])
     # Below the floor a motor is spooling or stopped, not limited by it.
     on_floor = np.abs(pwm - floor) <= SPIN_FLOOR_US
-    held = flying & upright & on_floor.any(axis=0) & (np.median(pwm, axis=0) > floor + SPIN_FLOOR_US)
+    height = height_over_takeoff(
+        log, t
+    )  # standing at idle before the firmware sees the landing is not flight
+    up = np.ones(t.size, dtype=bool) if height is None else np.abs(height) > 1.0
+    held = flying & up & upright & on_floor.any(axis=0) & (np.median(pwm, axis=0) > floor + SPIN_FLOOR_US)
     total = float(np.count_nonzero(held) * np.median(np.diff(t)))
     if total < SPIN_FLOOR_S or int(np.count_nonzero(held)) < SPIN_FLOOR_SHARE * int(np.count_nonzero(flying)):
         return []

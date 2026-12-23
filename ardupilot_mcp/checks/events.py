@@ -58,6 +58,7 @@ ERR_FAILSAFE_FENCE = 9
 ERR_THRUST_LOSS = 25
 ERR_CRASH_CHECK = 12
 EV_DISARMED = 11
+EV_PARACHUTE_RELEASED = 51
 ARM_METHOD_UNKNOWN = 100  # AP_Arming::Method::UNKNOWN (AP_Arming.h)
 
 # EV names that mark the key lifecycle of a flight (decoded via ev_name).
@@ -622,6 +623,8 @@ def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:
     """
     if not log.has("ARM"):
         crashed = [float(r["timestamp"]) for r in log.get("ERR") if r.get("Subsys") == ERR_CRASH_CHECK]
+        # Copter disarms as it releases the parachute (ArduCopter/crash_check.cpp, parachute_release).
+        crashed += [float(r["timestamp"]) for r in log.get("EV") if r.get("Id") == EV_PARACHUTE_RELEASED]
         ends = [float(r["timestamp"]) for r in log.get("EV") if r.get("Id") == EV_DISARMED]
         return [
             (t, ARM_METHOD_UNKNOWN)

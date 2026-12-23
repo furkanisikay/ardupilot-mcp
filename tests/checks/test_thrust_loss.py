@@ -587,6 +587,10 @@ def test_a_craft_that_touched_down_or_flew_on_level_has_all_its_motors():
     )
     hover = build_series(0.0, 10.0, Alt=[0.0] * 5 + [6.0] * 20 + [0.3] * 75)
     assert names(BARO=landing) == [] and names(BARO=hover) == ["Thrust loss on motor 2"]
+    past = build_series(
+        0.0, 10.0, Alt=[0.0] * 5 + [6.0] * 25 + [6.0 - 0.12 * k for k in range(50)] + [-10.0] * 20
+    )
+    assert names(BARO=past) == ["Thrust loss on motor 2"]  # over lower ground it fell past the takeoff height
     # A gust tipped it: it came back and flew on without that motor at its maximum.
     n, gust = 250, _unanswered()
 

@@ -1027,17 +1027,22 @@ def test_an_attitude_loss_while_the_throttle_input_is_cut_names_the_cut():
 
     title = "Throttle input cut off in one step"
 
-    def named(at):
-        cut = make_finding("rcin", Severity.WARN, title, "x", time_start_s=662.3, time_end_s=669.9)
+    def named(at, lean=0.0, more=()):
+        cut = make_finding(
+            "rcin", Severity.WARN, title, "x", time_start_s=662.3, time_end_s=669.9,
+            samples={"lean_error_before_deg": lean},
+        )  # fmt: skip
         loss = make_finding(
             "attitude", Severity.CRITICAL, "Attitude tracking failure (roll)", "x", time_start_s=at
         )
-        link_attitude_loss_to_throttle_cut([loss, cut])
+        link_attitude_loss_to_throttle_cut([loss, cut, *more])
         return loss.explained_by
 
     assert named(666.2) == [title]  # 141437_0
     assert named(660.0) == []  # the pilot cut the throttle because control was lost
     assert named(700.0) == []
+    assert named(666.2, lean=25.0) == []  # it was going down already
+    assert named(666.2, more=[_crit("thrust_loss", "Thrust loss on motor 1", 662.0, 663.0)]) == []
 
 
 def test_a_recording_that_stopped_in_the_air_names_the_voltage_drop_before_it():
@@ -1151,3 +1156,67 @@ def test_an_attitude_loss_names_the_oscillation_that_ran_until_then():
     assert run(_crit("thrust_loss", "Thrust loss on motor 1", 99.0, 102.0)) == []
     assert run(still=0.0) == []
     assert run(title="Attitude tracking failure (roll) as motor 3 lost thrust") == []
+
+
+def test_an_rc_link_lost_while_tumbling_is_a_warning_unless_something_explains_it():
+    from ardupilot_mcp.consequences import downgrade_rc_loss_after_loss_of_control
+
+    def run(t, title="Firmware triggered a radio failsafe", explained=()):
+        rc = _crit("firmware", title, t, t + 1.0)
+        rc.explained_by = list(explained)
+        downgrade_rc_loss_after_loss_of_control([_att(10.0, 15.0), rc])
+        return rc.severity
+
+    assert run(12.0) == Severity.WARN  # forum log 82430_0
+    assert run(10.3) == Severity.CRITICAL  # reported late, it may have come first
+    assert run(12.0, explained=["Motor outputs froze in flight"]) == Severity.CRITICAL  # 143216_0
+
+
+def test_a_cut_battery_feed_explains_the_attitude_and_the_thrust_that_went():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
+
+    title = "Sudden voltage drop: the battery feed was cut"
+    cut, loss = _crit("power", title, 59.5, 64.0), _att(60.3, 62.0)
+    thrust = _crit("thrust_loss", "Thrust loss on motor 1", 59.9, 62.0)
+    link_to_running_cause([cut, thrust])
+    link_attitude_loss_to_running_fault([cut, loss])
+    assert title in loss.explained_by and title in thrust.explained_by
+    rolls = _crit("calibration", "Rolls away against its ailerons", 58.0, 59.0)
+    hit = _att(60.3, 62.0)
+    link_attitude_loss_to_running_fault([cut, hit, rolls])  # 123223_0: the pack came off in the crash
+    assert title not in hit.explained_by
+
+
+def test_a_stall_in_one_flight_keeps_the_aileron_fault_of_another():
+    from ardupilot_mcp.checks.attitude import STALL_TITLE
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
+
+    def kept(at):
+        stall = _crit("attitude", STALL_TITLE, 299.7, 304.0)
+        rolls = _crit("calibration", "Rolls away against its ailerons", at, at + 2.5)
+        return rolls in link_attitude_loss_to_running_fault([stall, rolls])
+
+    assert kept(60.0) and not kept(299.0)
+
+
+def test_a_switch_to_stabilize_while_already_falling_did_not_start_the_fall():
+    from ardupilot_mcp.checks.rcin import DROP_TITLE
+    from ardupilot_mcp.consequences import downgrade_manual_throttle_drop_after_failure
+
+    def run(lost_at):
+        drop, loss = _crit("rcin", DROP_TITLE, 61.2, 65.2), _att(lost_at, lost_at + 2)
+        downgrade_manual_throttle_drop_after_failure([drop, loss])
+        link_to_running_cause([drop, loss])
+        return drop.severity, drop.explained_by, loss.explained_by
+
+    assert run(60.3) == (Severity.WARN, ["Attitude tracking failure (roll)"], [])
+    assert run(62.0) == (Severity.CRITICAL, [], [DROP_TITLE])
+
+
+def test_a_pack_at_three_volts_a_cell_is_empty_whatever_the_level_is_set_to():
+    from ardupilot_mcp.consequences import _battery_held
+
+    def held(**samples):
+        return _battery_held(_critical("power", "Battery reached critical voltage", 1.0, **samples))
+
+    assert held(min_volt=11.9, crit_volt=12.0) and not held(min_volt=11.9, crit_volt=12.0, min_cell_volt=2.98)

@@ -50,7 +50,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .attitude import TAILSITTER_FRAME_CLASS, _plane_speed, vtol_motors_on
 from .base import Check, register_check
-from .util import intervals_above, make_finding
+from .util import intervals_above, make_finding, wrap_180
 
 # Hard-iron offset magnitude (mGauss) above which calibration is "large": poor
 # calibration or strong onboard magnetic interference. A healthy compass is < ~300.
@@ -156,6 +156,9 @@ ELEV_FULL = 4500.0  # AETR.Elev in centidegrees, held to +/- 4500 (AP_PitchContr
 ROLLS_AGAINST_TITLE = "Rolls away against its ailerons"
 ROLL_AIL_FROM, ROLL_AIL_TO, ROLL_MIN_S, ROLL_GAIN_DPS, ROLL_PEAK_SHARE = 0.4, 0.75, 0.5, 20.0, 0.9
 ROLL_BANK_DEG = 45.0
+# Design choice: ailerons that bring the roll back to its target within ROLL_BACK_S, for a second, work; what turned the plane
+# (a wake, a gust) was only stronger for a moment.
+ROLL_BACK_S, ROLL_BACK_DEG = 4.0, 10.0
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
@@ -806,15 +809,32 @@ def _rolls_against_finding(log: FlightLog) -> Finding | None:
         bank = np.interp([t[a], t[full]], tt, roll)
         if abs(bank[1]) < ROLL_BANK_DEG or bank[1] * rate[full] < 0:
             continue
+        want = np.interp(tt, *log.series("ATT", "DesRoll"))
+        off = np.abs(wrap_180(roll - want)) > ROLL_BACK_DEG
+        back = [
+            s
+            for s in tt[(tt > t[full]) & (tt <= t[full] + ROLL_BACK_S) & ~off]
+            if tt[-1] >= s + 1.0 and not off[(tt >= s) & (tt <= s + 1.0)].any()
+        ]
+        if back and bool(log.flying_mask(np.array([back[0] + 1.0]))[0]):  # type: ignore[index]
+            continue
+        no_wind = types == ["GPS"]
         return make_finding(
             "calibration",
-            Severity.CRITICAL,
+            Severity.WARN if no_wind else Severity.CRITICAL,
             ROLLS_AGAINST_TITLE,
             f"From t={t[a]:.1f}s the plane rolled one way while the ailerons were held the other way (AETR.Ail against "
             f"IMU.GyrX). As they went from {abs(out[a]) * 100:.0f}% to {abs(out[full]) * 100:.0f}% of their travel within "
             f"{t[full] - t[a]:.1f} s, the roll got faster and not slower, from {rates[0]:.0f} to {rates[-1]:.0f} deg/s (bank "
             f"{bank[0]:+.0f} to {bank[1]:+.0f} deg). The plane flew at {np.nanmin(speed):.0f} m/s or more, {vmin_name} is "
-            f"{vmin:.0f} m/s. So the ailerons (or elevons) work backwards, or they are loose, or so soft that the air "
+            f"{vmin:.0f} m/s. "
+            + (
+                "That is a speed over the ground: with a tailwind the wing may simply have stalled, so look at that first. "
+                "If the air speed was high enough, the ailerons (or elevons) work"
+                if no_wind
+                else "So the ailerons (or elevons) work"
+            )
+            + " backwards, or they are loose, or so soft that the air "
             f"bends or breaks them or the wing at that speed; only a wing that stalls well above {vmin_name} looks the same. The speed "
             f"is {source}.",
             recommendation="On the ground in FBWA, bank the plane right: the right aileron must go down and the left one up; if "

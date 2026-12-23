@@ -205,11 +205,13 @@ def _aloft_disarm_log(*, height=40.0, lean_err=2.0, falls=True, sinking=0.0, spi
 
 def test_without_an_arm_message_a_disarm_that_dropped_the_vehicle_is_still_found():
     # 120807_0, Copter 4.0.5: only EV 11 says that it was disarmed at 18 m.
-    def found(crash=False, **kw):
+    def found(crash=False, chute=False, **kw):
         log = _aloft_disarm_log(**kw)
         messages = {k: log.get(k) for k in ("EV", "BARO", "ATT")}
         if crash:
             messages["ERR"] = [{"TimeUS": 20_000_000, "Subsys": 12, "ECode": 1}]
+        if chute:
+            messages["EV"] = [*messages["EV"], {"TimeUS": 20_000_000, "timestamp": 20.0, "Id": 51}]
         log = make_flight_log(messages, vehicle_kind="copter")
         return [
             (f.title, f.severity) for f in EventsCheck().run(log) if f.title.startswith("Disarmed in flight")
@@ -218,6 +220,7 @@ def test_without_an_arm_message_a_disarm_that_dropped_the_vehicle_is_still_found
     assert found() == [("Disarmed in flight (unknown)", Severity.CRITICAL)]
     assert found(falls=False) == found(lean_err=40.0) == found(height=5.0) == []
     assert found(crash=True) == []  # the crash check disarmed it
+    assert found(chute=True) == []  # the parachute did
 
 
 def test_switch_disarm_that_dropped_a_controlled_vehicle_is_critical():

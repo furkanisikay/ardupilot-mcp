@@ -1336,6 +1336,15 @@ def test_plane_rolled_over_is_critical_even_when_the_demand_followed_it():
     assert "(LIM_ROLL_CD, Q_ANGLE_MAX)" in old[0].explanation
 
 
+def test_plane_that_rolls_over_at_takeoff_height_and_falls_on_is_in_the_air():
+    # Launched from a hill: back at the height of the hilltop, 60 m over the valley.
+    def alt(low):
+        return build_series(0.0, 10.0, Alt=[0.0] * 5 + [30.0] * 40 + [0.5] * 10 + [low] * 35)
+
+    assert len(AttitudeTrackingCheck().run(_rolled_over(150.0, BARO=alt(-30.0)))) == 1
+    assert AttitudeTrackingCheck().run(_rolled_over(150.0, BARO=alt(0.0))) == []
+
+
 def test_plane_bank_inside_the_limits_or_a_glitch_is_not_rolled_over():
     assert AttitudeTrackingCheck().run(_rolled_over(80.0)) == []
     assert AttitudeTrackingCheck().run(_rolled_over(150.0, held_s=0.1)) == []
@@ -1717,7 +1726,9 @@ def test_an_oscillation_explains_only_a_loss_on_its_axis_while_it_still_runs():
 # -- a QuadPlane lost as its lift motors stopped ---------------------------------------
 
 
-def _after_transition(*, stop_s=10.0, lost_s=10.4, mode=5, quad=1.0, tilt=0.0, before=0.0):
+def _after_transition(
+    *, stop_s=10.0, lost_s=10.4, mode=5, quad=1.0, tilt=0.0, before=0.0, speed=14.0, trn=None
+):
     """10 Hz: the lift motors run until ``stop_s``, the nose falls 40 deg from ``lost_s`` on for 3 s."""
     t = np.arange(0.0, 20.0, 0.1)
     pitch = np.where(
@@ -1729,8 +1740,13 @@ def _after_transition(*, stop_s=10.0, lost_s=10.4, mode=5, quad=1.0, tilt=0.0, b
             "EV": [{"TimeUS": 0, "Id": 10}],
             "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}],
             "ATT": build_series(0.0, 10.0, Roll=zero, DesRoll=zero, Pitch=list(pitch), DesPitch=zero),
-            "QTUN": build_series(0.0, 10.0, ThO=list(np.where(t <= stop_s, 0.4, 0.0))),
-            "GPS": build_series(0.0, 10.0, Spd=[14.0] * t.size, GCrs=zero),
+            "QTUN": build_series(
+                0.0,
+                10.0,
+                ThO=list(np.where(t <= stop_s, 0.4, 0.0)),
+                **({} if trn is None else {"Trn": list(np.where(t <= stop_s, trn, 2.0))}),
+            ),
+            "GPS": build_series(0.0, 10.0, Spd=[speed] * t.size, GCrs=zero),
         },
         params={"Q_ENABLE": quad, "AIRSPEED_MIN": 7.0, "Q_TILT_MASK": tilt, "Q_TILT_MAX": 45.0},
         vehicle_type="ArduPlane",
@@ -1744,10 +1760,13 @@ def test_a_loss_as_the_lift_motors_stop_says_so():
     assert f.title == "Attitude tracking failure (pitch) as the transition to forward flight ended"
     assert "14.0 m/s (AIRSPEED_MIN 7 m/s)" in f.explanation and "Q_TILT_MAX (45 deg)" in f.recommendation
     assert "Q_TILT_MAX" not in _after_transition().recommendation
+    assert "Q_TRANSITION_MS (5 s)" in f.recommendation and "transition" in _after_transition(trn=1.0).title
 
 
 def test_a_loss_at_another_time_does_not_name_the_transition():
     assert "transition" not in _after_transition(lost_s=13.0).title
     assert "transition" not in _after_transition(quad=0.0).title
+    assert "transition" not in _after_transition(speed=0.0).title  # the end of a landing
+    assert "transition" not in _after_transition(trn=0.0).title  # it still waits for its airspeed
     assert "transition" not in _after_transition(mode=19).title  # still a hover mode
     assert "transition" not in _after_transition(before=-30.0).title  # out of control before

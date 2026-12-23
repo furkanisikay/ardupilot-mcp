@@ -93,7 +93,7 @@ def _collective_swing_finding(log: FlightLog) -> Finding | None:
     during = out[(t >= a) & (t <= b)]
     # The first window reaches into the calm before: begin where the collective first leaves the middle of its swing.
     middle = (during.min() + during.max()) / 2
-    a = float(t[(t >= a) & (np.abs(out - middle) > COLLECTIVE_SWING / 2)][0])
+    a = float(t[(t >= a) & (np.abs(out - middle) >= 0.9 * COLLECTIVE_SWING / 2)][0])
     tv, vibe = log.series("VIBE", "VibeZ", primary_imu(log, log.instances("VIBE")))
     tv, vibe = tv[np.isfinite(vibe)], vibe[np.isfinite(vibe)]
     before, now = vibe[(tv >= a - COLLECTIVE_BEFORE_S) & (tv < a)], vibe[(tv >= a) & (tv <= b)]

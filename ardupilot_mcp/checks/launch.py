@@ -48,12 +48,47 @@ BACK_DOWN_S = 10.0
 # A slow launch. Design choice: the aircraft leaves the hand when the GPS speed first passes STILL_SPEED_MS with a
 # forward push of PUSH_ACC_MS2 within PUSH_S of it (a take-off roll stays under 10), and it is more than CRIT_DEG off
 # its demanded roll or pitch for LOST_FOR_S within LOST_WITHIN_S, at no time having reached AIRSPEED_MIN.
-PUSH_ACC_MS2 = 12.0
+PUSH_ACC_MS2 = 25.0
 PUSH_S = 1.0
 LOST_WITHIN_S = 3.0
 LOST_FOR_S = 0.4
+# Down is down for good: the ground speed falls under STILL_SPEED_MS and stays there for STOPPED_FOR_S.
+STOPPED_FOR_S = 3.0
+# Design choice: with the throttle at half or more, a motor that draws less than a tenth of the most it drew did not run.
+MOTOR_THROTTLE, MOTOR_SHARE, MOTOR_WORKS_A = 50.0, 0.1, 5.0
 STEEP_TITLE = "Launched too steeply to fly"
 SLOW_TITLE = "Launched too slowly to fly"
+
+
+def _stops(tg: np.ndarray, ground: np.ndarray, after: float) -> float | None:
+    """When the ground speed is under STILL_SPEED_MS to stay, within BACK_DOWN_S after ``after``; None when it flew on."""
+    for i in np.flatnonzero((tg >= after) & (tg <= after + BACK_DOWN_S)):
+        if (ground[(tg >= tg[i]) & (tg <= tg[i] + STOPPED_FOR_S)] < STILL_SPEED_MS).all():
+            return float(tg[i])
+    # The recording may end with the impact.
+    return after if not tg.size or tg[-1] < after + STOPPED_FOR_S else None
+
+
+def _on_ground_until(
+    tg: np.ndarray, ground: np.ndarray, tb: np.ndarray, alt: np.ndarray, down: float, launch_alt: float
+) -> float:
+    """When the aircraft that came down at ``down`` next climbed or moved, else the end of the log."""
+    stopped = _stops(tg, ground, down)
+    after = down if stopped is None else stopped
+    moves = [
+        *tb[(tb > down) & (alt >= launch_alt + STILL_CLIMB_M)][:1],
+        *tg[(tg > after) & (ground > STILL_SPEED_MS)][:1],
+    ]
+    return float(min(moves, default=tb[-1]))
+
+
+def _throttle_and_current(log: FlightLog) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray]]:
+    """(times, (throttle in percent, battery current)) at the battery samples; empty without both."""
+    t, amps = log.series("BAT", "Curr", min(log.instances("BAT"), default=None))
+    tc, throttle = log.series("CTUN", "ThO")
+    if not t.size or not tc.size:
+        return np.array([]), (np.array([]), np.array([]))
+    return t, (np.interp(t, tc, throttle), amps)
 
 
 @register_check
@@ -96,11 +131,11 @@ class LaunchCheck(Check):
             after = np.flatnonzero((tb > t0) & (tb <= min(b, t0 + BACK_DOWN_S)))
             up = int(after[int(np.argmax(alt[after]))])
             down = next((int(k) for k in after if k > up and alt[k] <= ground), None)
-            if down is None:
+            if down is None or (tg.size and _stops(tg, speed, float(tb[down])) is None):
                 continue
             t_down = float(tb[down])
             top = float(alt[up] - ground)
-            again = tb[(tb > t_down) & (alt >= ground + STILL_CLIMB_M)]
+            until = _on_ground_until(tg, speed, tb, alt, t_down, ground)
             out.append(
                 make_finding(
                     self.id,
@@ -122,7 +157,7 @@ class LaunchCheck(Check):
                         "launch_pitch_deg": round(angle, 1),
                         "launch_acc_ms2": round(peak, 1),
                         "height_gained_m": round(top, 1),
-                        "on_ground_until_s": round(float(again[0]) if again.size else float(tb[-1]), 1),
+                        "on_ground_until_s": round(until, 1),
                     },
                 )
             )
@@ -180,7 +215,8 @@ class LaunchCheck(Check):
             ground_alt = float(np.interp(t0 - PUSH_S, tb, alt))
             down = tb[(tb > t_lost) & (tb <= min(b, t_lost + BACK_DOWN_S)) & (alt <= ground_alt)]
             known = np.isfinite(speed[(tg >= t0) & (tg <= t_lost)]).any()
-            if known and down.size and not log.mode_mask(tt[k : k + 1], PLANE_NO_TARGET_MODES)[0]:
+            stopped = _stops(tg, ground, float(down[0])) if down.size else None
+            if known and stopped is not None and not log.mode_mask(tt[k : k + 1], PLANE_NO_TARGET_MODES)[0]:
                 break
         else:
             return None
@@ -189,18 +225,41 @@ class LaunchCheck(Check):
         if reached < STILL_SPEED_MS:  # the aircraft moved, so the sensor is dead
             reached, source, types = float(ground[until_lost].max()), "the GPS ground speed", ["GPS"]
         t_down = float(down[0])
-        again = tb[(tb > t_down) & (alt >= ground_alt + STILL_CLIMB_M)]
+        until = _on_ground_until(tg, ground, tb, alt, t_down, ground_alt)
+        still_air = source.startswith("the GPS ground speed (") or types == ["GPS"]
+        tc, (throttle, amps) = _throttle_and_current(log)
+        near = (tc >= t0) & (tc <= t_lost)
+        dead_motor = (
+            near.any()
+            and throttle[near].min() >= MOTOR_THROTTLE
+            and amps.max() >= MOTOR_WORKS_A
+            and amps[near].max() < MOTOR_SHARE * amps.max()
+        )
         axis = "roll" if abs(wrap_180(roll - want_roll)[k]) >= abs(pitch - want_pitch)[k] else "pitch"
         return make_finding(
             self.id,
-            Severity.CRITICAL,
+            Severity.WARN if still_air else Severity.CRITICAL,  # a headwind may have carried it
             SLOW_TITLE,
             f"The aircraft was launched at t={t0:.1f}s (IMU.AccX {push.max():.0f} m/s^2) and at t={t_lost:.1f}s it was "
             f"{error[k]:.0f} deg off its demanded {axis} and stayed off. Until then it had reached {reached:.1f} m/s, and {name} is {slowest:.0f} m/s; it "
-            f"was back at its launch height at t={t_down:.1f}s. Near the stall speed, 20% below that limit, the wing carries too little and stalls, and "
-            "ailerons and elevator are too weak to hold the aircraft, also against the torque of a motor at full "
-            f"throttle. The speed is {source}; a headwind it does not contain would add to it.",
+            f"was back at its launch height at t={t_down:.1f}s. {name} belongs 20% above the stall speed. Close to the stall the wing carries too little, and "
+            "ailerons and elevator are too weak to hold the aircraft, also against the torque of its motor. "
+            f"The speed is {source}"
+            + (
+                "; a headwind it does not contain would add to it, so in wind this launch may have been fast enough."
+                if still_air
+                else "."
+            )
+            + (
+                f" The motor did not run: the throttle was at {throttle[near].min():.0f}% and the battery gave "
+                f"{amps[near].max():.1f} A, against {amps.max():.0f} A at another time in this log."
+                if dead_motor
+                else ""
+            ),
             recommendation=(
+                "Find out first why the motor did not run (ESC, its signal, arming). " if dead_motor else ""
+            )
+            + (
                 "Throw harder and level, into the wind, or use a bungee or a runway. Start the motor after the throw "
                 "and not in the hand (TKOFF_THR_MINACC, TKOFF_THR_DELAY), so its torque does not turn a slow aircraft. "
                 "If the throw was a strong one, check the direction of the control surfaces, the centre of gravity and "
@@ -213,7 +272,7 @@ class LaunchCheck(Check):
                 "fastest_mps": round(reached, 1),
                 "slowest_allowed_mps": round(float(slowest), 1),
                 "launch_acc_ms2": round(float(push.max()), 1),
-                "on_ground_until_s": round(float(again[0]) if again.size else float(tb[-1]), 1),
+                "on_ground_until_s": round(until, 1),
             },
         )
 

@@ -149,7 +149,7 @@ PLANE_ACRO_MODES = {23}  # QACRO: the pilot commands rates, so rolling over is a
 INVERTED_COMMANDS = {210, 42702}  # MAV_CMD_DO_INVERTED_FLIGHT, MAV_CMD_NAV_SCRIPT_TIME (aerobatics)
 ALLOW_SWITCH_REV = 1 << 7  # RC_OPTIONS: RCn_REVERSED turns switches round too (RC_Channel.h)
 # Design choice: a plane this close to its takeoff height as the roll began tipped over on the ground (130573_0).
-ALOFT_M, ALOFT_MS = 2.0, 5.0
+ALOFT_M, ALOFT_MS, ALOFT_FALL_S = 2.0, 5.0, 4.0
 PLANE_AUTO = 10
 INVERTED_OPTION = 43  # RC_Channel.h AUX_FUNC INVERTED: upside down on purpose
 TAILSITTER_FRAME_CLASS = 10  # AP_Motors_Class.h MOTOR_FRAME_TAILSITTER
@@ -2019,7 +2019,7 @@ def _plane_surfaces_note(
         return None  # the floor at hover speed is the firmware holding the surfaces by design
     text += (
         f" The speed scaler (AETR.SS) sat at its floor ({scaler:.3f}), which the firmware applies in VTOL "
-        "modes and VTOL-assisted flight when the airspeed estimate is below half {min_name}: the estimate "
+        f"modes and VTOL-assisted flight when the airspeed estimate is below half {min_name}: the estimate "
         f"(CTUN.As) was {aspd:.1f} m/s while the GPS ground speed was {gspd:.1f} m/s."
     )
     samples.update(
@@ -2042,6 +2042,9 @@ def _lift_ended_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
     if not ends.size or log.mode_mask(t[ends[-1:] + 1], PLANE_Q_MODES)[0]:
         return None
     end = float(t[ends[-1]])
+    # They stop at the end of a landing too, or while the plane still waits for its airspeed (Trn 0, Plane 4.5+).
+    if "Trn" in log.fields("QTUN") and not (_held(log, "QTUN", "Trn", np.array([end]))[0] >= 1):
+        return None
     if end < t0 - LIFT_ENDED_S or not on[(t > end - LIFT_ENDED_RUN_S) & (t <= end)].all():
         return None
     times, (roll, pitch, want_roll, want_pitch) = log.series_many(
@@ -2053,6 +2056,8 @@ def _lift_ended_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
         return None  # it was out of control already
     speed, source, types = _plane_speed(log, np.array([end]))
     name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    if speed[0] < log.params.get(name, 0.0) / 2:
+        return None  # no transition ends that slow
     text = (
         f" It began as the lift motors stopped (QTUN, t={end:.1f}s): up to then they had held the attitude, from then on "
         "only the wing and the control surfaces did, and they could not. Either the plane was still too slow for its "
@@ -2065,7 +2070,8 @@ def _lift_ended_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
         samples["speed_at_lift_end_mps"] = round(float(speed[0]), 1)
     rec = (
         f"Check in FBWA on the ground that every surface moves against a tilt of the aircraft, balance it, and set {name} "
-        "20% above the measured stall speed: the transition ends as soon as it is reached. "
+        "20% above the measured stall speed: once the plane reaches it, the lift motors fade out over Q_TRANSITION_MS "
+        f"({log.params.get('Q_TRANSITION_MS', 5000.0) / 1000:.0f} s) and stop. "
     )
     if log.params.get("Q_TILT_MASK"):
         rec += (
@@ -2324,9 +2330,10 @@ def height_over_takeoff(log: FlightLog, t: np.ndarray) -> np.ndarray | None:
 def _aloft(log: FlightLog, at: float) -> bool:
     """Whether a plane was off the ground at ``at``: ALOFT_M away from its takeoff height, without a barometer as fast as
     ALOFT_MS, without either yes."""
-    height = height_over_takeoff(log, np.array([at]))
+    height = height_over_takeoff(log, at + np.linspace(0.0, ALOFT_FALL_S, 9))
     if height is not None:
-        return abs(float(height[0])) >= ALOFT_M
+        # At its takeoff height over lower ground it falls past it.
+        return abs(float(height[0])) >= ALOFT_M or float(height[0] - height.min()) >= ALOFT_M
     tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
     return not tg.size or float(np.interp(at, tg, speed)) >= ALOFT_MS
 
@@ -2424,6 +2431,8 @@ def _plane_speed(log: FlightLog, times: np.ndarray) -> tuple[np.ndarray, str, li
         return ground, "the GPS ground speed (no airspeed sensor in use and no wind estimate logged)", ["GPS"]
     core = min(log.instances(wind), default=None)
     north, east = (np.nan_to_num(_held(log, wind, f, times, core)) for f in ("VWN", "VWE"))
+    if not north.any() and not east.any():  # not learned yet, which is not the same as calm
+        return ground, "the GPS ground speed (no airspeed sensor in use and no wind estimate yet)", ["GPS"]
     air = np.hypot(ground * np.cos(course) - north, ground * np.sin(course) - east)
     return (
         air,

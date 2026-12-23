@@ -119,12 +119,15 @@ def test_one_arm_written_as_ev_and_arm_still_counts_as_one():
     assert [f.title for f in IntegrityCheck().run(log)] == ["Recording ended while armed"]
 
 
-def _stops_flying(*, kind="copter", height=20.0, fall=0.0, lean=0.0, jolt=0.0, vz=0.0, att=True, imu2=False):
+def _stops_flying(
+    *, kind="copter", height=20.0, fall=0.0, lean=0.0, jolt=0.0, vz=0.0, att=True, imu2=False, hit=0.0, **more
+):
     """Armed at 0 s, climbs to ``height`` in 10 s and stops recording at 30 s; the rest applies to the last second."""
     n = 300
     alt = [min(i / 100, 1.0) * height - max(i - (n - 20), 0) * fall / 10 for i in range(n)]
     last = [float(i >= n - 10) for i in range(n)]
     acc = [-9.8 - jolt * last[i] - 0.1 * (i % 2) for i in range(n)]  # a live sensor is never quite still
+    acc[200] -= hit  # ten seconds before the end
     zero = [0.0] * n
     messages = {
         "EV": [{"TimeUS": 0, "Id": 10}],
@@ -141,7 +144,7 @@ def _stops_flying(*, kind="copter", height=20.0, fall=0.0, lean=0.0, jolt=0.0, v
     if att:
         roll = [lean * x for x in last]
         messages["ATT"] = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero)
-    log = make_flight_log(messages, vehicle_kind=kind)
+    log = make_flight_log(messages | more, vehicle_kind=kind)
     log.meta.duration_s = (n - 1) / 10
     (f,) = IntegrityCheck().run(log)
     return f.severity, "under control" in f.title
@@ -166,3 +169,7 @@ def test_a_recording_cut_by_a_crash_a_landing_or_a_bench_run_is_not_under_contro
     assert _stops_flying(kind="rover") == plain
     assert _stops_flying(att=False) == plain  # nothing shows the attitude
     assert _stops_flying(lean=float("nan")) == plain
+    assert _stops_flying(hit=100.0) == plain  # it may hang in a tree
+    throttle = build_series(0.0, 10.0, ThO=[0.5] * 280 + [0.1] * 20)
+    assert _stops_flying(CTUN=throttle) == plain  # it stands on a roof with the motors at idle
+    assert _stops_flying(STAT=[]) == plain  # nothing says that it ever took off

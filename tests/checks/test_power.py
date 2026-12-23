@@ -685,3 +685,53 @@ def test_a_pack_below_the_compensation_floor_is_critical_although_the_failsafe_i
     assert not critical(MOT_BAT_VOLT_MAX=0.0)  # the compensation is off
     assert not critical(volt=11.0, MOT_BAT_VOLT_MIN=13.2)  # left from a 4S pack
     assert not critical(MOT_BAT_IDX=1)  # the mixer reads another battery
+    two_cells = critical(volt=9.6, MOT_BAT_VOLT_MIN=13.2, MOT_BAT_VOLT_MAX=16.8)
+    assert not two_cells  # 12.4 V at rest is a 3S pack, the setting is for a 4S one
+    volts = [12.4] * 100 + [9.6] * 200 + [11.5] * 100
+    p = {"MOT_BAT_VOLT_MIN": 9.9, "MOT_BAT_VOLT_MAX": 12.6, "BATT_CRT_VOLT": 9.5, "BATT_LOW_VOLT": 9.5}
+    back = [f for f in PowerCheck().run(_flown(volts, [20.0] * 400, params=p)) if "critical" in f.title]
+    assert [f.severity for f in back] == [Severity.WARN]  # the climb is over and the pack recovered
+
+
+def test_the_compensation_floor_is_judged_on_the_resting_voltage_the_mixer_uses():
+    def critical(**params):
+        n = 300
+        p = {"BATT_MONITOR": 4, "MOT_BAT_VOLT_MIN": 9.9, "MOT_BAT_VOLT_MAX": 12.6, "BATT_CRT_VOLT": 9.0}
+        bat = build_series(
+            0.0, 10.0, Volt=[12.4] * 100 + [9.6] * 200, VoltR=[12.5] * 100 + [10.6] * 200, Curr=[30.0] * n
+        )
+        log = make_flight_log(
+            {"BAT": bat, "EV": [{"TimeUS": 0, "Id": 10}]}, params=p | params, vehicle_kind="copter"
+        )
+        return [f for f in PowerCheck().run(log) if f.title == "Battery reached critical voltage"]
+
+    assert not critical() and critical(MOT_OPTIONS=1.0)  # bit 0: the raw voltage
+
+
+def test_a_cut_feed_the_vehicle_flew_on_with_is_a_warning_and_judging_goes_on():
+    title = "Sudden voltage drop: the battery feed was cut"
+
+    def found(volt, curr, alt=None, **extra):
+        n = len(volt)
+        msgs = {
+            "BAT": build_series(0.0, 10.0, Volt=volt, Curr=curr),
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}],
+            "BARO": build_series(0.0, 10.0, Alt=alt or [0.0] * 10 + [30.0] * (n - 10)),
+            **extra,
+        }
+        p = {"BATT_MONITOR": 4, "BATT_LOW_VOLT": 14.0, "BATT_CRT_VOLT": 13.0}
+        found = PowerCheck().run(make_flight_log(msgs, params=p, vehicle_kind="copter"))
+        return {f.title: f for f in found if f.severity != Severity.INFO}
+
+    gone = [16.0] * 200 + [0.0] * 200, [25.0] * 200 + [0.0] * 200
+    f = found(*gone)[title]
+    assert f.severity == Severity.WARN and "flew on" in f.explanation
+    fell = [0.0] * 10 + [30.0] * 190 + [max(30.0 - 0.5 * k, 0.0) for k in range(200)]
+    f = found(*gone, alt=fell)[title]
+    assert f.severity == Severity.CRITICAL and f.evidence.time_end_s > 39
+    # The plug came back; the pack ran empty minutes later.
+    volt = [16.0] * 100 + [0.0] * 50 + [15.8] * 50 + [12.0] * 200
+    later = found(volt, [25.0] * 100 + [0.0] * 50 + [25.0] * 250)
+    assert later[title].severity == Severity.WARN and "Battery reached critical voltage" in later
+    # A pack that still delivers half of its current a second later collapsed.
+    assert title not in found([16.0] * 200 + [6.0] * 200, [60.0] * 200 + [22.0] * 200, alt=fell)

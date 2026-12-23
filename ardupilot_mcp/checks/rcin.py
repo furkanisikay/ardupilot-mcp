@@ -29,6 +29,7 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .power import lean_error_before
 from .util import intervals_above, make_finding
 
 # Below this PWM a primary channel is outside its normal range (min stick ~1000).
@@ -85,6 +86,7 @@ THROTTLE_CUT_TITLE = "Throttle input cut off in one step"
 # DROP_GROUND_M of the takeoff height. Of 223 forum copters 104106_0 (7.7 m up, down at 8 m/s), 141295_0 (fell 20 m) and
 # 145881_0 do this, the last one through its RC loss, which is reported instead.
 DROP_STICK, DROP_HEIGHT_M, DROP_WITHIN_S, DROP_GROUND_M = 0.05, 3.0, 4.0, 2.0
+DROP_HELD_S = 0.5  # shorter than this the stick was on its way up
 STICK_TO_MOTOR_MODES = {0, 1}
 DROP_TITLE = "Switched to a manual throttle mode with the throttle stick at zero"
 RECOVERED_TXT = (
@@ -110,8 +112,14 @@ class RCInputCheck(Check):
         drop = _switched_with_throttle_down(log)
         if drop is not None:
             t = drop.evidence.time_start_s or 0.0
-            # A dead link pulls the throttle and the mode channel down together: the RC loss is the cause then.
-            if not any(abs((f.evidence.time_start_s or np.inf) - t) < DROP_WITHIN_S for f in found):
+            # A dead link pulls the throttle and the mode channel down together: the RC loss is the cause then. One that
+            # was over by the switch is not, and neither is the stick's own way down.
+            if not any(
+                f.title != THROTTLE_CUT_TITLE
+                and (f.evidence.time_start_s or np.inf) <= t + 0.5
+                and t <= (f.evidence.time_end_s or 0.0) + 0.5
+                for f in found
+            ):
                 found.append(drop)
         return found
 
@@ -442,7 +450,11 @@ def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Findi
             time_start_s=t0,
             time_end_s=end,
             message_types=["RCIN", "BARO"],
-            samples={"height_m": round(height, 1), "throttle_us": float(stack[ch - 1][i + 1])},
+            samples={
+                "height_m": round(height, 1),
+                "throttle_us": float(stack[ch - 1][i + 1]),
+                "lean_error_before_deg": round(lean_error_before(log, t0)),
+            },
         )
     return None
 
@@ -475,8 +487,15 @@ def _switched_with_throttle_down(log: FlightLog) -> Finding | None:
         height, lowest = float(np.interp(t0, tb, alt)) - ground, float(np.min(alt[after])) - ground
         if height < DROP_HEIGHT_M or height - lowest < height / 2:
             continue
+        # A descent that was under way before the switch goes on: only what it does not explain is the fall.
+        before = float(np.interp(t0 - 1.0, tb, alt)) - ground
+        t_low = float(tb[after][int(np.argmin(alt[after]))])
+        if height - lowest - max(before - height, 0.0) * (t_low - t0) < height / 2:
+            continue
         back = np.flatnonzero((t > t0) & (stick > DROP_STICK))
         held = float(t[back[0]]) - t0 if back.size else float(t[-1]) - t0
+        if held < DROP_HELD_S:
+            continue
         return make_finding(
             RCInputCheck.id,
             Severity.CRITICAL if lowest < DROP_GROUND_M else Severity.WARN,
@@ -485,7 +504,8 @@ def _switched_with_throttle_down(log: FlightLog) -> Finding | None:
             f"the throttle stick was at {pwm[i]:.0f} us, {max(stick[i], 0.0) * 100:.0f}% of its travel. In those modes the "
             "stick drives the motors directly, so they went to idle and the copter fell: "
             f"it was {max(lowest, 0.0):.1f} m up at the lowest point of the next {DROP_WITHIN_S:.0f} s. The stick stayed there for "
-            f"{held:.1f} s after the switch.",
+            f"{held:.1f} s after the switch. If nobody touched the switch, the receiver did it: one that sends preset values "
+            "when it loses the transmitter can move the mode and the throttle channel at once.",
             recommendation="Before switching to Stabilize or Acro in flight, put the throttle stick near its hover position. "
             "As the way out of trouble set AltHold, or Loiter with a good GPS fix, on the switch: they keep the height with "
             "the stick in the middle.",

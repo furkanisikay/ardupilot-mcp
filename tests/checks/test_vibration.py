@@ -244,3 +244,4 @@ def test_a_helicopter_collective_that_swings_end_to_end_is_critical():
     assert found(calm + [0.1] * 60 + [0.9] * 60) == []  # a descent, then a climb
     assert found(calm + [0.05, 0.1, 0.9, 0.95] * 5 + [0.55] * 100) == []  # a two second gust
     assert found(calm + [float("nan")] * 120) == []
+    assert len(found(calm + [0.25, 0.25, 0.75, 0.75] * 30)) == 1  # exactly the smallest swing that counts

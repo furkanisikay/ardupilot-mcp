@@ -15,6 +15,8 @@ from .checks.attitude import NOISE_TITLE, AttitudeTrackingCheck, advise_on_named
 from .checks.base import Check, get_checks
 from .consequences import (
     downgrade_losses_after_hit,
+    downgrade_manual_throttle_drop_after_failure,
+    downgrade_rc_loss_after_loss_of_control,
     downgrade_rc_loss_before_return_disarm,
     downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
@@ -122,6 +124,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # EKF rejections that begin during critical vibration name it.
     findings = link_rejections_to_vibration(findings)
     # A yaw spin, a failed transition or an in-flight disarm that begins inside the fault behind it names it.
+    findings = downgrade_manual_throttle_drop_after_failure(findings)
     findings = link_to_running_cause(findings)
     # So do those on a lane whose vibration set off the firmware's vibration compensation in normal flight.
     findings = link_rejections_to_vibration_trigger(findings)
@@ -165,6 +168,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_rc_loss_before_return_disarm(findings)
     # A recording that ended armed at the end of a loss of control names it.
     findings = link_recording_end_to_loss_of_control(findings)
+    # An RC link that failed during a loss of control did not start it.
+    findings = downgrade_rc_loss_after_loss_of_control(findings)
     # A supply, GPS or RC link lost with a hard hit was knocked out by it.
     hits = hard_hits(log)
     findings = downgrade_losses_after_hit(findings, hits)

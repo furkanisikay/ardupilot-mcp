@@ -128,6 +128,9 @@ UNANSWERED_LAG_S = 0.1
 # in LANDING_S (Copter's LAND_SPEED makes 2.5 m of it) to under CORNER_HEIGHT_M is landing: 42527_0, 134912_0 and
 # 138968_0 lost a motor that low, in a hover. One within LEVEL_ERR_DEG of its demand from LEVEL_FROM_S to LEVEL_TO_S later has recovered.
 CORNER_HEIGHT_M, LANDING_S, LANDING_DROP_M = 1.0, 5.0, 1.5
+CARRIED_SHARE = (
+    1.3  # of the median output of the other motors: a craft with six or more flies on with one dead
+)
 LEVEL_FROM_S, LEVEL_TO_S, LEVEL_ERR_DEG = 5.0, 10.0, 15.0
 # QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
 # quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
@@ -323,12 +326,17 @@ def not_that_motor(log: FlightLog, start: float, channel: str) -> bool:
     driving that motor to its maximum, as only a craft with all its motors does.
     """
     from .attitude import height_over_takeoff
+    from .motors import MotorsCheck
 
     # Barometers read in decimetres, so half a second on either end of the descent.
     height = height_over_takeoff(log, np.r_[start - LANDING_S, start] + np.linspace(-0.5, 0.0, 6)[:, None])
     if height is not None:
         above, now = (float(np.median(h)) for h in height.T)
-        if abs(now) < CORNER_HEIGHT_M and above - now >= LANDING_DROP_M:
+        after = height_over_takeoff(log, start + np.linspace(0.5, LANDING_S, 6))
+        fell_on = (
+            after is not None and now - float(after.min()) >= LANDING_DROP_M
+        )  # the ground is lower down there
+        if abs(now) < CORNER_HEIGHT_M and above - now >= LANDING_DROP_M and not fell_on:
             return True
     t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
     a, b = start + LEVEL_FROM_S, start + LEVEL_TO_S
@@ -341,6 +349,17 @@ def not_that_motor(log: FlightLog, start: float, channel: str) -> bool:
         return False
     to, pwm = log.series("RCOU", channel)
     pwm = pwm[(to >= a) & (to <= b)]
+    # Six and more motors hold a craft level without one of them, which the mixer then drives harder than the rest.
+    outputs = [c for c in MotorsCheck._motor_channels(log)[0] if c in log.fields("RCOU")]
+    if len(outputs) >= 6 and pwm.size:
+        shares = {}
+        for c in {*outputs, channel}:
+            tc, v = log.series("RCOU", c)
+            lo, hi = pwm_range(log, c)
+            shares[c] = float(np.median((v[(tc >= a) & (tc <= b)] - lo) / (hi - lo)))
+        rest = float(np.median([v for c, v in shares.items() if c != channel]))
+        if shares[channel] > CARRIED_SHARE * rest:
+            return False
     low, high = pwm_range(log, channel)
     spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
     return (

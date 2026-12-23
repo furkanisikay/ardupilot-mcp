@@ -86,9 +86,9 @@ class IntegrityCheck(Check):
                     "By then it had landed, so the power was most likely unplugged without disarming."
                     if landed
                     else "In its last second the vehicle was off the ground, followed its roll and pitch targets, did not "
-                    "fall and was not jolted, so no crash cut the recording: the autopilot stopped in the air. Most often "
-                    "it lost its supply (battery lead, power module or its connector, regulator); a firmware reset or a "
-                    "failing SD card looks the same in the log."
+                    "fall and was not jolted: this is not the end of a flight. If the file is complete, the autopilot stopped in "
+                    "the air. Most often it lost its supply (battery lead, power module or its connector, regulator); a "
+                    "firmware reset looks the same in the log, and so does a card that failed or was full."
                     if controlled
                     else "A flight normally ends with a disarm, so the recording was cut while "
                     "the motors were armed — typical of an in-flight power loss, brown-out or crash."
@@ -96,7 +96,8 @@ class IntegrityCheck(Check):
                 recommendation="Disarm before unplugging the battery."
                 if landed
                 else (
-                    "Pull on and inspect the battery lead, the power module's solder joints and its cable to the autopilot, "
+                    "First compare the file's size with the one on the autopilot: an incomplete download ends like this. Then "
+                    "pull on and inspect the battery lead, the power module's solder joints and its cable to the autopilot, "
                     "and add a second supply. If the vehicle flew on, look for a second log written after a restart, and "
                     "check the SD card."
                     if controlled

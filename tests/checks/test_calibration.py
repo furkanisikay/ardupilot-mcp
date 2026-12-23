@@ -625,7 +625,7 @@ def test_a_steady_elevator_in_level_flight_is_an_offset():
 # -- a roll that runs away against the ailerons ---------------------------------------
 
 
-def _runaway(rate_end, *, aileron=4500, speed=15.0, bank=-20.0, lift=None):
+def _runaway(rate_end, *, aileron=4500, speed=15.0, bank=-20.0, lift=None, wind=-1.0, recovers=False):
     """A plane that flies level for 10 s, then rolls left for 1 s at 20 to ``rate_end`` deg/s as the ailerons go right."""
     n, k = 600, 50
     rate = np.concatenate([np.zeros(500), -np.linspace(20, rate_end, k), np.zeros(n - 500 - k)])
@@ -640,6 +640,12 @@ def _runaway(rate_end, *, aileron=4500, speed=15.0, bank=-20.0, lift=None):
         "GPS": build_series(0.0, 50.0, Spd=[speed] * n, GCrs=zero),
         "EV": [{"TimeUS": 0, "Id": 10}],
     }
+    if recovers:
+        for k, r in enumerate(msgs["ATT"][560:]):
+            r["Roll"] = min(r["Roll"] + 4.0 * k, 0.0)
+        msgs["ATT"] += [r | {"TimeUS": r["TimeUS"] + 2_000_000, "Roll": 0.0} for r in msgs["ATT"][-100:]]
+    if wind is not None:
+        msgs["XKF2"] = build_series(0.0, 50.0, VWN=[wind] * n, VWE=zero)
     if lift is not None:
         msgs["QTUN"] = build_series(0.0, 50.0, ThO=[lift] * n)
     log = make_flight_log(
@@ -661,3 +667,10 @@ def test_a_roll_the_ailerons_slow_or_ask_for_or_a_slow_plane_is_no_runaway():
     assert _runaway(110, speed=10.0) == []  # below AIRSPEED_MIN the wing may have stalled
     assert _runaway(110, bank=30.0) == []  # it rolls back to level: a turn being ended (82892_0)
     assert _runaway(110, lift=0.4) == []  # the lift motors run
+
+
+def test_a_roll_against_the_ailerons_that_is_over_in_seconds_or_only_fast_over_ground():
+    # A wake turns the plane faster than full ailerons for a second; then they bring it back.
+    assert _runaway(110, recovers=True) == []
+    [f] = _runaway(110, wind=None)
+    assert f.severity == Severity.WARN and "with a tailwind the wing may simply have stalled" in f.explanation

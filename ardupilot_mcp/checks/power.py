@@ -72,6 +72,13 @@ COLLAPSE_CELL_V, COLLAPSE_S, COLLAPSE_A = 2.5, 1.5, 15.0
 # under FEED_CUT_V of what it was for the next second (or to the end of the log). On the 331 forum logs six do (54% at
 # most, three of them in the impact); the next highest keeps 95%.
 FEED_CUT_V, FEED_CUT_A = 0.75, 0.5
+# A second later the current is gone: what capacitors give is over by then, a collapsing pack still delivers.
+FEED_CUT_LEFT_A, FEED_CUT_LEFT = 5.0, 0.25
+# Without power a copter falls 40 m in 3 s. One that is still CARRIED_ON_M up then and sank slower than CARRIED_ON_MS on the
+# way flew on.
+CARRIED_ON_S, CARRIED_ON_M, CARRIED_ON_MS = 3.0, 2.0, 10.0
+BEFORE_CUT_S = 3.0  # a connection that is opening drags the voltage down for a moment before the cut
+MOT_OPTIONS_RAW_VOLTAGE = 1  # MOT_OPTIONS bit 0, BATT_RAW_VOLTAGE (AP_MotorsMulticopter.h)
 FEED_CUT_TITLE = "Sudden voltage drop: the battery feed was cut"
 
 # Current (A) at or above which we treat the voltage span as sag "under load".
@@ -380,9 +387,12 @@ class PowerCheck(Check):
         if log.never_armed:
             return []
         segments = log.armed_intervals() or [(-np.inf, np.inf)]
-        # A pack that was cut off (_feed_cut) reads empty from then on, whatever charge it held.
-        if (cut := _feed_cut(log, src, inst)) is not None:
-            segments = [(a, min(b, cut)) for a, b in segments if a < cut]
+        # While a pack is cut off (_feed_cuts) it reads empty, whatever charge it holds.
+        cut_at = {cut - 1e-6 for cut, _ in _feed_cuts(log, src, inst)}
+        for cut, back in _feed_cuts(log, src, inst):
+            segments = [
+                (a, b) for s, e in segments for a, b in ((s, min(e, cut - 1e-6)), (max(s, back), e)) if a < b
+            ]
         # The firmware's load-compensated resting voltage, when logged.
         # The failsafe uses MAX(Volt, VoltR) (voltage_resting_estimate()); 4.1+ logs the raw estimate,
         # which stays 0 without a current sensor.
@@ -413,7 +423,9 @@ class PowerCheck(Check):
             m = (t_rest >= start) & (t_rest <= end) & np.isfinite(v_rest)
             return not m.any() or float(np.min(v_rest[m])) <= level
 
-        def held_run(level: float) -> tuple[float, float, float] | None:
+        def held_run(
+            level: float, times: np.ndarray = times, volts: np.ndarray = volts
+        ) -> tuple[float, float, float] | None:
             """(start, time of the minimum, minimum) of the first run the failsafe would act on.
 
             AP_BattMonitor triggers when the voltage stays at or below a threshold for
@@ -432,9 +444,8 @@ class PowerCheck(Check):
                 for run in intervals_above(t, -v, -level - 1e-9):
                     held = run.duration_s >= timer
                     at_end = (
-                        cut is None
-                        and float(t[-1]) - run.end_s < 1.0
-                        and run.duration_s >= END_RUN_MIN_S
+                        float(t[-1]) - run.end_s < 1.0
+                        and run.duration_s >= (BEFORE_CUT_S if b in cut_at else END_RUN_MIN_S)
                         and rested_below(run.start_s, run.end_s, level)
                     )
                     if held or at_end:
@@ -460,16 +471,26 @@ class PowerCheck(Check):
 
         crt_run = (held_run(float(crt)) or collapsed_run()) if crt is not None else None
         still_under: float | None = None
+        came_back = False
+        # The mixer judges the resting estimate, unless MOT_OPTIONS asks for the raw voltage (AP_Motors_Thrust_Linearization.cpp).
+        raw = int(log.param("MOT_OPTIONS", "Q_M_OPTIONS") or 0) & MOT_OPTIONS_RAW_VOLTAGE
+        judged = (times, volts) if t_rest is None or v_rest is None or raw else (t_rest, v_rest)
         if (
             crt_run is None
             and floor is not None
             and (crt is None or crt < floor)
-            and (run := held_run(floor))
+            and (run := held_run(floor, *judged))
         ):
             # It stayed down there, with short rises as the throttle eased, to the last sample under the level.
-            armed = log.armed_mask(times)
-            under = times[(volts <= floor) & (True if armed is None else armed)]
-            crt_run, still_under = run, float(under[-1])
+            tj, vj = judged
+            flown = log.flying_mask(tj)
+            flown = np.ones(tj.size, dtype=bool) if flown is None else flown
+            for cut, back in _feed_cuts(log, src, inst):
+                flown = flown & ~((tj >= cut) & (tj < back))
+            under = tj[(vj <= floor) & flown]
+            crt_run, still_under = run, float(under[-1]) if under.size else run[1]
+            last = vj[flown & (tj > (tj[flown][-1] if flown.any() else 0.0) - RECOVERED_S)]
+            came_back = last.size > 0 and float(np.median(last)) > floor
             crt, source = (
                 floor,
                 (
@@ -493,6 +514,7 @@ class PowerCheck(Check):
                 if (m := (times >= max(a, t_start)) & (times <= b)).any()
             )
             per_cell = meta.least_cell_voltage(deepest, safe_max(all_volts), log.params)
+            cells = meta.estimate_cells(safe_max(all_volts), log.params)
             healthy = per_cell is not None and per_cell > PER_CELL_LOW_V
             recovered = 0.0
             if not healthy and source.startswith("derived") and low is not None and held_run(float(crt)):
@@ -534,7 +556,7 @@ class PowerCheck(Check):
             return [
                 make_finding(
                     self.id,
-                    Severity.WARN if healthy else Severity.CRITICAL,
+                    Severity.WARN if healthy or came_back else Severity.CRITICAL,
                     "Battery reached critical voltage",
                     f"{what} fell to {vmin:.2f} V, at or below the critical-voltage level ({crt:.2f} V, {source}). "
                     + (
@@ -554,7 +576,11 @@ class PowerCheck(Check):
                     time_start_s=t_start,
                     time_end_s=still_under or t_at_min,
                     message_types=[src],
-                    samples={"min_volt": round(vmin, 2), "crit_volt": round(float(crt), 2)},
+                    samples={
+                        "min_volt": round(vmin, 2),
+                        "crit_volt": round(float(crt), 2),
+                        **({"min_cell_volt": round(vmin / cells, 2)} if cells else {}),
+                    },
                 )
             ]
         if low_run is not None:
@@ -621,8 +647,10 @@ class PowerCheck(Check):
         # cell does not. Steps are found on the terminal voltage; when VoltR is logged, a step
         # it does not share is load, not a fault. VoltR is compared as the median of the half
         # second either side: single samples swing with current x resistance.
-        if (cut := _feed_cut(log, src, inst)) is not None:
-            return [self._feed_cut_finding(log, src, inst, cut)]
+        if cuts := _feed_cuts(log, src, inst):
+            # The one that took the motors' power goes before a dropout the vehicle flew through.
+            worst = next((c for c in cuts if not _carried_on(log, src, inst, c[0])), cuts[0])
+            return [self._feed_cut_finding(log, src, inst, *worst)]
         times, volts = log.series(src, "Volt", inst)
         rest: np.ndarray | None = None
         if src == "BAT" and "VoltR" in log.fields(src):
@@ -704,23 +732,30 @@ class PowerCheck(Check):
             )
         ]
 
-    def _feed_cut_finding(self, log: FlightLog, src: str, inst: int, cut: float) -> Finding:
+    def _feed_cut_finding(self, log: FlightLog, src: str, inst: int, cut: float, back: float) -> Finding:
         t, (volts, amps) = log.series_many(src, ["Volt", "Curr"], inst)
         before, after = (t >= cut - 3.0) & (t < cut - 0.5), (t >= cut) & (t <= cut + 1.0)
         v0, a0 = float(np.median(volts[before])), float(np.median(amps[before]))
         v1, a1 = float(volts[after].min()), float(np.median(amps[after]))
+        on = _carried_on(log, src, inst, cut)
         return make_finding(
             self.id,
-            Severity.CRITICAL,
+            Severity.WARN if on else Severity.CRITICAL,
             FEED_CUT_TITLE,
             f"Within a second of t={cut:.1f}s the pack voltage fell from {v0:.1f} to {v1:.1f} V while the current fell from "
             f"{a0:.0f} to {max(a1, 0.0):.0f} A. A pack recovers when its load goes, however empty it is; voltage and current "
             "that go together mean the connection between the pack and the power module opened, and the reading is the "
-            "capacitors behind it running down. The motors lost their power at that moment.",
+            "capacitors behind it running down. "
+            + (
+                "The vehicle flew on, so its motors still had power: only the monitor's own cable came loose, or another pack "
+                "or generator carried the load."
+                if on
+                else "What this pack fed lost its power at that moment."
+            ),
             recommendation="Inspect everything between the cells and the power module: the plug and its solder joints, a power "
             "switch or fuse, and a smart battery's own protection, which cuts the output when the pack is empty, hot or overloaded.",
             time_start_s=cut,
-            time_end_s=min(cut + 1.0, float(t[-1])),
+            time_end_s=min(back, float(t[-1])),
             message_types=[src],
             samples={
                 "drop_volt": round(v0 - v1, 2),
@@ -779,15 +814,18 @@ class PowerCheck(Check):
         ]
 
 
-def _feed_cut(log: FlightLog, src: str, inst: int) -> float | None:
-    """When the voltage and the current of a loaded pack fell together and stayed down, else None."""
+def _feed_cuts(log: FlightLog, src: str, inst: int) -> list[tuple[float, float]]:
+    """(start, voltage back or end of the log) of each time the voltage and the current of a loaded pack fell together."""
     if not {"Volt", "Curr"} <= set(log.fields(src)):
-        return None
+        return []
     t, (volts, amps) = log.series_many(src, ["Volt", "Curr"], inst)
     armed = log.armed_mask(t)
     if armed is None or not armed.any():
-        return None
+        return []
+    cuts: list[tuple[float, float]] = []
     for i in np.flatnonzero(armed & (volts < FEED_CUT_V * volts[armed].max())):
+        if cuts and t[i] < cuts[-1][1]:
+            continue
         before = slice(np.searchsorted(t, t[i] - 3.0), np.searchsorted(t, t[i] - 0.5))
         after = slice(i, np.searchsorted(t, t[i] + 1.0, side="right"))
         if before.stop - before.start < 3 or after.stop - after.start < 2:
@@ -798,9 +836,29 @@ def _feed_cut(log: FlightLog, src: str, inst: int) -> float | None:
             and a0 >= COLLAPSE_A
             and volts[after].max() < FEED_CUT_V * v0
             and amps[after].max() < FEED_CUT_A * a0
+            and amps[after][-1] < max(FEED_CUT_LEFT_A, FEED_CUT_LEFT * a0)
         ):
-            return float(t[i])
-    return None
+            up = np.flatnonzero((t > t[i]) & (volts >= FEED_CUT_V * v0))
+            cuts.append((float(t[i]), float(t[up[0]]) if up.size else float(t[-1]) + 1.0))
+    return cuts
+
+
+def _carried_on(log: FlightLog, src: str, inst: int, cut: float) -> bool:
+    """Whether a copter was still up CARRIED_ON_S after its pack read as cut off, or another pack took the load."""
+    for other in log.instances(src):
+        t, amps = log.series(src, "Curr", other)
+        later = (t >= cut + 1.0) & (t <= cut + CARRIED_ON_S)
+        if other != inst and later.any() and float(np.median(amps[later])) >= COLLAPSE_A:
+            return True
+    if log.meta.vehicle_kind not in ("copter", "heli"):
+        return False
+    t, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    flying = log.flying_mask(np.array([cut + CARRIED_ON_S]))
+    if not t.size or t[-1] < cut + CARRIED_ON_S or flying is None or not flying[0]:
+        return False
+    armed_at = max((a for a, _ in log.armed_intervals() if a <= cut), default=float(t[0]))
+    was, now, ground = np.interp([cut, cut + CARRIED_ON_S, armed_at], t, alt)
+    return bool(now - ground > CARRIED_ON_M and now > was - 0.5 * CARRIED_ON_S * CARRIED_ON_MS)
 
 
 def _compensation_floor(log: FlightLog, peak: float | None, inst: int) -> float | None:
@@ -813,6 +871,9 @@ def _compensation_floor(log: FlightLog, peak: float | None, inst: int) -> float 
     floor = log.param("MOT_BAT_VOLT_MIN", "Q_M_BAT_VOLT_MIN") or 0.0
     cells = meta.estimate_cells(peak, log.params)
     on = (log.param("MOT_BAT_VOLT_MAX", "Q_M_BAT_VOLT_MAX") or 0.0) > floor
+    # The cell count must not come from the same parameter: it may be left from another pack.
+    if meta.estimate_cells(peak) != cells:
+        return None
     if not on or inst != int(log.param("MOT_BAT_IDX", "Q_M_BAT_IDX") or 0) or not cells:
         return None
     return floor if 0.0 < floor / cells <= PER_CELL_CRIT_V + 0.01 else None

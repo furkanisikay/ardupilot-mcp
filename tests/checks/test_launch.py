@@ -9,7 +9,14 @@ from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
 
-def _launch(*, pitch: float = 70.0, back_down: bool = True, gps_before: float = 0.1, shake: bool = False):
+def _launch(
+    *,
+    pitch: float = 70.0,
+    back_down: bool = True,
+    gps_before: float = 0.1,
+    shake: bool = False,
+    rolls_on: float = 0.0,
+):
     """10 s armed in the hand, thrown at t=10 s; at its launch height again at 13 s or climbing away."""
     t = np.arange(0.0, 20.0, 0.1)
     acc = np.where((t >= 9.95) & (t < 10.2), 40.0, 5.0)
@@ -19,7 +26,7 @@ def _launch(*, pitch: float = 70.0, back_down: bool = True, gps_before: float = 
     arc = np.maximum(0.0, 9.0 - 4.0 * (since - 1.5) ** 2) if back_down else 4.0 * since
     alt = np.where(since > 0, arc, 0.0)
     pit = np.where(t < 10.0, pitch, pitch - 40.0)
-    spd = np.where(t < 10.0, gps_before, 12.0)
+    spd = np.where(t < 10.0, gps_before, np.where(back_down & (t > 13.2), rolls_on, 12.0))
     return make_flight_log(
         {
             "EV": [{"TimeUS": 0, "Id": 10}],
@@ -67,7 +74,9 @@ def test_a_jolt_after_the_aircraft_was_moving_is_not_a_launch():
 def _slow(
     *,
     top: float = 6.0,
-    push: float = 17.0,
+    push: float = 40.0,
+    flies_on: bool = False,
+    amps=None,
     held: bool = True,
     mode: int = 13,
     fix: int = 3,
@@ -90,9 +99,16 @@ def _slow(
             0.0, 10.0, Roll=list(roll), DesRoll=[0.0] * t.size, Pitch=[5.0] * t.size, DesPitch=[5.0] * t.size
         ),
         "GPS": build_series(
-            0.0, 10.0, Spd=list(np.where(fly, top, 1.0)), GCrs=[0.0] * t.size, Status=[fix] * t.size
+            0.0,
+            10.0,
+            Spd=list(np.where(fly | (flies_on & (since > 0)), top, 1.0)),
+            GCrs=[0.0] * t.size,
+            Status=[fix] * t.size,
         ),
     }
+    if amps is not None:
+        msgs["BAT"] = build_series(0.0, 10.0, Curr=list(np.where(t < 5, 40.0, amps)))
+        msgs["CTUN"] = build_series(0.0, 10.0, ThO=[100.0] * t.size)
     if sensor is not None:
         msgs["ARSP"] = build_series(0.0, 10.0, Airspeed=list(np.where(fly, sensor, 0.0)))
     return LaunchCheck().run(
@@ -105,8 +121,29 @@ def _slow(
     )
 
 
+SENSOR = {"ARSPD_TYPE": 1, "ARSPD_USE": 1}
+
+
+def test_a_plane_that_dipped_to_its_launch_height_and_flew_on_is_clean():
+    assert _slow(flies_on=True, params=SENSOR, sensor=6.0) == []
+    assert LaunchCheck().run(_launch(rolls_on=12.0)) == []
+
+
+def test_a_launch_judged_by_ground_speed_alone_is_a_warning():
+    [f] = _slow()
+    assert f.severity == Severity.WARN and "in wind this launch may have been fast enough" in f.explanation
+
+
+def test_a_launch_without_motor_power_names_the_motor_first():
+    [f] = _slow(amps=0.3)
+    assert "The motor did not run" in f.explanation and f.recommendation.startswith(
+        "Find out first why the motor"
+    )
+    assert "did not run" not in _slow(amps=30.0)[0].explanation
+
+
 def test_a_launch_that_never_reached_the_minimum_airspeed_is_critical():
-    [f] = _slow()  # forum logs 68125_0 (5.9 of 9 m/s) and 102892_0 (8.5 of 9 m/s)
+    [f] = _slow(params=SENSOR, sensor=6.0)  # forum logs 68125_0 (5.9 of 9 m/s) and 102892_0 (8.5 of 9 m/s)
     assert f.severity == Severity.CRITICAL and f.title == "Launched too slowly to fly"
     assert f.evidence.samples["fastest_mps"] == 6.0 and 9.9 < f.evidence.time_start_s < 10.2
     assert f.evidence.samples["on_ground_until_s"] > 19
