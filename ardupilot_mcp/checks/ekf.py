@@ -123,6 +123,19 @@ LANE_BARO_TITLE = "EKF lane switches driven by the barometer height"
 AFFINITY_BARO = 2  # EK3_AFFINITY bit 1, EnableBaroAffinity
 SRC_BARO = 1  # AP_NavEKF_Source::SourceZ::BARO
 
+# Every core gets the same barometer, so one whose height leaves it while another core stays with it went its own way. Its
+# height ratio (SH) need not show that: it divides by the core's own uncertainty, which grows along. So the innovation
+# (IPD, m) is held against the bare gate, xK_HGT_I_GATE / 100 standard deviations of xK_ALT_M_NSE, and the other core counts
+# as agreeing while its innovation averages (rms) under one of them (AP_NavEKF3_PosVelFusion.cpp and AP_NavEKF3.cpp,
+# Copter-4.6.3; EKF2 does the same). Design choice: for HEIGHT_AWAY_S without a break, the other core agreeing from that long
+# before the start: one just reset to a barometer that had jumped (82966_0) proves nothing. On 783 forum logs six do
+# (62726_0, 73859_0, 83360_0, 17916_0, 57303_1, 113381_0), the same six for 2 to 5 s; the one run of a flight labelled as
+# faultless (101115_2) is under 1 s.
+HEIGHT_AWAY_S = 2.0
+HEIGHT_NOISE_M, HEIGHT_GATE = 3.0, 500.0  # the largest defaults, for a log without the parameters
+IPD_FULL_M = 327.0  # IPD is logged as centimetres in 16 bits (format c, AP_NavEKF3/LogStructure.h) and wraps past 327.67 m
+HEIGHT_AWAY_TITLE = "EKF height diverged from the height sensor"
+
 
 def _lane_errors(log: FlightLog, old: int, new: int, t: float) -> tuple[float, float]:
     """(height part in both cores, GPS part in either) of the EKF3 error score before a lane switch at ``t``."""
@@ -287,6 +300,7 @@ class EKFCheck(Check):
                     _note_vibration_trigger(log, f, core, shaken)
                 findings.append(f)
         findings.extend(self._lane_switch(log, mtype))
+        findings.extend(_height_away(log, mtype))
         findings.extend(self._spin_up_height_drift(log, mtype))
         findings.extend(self._external_nav_turned(log))
         return findings
@@ -618,6 +632,73 @@ def _firmware_check(log: FlightLog, times: np.ndarray, cols: dict, primary: np.n
         if count >= CRIT_MIN_DURATION_S:
             return float(t)
     return None
+
+
+def _height_away(log: FlightLog, mtype: str) -> list[Finding]:
+    """Cores whose height left the barometer's in flight while another core stayed with it."""
+    if int(log.params.get("EK3_AFFINITY", 0)) & AFFINITY_BARO:
+        return []  # each core has its own barometer, which can be what differs
+    innovations, prefix = ("XKF3", "EK3") if mtype == PREFERRED_MSG else ("NKF3", "EK2")
+    source = log.params.get("EK3_SRC1_POSZ") if prefix == "EK3" else None
+    if source is None:  # before 4.1, and EKF2: 0 is the barometer
+        source = log.params.get(f"{prefix}_ALT_SOURCE", 0.0) + SRC_BARO
+    if source != SRC_BARO or log.series("XKFS", "SS", min(log.instances("XKFS"), default=None))[1].any():
+        return []  # xK_ALT_M_NSE is the noise of the barometer
+    series = {c: log.series(innovations, "IPD", c) for c in log.instances(innovations)}
+    noise = log.params.get(f"{prefix}_ALT_M_NSE", HEIGHT_NOISE_M)
+    limit = noise * log.params.get(f"{prefix}_HGT_I_GATE", HEIGHT_GATE) / 100.0
+    tp, pi = log.series(mtype, "PI", min(log.instances(mtype), default=None))
+    findings = []
+    for core, (t, away) in series.items():
+        others = [np.interp(t, *s) for c, s in series.items() if c != core and s[0].size]
+        flying = log.flying_mask(t)
+        airborne = np.ones(t.size, bool) if flying is None else flying
+        runs = [
+            r
+            for r in intervals_above(t, np.where(airborne, np.abs(away), 0.0), limit, HEIGHT_AWAY_S)
+            if any(np.sqrt(np.mean(o[np.abs(t - r.start_s) <= HEIGHT_AWAY_S] ** 2)) < noise for o in others)
+            and lean_error_before(log, r.start_s) < LANE_LEAN_DEG  # a fall upsets every sensor
+        ]
+        if not runs:
+            continue
+        flown = tp.size and any(
+            longest_run_above(tp[in_run], (pi[in_run] == core).astype(float), 0.5) >= HEIGHT_AWAY_S
+            for in_run in ((tp >= r.start_s) & (tp <= r.end_s) for r in runs)
+        )
+        worst = max(runs, key=lambda r: r.peak)
+        low = away[(t >= worst.start_s) & (t <= worst.end_s)][0] > 0  # IPD: predicted less measured, down
+        imu = lane_imu(log, core)
+        findings.append(
+            make_finding(
+                "ekf",
+                Severity.WARN if flown else Severity.INFO,
+                f"{HEIGHT_AWAY_TITLE} (core {core})",
+                f"The height of EKF core {core} was {'at least ' if worst.peak > IPD_FULL_M else ''}{worst.peak:.0f} m "
+                f"{'below' if low else 'above'} what the barometer measured at the worst ({innovations}.IPD), and outside the filter's gate of {limit:.0f} m for "
+                f"{max(r.duration_s for r in runs):.0f} s without a break. Another core still agreed with the same measurement as it "
+                f"began (within {noise:.0f} m), so this core went its own way: it integrates the accelerometer of IMU{imu}. "
+                + (
+                    "The autopilot flew on this core: in a mode that holds the height the craft "
+                    + ("climbs" if low else "sinks")
+                    + " to make up for it while it believes it holds."
+                    if flown
+                    else "It was a standby core then: the autopilot flew on another core's height."
+                ),
+                recommendation=f"Look at the vibration, clipping and calibration of IMU{imu} first. Before the next flight compare the "
+                f"cores on the ground: {innovations}.IPD of each has to stay near zero. If this one drifts away again with a quiet "
+                "IMU, update the firmware; if it still does, the IMU is suspect.",
+                time_start_s=runs[0].start_s,
+                time_end_s=runs[-1].end_s,
+                message_types=[innovations, mtype],
+                samples={
+                    "ekf_core": core,
+                    "imu": imu,
+                    "height_error_m": round(worst.peak, 1),
+                    "gate_m": round(limit, 1),
+                },
+            )
+        )
+    return findings
 
 
 def _flown_on(
