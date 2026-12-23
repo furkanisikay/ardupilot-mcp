@@ -561,8 +561,8 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
     )
 
 
-def _overpowered_finding(log: FlightLog) -> Finding | None:
-    """Copter: it hovers on less throttle than the firmware can take as its hover throttle."""
+def measured_hover(log: FlightLog) -> tuple[float, float, float] | None:
+    """(median CTUN.ThO, first time, last time) of a copter's level hover off the ground, None without enough of it."""
     if log.meta.vehicle_kind != "copter" or not (log.has("CTUN") and log.has("BARO")):
         return None
     t, (out, climb) = log.series_many("CTUN", ["ThO", "CRt"])
@@ -573,11 +573,17 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
     climb = climb / (100.0 if np.nanmax(np.abs(climb)) > 60 else 1.0)  # cm/s before 4.0
     up = np.interp(t, tb, alt) - np.interp(armed[0][0], tb, alt) > 1.5
     hover = flying & up & (np.abs(climb) < 0.5) & (out > 0.02)
-    if (
-        np.count_nonzero(hover) < HOVER_MIN_SAMPLES
-        or (level := float(np.median(out[hover]))) > OVERPOWERED_HOVER
-    ):
+    if np.count_nonzero(hover) < HOVER_MIN_SAMPLES:
         return None
+    return float(np.median(out[hover])), float(t[hover][0]), float(t[hover][-1])
+
+
+def _overpowered_finding(log: FlightLog) -> Finding | None:
+    """Copter: it hovers on less throttle than the firmware can take as its hover throttle."""
+    hover = measured_hover(log)
+    if hover is None or hover[0] > OVERPOWERED_HOVER:
+        return None
+    level, start, end = hover
     return make_finding(
         "motors",
         Severity.WARN,
@@ -589,8 +595,8 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
         recommendation="Add weight or fit smaller props or a battery with fewer cells. Otherwise lower MOT_SPIN_MIN as "
         "far as the motors still turn reliably, and lower ATC_RAT_RLL/PIT_P, I and D and PSC_ACCZ_P and I before the first "
         "AltHold.",
-        time_start_s=float(t[hover][0]),
-        time_end_s=float(t[hover][-1]),
+        time_start_s=start,
+        time_end_s=end,
         message_types=["CTUN", "BARO"],
         samples={"hover_throttle": round(level, 3), "threshold": OVERPOWERED_HOVER},
     )
