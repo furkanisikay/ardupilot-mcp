@@ -651,6 +651,27 @@ def test_a_failsafe_level_set_for_a_smaller_pack():
     assert not run(14.0, 28, BATT_CRT_VOLT=13.2)
 
 
+def test_a_failsafe_level_the_pack_never_reached_does_not_mean_an_empty_pack():
+    # 100269_0: 12S levels, and a monitor that read 19-32 V and rose in flight.
+    def run(peak, low, crt):
+        volt = [peak - 7.0] * 150 + [peak] * 150
+        params = {"BATT_LOW_VOLT": low, "BATT_CRT_VOLT": crt}
+        # The failsafe fires on it, and its CRITICAL is no reason to call the pack empty.
+        msgs = {
+            "BAT": build_series(0.0, 10.0, Volt=volt, Curr=[20.0] * 300),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "ERR": [{"TimeUS": 10_000_000, "Subsys": 6, "ECode": 1}],
+        }
+        log = make_flight_log(msgs, params={"BATT_MONITOR": 4, **params}, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in diagnose(log).findings if f.title.startswith("Battery ")]
+
+    assert run(32.3, 43.2, 42.0) == [
+        ("Battery failsafe voltage is above anything the pack ever read", Severity.WARN)
+    ]
+    # An empty 12S pack that was flown all the same.
+    assert ("Battery reached critical voltage", Severity.CRITICAL) in run(41.0, 43.2, 42.0)
+
+
 def test_a_sudden_drop_carries_the_lean_error_before_it():
     # 143642_0: the pack gave way on a tumbling copter; a commanded 70 deg lean is no upset, and a current surge no excuse.
     def drop(amps, roll=0.0, demanded=0.0):

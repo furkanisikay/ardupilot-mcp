@@ -39,6 +39,8 @@ PER_CELL_CRIT_V = 3.3
 CELL_EMPTY_V = 2.8
 # The usual cut-off of a LiPo cell; discharging it further damages it (docs/SOURCES.md).
 CELL_CUTOFF_V = 3.0
+CELL_FULL_V = 4.2  # LiPo; docs/SOURCES.md, CELL_CUTOFF_V
+LEVEL_NEVER_READ_TITLE = "Battery failsafe voltage is above anything the pack ever read"
 SMALLER_PACK_TITLE = "Battery failsafe voltage is set for a smaller pack"
 
 # Battery message names across firmware generations, in preference order.
@@ -665,10 +667,11 @@ class PowerCheck(Check):
             )
         low_run = held_run(float(low)) if low is not None and crt_run is None else None
         held = crt_run or low_run
+        peak = safe_max(all_volts)
+        # The fewest cells that fit the pack: with more, each would be lower still.
+        fewest = math.ceil(peak / meta.CELL_V_MAX) if peak and meta.estimate_cells(peak) else 0
         if held is None:
-            peak, level = safe_max(all_volts), max(crt or 0.0, low or 0.0)
-            # The fewest cells that fit the pack: with more, each would be lower still.
-            fewest = math.ceil(peak / meta.CELL_V_MAX) if peak and meta.estimate_cells(peak) else 0
+            level = max(crt or 0.0, low or 0.0)
             if not source.startswith("configured") or level >= fewest * CELL_EMPTY_V:
                 return []
             return [
@@ -677,6 +680,28 @@ class PowerCheck(Check):
                 )
             ]
         t_start, t_at_min, vmin = held
+        level = float((crt if crt_run is not None else low) or 0.0)
+        if peak and fewest and level > fewest * meta.CELL_V_MAX:
+            prefix = "BATT_" if inst == 0 else f"BATT{inst + 1}_"
+            return [
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    LEVEL_NEVER_READ_TITLE,
+                    f"The voltage stood below {level:.1f} V ({source}) from t={t_start:.1f}s, but it never read more than "
+                    f"{peak:.1f} V in the whole log, on the ground included. A full pack of the {fewest} cells that fit this "
+                    f"reading has {fewest * CELL_FULL_V:.1f} V. So the level does not tell whether the pack was empty: either the "
+                    "voltage scale is wrong, or the settings are for a pack with more cells. The voltage failsafe is due from the "
+                    "first seconds, and the voltage compensation of the motors works from the same number.",
+                    recommendation=f"Measure the pack with a multimeter. If it differs from {src}.Volt, correct {prefix}VOLT_MULT "
+                    f"(and {prefix}VOLT_PIN); if it agrees, set {prefix}LOW_VOLT, {prefix}CRT_VOLT, MOT_BAT_VOLT_MAX and "
+                    "MOT_BAT_VOLT_MIN for this pack's cell count.",
+                    time_start_s=t_start,
+                    time_end_s=_last_under(log, times, volts, level, t_at_min),
+                    message_types=[src, "PARM"],
+                    samples={"max_volt": round(peak, 2), "failsafe_volt": round(level, 2)},
+                )
+            ]
 
         # Critical takes precedence over low.
         if crt_run is not None:
@@ -824,7 +849,7 @@ class PowerCheck(Check):
         setting = (
             f"The highest battery failsafe level ({prefix}LOW_VOLT / {prefix}CRT_VOLT) is {level:.1f} V, which is "
             f"{level / cells:.2f} V per cell on this pack of {cells} cells or more. At {CELL_EMPTY_V:.1f} V per cell any pack "
-            "is empty, so this failsafe cannot act while there is still charge to land on."
+            "is empty, so the voltage failsafe cannot act while there is still charge to land on."
         )
         advice = (
             f"Set {prefix}LOW_VOLT and {prefix}CRT_VOLT for the pack's cell count, about {PER_CELL_LOW_V:.1f} and "
