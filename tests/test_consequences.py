@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from ardupilot_mcp.checks.util import make_finding
-from ardupilot_mcp.consequences import downgrade_rejections_after_loss_of_control
+from ardupilot_mcp.consequences import (
+    downgrade_rejections_after_loss_of_control,
+    link_attitude_loss_to_thrust_loss,
+)
 from ardupilot_mcp.model import Severity
 
 
@@ -511,3 +514,11 @@ def test_a_navigation_fault_the_vehicle_flew_through_is_listed_after_the_loss_of
     assert order == [recent, dead, long_running, over]
     assert "flew on under control" in long_running.explanation and "flew on" not in recent.explanation
     assert survived_faults_last([long_running, over]) == [long_running, over]  # no loss of control
+
+
+def test_a_yaw_spin_during_a_thrust_loss_names_it():
+    loss = _crit("thrust_loss", "Thrust loss on motor 1", 100.0, 120.0)
+    spin = _crit("motors", "Yaw spin against the controller in flight", 118.0, 121.0)
+    link_attitude_loss_to_thrust_loss([loss, spin])
+    assert spin.explained_by == ["Thrust loss on motor 1"]
+    assert "the heading was lost" in spin.explanation

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.motors import TIP_OVER_TITLE, MotorsCheck
+from ardupilot_mcp.checks.motors import SPIN_IN_FLIGHT_TITLE, TIP_OVER_TITLE, MotorsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -334,3 +334,48 @@ def test_a_copter_tipped_over_by_its_own_correction_at_takeoff_is_critical():
 def test_a_correction_that_works_or_a_copter_that_flew_is_not_a_wrong_setup():
     assert _takeoff(sign=1) == []
     assert _takeoff(sign=-1, flown_m=5.0) == []
+
+
+def test_a_quadplane_that_turns_slowly_but_steadily_against_the_controller_at_takeoff():
+    # Forum log 20896_0: an X frame whose arms twist; 68 deg/s for 3 s after liftoff.
+    def run(seconds, **params):
+        n = 500
+        spin = [1.0 if 0.5 <= i * 0.02 < 0.5 + seconds else 0.0 for i in range(n)]
+        cols = {
+            "Y": [-70.0 * s for s in spin],
+            "YDes": [70.0 * s for s in spin],
+            "YOut": [0.45 * s for s in spin],
+        }
+        msgs = {"RATE": build_series(0.0, 50.0, **cols), "EV": [{"TimeUS": 0, "Id": 10}]}
+        params = {"Q_ENABLE": 1.0, "Q_FRAME_CLASS": 1.0, "Q_FRAME_TYPE": 1.0, **params}
+        return [
+            f.title for f in MotorsCheck().run(make_flight_log(msgs, params=params, vehicle_kind="plane"))
+        ]
+
+    assert run(3.0) == ["Yaw spin against the controller right after takeoff"]
+    assert run(0.6) == []
+    assert run(3.0, Q_FRAME_CLASS=7.0) == []  # a tricopter yaws with a servo
+    assert run(3.0, Q_TILT_ENABLE=1.0) == []
+    assert run(3.0, Q_ENABLE=0.0) == []
+
+
+def test_a_level_copter_that_spins_against_its_yaw_output_in_flight():
+    # Forum log 101517_0: the mount of motor 4 came loose and turned on its arm.
+    def run(rate=230.0, throttle=0.3, tilt=5.0):
+        n = 1000
+        spin = np.array([1.0 if 12.0 <= i * 0.02 < 13.8 else 0.0 for i in range(n)])
+        zero = np.zeros(n)
+        msgs = {
+            "RATE": build_series(
+                0.0, 50.0, Y=rate * spin, YDes=-70.0 * spin, YOut=-1.0 * spin, AOut=zero + throttle
+            ),
+            "ATT": build_series(0.0, 50.0, Roll=tilt * spin, DesRoll=zero, Pitch=zero, DesPitch=zero),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params={"FRAME_CLASS": 1, "FRAME_TYPE": 1}, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in MotorsCheck().run(log)]
+
+    assert run() == [(SPIN_IN_FLIGHT_TITLE, Severity.CRITICAL)]
+    assert run(rate=40.0) == []
+    assert run(throttle=0.05) == []  # motors near idle have no torque to yaw with
+    assert run(tilt=60.0) == []  # the attitude is lost already

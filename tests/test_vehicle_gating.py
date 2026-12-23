@@ -25,11 +25,19 @@ def _rcou_log(kind):
     return make_flight_log({"RCOU": recs}, vehicle_kind=kind)
 
 
-@pytest.mark.parametrize("kind", ["heli", "plane", "rover", "sub"])
+@pytest.mark.parametrize("kind", ["heli", "rover", "sub"])
 def test_motors_skipped_on_non_multirotor(kind):
     result = MotorsCheck().execute(_rcou_log(kind))
     assert result.status == CheckStatus.SKIPPED
     assert kind in (result.skipped_reason or "")
+
+
+def test_motor_balance_is_not_judged_on_a_plane():
+    # Its outputs are control surfaces; only a QuadPlane's hover is looked at, through RATE.
+    log = _rcou_log("plane")
+    for i, rec in enumerate(log.get("RCOU")):
+        rec["C1"] = 1900.0 if i else 1100.0
+    assert MotorsCheck().run(log) == []
 
 
 def test_motors_runs_on_copter_and_unknown():

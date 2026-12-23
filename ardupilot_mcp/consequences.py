@@ -27,7 +27,7 @@ from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S
-from .checks.motors import UNDERPOWERED_TITLE
+from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
 from .checks.param_audit import COLLECTIVE_RANGE_TITLE, DEAD_INTEGRATOR_TITLE, UNTUNED_TITLE
 from .model import Finding, Severity
 
@@ -304,25 +304,26 @@ def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding
 
 
 def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
-    """An attitude CRITICAL that starts during a thrust loss already under way names it."""
+    """An attitude or yaw loss that starts during a thrust loss already under way names it."""
     losses = [f for f in findings if f.check_id == "thrust_loss" and f.severity == Severity.CRITICAL]
     for f in findings:
         t = f.evidence.time_start_s
-        if f.check_id != "attitude" or f.severity != Severity.CRITICAL or t is None:
+        lost = f.check_id == "attitude" or f.title == SPIN_IN_FLIGHT_TITLE
+        if not lost or f.severity != Severity.CRITICAL or t is None:
             continue
         for m in losses:
             m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
-            if (
-                m0 is None
-                or m1 is None
-                or not m0 - THRUST_LOSS_LEAD_S <= t <= min(m1 + SLACK_S, m0 + THRUST_LOSS_ATTITUDE_S)
-                or m.title in f.explained_by
-            ):
+            if m0 is None or m1 is None:
+                continue
+            # A craft can hover on for a while with a weak motor, but it spins the whole time.
+            last = m1 + SLACK_S if f.check_id == "motors" else min(m1 + SLACK_S, m0 + THRUST_LOSS_ATTITUDE_S)
+            if not m0 - THRUST_LOSS_LEAD_S <= t <= last or m.title in f.explained_by:
                 continue
             f.explained_by.append(m.title)
+            lost = "the heading" if f.check_id == "motors" else "the attitude"
             when = f"had begun {t - m0:.1f} s before" if t - m0 >= 0.05 else "began at the same moment"
             f.explanation += (
-                f" The thrust loss {when} (see the thrust-loss finding): the attitude "
+                f" The thrust loss {when} (see the thrust-loss finding): {lost} "
                 "was lost because that motor stopped producing its share of thrust."
             )
     return findings

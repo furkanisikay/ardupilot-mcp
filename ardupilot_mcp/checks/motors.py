@@ -83,6 +83,19 @@ YAW_REV_MIN_DPS = 30.0
 YAW_REV_MIN_S = 0.3
 YAW_REV_TAKEOFF_S = 2.0
 YAW_REV_PEAK_DPS = 90.0
+# A slower spin counts too when it lasts: YAW_SPIN_DPS on average for YAW_SPIN_S. QuadPlane 20896_0 (X frame whose
+# arms twist) turned at 68 deg/s for 3.1 s after liftoff. In flight the same spin with YOut past YAW_SPIN_OUT, the
+# attitude within YAW_SPIN_LEVEL_DEG of its demand and RATE.AOut above YAW_SPIN_THROTTLE (near idle the motors have
+# no torque to turn it with) means the yaw torque is gone: 101517_0 (motor mount came loose), 128873_2 (twisted
+# mounts) and four logs with a stopped motor, no other forum log. Only frames that yaw by motor torque: a tricopter
+# or tiltrotor (145690_12, 143955_0) yaws with servos.
+YAW_SPIN_DPS = 60.0
+YAW_SPIN_S = 1.0
+YAW_SPIN_OUT = 0.4
+YAW_SPIN_LEVEL_DEG = 30.0
+YAW_SPIN_THROTTLE = 0.15
+YAW_SERVO_FRAME_CLASSES = (6, 7, 8, 10, 11, 13)  # helis, tri, single and tailsitter: AP_Motors_Class.h
+SPIN_IN_FLIGHT_TITLE = "Yaw spin against the controller in flight"
 # Tip-over at takeoff: with a motor on the wrong output, a prop turning or mounted the wrong way, or the
 # board's orientation set wrong, the roll or pitch correction pushes the craft further over. Design choices:
 # TIP_ERR_DEG off the demanded roll or pitch, turning further away at TIP_RATE_DPS against a rate-controller
@@ -108,11 +121,12 @@ class MotorsCheck(Check):
     requires = {"RCOU"}
     # Multirotor only: on a heli RCOU C1-C4 are swashplate servos, on a plane
     # they are control surfaces, on a rover throttle/steering — "motor balance"
-    # is meaningless there and would be a false positive.
-    vehicles = {"copter"}
+    # is meaningless there and would be a false positive. A QuadPlane gets only the
+    # tip-over and yaw tests, which read RATE.
+    vehicles = {"copter", "plane"}
     description = (
         "Per-motor PWM output balance and saturation from RCOU, a constant yaw correction, a yaw loop "
-        "reversed at takeoff, a tip-over at takeoff against the full correction, and a hover throttle above the usual range (multirotor only)."
+        "reversed at takeoff, a tip-over at takeoff against the full correction, and a hover throttle above the usual range (multirotors; of these a QuadPlane gets the yaw and tip-over tests)."
     )
 
     @staticmethod
@@ -135,6 +149,10 @@ class MotorsCheck(Check):
         return list(MOTOR_CHANNELS), False
 
     def run(self, log: FlightLog) -> list[Finding]:
+        yaw = _yaw_reversed_finding(log) or _yaw_spin_in_flight_finding(log)
+        if log.meta.vehicle_kind == "plane":
+            tip = _tip_over_finding(log) if log.params.get("Q_ENABLE") else None
+            return [f for f in (tip, yaw) if f is not None]
         # Collect aligned (times, values) for every motor channel that is logged and active.
         channels, configured = self._motor_channels(log)
         active: dict[str, tuple[np.ndarray, np.ndarray]] = {}
@@ -158,7 +176,7 @@ class MotorsCheck(Check):
             findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
         for extra in (
             _tip_over_finding(log),
-            _yaw_reversed_finding(log),
+            yaw,
             _yaw_bias_finding(log),
             _underpowered_finding(log),
         ):
@@ -361,9 +379,66 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
     )
 
 
+def _yaws_by_torque(log: FlightLog) -> bool:
+    q = "Q_" if log.meta.vehicle_kind == "plane" else ""
+    if q and not log.params.get("Q_ENABLE"):
+        return False
+    frame = int(log.params.get(q + "FRAME_CLASS") or 0)
+    return frame not in YAW_SERVO_FRAME_CLASSES and not log.params.get("Q_TILT_ENABLE")
+
+
+def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
+    """A level multirotor turning against a strong yaw output, long after it had held its heading."""
+    if not log.has_all("RATE", "ATT") or not _yaws_by_torque(log):
+        return None
+    t, (rate, demand, out, throttle) = log.series_many("RATE", ["Y", "YDes", "YOut", "AOut"])
+    ta, (roll, des_roll, pitch, des_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 10 or ta.size < 2:
+        return None
+    error = np.interp(t, ta, np.maximum(np.abs(roll - des_roll), np.abs(pitch - des_pitch)))
+    rate, demand, out, throttle = (
+        _window_mean(t, x, YAW_REV_SMOOTH_S) for x in (rate, demand, out, throttle)
+    )
+    spinning = (
+        flying
+        & (rate * out < 0)
+        & (rate * demand < 0)
+        & (np.abs(rate) >= YAW_REV_MIN_DPS)
+        & (np.abs(out) >= YAW_SPIN_OUT)
+        & (throttle >= YAW_SPIN_THROTTLE)
+        & (error <= YAW_SPIN_LEVEL_DEG)
+    )
+    for iv in intervals_above(t, spinning.astype(float), 0.5, YAW_SPIN_S):
+        window = (t >= iv.start_s) & (t <= iv.end_s)
+        mean = float(np.mean(np.abs(rate[window])))
+        if mean < YAW_SPIN_DPS:
+            continue
+        share = min(float(np.mean(np.abs(out[window]))), 1.0)
+        return make_finding(
+            "motors",
+            Severity.CRITICAL,
+            SPIN_IN_FLIGHT_TITLE,
+            f"From t={iv.start_s:.1f}s the craft turned at {mean:.0f} deg/s for {iv.end_s - iv.start_s:.1f} s while the "
+            f"yaw controller pushed the other way with {share * 100:.0f}% of full output (RATE.Y, RATE.YOut) and roll and "
+            "pitch still followed their demand. The motors' torque no longer holds the heading: a motor mount or arm "
+            "that has turned and now pushes the craft round, or a motor or propeller that stopped pulling its share.",
+            recommendation=(
+                "Check each motor mount and arm for rotation: every motor shaft must stand square to the frame, and "
+                "clamps on round arms need a pin or a screw through the tube. Then spin each motor by hand and in the "
+                "motor test, and look for a loose or broken propeller."
+            ),
+            time_start_s=float(iv.start_s),
+            time_end_s=float(iv.end_s),
+            message_types=["RATE", "ATT"],
+            samples={"mean_yaw_rate_dps": round(mean), "opposing_output": round(share, 2)},
+        )
+    return None
+
+
 def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     """Every flight spinning up against the yaw demand right after takeoff."""
-    if not log.has("RATE"):
+    if not log.has("RATE") or not _yaws_by_torque(log):
         return None
     t, rate = log.series("RATE", "Y")
     _, demand = log.series("RATE", "YDes")
@@ -389,7 +464,10 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
             if flight.start_s <= iv.start_s <= flight.start_s + YAW_REV_TAKEOFF_S:
                 window = (t >= iv.start_s) & (t <= iv.end_s)
                 peak = float(np.max(np.abs(rate[window])))
-                if peak >= YAW_REV_PEAK_DPS:
+                lasting = (
+                    iv.end_s - iv.start_s >= YAW_SPIN_S and np.mean(np.abs(rate[window])) >= YAW_SPIN_DPS
+                )
+                if peak >= YAW_REV_PEAK_DPS or lasting:
                     hit = (iv.start_s - flight.start_s, iv, peak)
                     break
         if hit is None:
@@ -400,8 +478,9 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     first = spins[0][1]
     peak = max(s[2] for s in spins)
     after = " and ".join(f"{s[0]:.1f} s" for s in spins)
-    frame_type = log.params.get("FRAME_TYPE")
-    frame_note = f" (FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
+    q = "Q_" if log.meta.vehicle_kind == "plane" else ""
+    frame_type = log.params.get(q + "FRAME_TYPE")
+    frame_note = f" ({q}FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
     return make_finding(
         "motors",
         Severity.CRITICAL,
@@ -411,12 +490,14 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
         f"controller's output (RATE.YDes, RATE.YOut) pointed the other, up to {peak:.0f} deg/s. A yaw "
         "correction that turns the copter the wrong way feeds its own error: the motors or props turn the "
         f"opposite way from what the frame type{frame_note} assumes, for instance a props-out build on a "
-        "props-in frame type, or a motor spinning the wrong way.",
+        "props-in frame type, or a motor spinning the wrong way. Arms that twist under load do the same: on a frame "
+        "that bends, the tilted motors can turn it harder than their torque does.",
         recommendation=(
             "Before flying again, check each motor's spin direction and prop against the motor diagram for "
             "FRAME_CLASS/FRAME_TYPE. A props-out build needs the matching reversed frame type (for X, FRAME_TYPE "
             "18 'BetaFlightXReversed'); a single motor turning the wrong way is fixed by swapping two of its wires "
-            "or its ESC direction setting."
+            "or its ESC direction setting. If every motor is right, brace the arms, or use the H frame type with all "
+            "motors reversed, where the twist helps the yaw."
         ),
         time_start_s=float(first.start_s),
         time_end_s=float(first.end_s),

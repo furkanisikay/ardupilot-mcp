@@ -15,6 +15,10 @@ All notable changes to this project are documented here. The format is based on
 - `calibration` (Plane): **ailerons or an elevator that work backwards** (CRITICAL): the attitude was lost
   against a deflected surface, and in the flight before that the surface had pushed the plane the
   wrong way. Forum log 34453 now leads with the reversed elevator. QuadPlanes are not judged.
+- `motors`: **a yaw spin against the controller in flight** (CRITICAL): the craft is level and still turns
+  against a strong yaw output, as with a motor mount that turned on its arm (forum log 101517, which now
+  leads with it) or a stopped motor. The same spin right after takeoff is also found when it is slow but
+  lasts, and on QuadPlanes (forum log 20896, an X frame whose arms twist).
 - `thrust_loss`: **a motor that stops while the copter stays level** shows as a yaw spin against the
   controller at full throttle (forum log 139836, a broken motor wire), and **a motor that grips again**
   after its opposite had run out of travel throws the craft the other way (forum log 137474).
