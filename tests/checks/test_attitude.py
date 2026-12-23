@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 from ardupilot_mcp.checks.attitude import NOISE_TITLE, AttitudeTrackingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
@@ -1121,3 +1122,46 @@ def test_slow_flight_that_is_not_a_stall():
         assert not _stalls(_stall_log(mode=10, qtun=0.5, qfield=field))  # a VTOL phase of AUTO
     assert not _stalls(_stall_log(cruise=8.0))  # AIRSPEED_MIN does not describe this plane (107732_0)
     assert not _stalls(_stall_log(params={"AIRSPEED_MIN": 0.0}))
+
+
+def _rolled_over(roll_deg, *, mode=17, params=None, held_s=1.0):
+    """5 s level, then a roll to ``roll_deg`` with the demand copying it, as after a switch into a VTOL mode."""
+    roll = [0.0] * 50 + [roll_deg] * int(held_s * 10) + [0.0] * 30
+    zeros = [0.0] * len(roll)
+    att = build_series(
+        0.0, 10.0, DesRoll=roll, Roll=roll, DesPitch=zeros, Pitch=zeros, DesYaw=zeros, Yaw=zeros
+    )
+    return make_flight_log(
+        {"ATT": att, "MODE": [{"TimeUS": 0, "ModeNum": mode}]},
+        params=params or {},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+
+
+def test_plane_rolled_over_is_critical_even_when_the_demand_followed_it():
+    # 65883_0: a QuadPlane pitched up in the transition and rolled to 154 deg as the pilot switched to QSTABILIZE.
+    f = AttitudeTrackingCheck().run(_rolled_over(150.0))
+    assert [(x.severity, x.title) for x in f] == [(Severity.CRITICAL, "Rolled over in flight")]
+    assert f[0].evidence.samples["peak_bank_deg"] == 150
+    assert f[0].evidence.time_start_s == pytest.approx(4.9)
+
+
+def test_plane_bank_inside_the_limits_or_a_glitch_is_not_rolled_over():
+    assert AttitudeTrackingCheck().run(_rolled_over(80.0)) == []
+    assert AttitudeTrackingCheck().run(_rolled_over(150.0, held_s=0.1)) == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "params"),
+    [
+        (0, {}),
+        (4, {}),
+        (23, {}),
+        (17, {"Q_TAILSIT_ENABLE": 1.0}),
+        (17, {"Q_FRAME_CLASS": 10.0}),
+        (5, {"RC7_OPTION": 43.0}),
+    ],
+)
+def test_plane_rolling_on_purpose_is_not_rolled_over(mode, params):
+    assert AttitudeTrackingCheck().run(_rolled_over(150.0, mode=mode, params=params)) == []
