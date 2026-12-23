@@ -1282,6 +1282,9 @@ def test_plane_rolled_over_is_critical_even_when_the_demand_followed_it():
     assert [(x.severity, x.title) for x in f] == [(Severity.CRITICAL, "Rolled over in flight")]
     assert f[0].evidence.samples["peak_bank_deg"] == 150
     assert f[0].evidence.time_start_s == pytest.approx(4.9)
+    assert "(ROLL_LIMIT_DEG, Q_ANGLE_MAX)" in f[0].explanation
+    old = AttitudeTrackingCheck().run(_rolled_over(150.0, params={"LIM_ROLL_CD": 4500.0}))
+    assert "(LIM_ROLL_CD, Q_ANGLE_MAX)" in old[0].explanation
 
 
 def test_plane_bank_inside_the_limits_or_a_glitch_is_not_rolled_over():
@@ -1322,8 +1325,9 @@ def test_the_roll_error_is_wrapped():
     n = 100
     zero = [0.0] * n
     att = build_series(0.0, 10.0, DesRoll=[178.0] * n, Roll=[-178.0] * n, DesPitch=zero, Pitch=zero)
-    log = make_flight_log({"ATT": att}, vehicle_type="ArduPlane", vehicle_kind="plane")
-    assert not [f for f in AttitudeTrackingCheck().run(log) if "racking" in f.title]
+    acro = [{"TimeUS": 0, "ModeNum": 4}]  # inverted on purpose, so only the tracking counts
+    log = make_flight_log({"ATT": att, "MODE": acro}, vehicle_type="ArduPlane", vehicle_kind="plane")
+    assert AttitudeTrackingCheck().run(log) == []
 
 
 def test_the_stall_advice_names_the_parameters_this_firmware_has():

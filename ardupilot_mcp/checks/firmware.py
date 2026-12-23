@@ -368,6 +368,13 @@ class FirmwareVerdictsCheck(Check):
                 if v.title.startswith("Firmware switched on vibration")
                 else ""
             )
+            meaning = v.meaning.replace("AIRSPEED_MIN", log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN"))
+            if (
+                log.meta.vehicle_kind == "plane"
+            ):  # ArduPlane/Parameters.cpp names them differently from Copter
+                meaning = meaning.replace("FS_GCS_TIMEOUT", "FS_LONG_TIMEOUT").replace(
+                    "FS_GCS_ENABLE", "FS_GCS_ENABL, FS_LONG_ACTN"
+                )
             out.append(
                 make_finding(
                     self.id,
@@ -375,7 +382,7 @@ class FirmwareVerdictsCheck(Check):
                     v.title,
                     f'The autopilot logged "{first_text}"{when}'
                     + (f" ({len(seen)} times)" if len(seen) > 1 else "")
-                    + f": {v.meaning}. This is the firmware's own on-board conclusion, not an inference."
+                    + f": {meaning}. This is the firmware's own on-board conclusion, not an inference."
                     + (LOW_LEVEL_TXT if low_level else "")
                     + (RECOVERED_TXT if recovered else "")
                     + (PLANNED_LOW_TXT if planned else "")
@@ -385,7 +392,7 @@ class FirmwareVerdictsCheck(Check):
                     if NOT_VIBRATION in note
                     else "Set Q_ASSIST_ALT below the lowest height planned for fixed-wing flight."
                     if planned
-                    else _recommendation(v),
+                    else _recommendation(v, log),
                     time_start_s=min(times) if times else None,
                     time_end_s=max(times) if times else None,
                     message_types=["MSG"],
@@ -520,7 +527,7 @@ NOT_VIBRATION_ADVICE = (
 )
 
 
-def _recommendation(v: Verdict) -> str:
+def _recommendation(v: Verdict, log: FlightLog) -> str:
     t = v.title.lower()
     if "crash" in t:
         return "Work backwards from the crash time: what failed first (see the incident timeline)."
@@ -544,10 +551,15 @@ def _recommendation(v: Verdict) -> str:
             "(BATT_LOW_VOLT, BATT_CRT_VOLT, BATT_LOW_MAH) for its cell count."
         )
     if "gcs" in t:
-        return "Check the telemetry link and the GCS failsafe settings (FS_GCS_ENABLE, FS_GCS_TIMEOUT)."
+        names = (
+            "FS_GCS_ENABL, FS_LONG_TIMEOUT, FS_LONG_ACTN"
+            if log.meta.vehicle_kind == "plane"
+            else "FS_GCS_ENABLE, FS_GCS_TIMEOUT"
+        )
+        return f"Check the telemetry link and the GCS failsafe settings ({names})."
     if "transition" in t:
         return (
-            "Check why airspeed did not reach AIRSPEED_MIN (ARSPD_FBW_MIN before Plane 4.5) within Q_TRANS_FAIL: "
+            f"Check why airspeed did not reach {log.param_name('AIRSPEED_MIN', 'ARSPD_FBW_MIN')} within Q_TRANS_FAIL: "
             "forward motor thrust, tilt servos, the airspeed sensor."
         )
     if "assisted" in t:

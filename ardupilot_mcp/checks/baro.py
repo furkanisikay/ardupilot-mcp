@@ -176,7 +176,7 @@ def _airspeed_findings(log: FlightLog) -> list[Finding]:
             f"As the plane went from under {SLOW_MS:.0f} m/s to {v:.0f} m/s, the barometer moved to read {abs(step):.0f} m {way} "
             f"against the GPS altitude ({len(steps)} time(s), first at {steps[0][3]:.0f} s; BARO.Alt less GPS.Alt). The air moving past the barometer changes "
             f"the pressure it reads, here by {abs(ratio):.2f} of the dynamic pressure. The autopilot takes its height "
-            f"from the barometer (unless EK3_SRC1_POSZ names another source), so in forward flight {risk}; the error goes again as it slows down, in the middle of "
+            f"from the barometer (unless {log.param_name('EK3_SRC1_POSZ', 'EK3_ALT_SOURCE', 'EK2_ALT_SOURCE')} names another source), so in forward flight {risk}; the error goes again as it slows down, in the middle of "
             "a landing or a transition to hover.",
             recommendation="Give the barometer still air: close the gaps around the flight controller bay, cover the barometer "
             "with open-cell foam, or fit one with a static port. On boards that have them, BARO1_WCF_ENABLE 1 and "

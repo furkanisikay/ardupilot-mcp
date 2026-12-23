@@ -504,6 +504,9 @@ All notable changes to this project are documented here. The format is based on
 - `recommend_tuning`: a log without batch-sampler data is no longer indexed a second time to look for some.
 - **Parameter names fit the log's firmware**: before Plane 4.5 LIM_ROLL_CD, LIM_PITCH_MAX, ARSPD_FBW_MIN, TRIM_ARSPD_CM and
   ALT_HOLD_RTL, and on Plane THR_FAILSAFE and THR_FS_VALUE instead of Copter's names, in `attitude`, `param_audit`, `config` and `rcin`.
+  Also in `firmware` (FS_GCS_ENABL and FS_LONG_TIMEOUT on Plane), `motors` (PSC_D_ACC_P and PSC_D_ACC_I from 4.7, Q_FRAME_CLASS on a
+  QuadPlane), `gps` (GPS1_GNSS_MODE and GPS1_RATE_MS from 4.6, per receiver), `power` and `esc` (only the pins and scales the battery
+  monitor has), `baro` (EK2_ALT_SOURCE) and `ekf` (no FS_EKF_THRESH on Plane before 4.1).
 - `attitude`: the roll error is wrapped (it read 194 deg on 116493), a spike past 90 deg is no longer called a gust, and a loss
   that a setting explains advises on that setting instead of the airframe.
 - `vehicle_profile`: a helicopter gets no power margin (its throttle output is collective), and with several batteries the

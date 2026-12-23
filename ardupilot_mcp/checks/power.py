@@ -105,6 +105,10 @@ PLAUSIBLE_MAX_V = 70.0
 # generator, solar, Torqeedo, synthetic-current and scripting monitors are not judged.
 VOLTAGE_MONITORS = {3, 4, 5, 6, 7, 8, 9, 13, 14, 15, 16, 19, 21, 22, 26, 28}
 CURRENT_MONITORS = VOLTAGE_MONITORS - {3}
+# Which of these exist depends on the monitor: pins and scales on analog ones, CURR_MULT on DroneCAN, none on
+# SMBus (AP_BattMonitor_Analog.cpp, _DroneCAN.cpp). AMP_PERVLT was AMP_PERVOLT before 3.6.
+VOLT_PARAMS = ("VOLT_PIN", "VOLT_MULT")
+CURR_PARAMS = ("CURR_PIN", "AMP_PERVLT", "AMP_PERVOLT", "AMP_OFFSET", "CURR_MULT")
 # Design choice: an electric multirotor cannot fly on this little current; on the 48
 # benchmark logs every copter whose monitor works peaked at 6.9 A or more in flight.
 DEAD_CURRENT_A = 1.0
@@ -114,6 +118,12 @@ IDLE_CURRENT_A, IDLE_CURRENT_S = 5.0, 5.0
 # ...judged over at least this much flight, so a hop off the ground is not enough.
 DEAD_MONITOR_MIN_FLIGHT_S = 10.0
 NO_VOLTAGE_TITLE = "Battery monitor reads no pack voltage in flight"
+
+
+def _and_params(log: FlightLog, prefix: str, *names: str) -> str:
+    """`` and BATT_VOLT_PIN / BATT_VOLT_MULT``: those of ``names`` this log's monitor has, or nothing."""
+    have = [prefix + n for n in names if prefix + n in log.params]
+    return f" and {' / '.join(have)}" if have else ""
 
 
 @register_check
@@ -201,8 +211,8 @@ class PowerCheck(Check):
                     f"{vmax:.2f} V, which no flying pack gives: it is not measuring the flight battery. The voltage "
                     "failsafe and the voltage compensation of the motor output have nothing to work with.",
                     recommendation=(
-                        f"Check the power module's wiring and {prefix}VOLT_PIN / {prefix}VOLT_MULT for this board, then "
-                        "compare the reading with a multimeter on the pack."
+                        f"Check the power module's wiring{_and_params(log, prefix, *VOLT_PARAMS)}, then compare "
+                        "the reading with a multimeter on the pack."
                     ),
                     time_start_s=span[0],
                     time_end_s=span[1],
@@ -223,8 +233,8 @@ class PowerCheck(Check):
                     "BATT_CRT_MAH), current-based compass compensation (COMPASS_MOTCT=2) and the MOT_BAT_CURR_MAX "
                     "limit all work from a wrong number.",
                     recommendation=(
-                        f"Check the power module's current wiring and {prefix}CURR_PIN / {prefix}AMP_PERVLT / "
-                        f"{prefix}AMP_OFFSET for this sensor, then calibrate the current against a known load."
+                        f"Check the power module's current wiring{_and_params(log, prefix, *CURR_PARAMS)}, then "
+                        "calibrate the current against a known load."
                     ),
                     time_start_s=span[0],
                     time_end_s=span[1],
@@ -258,8 +268,8 @@ class PowerCheck(Check):
                 "electronics alone draw an amp or two. The current sensor reads wrong, so the consumed mAh and the "
                 "capacity failsafe built on them are wrong too, and so is anything scaled by current.",
                 recommendation=(
-                    f"Check {prefix}CURR_PIN for this board, the sensor's wiring, and {prefix}AMP_OFFSET / "
-                    f"{prefix}AMP_PERVLT: disarmed the reading must be near zero. Then calibrate against a known load."
+                    f"Check the current sensor's wiring{_and_params(log, prefix, *CURR_PARAMS)}: disarmed the reading "
+                    "must be near zero. Then calibrate against a known load."
                 ),
                 # A property of the sensor, not an event: no time.
                 message_types=[src],

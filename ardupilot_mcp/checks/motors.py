@@ -362,8 +362,9 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
         if float(aloft.sum()) * float(np.median(np.diff(t))) > TIP_MAX_AIR_S:
             return None  # a low hover that long had shown the correction working
     tip_from, tip_at, axis, rate_dps, share = tips[0]
-    name, frame_type = ("roll", "pitch")[axis], log.params.get("FRAME_TYPE")
-    frame_note = f" (FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
+    q = "Q_" if log.meta.vehicle_kind == "plane" else ""
+    name, frame_type = ("roll", "pitch")[axis], log.params.get(q + "FRAME_TYPE")
+    frame_note = f" ({q}FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
     often = f" It did so {len(tips)} times in this log." if len(tips) > 1 else ""
     return make_finding(
         "motors",
@@ -377,7 +378,7 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
         "can look the same.",
         recommendation=(
             "Take the propellers off. Run the motor test in the ground station and compare each motor's position and "
-            "direction with the motor diagram for FRAME_CLASS/FRAME_TYPE. Tilt the craft by hand and check that the "
+            f"direction with the motor diagram for {q}FRAME_CLASS/{q}FRAME_TYPE. Tilt the craft by hand and check that the "
             "horizon in the ground station tilts the same way; if not, correct AHRS_ORIENTATION and redo the "
             "accelerometer calibration. Then check that each propeller pushes air down."
         ),
@@ -774,8 +775,9 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
         "and may climb away until its integrator has caught up. With so much thrust per output step the default rate and "
         "vertical gains are also too high, and MOT_SPIN_MIN may leave too little room to descend.",
         recommendation="Add weight or fit smaller props or a battery with fewer cells. Otherwise lower MOT_SPIN_MIN as "
-        "far as the motors still turn reliably, and lower ATC_RAT_RLL/PIT_P, I and D and PSC_ACCZ_P and I before the first "
-        "AltHold.",
+        "far as the motors still turn reliably, and lower ATC_RAT_RLL_P and ATC_RAT_PIT_P with their I and D, "
+        f"and {log.param_name('PSC_D_ACC_P', 'PSC_ACCZ_P')} and {log.param_name('PSC_D_ACC_I', 'PSC_ACCZ_I')}, before the "
+        "first AltHold.",
         time_start_s=start,
         time_end_s=end,
         message_types=["CTUN", "BARO"],

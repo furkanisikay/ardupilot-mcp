@@ -430,14 +430,21 @@ def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, pr
         if count >= CRIT_MIN_DURATION_S:
             return
     f.severity = Severity.WARN
+    # Plane before 4.1 has neither the parameter nor an EKF check (no ArduPlane/ekf_check.cpp).
+    checked = "FS_EKF_THRESH" in log.params or log.meta.vehicle_kind != "plane"
+    limit = f"{'FS_EKF_THRESH ' if checked else ''}{thresh:.2f}"
     stayed = (
-        f"passed FS_EKF_THRESH {thresh:.2f} with it for only {held:.1f} s"
-        if over.any()
-        else f"never passed FS_EKF_THRESH {thresh:.2f} with it"
+        f"passed {limit} with it for only {held:.1f} s" if over.any() else f"never passed {limit} with it"
     )
     f.explanation += (
-        f" Velocity and position {stayed}, and the firmware's EKF check never acts on the compass alone nor in under "
-        f"{CRIT_MIN_DURATION_S:.0f} s, so navigation carried on from GPS and the IMU: a compass problem to fix, not an "
+        f" Velocity and position {stayed}, "
+        + (
+            "and the firmware's EKF check never acts on the compass alone nor in under "
+            f"{CRIT_MIN_DURATION_S:.0f} s, "
+            if checked
+            else ""
+        )
+        + "so navigation carried on from GPS and the IMU: a compass problem to fix, not an "
         "estimator failure."
     )
 

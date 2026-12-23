@@ -491,6 +491,9 @@ def _no_lift(log: FlightLog) -> list[Finding]:
             if not drawn.size or float(np.max(drawn)) >= NO_LIFT_CURRENT_A:
                 continue
             peak = float(np.max(thr[(t >= iv.start_s) & (t <= iv.end_s)]))
+            # The analog scale (AMP_PERVOLT before 3.6), or DroneCAN's; other monitors have none.
+            names = ("BATT_AMP_PERVLT", "BATT_AMP_PERVOLT", "BATT_CURR_MULT")
+            scale = next((f" ({n})" for n in names if n in log.params), "")
             return [
                 make_finding(
                     "esc",
@@ -501,7 +504,7 @@ def _no_lift(log: FlightLog) -> list[Finding]:
                     f"ground and the battery gave {float(np.max(drawn)):.1f} A at most. Motors that turn their propellers at "
                     "that throttle draw far more, so they were not spinning up: an ESC setting that limits power "
                     "(low-RPM power protection on low-kV motors, a power or current limit), an ESC protocol or "
-                    "endpoint mismatch, or no propellers fitted. A wrong current scale (BATT_AMP_PERVLT) would hide a "
+                    f"endpoint mismatch, or no propellers fitted. A wrong current scale{scale} would hide a "
                     "real load.",
                     recommendation=(
                         "Compare the ESC settings with the motors (low-RPM power protection, current limit, protocol, "
