@@ -30,6 +30,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .esc import _lying_still
 from .thrust_loss import SPIN_MAX_DEFAULT, SPIN_MIN_DEFAULT, motor_channel, motor_prefix, pwm_range
 from .util import make_finding
 
@@ -93,6 +94,7 @@ MAIN_LOOP_STUCK_MS = 500.0
 # that stopped or restarted leaves them frozen; the firmware then raises iomcu_reset or iomcu_fail. Design choice: a
 # flying multirotor never repeats all four outputs for FROZEN_S: the forum copter logs hold them for 0.4 s at most
 # (four equal outputs, an ESC calibration or test, aside), 143216_0 for 10.5 s after the reset that brought it down.
+# A wreck lying still holds its outputs too (132194_0): without rotation there is nothing to correct.
 FROZEN_S = 1.0
 FROZEN_RECORDS = 5  # design choice: one repeated record at a low logging rate is no standstill
 IOMCU_BITS = (1 << 12) | (1 << 13)
@@ -322,6 +324,8 @@ def _outputs_frozen(log: FlightLog, mask: int) -> Finding | None:
     pinned = (pwm[:, at] >= low + spin_max * (high - low) - 5) | (
         pwm[:, at] <= low + spin_min * (high - low) + 5
     )
+    if _lying_still(log, t0) and not names:
+        return None  # nothing left to correct: a wreck on the ground (132194_0)
     if pinned.sum() > 1 and not names:  # one motor at its limit does not hold the other three
         return None
     return make_finding(

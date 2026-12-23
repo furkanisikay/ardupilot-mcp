@@ -142,12 +142,14 @@ def test_outputs_that_stand_still_in_flight_are_a_dead_io_processor():
 
 
 def test_outputs_pinned_by_full_correction_or_not_on_a_motor_are_not_frozen():
-    def found(still, **params):
+    def found(still, imu=None, **params):
         n = 200
         out = {f"C{c}": [1450.0 + c * 10 + 60 * (i % 3 - 1) for i in range(n)] for c in range(1, 13)}
         for c, v in still.items():
             out[c][100:140] = [v] * 40
         msgs = {"RCOU": build_series(0.0, 10.0, **out), "EV": [{"TimeUS": 0, "Id": 10}]}
+        if imu is not None:
+            msgs["IMU"] = build_series(0.0, 10.0, GyrX=[imu] * n, GyrY=[0.0] * n, GyrZ=[0.0] * n)
         findings = HealthCheck().run(make_flight_log(msgs, params=params, vehicle_kind="copter"))
         return [f for f in findings if f.title == "Motor outputs froze in flight"]
 
@@ -156,7 +158,8 @@ def test_outputs_pinned_by_full_correction_or_not_on_a_motor_are_not_frozen():
         len(found({"C1": 1950.0, "C2": 1472.0, "C3": 1481.0, "C4": 1491.0})) == 1
     )  # one at its limit holds no other
     mid = {"C1": 1462.0, "C2": 1472.0, "C3": 1481.0, "C4": 1491.0}
-    assert len(found(mid)) == 1
+    assert len(found(mid)) == 1 and len(found(mid, imu=0.3)) == 1
+    assert found(mid, imu=0.001) == []  # 132194_0: a wreck lying still has nothing to correct
     on_aux = {f"SERVO{n}_FUNCTION": 24.0 + n for n in range(9, 13)}  # motors 1-4 on outputs 9-12
     assert found(mid, **on_aux) == []
 
