@@ -29,6 +29,7 @@ from .checks.ekf import EXTNAV_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, STOPPED_TITLE, VZ_LAG_TITLE
+from .checks.health import FROZEN_TITLE
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
 from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
@@ -82,6 +83,11 @@ RUNNING_FAULTS = (
         "instead of holding it, so check the motor order and directions first.",
     ),
     (
+        "health",
+        FROZEN_TITLE,
+        "the motor outputs froze (see that finding): the controller asked for a correction that never reached them.",
+    ),
+    (
         "esc",
         "Motors lost power while still commanded",
         "the motors lost power while still commanded (see that finding): without them nothing holds the attitude.",
@@ -109,6 +115,17 @@ RUNNING_CAUSES = (
         "into critical vibration: the rate controllers pass the shaking on to the motors, and the mixer gives roll "
         "and pitch the thrust range first, so little is left to hold the yaw. Fix the vibration first, then check "
         "the motor directions if the copter still spins.",
+    ),
+    # The IO processor drives the outputs and decodes the RC receiver (AP_IOMCU).
+    (
+        ("esc", "Motors lost power"),
+        ("health", FROZEN_TITLE),
+        "after the motor outputs froze: with the IO processor down, the ESCs lose their signal and stop.",
+    ),
+    (
+        ("rcin", "RC signal loss"),
+        ("health", FROZEN_TITLE),
+        "after the motor outputs froze: the same IO processor reads the RC receiver.",
     ),
     # SLT_Transition::update leaves TRANSITION_AIRSPEED_WAIT only above AIRSPEED_MIN (ArduPlane/quadplane.cpp).
     (

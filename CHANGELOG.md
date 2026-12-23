@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `health` (Copter): **motor outputs that froze in flight** (CRITICAL), with the firmware's iomcu_reset or iomcu_fail when it was
+  raised: the board's IO processor restarted or died. The attitude, motor-power and RC losses after it name it.
 - `attitude` (Copter): a loss of control that starts while AutoTune runs says so, is dated from its first swing, and points at
   the gains AutoTune started from.
 - `calibration`: a helicopter that climbs on less collective than it stood on the ground with is reported as "Collective works

@@ -88,6 +88,14 @@ SAFETY_OFF_AT_RESET = "Forcing safety off for watchdog"
 # MON.Dly (ms): the firmware logs MON from 200 ms and declares main_loop_stuck at 500 ms.
 MAIN_LOOP_STUCK_MS = 500.0
 
+# RCOU reads outputs 1-8 back from the IO processor (IOMCU) on boards that have one (RCOutput::read), so a processor
+# that stopped or restarted leaves them frozen; the firmware then raises iomcu_reset or iomcu_fail. Design choice: a
+# flying multirotor never repeats all four outputs for FROZEN_S: the forum copter logs hold them for 0.4 s at most
+# (four equal outputs, an ESC calibration or test, aside), 143216_0 for 10.5 s after the reset that brought it down.
+FROZEN_S = 1.0
+IOMCU_BITS = (1 << 12) | (1 << 13)
+FROZEN_TITLE = "Motor outputs froze in flight"
+
 _WDG_TEXT = re.compile(r"WDG: T(-?\d+).*?\bFL(\d+) FT(\d+)")
 _INTERNAL_TEXT = re.compile(r"Internal errors? \(?0x([0-9a-fA-F]+)\)?")
 
@@ -106,7 +114,7 @@ class HealthCheck(Check):
     requires: set[str] = set()  # WDOG, MON, PM and MSG are each guarded inside run()
     description = (
         "The autopilot's own record of a watchdog reset (WDOG / WDG:), a stalled main loop (MON) and "
-        "internal errors (PM.InE, 'Internal errors 0x..')."
+        "internal errors (PM.InE, 'Internal errors 0x..'); motor outputs that froze in flight."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -124,6 +132,11 @@ class HealthCheck(Check):
         internal = self._internal_errors(log, texts, skip_watchdog=watchdog is not None)
         if internal is not None:
             out.append(internal)
+        frozen = _outputs_frozen(
+            log, int(internal.evidence.samples["internal_error_mask"]) if internal else 0
+        )
+        if frozen is not None:
+            out.append(frozen)
         return out
 
     def _watchdog(self, log: FlightLog, texts: list[tuple[str, float | None]]) -> Finding | None:
@@ -276,3 +289,46 @@ class HealthCheck(Check):
             message_types=["PM"] if source == "PM.InE" else ["MSG"],
             samples={"internal_error_mask": mask},
         )
+
+
+def _outputs_frozen(log: FlightLog, mask: int) -> Finding | None:
+    """Copter: all four first outputs held one unequal set of values in flight, which no control loop does."""
+    if log.meta.vehicle_kind != "copter" or not log.has("RCOU"):
+        return None
+    t, outputs = log.series_many("RCOU", ["C1", "C2", "C3", "C4"])
+    flying = log.flying_mask(t)
+    if t.size < 2 or flying is None:
+        return None
+    pwm = np.stack(outputs)
+    held = flying & (pwm.min(axis=0) > 0) & (np.ptp(pwm, axis=0) > 0)
+    for start, end in log.motor_stops():
+        held &= (t < start) | (t >= end)
+    same = held[1:] & held[:-1] & np.all(np.diff(pwm, axis=1) == 0, axis=0)
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], same.astype(int), [0]))))
+    runs = [(float(t[a]), float(t[b]), a) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+    t0, t1, at = max(runs, key=lambda r: r[1] - r[0], default=(0.0, 0.0, 0))
+    if t1 - t0 < FROZEN_S:
+        return None
+    names = [INTERNAL_ERRORS[b] for b in (12, 13) if mask >> b & 1]
+    return make_finding(
+        HealthCheck.id,
+        Severity.CRITICAL,
+        FROZEN_TITLE,
+        f"From t={t0:.1f}s outputs 1-4 stood still at {', '.join(f'{v:.0f}' for v in pwm[:, at])} us for {t1 - t0:.1f} s "
+        "(RCOU) while the copter was flying. The rate loops change them many times a second, so the motors no longer "
+        "followed the flight controller. "
+        + (
+            f"The firmware raised {' and '.join(names)}: the board's IO processor, which drives these outputs and reads "
+            "the RC receiver, restarted or stopped answering."
+            if names
+            else "On boards with an IO processor (IOMCU) the log reads these outputs back from it, so it had stopped "
+            "answering; on others the output driver or the log stood still."
+        ),
+        recommendation="Do not fly this board again before the cause is found. Check the supply of the board and of the "
+        "servo rail (a short or a surge there restarts the IO processor), look for damage and moisture, and update the "
+        "firmware. If it comes back on the bench, replace the board.",
+        time_start_s=t0,
+        time_end_s=t1,
+        message_types=["RCOU", "MSG"],
+        samples={"frozen_s": round(t1 - t0, 1)},
+    )
