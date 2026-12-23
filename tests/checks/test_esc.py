@@ -143,7 +143,9 @@ def test_plane_without_vtol_motors_is_not_judged_for_a_power_cut():
     assert findings == []
 
 
-def _forward_log(*, cut_a=5.0, throttle=90.0, volt_after=15.0, alt_end=100.0, before_a=50.0, mode=10):
+def _forward_log(
+    *, cut_a=5.0, throttle=90.0, volt_after=15.0, alt_end=100.0, before_a=50.0, mode=10, qtun=None
+):
     """60 s of powered flight, then 40 s with the throttle open and ``cut_a`` amps (forum log 99302_0)."""
     n, on = 1000, 600
     off = n - on
@@ -159,6 +161,7 @@ def _forward_log(*, cut_a=5.0, throttle=90.0, volt_after=15.0, alt_end=100.0, be
             "GPS": build_series(0.0, 10.0, Spd=[18.0] * n),
             "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
             "EV": [{"TimeUS": 0, "Id": 10}],
+            **({"QTUN": build_series(0.0, 10.0, ThO=[qtun] * on)} if qtun else {}),
         },
         vehicle_type="ArduPlane",
         vehicle_kind="plane",
@@ -179,3 +182,4 @@ def test_a_low_current_that_is_not_a_stopped_forward_motor():
     assert not EscCheck().run(_forward_log(alt_end=200.0))  # only the sensor died: the plane kept its height
     assert not EscCheck().run(_forward_log(before_a=0.5, cut_a=0.0))  # the sensor never read
     assert not EscCheck().run(_forward_log(mode=18))  # QHOVER: the pusher is not flying the plane
+    assert not EscCheck().run(_forward_log(qtun=0.4))  # the lift motors drew the earlier current

@@ -92,11 +92,6 @@ RUNNING_FAULTS = (
     ),
     (
         "attitude",
-        STALL_TITLE,
-        "the plane had become too slow to fly (see the stall finding): a stalled wing does not follow its surfaces.",
-    ),
-    (
-        "attitude",
         "Attitude tracking failure",
         "the attitude was lost on another axis (see that finding): the same loss of control, not a second fault.",
     ),
@@ -407,6 +402,22 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
                 f.explanation += f" It began {t - m0:.1f} s after {why}"
         if f.title == STALL_TITLE and FORWARD_POWER_LOSS_TITLE in f.explained_by:
             f.severity = Severity.WARN  # how the motor failure ended, not a second fault
+    stall = next((f for f in findings if f.title == STALL_TITLE), None)
+    if stall is None:
+        return findings
+    for f in findings:
+        t, end = f.evidence.time_start_s, stall.evidence.time_end_s
+        if (
+            f is stall
+            or f.check_id != "attitude"
+            or f.severity != Severity.CRITICAL
+            or t is None
+            or end is None
+        ):
+            continue
+        if (stall.evidence.time_start_s or 0.0) < t <= end + SLACK_S:
+            f.explained_by.insert(0, stall.title)
+            f.explanation += " The plane was too slow to fly when control was lost (see the stall finding)."
     return findings
 
 
@@ -599,7 +610,11 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     loss = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
     t = loss.evidence.time_start_s or 0.0
     named = {title for f in losses for title in f.explained_by}
-    stalled = loss.title == STALL_TITLE
+    # A stall is a matter of airspeed. The heading can reach it only through the EKF's wind estimate, when that
+    # stands in for a sensor and the autopilot sets the throttle by it.
+    stalled = loss.title == STALL_TITLE and (
+        "ARSP" in loss.evidence.message_types or bool(loss.evidence.samples.get("pilot_set_throttle"))
+    )
     survived = []
     for f in findings:
         t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s

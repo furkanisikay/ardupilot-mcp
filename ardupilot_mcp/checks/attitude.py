@@ -249,6 +249,10 @@ STALL_MIN_HEIGHT_M = 5.0
 STALL_PRIOR_S = 10.0
 STALL_GRID_S = 0.2
 STALL_MAX_BANK_DEG = 85.0  # update_load_factor's own limit
+# MANUAL, STABILIZE, TRAINING, ACRO, FBWA, AUTOTUNE: the throttle follows the stick, TECS does not run.
+PLANE_PILOT_THROTTLE_MODES = {0, 2, 3, 4, 5, 8}
+# QTUN is logged while the VTOL motors may run; a sample older than this says nothing about now.
+QTUN_MAX_AGE_S = 2.0
 STALL_TITLE = "Stalled: too slow to stay in the air"
 
 # (desired field, actual field, axis label, is-yaw-circular).
@@ -1155,19 +1159,24 @@ def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
     wing = ~log.mode_mask(grid, PLANE_Q_MODES)
     if flying is not None:
         wing &= flying
-    # QTUN.ThO above 0: the VTOL motors carry the plane (a VTOL phase of AUTO, or Q_ASSIST).
-    vtol = np.nan_to_num(_held(log, "QTUN", "ThO", grid)) > 0
-    at, qtun = grid > t0 - STALL_WINDOW_S, log.times("QTUN")
-    hovering = bool(vtol[at].any()) and bool(((qtun > t0 - 2 * STALL_WINDOW_S) & (qtun <= t0)).any())
+    wing &= ~vtol_motors_on(log, grid)
+    at = grid > t0 - STALL_WINDOW_S
     before = speed[wing & ~at & np.isfinite(speed)]
-    if hovering or not wing[at].all() or not np.isfinite(speed[at]).any():
+    if not wing[at].all() or not np.isfinite(speed[at]).any():
         return None
     if np.sum(before > vmin) * STALL_GRID_S < STALL_PRIOR_S or np.median(before) <= vmin:
         return None
     height = np.nanmedian(_held(log, "BARO", "Alt", grid[at], min(log.instances("BARO"), default=None)))
     v = float(np.nanmedian(speed[at]))
     bank = float(np.nanmedian(np.abs(_held(log, "ATT", "Roll", grid[at]))))
-    slowest = vmin / float(np.sqrt(np.cos(np.radians(min(bank, STALL_MAX_BANK_DEG)))))
+    load = 1.0 / float(np.sqrt(np.cos(np.radians(min(bank, STALL_MAX_BANK_DEG)))))
+    stall_speed = log.params.get("AIRSPEED_STALL", 0.0)  # AP_TECS raises AIRSPEED_MIN the same way
+    slowest = max(vmin, stall_speed * load) if stall_speed > 0 else vmin * load
+    limit = (
+        f"AIRSPEED_STALL {stall_speed:.0f}"
+        if slowest > vmin and stall_speed > 0
+        else f"AIRSPEED_MIN {vmin:.0f}"
+    )
     if not (height > STALL_MIN_HEIGHT_M and v < slowest):
         return None
     pitch = float(np.nanmedian(_held(log, "ATT", "Pitch", grid[at])))
@@ -1176,9 +1185,9 @@ def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
         Severity.CRITICAL,
         STALL_TITLE,
         f"In the last second before control was lost at {t0:.1f} s the plane flew at {v:.1f} m/s, banked {bank:.0f} deg "
-        f"with its nose at {pitch:+.0f} deg, {height:.0f} m up. The slowest it was set up to fly at that bank is "
-        f"{slowest:.1f} m/s (AIRSPEED_MIN {vmin:.0f} m/s times the load factor of the turn); earlier it had flown at "
-        f"{np.median(before):.0f} m/s. Below that speed the wing stalls: a wing drops, the nose follows, and the ailerons "
+        f"with its nose at {pitch:+.0f} deg, {height:.0f} m up. The slowest ArduPlane takes as safe at that bank is "
+        f"{slowest:.1f} m/s ({limit} m/s, raised for the load of the turn); earlier it had flown at "
+        f"{np.median(before):.0f} m/s. Slower than that the wing can stall: it drops to one side, the nose follows, and the ailerons "
         f"and elevator cannot stop it until the plane is fast again. The speed is {source}.",
         recommendation="Keep the speed up, above all in turns: more throttle or less bank and climb (ROLL_LIMIT_DEG, "
         "PTCH_LIM_MAX_DEG; STALL_PREVENTION limits the bank only as far as the airspeed it reads is right). In FBWA and "
@@ -1192,8 +1201,20 @@ def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
             "slowest_for_bank_mps": round(slowest, 1),
             "bank_deg": round(bank, 1),
             "earlier_airspeed_mps": round(float(np.median(before)), 1),
+            "pilot_set_throttle": float(log.mode_mask(np.array([t0]), PLANE_PILOT_THROTTLE_MODES)[0]),
         },
     )
+
+
+def vtol_motors_on(log: FlightLog, times: np.ndarray) -> np.ndarray:
+    """Where a QuadPlane's VTOL motors carry it or help the wing (a VTOL phase of AUTO, a transition, Q_ASSIST)."""
+    field = "ThO" if "ThO" in log.fields("QTUN") else "ThrOut"  # ThrOut before 4.0
+    qtun, throttle = log.series("QTUN", field)
+    if not qtun.size:
+        return np.zeros(times.shape, dtype=bool)
+    i = np.searchsorted(qtun, times, side="right") - 1
+    on: np.ndarray = (i >= 0) & (times - qtun[i] <= QTUN_MAX_AGE_S) & (throttle[i] > 0)
+    return on
 
 
 def _plane_speed(log: FlightLog, times: np.ndarray) -> tuple[np.ndarray, str, list[str]]:

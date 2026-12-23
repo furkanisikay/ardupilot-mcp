@@ -968,7 +968,17 @@ def test_a_quiet_or_short_or_fixed_wing_output_is_not():
 
 
 def _stall_log(
-    *, slow=7.0, cruise=14.0, bank=30.0, alt=40.0, mode=5, sensor=True, wind=0.0, qtun=None, params=None
+    *,
+    slow=7.0,
+    cruise=14.0,
+    bank=30.0,
+    alt=40.0,
+    mode=5,
+    sensor=True,
+    wind=0.0,
+    qtun=None,
+    qfield="ThO",
+    params=None,
 ):
     """60 s of level flight, 5 s at ``slow`` m/s, then the plane rolls off its target for 3 s (forum log 82892_0)."""
     n = 680
@@ -990,7 +1000,7 @@ def _stall_log(
     if sensor:
         messages["ARSP"] = build_series(0.0, 10.0, Airspeed=speed)
     if qtun is not None:
-        messages["QTUN"] = build_series(0.0, 10.0, ThO=[qtun] * n)
+        messages["QTUN"] = build_series(0.0, 10.0, **{qfield: [qtun] * n})
     return make_flight_log(
         messages,
         params={"AIRSPEED_MIN": 9.0, "ARSPD_TYPE": 1.0, "ARSPD_USE": float(sensor), **(params or {})},
@@ -1013,6 +1023,9 @@ def test_a_plane_lost_below_its_minimum_airspeed_stalled():
 def test_the_stall_speed_grows_with_the_bank():
     assert _stalls(_stall_log(slow=11.0, bank=55.0))  # 9 / sqrt(cos 55) = 11.9
     assert not _stalls(_stall_log(slow=11.0, bank=10.0))
+    # With AIRSPEED_STALL set, that is what the load factor raises: 7 / sqrt(cos 55) = 9.2.
+    assert not _stalls(_stall_log(slow=11.0, bank=55.0, params={"AIRSPEED_STALL": 7.0}))
+    assert _stalls(_stall_log(slow=9.1, bank=55.0, params={"AIRSPEED_STALL": 7.0}))
 
 
 def test_without_a_sensor_the_stall_is_judged_on_gps_speed_less_wind():
@@ -1025,6 +1038,7 @@ def test_slow_flight_that_is_not_a_stall():
     assert not _stalls(_stall_log(slow=14.0))  # lost at cruise speed: something else
     assert not _stalls(_stall_log(alt=2.0))  # the flare
     assert not _stalls(_stall_log(mode=18))  # QHOVER
-    assert not _stalls(_stall_log(mode=10, qtun=0.5))  # a VTOL phase of AUTO
+    for field in ("ThO", "ThrOut"):  # ThrOut before 4.0
+        assert not _stalls(_stall_log(mode=10, qtun=0.5, qfield=field))  # a VTOL phase of AUTO
     assert not _stalls(_stall_log(cruise=8.0))  # AIRSPEED_MIN does not describe this plane (107732_0)
     assert not _stalls(_stall_log(params={"AIRSPEED_MIN": 0.0}))

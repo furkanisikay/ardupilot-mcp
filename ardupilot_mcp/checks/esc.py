@@ -57,7 +57,7 @@ LYING_GYRO_RADS = 0.1
 # Design choice: with the throttle (CTUN.ThO, percent) at FORWARD_THROTTLE or more without a break, the current stayed
 # at or below FORWARD_CUT_SHARE of the median it drew earlier in the flight within FORWARD_SAME_THROTTLE points of the
 # same throttle, for FORWARD_CUT_S. That much is left because the current also feeds the electronics and servos. In
-# the 51 forum plane logs (41 with a current sensor) 99302_0 held it for 153 s, 4.7 A against 56 A, and no other for
+# the 51 forum plane logs (41 with a current sensor) 99302_0 held it for 152 s, 4.7 A against 56 A, and no other for
 # longer than 1.5 s, the same at a share of 0.2 or 0.4. FORWARD_REFERENCE_S of earlier flight at that throttle and
 # MIN_FLIGHT_CURRENT_A there keep out a current sensor that never read. A throttle cut is not commanded, a failing
 # battery loses its voltage too (VOLTAGE_HELD_SHARE), and a sensor that died alone costs the plane no energy: height
@@ -389,7 +389,7 @@ def _held_max(times: np.ndarray, vals: np.ndarray, hold_s: float) -> float:
 
 def _forward_motor_cut(log: FlightLog) -> Finding | None:
     """Plane: the throttle stayed open while the current collapsed against the same throttle earlier."""
-    from .attitude import PLANE_Q_MODES
+    from .attitude import PLANE_Q_MODES, vtol_motors_on
 
     src = next((m for m in ("BAT", "CURR") if "Curr" in log.fields(m)), None)
     field = next((f for f in ("ThO", "ThrOut") if f in log.fields("CTUN")), None)  # ThrOut before 4.0
@@ -401,7 +401,7 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
         return None
     t = np.arange(max(bt[0], ct[0]), min(bt[-1], ct[-1]), FORWARD_GRID_S)
     volt, curr, thr = np.interp(t, bt, volt), np.interp(t, bt, curr), np.interp(t, ct, thr)
-    fly = ~log.mode_mask(t, PLANE_Q_MODES)
+    fly = ~log.mode_mask(t, PLANE_Q_MODES) & ~vtol_motors_on(log, t)
     flying = log.flying_mask(t)
     if flying is not None:
         fly &= flying

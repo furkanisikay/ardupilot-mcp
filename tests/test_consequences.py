@@ -574,10 +574,14 @@ def test_a_stall_explains_the_attitude_loss_and_comes_before_a_compass_rejection
     speed = _crit("ekf", "EKF velocity variance (SV) (core 0)", 168.8, 180.6)
     stall = _crit("attitude", "Stalled: too slow to stay in the air", 171.4, 176.0)
     loss = _att(172.4, 176.0)
+    stall.evidence.samples["pilot_set_throttle"] = 1.0  # FBWA
     link_attitude_loss_to_running_fault([mag, speed, stall, loss])
     assert loss.explained_by == [stall.title] and stall.explained_by == []
     assert survived_faults_last([mag, speed, stall, loss]) == [speed, stall, loss, mag]
     assert survived_faults_last([mag, loss]) == [mag, loss]
+    # TECS flying on GPS speed less an EKF wind estimate: a wrong heading can be why it flew too slowly.
+    stall.evidence.samples["pilot_set_throttle"] = 0.0
+    assert survived_faults_last([mag, stall, loss]) == [mag, stall, loss]
 
 
 def test_a_stall_after_the_forward_motor_stopped_is_its_effect():
