@@ -105,6 +105,7 @@ RUNNING_FAULTS = (
         "the attitude was lost on another axis (see that finding): the same loss of control, not a second fault.",
     ),
 )
+TRANSITION_FAILED_TITLE = "QuadPlane transition to forward flight failed"
 # Findings that begin while another is under way (or up to SLACK_S after it) and follow from it:
 # ((check, title part), (cause's check, title part), what the finding says about it). Severity stays.
 RUNNING_CAUSES = (
@@ -140,7 +141,7 @@ RUNNING_CAUSES = (
     ),
     # SLT_Transition::update leaves TRANSITION_AIRSPEED_WAIT only above AIRSPEED_MIN (ArduPlane/quadplane.cpp).
     (
-        ("firmware", "QuadPlane transition to forward flight failed"),
+        ("firmware", TRANSITION_FAILED_TITLE),
         ("param_audit", "at full throttle"),
         "after the plane had reached full forward throttle and was still too slow: the transition ends only above "
         "that airspeed, so the forward thrust is what failed (see that finding).",
@@ -153,6 +154,17 @@ RUNNING_CAUSES = (
         "flew the EKF's height and not the real one, and the stop may have been the pilot's answer to a craft that "
         "no longer followed the throttle stick. Look at the height estimate first.",
     ),
+)
+# What a hard hit knocks out: a plug, an antenna, a receiver. Design choice: 1.5 s, since Copter waits RC_FS_TIMEOUT (1 s
+# by default) before it reports the link lost.
+HIT_LOSS_S = 1.5
+# These findings start at the last good sample, so the hit may come up to one sample (GPS: 5 Hz) after that.
+HIT_SAMPLE_S = 0.2
+HIT_LOSSES = (
+    ("power", "Sudden voltage drop"),
+    ("power", "Battery reached critical voltage"),
+    ("gps", "GPS lost 3D fix"),
+    ("rcin", "RC signal loss"),
 )
 # Checks whose CRITICAL is a loss of control: attitude lost, or motors that stopped driving
 # (the esc check's other CRITICAL, a plane's forward motor, leaves the plane gliding under control).
@@ -262,6 +274,57 @@ def downgrade_voltage_drop_after_loss_of_control(findings: list[Finding]) -> lis
                 f" It came {t - onset:.1f} s after {what} at t={onset:.1f}s, while the motors were being driven hard to "
                 "recover, and the log has no current reading to tell sag under that load from a failing pack."
             )
+    return findings
+
+
+def downgrade_losses_after_hit(findings: list[Finding], hits: list[float]) -> list[Finding]:
+    """A supply, GPS or RC link that was lost within HIT_LOSS_S after a hard hit was knocked out by it: a WARN."""
+    for f in findings:
+        t = f.evidence.time_start_s
+        key = next((k for c, k in HIT_LOSSES if c == f.check_id and k in f.title), None)
+        if key is None or f.severity != Severity.CRITICAL or t is None:
+            continue
+        if f.evidence.samples.get("loss_windows", 1.0) > 1.0:
+            continue  # it was lost at other times too
+        hit = next((h for h in hits if t - HIT_LOSS_S <= h <= t + HIT_SAMPLE_S), None)
+        if hit is None:
+            continue
+        f.severity = Severity.WARN
+        f.explanation += (
+            f" It came with a hard hit: the accelerometer jolted at t={hit:.1f}s after a calm flight (IMU), so the hit is what "
+            "disturbed it and it did not start the crash. Look at what happened before that moment."
+        )
+        f.evidence.samples["hit_s"] = round(hit, 2)
+    return findings
+
+
+def downgrade_transition_flown_home(
+    findings: list[Finding], armed: list[tuple[float, float]]
+) -> list[Finding]:
+    """A failed QuadPlane transition after which the aircraft landed, disarmed and was armed again is a WARN."""
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.title != TRANSITION_FAILED_TITLE or f.severity != Severity.CRITICAL or t is None:
+            continue
+        if f.evidence.samples.get("occurrences", 1.0) > 1.0:
+            continue
+        end = next((b for a, b in armed if a <= t <= b), None)
+        if end is None or not any(a > end for a, _ in armed):
+            continue
+        # Any other critical finding up to that disarm, a crash message or a lost attitude, means it did not just land.
+        if any(
+            g is not f
+            and g.severity == Severity.CRITICAL
+            and (g.evidence.time_start_s is None or t <= g.evidence.time_start_s <= end + SLACK_S)
+            for g in findings
+        ):
+            continue
+        f.severity = Severity.WARN
+        f.explanation += (
+            f" The firmware's answer worked: the aircraft came down on its VTOL motors, was disarmed at {end:.0f}s without a "
+            "critical finding, and was armed again later in this log. The transition still has to be fixed."
+        )
+        f.evidence.samples["disarmed_s"] = round(end, 1)
     return findings
 
 

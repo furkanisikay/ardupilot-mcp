@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
+    TRANSITION_FAILED_TITLE,
+    downgrade_losses_after_hit,
     downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
+    downgrade_transition_flown_home,
     link_attitude_loss_to_thrust_loss,
     link_faults_to_stopped_unit,
     link_to_running_cause,
@@ -13,6 +16,8 @@ from ardupilot_mcp.consequences import (
     note_oscillation_on_power_loss,
 )
 from ardupilot_mcp.model import Severity
+from ardupilot_mcp.timeline import hard_hits
+from tests.helpers import build_series, make_flight_log
 
 
 def _att(t0, t1):
@@ -814,3 +819,59 @@ def test_a_thrust_loss_with_the_pack_collapsed_names_the_pack_not_the_weight():
     pack = _crit("power", "Battery reached critical voltage", 112.5, 115.0)
     link_thrust_loss_to_underpowered([weight, thrust, pack])
     assert thrust.explained_by == [pack.title]
+
+
+def _critical(check, title, t0, **samples):
+    return make_finding(
+        check, Severity.CRITICAL, title, "x.", time_start_s=t0, time_end_s=t0 + 0.1, samples=samples
+    )
+
+
+def test_a_supply_gps_or_rc_link_lost_with_a_hard_hit_is_a_warning_that_says_so():
+    # Forum logs 90510_0 (a fence at 11.1 s, then both packs) and 119050_0 (GPS, then the RC link a second later).
+    lost = [
+        _critical("power", "Sudden voltage drop (battery 1)", 11.05),
+        _critical("gps", "GPS lost 3D fix during the flight", 11.0, loss_windows=1.0),
+        _critical("rcin", "RC signal loss", 12.1, loss_windows=1.0),
+    ]
+    downgrade_losses_after_hit(lost, [11.1])
+    assert [f.severity for f in lost] == [Severity.WARN] * 3
+    assert all("hard hit" in f.explanation for f in lost)
+
+
+def test_a_loss_before_a_hit_long_after_it_or_at_other_times_too_stays_critical():
+    lost = [
+        _critical("power", "Sudden voltage drop", 9.0),  # the pack failed first, then it fell
+        _critical("power", "Sudden voltage drop", 14.0),
+        _critical("gps", "GPS lost 3D fix during the flight", 11.2, loss_windows=3.0),
+        _critical("esc", "Motors lost power while still commanded", 11.2),
+    ]
+    downgrade_losses_after_hit(lost, [11.1])
+    assert {f.severity for f in lost} == {Severity.CRITICAL}
+
+
+def test_a_hard_hit_is_a_jolt_out_of_a_calm_flight_while_armed():
+    def hits(acc):
+        n = len(acc)
+        msgs = {
+            "IMU": build_series(0.0, 50.0, AccX=acc, AccY=[0.0] * n, AccZ=[-9.8] * n),
+            "EV": [{"TimeUS": 1_000_000, "Id": 10}],
+        }
+        return hard_hits(make_flight_log(msgs, vehicle_kind="copter"))
+
+    calm = [0.0] * 250
+    assert len(hits(calm + [30.0, 90.0, 60.0] + [0.0] * 20)) == 1
+    assert hits(calm + [25.0] * 3 + [0.0] * 20) == []  # a firm landing
+    assert hits([40.0, 0.0] * 100 + [90.0] + [0.0] * 20) == []  # vibration before it
+    assert hits([0.0] * 10 + [90.0] + calm) == []  # carried around before arming
+
+
+def test_a_failed_transition_is_a_warning_only_when_the_aircraft_landed_and_was_armed_again():
+    def run(armed, *others):
+        f = _critical("firmware", TRANSITION_FAILED_TITLE, 27.0, occurrences=1.0)
+        downgrade_transition_flown_home([f, *others], armed)
+        return f.severity
+
+    assert run([(0.0, 57.0), (395.0, 437.0)], _att(425.0, 430.0)) == Severity.WARN  # forum log 123223_0
+    assert run([(0.0, 57.0)]) == Severity.CRITICAL  # nothing shows how it ended
+    assert run([(0.0, 57.0), (395.0, 437.0)], _att(50.0, 55.0)) == Severity.CRITICAL

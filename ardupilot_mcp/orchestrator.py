@@ -14,9 +14,11 @@ from . import ardupilot_docs as docs
 from .checks.attitude import AttitudeTrackingCheck
 from .checks.base import Check, get_checks
 from .consequences import (
+    downgrade_losses_after_hit,
     downgrade_rc_loss_before_return_disarm,
     downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
+    downgrade_transition_flown_home,
     downgrade_vibration_from_thrust_loss,
     downgrade_voltage_drop_after_loss_of_control,
     explanations_first,
@@ -56,7 +58,7 @@ from .model import (
     Severity,
     SkippedCheck,
 )
-from .timeline import build_timeline
+from .timeline import build_timeline, hard_hits
 
 _GUIDANCE = (
     "Ground your explanation in the cited references and the firmware version in log_summary "
@@ -147,6 +149,10 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_rc_loss_before_return_disarm(findings)
     # A recording that ended armed at the end of a loss of control names it.
     findings = link_recording_end_to_loss_of_control(findings)
+    # A supply, GPS or RC link lost with a hard hit was knocked out by it.
+    findings = downgrade_losses_after_hit(findings, hard_hits(log))
+    # A failed transition the QuadPlane landed from brought nothing down.
+    findings = downgrade_transition_flown_home(findings, log.armed_intervals())
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     # An attitude loss the vehicle recovered from and landed after did not bring it down.

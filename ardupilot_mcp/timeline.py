@@ -54,6 +54,8 @@ STOP_FROM_MS = 8.0
 STOP_TO_MS = 1.0
 STOP_WINDOW_S = 2.5
 STOP_JOLT_MS2 = 40.0
+# Design choice: a jolt that size is a hit, not vibration, when the 2 s before it stayed under half of it.
+HIT_CALM_S = 2.0
 STOP_SINK_MS = 4.0
 STOP_SINK_LOOKBACK_S = 3.0
 # Design choice: a plane log that stops while the plane is still flying and sinking stopped within
@@ -404,6 +406,26 @@ def _plane_ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never
     if float(np.max(spd[last])) >= STOP_FROM_MS and float(np.max(vz[last])) >= STOP_SINK_MS:
         return float(end)
     return None
+
+
+def hard_hits(log: FlightLog) -> list[float]:
+    """When the armed vehicle was hit hard: a first-IMU jolt of STOP_JOLT_MS2 out of a calm HIT_CALM_S."""
+    imu = log.instances("IMU")
+    t, (x, y, z) = log.series_many("IMU", ["AccX", "AccY", "AccZ"], imu[0] if imu else None)
+    armed = log.armed_mask(t)
+    if t.size < 2 or armed is None:
+        return []
+    jolt = np.abs(np.sqrt(x**2 + y**2 + z**2) - GRAVITY)
+    shaken = np.flatnonzero(jolt >= STOP_JOLT_MS2 / 2)
+    if not shaken.size:
+        return []
+    calm = np.diff(t[shaken], prepend=t[0]) > HIT_CALM_S
+    # The jolt builds up over a few samples: from the first shaken one, look 0.1 s ahead for its peak.
+    return [
+        float(t[i])
+        for i in shaken[calm]
+        if armed[i] and float(np.max(jolt[(t >= t[i]) & (t <= t[i] + 0.1)])) >= STOP_JOLT_MS2
+    ]
 
 
 def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> float | None:
