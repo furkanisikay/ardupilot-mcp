@@ -27,6 +27,7 @@ from .consequences import (
     link_recording_end_to_loss_of_control,
     link_rejections_to_earlier_compass,
     link_rejections_to_gps_height,
+    link_rejections_to_vibration,
     link_thrust_loss_to_underpowered,
     survived_faults_last,
 )
@@ -84,6 +85,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_position_rejections_to_late_gps(findings)
     # EKF rejections of a GPS that lost its altitude while it was the height source name it.
     findings = link_rejections_to_gps_height(findings)
+    # EKF rejections that begin during critical vibration name it.
+    findings = link_rejections_to_vibration(findings)
     # A velocity/position rejection inside an earlier compass rejection on the same core names it.
     findings = link_rejections_to_earlier_compass(findings)
     # An attitude loss during a yaw imbalance that was already running names it.

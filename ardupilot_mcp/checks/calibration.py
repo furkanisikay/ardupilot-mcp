@@ -104,12 +104,15 @@ COMPASS_TURN_GAIN = 2.0
 # RUDDER_MIN_SPEED_MS, the yaw acceleration RUDDER_LAG_S after a change in rudder demand correlates with
 # it at RUDDER_AGAINST or less, and still opposes it once the roll and pitch demands (adverse yaw) and the
 # yaw rate being damped are accounted for (standardised RUDDER_AGAINST_ALONE or less). Design choices on
-# the 18 forum planes with enough flight: 107732_0 -0.32 and -0.17, every other rudder -0.08 or above.
+# the forum planes with enough flight: 107732_0 -0.31 and -0.14, every other rudder -0.08 or above.
 RUDDER_MIN_FLIGHT_S = 60.0
 RUDDER_MIN_SPEED_MS = 8.0
 RUDDER_LAG_S = 0.05
 RUDDER_AGAINST = -0.2
 RUDDER_AGAINST_ALONE = -0.1
+# Share of the rudder demand that must not follow from the roll and pitch demands and the yaw rate. With
+# YAW2SRV_DAMP 0 the rudder is KFF_RDDRMIX times the aileron and has none (4 forum planes: 0.00); the next has 0.04.
+RUDDER_OWN_SHARE = 0.1
 RUDDER_FUNCTIONS = {21, 79, 80}  # SRV_Channel: rudder, V-tail left and right
 RUDDER_REVERSED_TITLE = "Rudder works backwards"
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
@@ -517,6 +520,10 @@ def _rudder_reversed_finding(log: FlightLog) -> Finding | None:
     if demand.std() == 0 or accel.std() == 0:
         return None
     corr = float(np.corrcoef(demand, accel)[0, 1])
+    rest = np.vstack([*others, np.ones(demand.size)]).T
+    own = demand - rest @ np.linalg.lstsq(rest, demand, rcond=None)[0]
+    if own.var() < RUDDER_OWN_SHARE * demand.var():
+        return None  # the rudder only follows the aileron: its effect and adverse yaw are one signal
     design = np.vstack([demand, *others, np.ones(demand.size)]).T
     coef = np.linalg.lstsq(design, accel, rcond=None)[0]
     alone = float(coef[0] * demand.std() / accel.std())

@@ -74,8 +74,39 @@ INFLIGHT_LOOKBACK_S = 0.3
 # A land event (EV LAND_COMPLETE_MAYBE / LAND_COMPLETE) this long before a disarm puts the
 # disarm on the ground (design choice; the land detector settles within about a second).
 LAND_EVENT_WINDOW_S = 5.0
+# Design choice: a commanded disarm brought the vehicle down when it was this high above the place it armed at,
+# its lean error had stayed under ArduCopter's 15 deg "controlled" limit (THRUST_LOSS_CHECK_ANGLE_DEVIATION_CD)
+# for CONTROLLED_S, and it then fell DISARM_FALL_M (or the log ends before DISARM_FALL_S is over).
+DISARM_MIN_HEIGHT_M, CONTROLLED_LEAN_DEG, CONTROLLED_S = 10.0, 15.0, 2.0
+DISARM_FALL_M, DISARM_FALL_S = 5.0, 3.0
+DISARMED_TITLE = "Disarmed in flight"
 # Records written by the disarm itself share its timestamp to within a scheduler tick.
 SAME_INSTANT_S = 0.05
+
+
+def _dropped_from_control(log: FlightLog, t: float) -> tuple[float, float] | None:
+    """(height above the arming point, end of the fall) when a disarm at ``t`` dropped a controlled vehicle."""
+    tb, alt = log.series("BARO", "Alt", 0 if log.instances("BARO") else None)
+    ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    before = (ta > t - CONTROLLED_S) & (ta <= t)
+    armed = [a for a, _ in log.armed_intervals() if a < t]
+    if tb.size < 2 or not before.any() or not armed:
+        return None
+    lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)[before]
+    now = float(np.interp(t, tb, alt))
+    height = now - float(np.interp(armed[-1], tb, alt))
+    if not (height >= DISARM_MIN_HEIGHT_M and np.nanmax(lean_err) < CONTROLLED_LEAN_DEG):
+        return None
+    after = alt[(tb >= t) & (tb <= t + DISARM_FALL_S)]  # it may still rise a little first
+    fell = after.size > 0 and float(after.max() - after[-1]) >= DISARM_FALL_M
+    if not fell and tb[-1] >= t + DISARM_FALL_S:
+        return None
+    end = t
+    for i in np.flatnonzero((tb > t) & (alt < now) & (np.gradient(alt, tb) < -1.0)):
+        if tb[i] - end > DISARM_FALL_S:
+            break
+        end = float(tb[i])
+    return height, end
 
 
 @register_check
@@ -103,7 +134,8 @@ class EventsCheck(Check):
         GCS, script) is reported as INFO: it is most often the pilot's emergency stop after
         control was already lost. One the autopilot made (a failsafe or termination) is a
         WARN, since stopping the motors in flight brings the vehicle down. Crash and normal
-        landing disarms are not reported here. A switch disarm made by a flight stick
+        landing disarms are not reported here. A commanded one that dropped a vehicle flying under
+        control well above the ground is CRITICAL: nothing else brought it down. A switch disarm made by a flight stick
         (RCx_OPTION on a stick channel) is CRITICAL: flying the vehicle turned it off. So is
         one a mission item made (AUXF.source MISSION): nobody chose to stop the motors then.
         """
@@ -117,6 +149,7 @@ class EventsCheck(Check):
                 stick_arm_switch(log.params) if method == ARM_METHOD_AUXSWITCH and not mission else None
             )
             commanded = method in ARM_METHODS_COMMANDED and on_stick is None and not mission
+            dropped = _dropped_from_control(log, t)
             msg = (
                 f"The vehicle was disarmed by {name} (ARM.Method {method}) at t={t:.1f}s while it was still "
                 "flying (the land detector had not reported a landing), so the motors stopped in the air."
@@ -133,6 +166,14 @@ class EventsCheck(Check):
                     "ran as soon as the item before it was done, and it does not wait for a landing. Remove it; the "
                     "vehicle disarms itself after LAND or RTL has landed."
                 )
+            elif commanded and dropped is not None:
+                msg += (
+                    f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
+                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so the disarm itself brought it down: no loss of control had "
+                    "come first. Find out who or what gave the command: the arm/disarm switch (RCx_OPTION) and what "
+                    "the receiver outputs on that channel when the link drops, rudder disarm (ARMING_RUDDER), or the "
+                    "ground station. If it was a deliberate emergency stop, look at what led to it."
+                )
             else:
                 msg += (
                     " A commanded disarm in flight is often the pilot's emergency stop after control was lost; if "
@@ -147,16 +188,17 @@ class EventsCheck(Check):
                     self.id,
                     # A flight stick that also disarms is no deliberate stop: it brought the vehicle down.
                     Severity.INFO
-                    if commanded
+                    if commanded and dropped is None
                     else Severity.CRITICAL
-                    if on_stick or mission
+                    if on_stick or mission or commanded
                     else Severity.WARN,
-                    f"Disarmed in flight ({name})",
+                    f"{DISARMED_TITLE} ({name})",
                     msg,
                     time_start_s=t,
-                    time_end_s=t,
-                    message_types=["ARM"],
-                    samples={"arm_method": float(method)},
+                    time_end_s=t if dropped is None else dropped[1],
+                    message_types=["ARM"] + ([] if dropped is None else ["BARO", "ATT"]),
+                    samples={"arm_method": float(method)}
+                    | ({} if dropped is None else {"height_m": round(dropped[0], 1)}),
                 )
             )
         return out

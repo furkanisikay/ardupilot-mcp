@@ -418,12 +418,12 @@ def test_compasses_that_agree_or_are_unused_or_unsteady_are_not_an_orientation_e
 # -- rudder direction --------------------------------------------------------------
 
 
-def _plane_with_rudder(effect, *, seconds=100, function=21.0, adverse=0.0):
+def _plane_with_rudder(effect, *, seconds=100, function=21.0, adverse=0.0, own=60):
     """Yaw acceleration = effect x rudder demand + adverse x aileron demand - damping."""
     n, rng = seconds * 50, np.random.default_rng(2)
     smooth = np.ones(10) / 10
     ail = np.convolve(rng.standard_normal(n) * 60, smooth, "same")
-    rudd = 0.5 * ail + np.convolve(rng.standard_normal(n) * 60, smooth, "same")
+    rudd = 0.5 * ail + np.convolve(rng.standard_normal(n) * own, smooth, "same")
     rate = np.zeros(n)
     for i in range(1, n):
         rate[i] = rate[i - 1] + 0.02 * (effect * rudd[i - 1] + adverse * ail[i - 1] - 2 * rate[i - 1])
@@ -450,6 +450,8 @@ def test_a_rudder_that_yaws_the_plane_the_wrong_way_is_critical():
         _plane_with_rudder(-0.05, seconds=40),  # too little flight to judge
         _plane_with_rudder(-0.05, function=4.0),  # no rudder output
         _plane_with_rudder(0.0, adverse=-0.05),  # adverse yaw from the ailerons the rudder is mixed with
+        # 107914_0: the rudder is KFF_RDDRMIX times the aileron and nothing else, so adverse yaw looks like it
+        _plane_with_rudder(0.0, adverse=-0.05, own=0.01),
     ],
 )
 def test_a_working_or_absent_rudder_is_not_reversed(log):

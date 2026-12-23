@@ -14,8 +14,17 @@ All notable changes to this project are documented here. The format is based on
   field. Forum log 135496 (compass 2 needed Yaw 270) now leads with it.
 - `calibration` (Plane): **a rudder that works backwards** (CRITICAL), measured from flight: the nose
   accelerates away from the side the rudder was asked for. The effects of aileron, elevator and yaw
-  damping are removed first. An attitude loss on such a plane names it. Forum log 107732, 806 s of
+  damping are removed first; a rudder that only repeats the aileron is not judged, because adverse yaw
+  would look the same. An attitude loss on such a plane names it. Forum log 107732, 806 s of
   flight that ended in a roll, now leads with it.
+- `events`: **a commanded disarm that dropped a vehicle flying under control** (CRITICAL). A switch,
+  rudder or ground-station disarm stays a note when it may have been the pilot's emergency stop. It
+  is the cause when the vehicle was 10 m or more above the place it armed at, held its attitude to
+  within 15 degrees for the two seconds before, and then fell. EKF rejections during the fall become
+  warnings, and faults it had flown through are listed after it. Forum log 102748 (an arm switch
+  moved at 40 m) now leads with it.
+- **EKF position, velocity and height rejections that begin during critical vibration name it.**
+  Forum logs 115319 and 129116 gain the link.
 - `param_audit` (heli): **a collective range that leaves the swashplate no cyclic travel**
   (WARNING at the end of the 1000-2000 us servo travel, CRITICAL past it). H_COL_MIN or H_COL_MAX
   there takes the servos to their end on collective alone. Forum log 138795 (H_COL_MAX 2100), which

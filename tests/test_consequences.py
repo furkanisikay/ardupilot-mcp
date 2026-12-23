@@ -123,6 +123,57 @@ def test_rejections_during_a_wrong_gps_height_name_the_gps():
     assert during.explained_by == []
 
 
+def test_rejections_during_critical_vibration_name_it():
+    # Forum log 115319_0: 13,000 clipping events, then the position and the height were rejected.
+    from ardupilot_mcp.consequences import link_rejections_to_vibration
+
+    shake = make_finding(
+        "vibration",
+        Severity.CRITICAL,
+        "Accelerometer clipping (IMU0)",
+        "x",
+        time_start_s=12.7,
+        time_end_s=137.6,
+    )
+    before, during = _ekf(10.0), _ekf(83.0)
+    compass = make_finding(
+        "ekf", Severity.CRITICAL, "EKF magnetometer variance (SM)", "x.", time_start_s=83.0, time_end_s=90.0
+    )
+    link_rejections_to_vibration([before, during, compass, shake])
+    assert during.explained_by == [shake.title]
+    assert before.explained_by == [] and compass.explained_by == []
+
+
+def test_ekf_variance_during_a_fall_after_a_disarm_is_a_consequence():
+    disarm = make_finding(
+        "events", Severity.CRITICAL, "Disarmed in flight (RC switch)", "x", time_start_s=88.1, time_end_s=90.5
+    )
+    ekf = _ekf(89.0)
+    downgrade_rejections_after_loss_of_control([disarm, ekf])
+    assert ekf.severity == Severity.WARN
+
+
+def test_only_a_fault_that_was_over_is_listed_after_a_disarm():
+    # A pilot stops the motors of a flyaway because of the fault that is still running.
+    from ardupilot_mcp.consequences import survived_faults_last
+
+    def gps(t0, t1):
+        return make_finding(
+            "gps", Severity.CRITICAL, f"GPS glitch {t0}", "x.", time_start_s=t0, time_end_s=t1
+        )
+
+    disarm = make_finding(
+        "events",
+        Severity.CRITICAL,
+        "Disarmed in flight (RC switch)",
+        "x",
+        time_start_s=200.0,
+        time_end_s=203.0,
+    )
+    over, running = gps(20.0, 25.0), gps(30.0, 200.0)
+    assert survived_faults_last([over, running, disarm]) == [running, disarm, over]
+
+
 def test_a_velocity_rejection_inside_an_earlier_compass_rejection_names_it():
     from ardupilot_mcp.consequences import link_rejections_to_earlier_compass
 

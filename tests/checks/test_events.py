@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from ardupilot_mcp.checks.events import EventsCheck
@@ -183,6 +184,34 @@ def test_failsafe_disarm_in_flight_is_a_warning():
 def test_switch_disarm_in_flight_is_info():
     f = [x for x in EventsCheck().run(_disarm_log(2, [])) if x.title.startswith("Disarmed in flight")]
     assert [x.severity for x in f] == [Severity.INFO]
+
+
+def _aloft_disarm_log(*, height=40.0, lean_err=2.0, falls=True):
+    """A copter disarmed by switch at 20 s, ``height`` m above the place it armed at."""
+    log = _disarm_log(2, [])
+    t = np.arange(0.0, 30.0, 0.1)
+    alt = np.minimum(t * 5, height)
+    if falls:
+        alt = np.where(t > 20.0, np.maximum(height - 4.9 * (t - 20.0) ** 2, 0.0), alt)
+    zero = np.zeros(t.size)
+    msgs = {
+        "BARO": build_series(0.0, 10.0, Alt=alt),
+        "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero + lean_err, DesPitch=zero, Pitch=zero),
+    }
+    return make_flight_log({"EV": log.get("EV"), "ARM": log.get("ARM"), **msgs}, vehicle_kind="copter")
+
+
+def test_switch_disarm_that_dropped_a_controlled_vehicle_is_critical():
+    # Forum log 102748_0: switched off and on again at 40 m while climbing level.
+    (f,) = [x for x in EventsCheck().run(_aloft_disarm_log()) if x.title.startswith("Disarmed in flight")]
+    assert f.severity == Severity.CRITICAL and f.evidence.samples["height_m"] == 40.0
+    assert f.evidence.time_start_s == 20.0 and 22.0 < f.evidence.time_end_s < 24.0
+
+
+@pytest.mark.parametrize("kw", [{"height": 5.0}, {"lean_err": 40.0}, {"falls": False}])
+def test_switch_disarm_low_after_a_loss_of_control_or_without_a_fall_is_info(kw):
+    (f,) = [x for x in EventsCheck().run(_aloft_disarm_log(**kw)) if x.title.startswith("Disarmed in flight")]
+    assert f.severity == Severity.INFO
 
 
 def test_switch_disarm_right_after_touchdown_is_not_in_flight():

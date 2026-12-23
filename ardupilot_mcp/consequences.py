@@ -24,6 +24,7 @@ from __future__ import annotations
 from .checks.attitude import LEAN_CRIT_DEG
 from .checks.calibration import RUDDER_REVERSED_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
+from .checks.events import DISARMED_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S
 from .checks.motors import UNDERPOWERED_TITLE
 from .checks.param_audit import COLLECTIVE_RANGE_TITLE, DEAD_INTEGRATOR_TITLE, UNTUNED_TITLE
@@ -78,7 +79,11 @@ RUNNING_FAULTS = (
 )
 # Checks whose CRITICAL is a loss of control: attitude lost, or motors that stopped driving
 # (the esc check has no other CRITICAL).
-LOSS_OF_CONTROL_CHECKS = {"attitude": "the loss of attitude control", "esc": "the loss of motor power"}
+LOSS_OF_CONTROL_CHECKS = {
+    "attitude": "the loss of attitude control",
+    "esc": "the loss of motor power",
+    "events": "the disarm in flight",
+}
 
 
 def _loss_of_control(findings: list[Finding]) -> list[tuple[float, float, str, Finding]]:
@@ -93,6 +98,7 @@ def _loss_of_control(findings: list[Finding]) -> list[tuple[float, float, str, F
         for f in findings
         if f.check_id in LOSS_OF_CONTROL_CHECKS
         and f.severity == Severity.CRITICAL
+        and (f.check_id != "events" or f.title.startswith(DISARMED_TITLE))
         and f.evidence.time_start_s is not None
     ]
     # An attitude warning whose roll/pitch error went past the firmware's loss-of-control
@@ -120,7 +126,8 @@ def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[
         return findings
     for f in findings:
         t = f.evidence.time_start_s
-        if f.check_id != "ekf" or f.severity != Severity.CRITICAL or t is None:
+        estimator = f.check_id == "ekf" or f.title == "Firmware reported EKF variance"
+        if not estimator or f.severity != Severity.CRITICAL or t is None:
             continue
         hit = [(a, what) for a, b, what in windows if a < t <= b + SLACK_S]
         if not hit:
@@ -171,6 +178,30 @@ def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
                 f.explanation += (
                     " It began while the GPS, the EKF's height source, was giving a wrong solution (see the GPS "
                     "altitude finding): the EKF was rejecting that receiver, so fix the GPS or the height source first."
+                )
+    return findings
+
+
+def link_rejections_to_vibration(findings: list[Finding]) -> list[Finding]:
+    """An EKF velocity, position or height CRITICAL that begins during critical vibration names it.
+
+    The EKF integrates the accelerometers: shaken past their range or aliased, they report motion
+    that did not happen, and the GPS and barometer then disagree with the prediction.
+    """
+    for shake in findings:
+        s0, s1 = shake.evidence.time_start_s, shake.evidence.time_end_s
+        if shake.check_id != "vibration" or shake.severity != Severity.CRITICAL or s0 is None or s1 is None:
+            continue
+        for f in findings:
+            t = f.evidence.time_start_s
+            if f.check_id != "ekf" or f.severity != Severity.CRITICAL or t is None or "(SM)" in f.title:
+                continue
+            if s0 < t <= s1 and shake.title not in f.explained_by:
+                f.explained_by.append(shake.title)
+                f.explanation += (
+                    f" It began {t - s0:.1f} s into critical vibration ({shake.title.lower()}): the EKF integrates the "
+                    "accelerometers, so shaken ones make its prediction disagree with the GPS and the barometer. "
+                    "Fix the vibration first."
                 )
     return findings
 
@@ -416,7 +447,7 @@ def link_disarm_to_rc_return(findings: list[Finding]) -> list[Finding]:
         for f in findings:
             if (
                 f.check_id == "events"
-                and f.title.startswith("Disarmed in flight")
+                and f.title.startswith(DISARMED_TITLE)
                 and t is not None
                 and f.evidence.time_start_s == t
                 and cause.title not in f.explained_by
@@ -473,7 +504,7 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     losses = [
         f
         for f in findings
-        if f.check_id in ("attitude", "esc", "thrust_loss")
+        if (f.check_id in ("attitude", "esc", "thrust_loss") or f.title.startswith(DISARMED_TITLE))
         and f.severity == Severity.CRITICAL
         and not f.after_impact
         and f.evidence.time_start_s is not None
@@ -486,11 +517,14 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     survived = []
     for f in findings:
         t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
-        if f.check_id not in ("gps", "compass", "ekf") or f.severity != Severity.CRITICAL or f.title in named:
+        navigation = f.check_id in ("gps", "compass", "ekf") or f.title.startswith("No EKF yaw source")
+        if not navigation or f.severity != Severity.CRITICAL or f.title in named:
             continue
         if t0 is None or t1 is None or f.after_impact:
             continue
-        if t1 <= t - SURVIVED_GAP_S or t0 <= t - SURVIVED_RUN_S:
+        # A pilot may stop the motors because of a fault that is still running (a flyaway), so before a disarm
+        # only one that was over counts.
+        if t1 <= t - SURVIVED_GAP_S or (t0 <= t - SURVIVED_RUN_S and loss.check_id != "events"):
             survived.append(f)
             f.explanation += (
                 f" The vehicle flew on under control until {t:.1f}s, {t - t0:.0f} s after this began, so it is a "

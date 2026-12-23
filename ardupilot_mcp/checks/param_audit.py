@@ -226,6 +226,7 @@ class ParamAuditCheck(Check):
                     "Set EK3_SRC1_YAW=8 (GSF), or 2 / 3 when the GPS supplies yaw, or fit and enable a compass."
                 ),
                 time_start_s=when,
+                time_end_s=when,
                 message_types=["EV", "ATT"] if when is not None else None,
                 samples=samples,
             )
