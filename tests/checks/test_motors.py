@@ -470,10 +470,10 @@ def test_a_climb_that_a_closed_throttle_does_not_stop_is_lifted_by_the_minimum_o
         log = make_flight_log(msgs, params={"MOT_SPIN_MIN": 0.1}, vehicle_kind="copter")
         return [(f.title, f.severity) for f in MotorsCheck().run(log)]
 
-    assert found([180.0]) == [(ZERO_CLIMB_TITLE, Severity.CRITICAL)]
-    assert found([180.0], out=0.05) == []  # still asked for thrust
-    assert found([600.0], height=3.0) == []  # 6 m/s coasts 1.8 m without any thrust
-    assert found([-100.0], height=-4.0) == []
+    assert found([1.8]) == [(ZERO_CLIMB_TITLE, Severity.CRITICAL)]
+    assert found([1.8], out=0.05) == []  # still asked for thrust
+    assert found([6.0], height=3.0) == []  # 6 m/s coasts 1.8 m without any thrust
+    assert found([-1.0], height=-4.0) == []
 
 
 def test_a_dash_traded_for_height_is_not_lifted_by_the_minimum_output():
@@ -486,7 +486,7 @@ def test_a_dash_traded_for_height_is_not_lifted_by_the_minimum_output():
                 0.0,
                 10.0,
                 ThO=[0.2] * 200 + [0.0] * 50 + [0.2] * 50,
-                CRt=[0.0] * 200 + [180.0] * 50 + [0.0] * 50,
+                CRt=[0.0] * 200 + [1.8] * 50 + [0.0] * 50,
             ),
             "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + rise[10:]),
             "GPS": build_series(0.0, 10.0, Spd=[speed] * n),

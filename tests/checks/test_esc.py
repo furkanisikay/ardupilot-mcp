@@ -250,7 +250,7 @@ def test_full_throttle_without_lift_off_or_current_is_reported():
     assert run(2.3, climb=3.0) == []
 
 
-def _fall(*, carried=0.1, out=1700, yaw_rate=2.0, climb=-300.0, curr=None):
+def _fall(*, carried=0.1, out=1700, yaw_rate=2.0, climb=-3.0, curr=None):
     """12 s in a hover, then half a second in which the propellers carry ``carried`` g."""
     n, k = 500, 300  # 25 Hz
     fall = range(k, k + 13)
@@ -279,4 +279,4 @@ def test_free_fall_with_the_outputs_up_is_a_loss_of_all_motors():
     assert _fall(carried=0.5) == []  # the other motors still carry
     assert _fall(yaw_rate=150.0) == []  # one motor stopped and took its yaw torque along: 139836_0
     assert _fall(out=1200) == []  # the throttle was closed: a dive or a drop
-    assert _fall(climb=-20.0) == []  # it never fell: the accelerometer is wrong
+    assert _fall(climb=-0.2) == []  # it never fell: the accelerometer is wrong

@@ -21,6 +21,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .motors import OVERPOWERED_HOVER, measured_hover
 from .util import intervals_above, make_finding
 
 # Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
@@ -73,6 +74,10 @@ NOTCH_MODE_THROTTLE = 1
 # motors through ordinary flight. On the real copter logs with a throttle notch REF is 0.7-1.4 times
 # the hover throttle, except forum 139585_0 (1.0 against 0.31), whose helper named the reference.
 NOTCH_REF_HOVER_RATIO = 2.0
+# Design choice: MOT_THST_HOVER at this many times the measured hover throttle or more doubles the thrust when an
+# altitude-holding mode takes over (1 g of climb until the integrator catches up). Of 132 forum copters with a level
+# hover in the log and the value above its floor, five are at 2.7-4.2 and every other one at 1.65 or less.
+HOVER_SET_RATIO = 2.0
 # EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
 HEIGHT_SRC_RANGEFINDER = 2
 HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
@@ -185,6 +190,37 @@ def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
     return out
 
 
+def _hover_throttle_too_high(log: FlightLog) -> list[Finding]:
+    """MOT_THST_HOVER far above the throttle the copter hovers on: it climbs away in every altitude-holding mode.
+
+    AC_PosControl::update_z_controller adds the vertical acceleration PID to the hover throttle, so the excess
+    is thrust the integrator first has to take away again.
+    """
+    hover, param = measured_hover(log), _p(log.params, "MOT_THST_HOVER")
+    # At OVERPOWERED_HOVER or less the motors check reports the copter itself: no setting reaches that low.
+    if hover is None or param is None or hover[0] <= OVERPOWERED_HOVER or param < HOVER_SET_RATIO * hover[0]:
+        return []
+    level, start, end = hover
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            f"Hover throttle set too high: MOT_THST_HOVER is {param:.2f}, it hovers at {level:.2f}",
+            f"The copter hovers at {level:.0%} throttle (median CTUN.ThO in level flight), but MOT_THST_HOVER says "
+            f"{param:.0%}. AltHold, Loiter, Auto, RTL and Land add their corrections to that value, so each of them starts "
+            f"with {param / level:.1f} times the thrust it needs and the copter shoots up until the integrator has caught "
+            "up. The firmware corrects the value only in a level hover in one of these modes, so it stays wrong after "
+            "flights in Stabilize or short ones.",
+            recommendation=f"Set MOT_THST_HOVER to {level:.2f} and keep MOT_HOVER_LEARN at 2, then hover in AltHold for "
+            "half a minute and land; the learned value is saved on disarm.",
+            time_start_s=start,
+            time_end_s=end,
+            message_types=["PARM", "CTUN", "BARO"],
+            samples={"hover_param": round(param, 3), "hover_throttle": round(level, 3)},
+        )
+    ]
+
+
 def _angle_gains(p: dict[str, float]) -> list[Finding]:
     """Roll or pitch angle gain below the range ArduPilot documents for it."""
     low = {
@@ -232,6 +268,7 @@ class ParamAuditCheck(Check):
         if log.meta.vehicle_kind == "copter":
             out.extend(self._untuned(log))
             out.extend(_angle_gains(p))
+            out.extend(_hover_throttle_too_high(log))
         if log.meta.vehicle_kind == "plane":
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))

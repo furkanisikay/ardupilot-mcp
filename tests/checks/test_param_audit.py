@@ -503,3 +503,19 @@ def test_an_angle_gain_below_the_documented_range_is_a_warning():
 
     assert found(1.74) == ["Angle gain below its documented range (ATC_ANG_RLL_P=1.7)"]
     assert found(3.0) == [] and found(20.0) == []  # AUTOTUNE leaves small copters above 12
+
+
+def test_a_hover_throttle_set_far_above_the_flown_one_is_named():
+    def found(param, flown):
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=[flown] * 200, CRt=[0.0] * 200),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [5.0] * 190),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params={"MOT_THST_HOVER": param}, vehicle_kind="copter")
+        return [f.title for f in ParamAuditCheck().run(log) if f.title.startswith("Hover throttle")]
+
+    # Forum log 101196_0: it climbed away in AltHold until the value was corrected.
+    assert found(0.49, 0.18) == ["Hover throttle set too high: MOT_THST_HOVER is 0.49, it hovers at 0.18"]
+    assert found(0.35, 0.21) == []
+    assert found(0.35, 0.08) == []  # the motors check calls that copter overpowered

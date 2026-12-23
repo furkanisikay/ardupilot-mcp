@@ -36,6 +36,10 @@ All notable changes to this project are documented here. The format is based on
   Q_RTL_ALT that low whatever RTL_ALTITUDE says (forum logs 136161 and 142285 now lead with it).
 - `attitude` (Plane): the stall finding also fires on a plane whose AIRSPEED_MIN is set below the speed its wing stalls at:
   the slowest level-equivalent speed of the flight, then a roll away from the commanded side (forum log 103274).
+- `attitude` (Copter): **a throttle output that oscillates while holding altitude**, which vertical acceleration gains too
+  high for a powerful copter cause.
+- `param_audit` (Copter): **a hover throttle set too high**, MOT_THST_HOVER at twice the flown hover throttle or more. Every
+  altitude-holding mode then starts with too much thrust and the copter shoots up.
 - `param_audit`: a **low-battery reserve of half the pack or more** (BATT_LOW_MAH) and an **angle gain below its
   documented range**.
 - `baro` (Plane): **barometer altitude that changes with the airspeed**: the slipstream makes it read 10 m or more off the GPS altitude
