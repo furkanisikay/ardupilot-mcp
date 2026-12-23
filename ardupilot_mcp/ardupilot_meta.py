@@ -8,6 +8,8 @@ subsystems, EV ids) is consistent everywhere. Sourced from ArduPilot's
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 # ArduCopter flight modes (mode number -> name). Copter is the MVP focus.
 COPTER_MODES: dict[int, str] = {
     0: "STABILIZE",
@@ -359,7 +361,8 @@ def vehicle_from_message(text: str) -> str | None:
 # Verified against the Copter FRAME_CLASS param values: 6=Heli, 11=Heli_Dual,
 # 13=Heli_Quad (14 is Deca, a MULTIROTOR — not a heli).
 # https://autotest.ardupilot.org/Parameters/versioned/Copter/stable-4.5.7/apm.pdef.xml
-HELI_FRAME_CLASSES = {6, 11, 13}
+HELI_FRAME_CLASS = 6
+HELI_FRAME_CLASSES = {HELI_FRAME_CLASS, 11, 13}
 
 # Copter FRAME_CLASS -> (name, lift-motor count). None count = not a simple multirotor.
 FRAME_CLASSES: dict[int, tuple[str, int | None]] = {
@@ -469,6 +472,11 @@ def least_cell_voltage(volt: float, peak: float | None, params: dict[str, float]
     cells = int(peak / CELL_V_MIN)
     full = params.get("MOT_BAT_VOLT_MAX", params.get("Q_M_BAT_VOLT_MAX", 0.0)) or 0.0
     return volt / cells if full <= cells * CELL_V_MAX else None
+
+
+def frame_class(params: Mapping[str, float]) -> float | None:
+    """FRAME_CLASS; older helicopter firmware (seen in 3.4.6) has none, but only it has the H_ (AP_MotorsHeli) parameters."""
+    return params.get("FRAME_CLASS", HELI_FRAME_CLASS if "H_COL_MIN" in params else None)
 
 
 def vehicle_kind(vehicle_type: str | None, frame_class: float | int | None = None) -> str:

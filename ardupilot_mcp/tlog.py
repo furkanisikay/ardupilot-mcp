@@ -271,7 +271,7 @@ def parse_tlog(path: str) -> FlightLog:
 
     # The firmware banner names the vehicle (as in an onboard log); else the heartbeat type.
     fw, vehicle = _extract_firmware(FlightLog(messages={"MSG": out.get("MSG", [])}))
-    frame_class = params.get("FRAME_CLASS")
+    frame_class = meta.frame_class(params)
     kind = (
         meta.vehicle_kind(vehicle, frame_class) if vehicle else _HEARTBEAT_KIND.get(vehicle_type, "unknown")
     )

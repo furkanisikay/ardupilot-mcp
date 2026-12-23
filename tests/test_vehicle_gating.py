@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ardupilot_mcp.ardupilot_meta import vehicle_kind
+from ardupilot_mcp.ardupilot_meta import frame_class, vehicle_kind
 from ardupilot_mcp.checks.attitude import AttitudeTrackingCheck
 from ardupilot_mcp.checks.motors import MotorsCheck
 from ardupilot_mcp.model import CheckStatus
@@ -18,6 +18,13 @@ def test_vehicle_kind_detection():
     assert vehicle_kind("Rover") == "rover"
     assert vehicle_kind("ArduSub") == "sub"
     assert vehicle_kind(None) == "unknown"
+
+
+def test_helicopter_from_before_frame_class_is_known_by_its_parameters():
+    # Forum log 17026_0 (APM:Copter V3.4.6-heli): no FRAME_CLASS, so it was judged as a multirotor.
+    assert vehicle_kind("ArduCopter", frame_class({"H_COL_MIN": 1250.0})) == "heli"
+    assert vehicle_kind("ArduCopter", frame_class({"MOT_SPIN_MIN": 0.15})) == "copter"
+    assert vehicle_kind("ArduCopter", frame_class({"FRAME_CLASS": 1.0, "H_COL_MIN": 1250.0})) == "copter"
 
 
 def _rcou_log(kind):

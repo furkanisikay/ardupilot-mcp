@@ -1020,7 +1020,7 @@ def test_copter_velocity_loop_needs_enough_windows():
     assert AttitudeTrackingCheck().run(_velocity_copter(1.4, seconds=80.0)) == []
 
 
-def _output_log(jump, *, seconds=60, hz=10.0, vehicle="copter"):
+def _output_log(jump, *, seconds=60, hz=10.0, vehicle="copter", hover=None, parm=()):
     n = int(seconds * hz)
     zero = [0.0] * n
     out = [jump * (1 if int(i * 10 / hz) % 2 else -1) for i in range(n)]
@@ -1034,17 +1034,48 @@ def _output_log(jump, *, seconds=60, hz=10.0, vehicle="copter"):
             ),
         ),
         "EV": [{"TimeUS": 0, "Id": 10}],
+        "PARM": [{"TimeUS": 0, "Name": k, "Value": v, "Default": d} for k, v, d in parm],
     }
-    log = make_flight_log(msgs, vehicle_kind=vehicle)
-    return [
-        (f.title, f.severity) for f in AttitudeTrackingCheck().run(log) if f.title.startswith(NOISE_TITLE)
+    if hover is not None:
+        msgs["CTUN"] = build_series(0.0, 10.0, ThO=[hover] * (seconds * 10))
+    log = make_flight_log(msgs, vehicle_kind=vehicle, params={k: v for k, v, _ in parm})
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith(NOISE_TITLE)]
+
+
+def _noise_titles(*args, **kw):
+    return [(f.title, f.severity) for f in _output_log(*args, **kw)]
+
+
+def test_a_smaller_oscillation_counts_on_a_copter_that_hovers_on_little_throttle():
+    # Forum log 130915_0: 4% of full output, a third of the 13% throttle it hovers on.
+    (f,) = _output_log(0.045, hover=0.13)
+    assert f.severity is Severity.WARN and "hovers on 13% throttle" in f.explanation
+    assert _output_log(0.045, hover=0.30) == []  # the same jump on a normal hover (143210_0)
+    assert _output_log(0.012, hover=0.03) == []  # a third of next to nothing
+    assert _output_log(0.045, hover=130.0) == []  # not a share of full output
+    assert _output_log(0.045, hover=0.13, vehicle="heli") == []  # its roll output tilts the rotor
+    (f,) = _output_log(0.07, hover=0.5)
+    assert "hovers on" not in f.explanation
+
+
+def test_an_oscillation_names_rate_gains_left_at_the_firmware_defaults():
+    rates = [
+        (f"ATC_RAT_{a}_{t}", v, v)
+        for a in ("RLL", "PIT")
+        for t, v in zip("PID", (0.135, 0.135, 0.0036), strict=True)
     ]
+    (f,) = _output_log(0.07, parm=rates)
+    assert "still the firmware defaults (ATC_RAT_RLL_P 0.135)" in f.explanation
+    (f,) = _output_log(0.07, parm=[("ATC_RAT_RLL_P", 0.08, 0.135), *rates[1:]])
+    assert "firmware defaults" not in f.explanation
+    (f,) = _output_log(0.07, parm=rates[:3])  # the pitch defaults are not logged
+    assert "firmware defaults" not in f.explanation
 
 
 def test_an_output_that_oscillates_all_flight_is_a_warning():
     # Forum logs 143061_0 and 132194_0: 6-7% of full output from sample to sample, then the ESCs cut out.
-    assert _output_log(0.07) == [(f"{NOISE_TITLE} (roll)", Severity.WARN)]
-    assert _output_log(0.07, hz=400.0) == [
+    assert _noise_titles(0.07) == [(f"{NOISE_TITLE} (roll)", Severity.WARN)]
+    assert _noise_titles(0.07, hz=400.0) == [
         (f"{NOISE_TITLE} (roll)", Severity.WARN)
     ]  # same at a high logging rate
 

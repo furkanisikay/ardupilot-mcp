@@ -135,6 +135,22 @@ def test_log_opening_with_the_refused_arming_persistence_arms_after_the_pause():
     assert log.armed_intervals() == [(pytest.approx(31.8), 61.0)]
 
 
+def test_a_plane_arms_at_its_throttle_armed_message_when_the_event_is_lost():
+    # Forum 106024_0 (ArduPlane 4.4): bench time on a small supply, "Throttle armed" at 296.7 s, no event.
+    att = build_series(0.0, 10.0, Roll=[0.0] * 600)
+    disarm = {"TimeUS": 50_000_000, "ArmState": 0}
+    said = [{"TimeUS": 30_000_000, "Message": "Throttle armed"}]
+    late = [{"TimeUS": 55_000_000, "Message": "Throttle armed"}]
+    log = make_flight_log({"ATT": att, "MSG": said, "ARM": [disarm]}, vehicle_kind="plane")
+    assert log.armed_intervals() == [(30.0, 50.0)]
+    # Said only after the disarm: that arm is another flight's, this one still opened armed.
+    log = make_flight_log({"ATT": att, "MSG": late, "ARM": [disarm]}, vehicle_kind="plane")
+    assert log.armed_intervals() == [(0.0, 50.0)]
+    # No record at all (forum 114913_0).
+    log = make_flight_log({"ATT": att, "MSG": said}, vehicle_kind="plane", params={"LOG_DISARMED": 0})
+    assert log.armed_intervals() == [(30.0, pytest.approx(59.9))]
+
+
 def test_an_arm_refusal_before_the_flight_shows_the_log_did_not_open_armed():
     # Forum 146609_0: "Arm: LAND mode not armable" at 1.3 s, no arm record, the flight from 19.3 s.
     att = build_series(0.0, 10.0, Roll=[0.0] * 300)

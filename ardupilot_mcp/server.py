@@ -493,7 +493,7 @@ def load_param_file(path: str, name_glob: str | None = None, firmware: str | Non
     )
     if not firmware:
         return result
-    kind = meta.vehicle_kind(firmware, all_params.get("FRAME_CLASS"))
+    kind = meta.vehicle_kind(firmware, meta.frame_class(all_params))
     result.metadata_url = docs.versioned_param_doc_url(firmware, kind)
     result = _document(result, firmware, kind)
     if result.metadata_version is None:

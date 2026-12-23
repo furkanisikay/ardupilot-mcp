@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (Copter): **a rate output that oscillates on a light copter is found**: the jump also counts from 30% of the hover throttle on,
+  not only from 6% of full output (forum logs 130915, 96277, 133017). The finding says so when the rate gains are still the firmware defaults.
 - `integrity`: **a recording that stops while the vehicle still flies as told is critical**: the autopilot lost its supply (or restarted)
   in the air, no crash cut the log (forum logs 146149, 133132, 142836 and eleven more). The finding is now dated at the end of the log.
   An incomplete copy of the file ends the same way, which the advice names first.
@@ -564,6 +566,9 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- A helicopter on old firmware without FRAME_CLASS (3.4.6) is judged as one, not as an underpowered multirotor (forum log 17026).
+- Plane and Rover: a flight whose arm event is missing starts at its "Throttle armed" message, so bench time before it no longer counts as
+  flight (seven forum logs, 106024, 82633 and 114913 among them).
 - `attitude`: **the advice for an oscillating rate loop fits its speed**. A slow one, in which the angle loop outruns the rate loop, gets
   a lower ATC_ANG_xxx_P: halving the rate P makes it grow (simulated over 9000 settings). A fast one gets P, I and D halved together. The
   frequency is now the true one also at 10 Hz of logging, read from the size of the angle.
