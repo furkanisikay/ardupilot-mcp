@@ -96,6 +96,8 @@ REST_JOLT_LOOKBACK_S = 3.0
 # to 3 s, so the jolt is looked for LANDED_JOLT_S either side. Design choice: of the 47 forum logs that end armed, four
 # end 78 s or more after flight: two landings (18 and 21 m/s^2, 101680_0 and 143955_0) and two hard ones (97 and 102).
 LANDED_JOLT_S = 6.0
+# Design choice: a vehicle that rests at more than this lean fell over, it did not land.
+FELL_OVER_DEG = 40.0
 REST_LABEL = "jolt before the vehicle lay still, armed, to the end of the log"
 
 
@@ -171,7 +173,10 @@ def ended_after_landing(log: FlightLog) -> bool:
     landed = float(t[flying][-1])
     touch = np.abs(t - landed) <= LANDED_JOLT_S
     jolt = np.abs(np.sqrt(x**2 + y**2 + z**2) - GRAVITY)[touch].max()
-    return end - landed >= REST_END_S and float(jolt) < STOP_JOLT_MS2
+    ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    lean = np.hypot(roll, pitch)[ta >= landed + 1.0]
+    upright = lean.size == 0 or float(np.median(lean)) < FELL_OVER_DEG
+    return upright and end - landed >= REST_END_S and float(jolt) < STOP_JOLT_MS2
 
 
 def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:

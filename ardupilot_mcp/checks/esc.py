@@ -66,7 +66,7 @@ HELI_RSC = 31  # SRV_Channel::k_heli_rsc, the main rotor's speed output
 NO_LIFT_THROTTLE, NO_LIFT_S, NO_LIFT_CLIMB_M, NO_LIFT_CURRENT_A = 0.6, 0.7, 0.7, 10.0
 # Past this tilt error the craft had tipped over before the current went: broken or stopped props, a pack thrown out
 # of its plug or an ESC giving up in the tumble. On 11 of the 14 logs the cut came first, or without a tumble.
-TUMBLED_DEG, TUMBLED_LOOKBACK_S = 50.0, 5.0
+TUMBLED_DEG, TUMBLED_LOOKBACK_S, TUMBLING_S = 50.0, 5.0, 1.0
 
 # --- a plane's forward motor ---------------------------------------------------------
 # Design choice: with the throttle (CTUN.ThO, percent) at FORWARD_THROTTLE or more without a break, the current stayed
@@ -385,7 +385,7 @@ def _lying_still(log: FlightLog, t: float) -> bool:
 
 def _held_up(log: FlightLog, t: float) -> bool:
     """Whether the vehicle never fell in the FALL_S (HELI_FALL_S) after ``t`` (False when no climb rate is logged)."""
-    tc, climb = log.series("QTUN", "CRt") if log.meta.vehicle_kind == "plane" else log.climb_rate()
+    tc, climb = log.series("QTUN" if log.meta.vehicle_kind == "plane" else "CTUN", "CRt")
     window = HELI_FALL_S if log.meta.vehicle_kind == "heli" else FALL_S
     after = climb[(tc >= t) & (tc <= t + window)]
     return after.size > 0 and float(after.min()) > -FALL_MS
@@ -399,7 +399,8 @@ def _tumbled_at(log: FlightLog, t: float) -> float | None:
     if flying is not None:
         over &= flying
     past = ta[over & (ta >= t - TUMBLED_LOOKBACK_S)]
-    return float(past[0]) if past.size else None
+    # A lean it had recovered from (a flip, a gust) is another event.
+    return float(past[0]) if past.size and past[-1] >= t - TUMBLING_S else None
 
 
 def _no_lift(log: FlightLog) -> list[Finding]:

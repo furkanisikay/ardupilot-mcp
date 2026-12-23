@@ -317,19 +317,13 @@ def test_a_later_flight_whose_arm_was_not_logged_is_an_armed_interval():
     assert ground.armed_intervals() == [(0.0, 20.0)]  # nothing took off before the second disarm
 
 
-def test_the_climb_rate_is_in_metres_per_second_before_and_since_4_7():
-    # ArduCopter/Log.cpp: CTUN.CRt is an int16 in cm/s up to 4.6 and a float in m/s from 4.7.
-    def rate(version, value):
-        log = make_flight_log({"CTUN": build_series(0.0, 10.0, CRt=[value] * 3)}, vehicle_kind="copter")
-        log.meta.firmware_version = version
-        return log.climb_rate()[1].tolist()
-
-    assert (
-        rate("ArduCopter V4.6.3", -150.0)
-        == rate("ArduCopter V4.7.0", -1.5)
-        == rate(None, -150.0)
-        == [-1.5] * 3
-    )
+def test_a_plane_log_without_events_uses_its_flying_flag_for_a_later_arm():
+    # Forum log 21768_0 (Plane 3.8): disarms at 19 s and 51 s, then a flight that ends with the third disarm.
+    arm = [{"TimeUS": int(t * 1e6), "ArmState": 0} for t in (19, 51, 477)]
+    stat = build_series(0.0, 1.0, isFlying=[0.0] * 85 + [1.0] * 390 + [0.0] * 5)
+    att = build_series(0.0, 1.0, Roll=[0.0] * 480)
+    log = make_flight_log({"ATT": att, "ARM": arm, "STAT": stat}, vehicle_kind="plane")
+    assert log.armed_intervals() == [(0.0, 19.0), (85.0, 477.0)]
 
 
 def _rates(scale: float, *, imu_rest_s: float = 0.0):

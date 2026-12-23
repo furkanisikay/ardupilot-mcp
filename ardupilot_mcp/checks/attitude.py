@@ -310,6 +310,8 @@ STALL_DROP_S = 3.0
 # more up, the vehicle then flew on for RECOVERED_FLIGHT_S, and in the last RECOVERED_LEVEL_S before it landed it
 # leaned RECOVERED_LEAN_DEG at most. Of the 74 forum logs with an attitude CRITICAL four do (108252_0, 128317_0,
 # 142285_0, 145765_0); none is a labelled crash, and the crashes without an impact on record end leaning 40 deg or more.
+# Design choice: a plane that sank faster than this over its last 2 s did not land, it fell.
+RECOVERED_SINK_MS = 5.0
 RECOVERED_FLIGHT_S = 10.0
 RECOVERED_LEVEL_S = 3.0
 RECOVERED_LEAN_DEG = 30.0
@@ -379,12 +381,22 @@ class AttitudeTrackingCheck(Check):
         if not losses or flying is None or not log.has("BARO") or not flying.any():
             return None
         end = losses[-1].end_s
+        # That flight's own landing: a later flight in the log says nothing about how this one ended.
+        over = next((b for a, b in log.armed_intervals() if a <= end <= b), float(times[-1]))
+        flying &= times <= over
+        if not flying.any():
+            return None
         landed = float(times[flying][-1])
         height = _held(log, "BARO", "Alt", np.array([end]), min(log.instances("BARO"), default=None))[0]
         roll, pitch = (_held(log, "ATT", f, times) for f in ("Roll", "Pitch"))
         last = flying & (times > landed - RECOVERED_LEVEL_S)
         level = np.nanmax(np.hypot(roll, pitch)[last]) <= RECOVERED_LEAN_DEG
-        return end if height >= STALL_MIN_HEIGHT_M and landed - end >= RECOVERED_FLIGHT_S and level else None
+        down = _held(
+            log, "BARO", "Alt", np.array([landed - 2.0, landed]), min(log.instances("BARO"), default=None)
+        )
+        hard = float(down[0] - down[1]) > 2.0 * RECOVERED_SINK_MS
+        flew_on = height >= STALL_MIN_HEIGHT_M and landed - end >= RECOVERED_FLIGHT_S
+        return end if flew_on and level and not hard else None
 
     def _multirotor_findings(self, log: FlightLog) -> list[Finding]:
         """Copter/heli: one lean (thrust-vector) finding and one heading finding."""
@@ -501,11 +513,20 @@ class AttitudeTrackingCheck(Check):
         if not tg.size or not t.size:
             return abs_err
         vtol = log.mode_mask(times, PLANE_Q_MODES)
+        tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+        armed = [a for a, _ in log.armed_intervals()]
         for iv in intervals_above(times, np.where(vtol, abs_err, 0.0), WARN_DEG, STANDING_MIN_S):
             during = (t >= iv.start_s) & (t <= iv.end_s)
             moving = speed[(tg >= iv.start_s) & (tg <= iv.end_s)]
             if not during.any() or not moving.size or moving.max() >= STANDING_MAX_MS:
                 continue
+            arm = max((a for a in armed if a <= iv.start_s), default=None)
+            if (
+                arm is not None
+                and tb.size
+                and np.ptp(np.interp([arm, iv.start_s], tb, alt)) >= STALL_MIN_HEIGHT_M
+            ):
+                continue  # it hovers
             turned = (
                 np.hypot(roll[during] - roll[during][0], pitch[during] - pitch[during][0]) > STANDING_MAX_DEG
             )
@@ -1192,6 +1213,11 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
         "not producing its thrust: a failed motor, ESC or propeller, or a loose or twisted motor mount. Copter's own "
         "thrust-loss check stops judging past 30 deg of attitude error, so it does not report a loss this sudden."
     )
+    if peak < spin_max - CORNER_FULL_MARGIN:
+        text += (
+            f" Motor {k + 1} was not at full output yet: a motor {opp_txt} that kept pushing at its minimum command, such as a "
+            "stuck ESC, turns the craft the same way, so check both."
+        )
     samples = {
         "corner_motor": float(k + 1),
         "corner_start_s": round(first, 2),

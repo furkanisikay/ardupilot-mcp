@@ -30,7 +30,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .thrust_loss import motor_channel
+from .thrust_loss import SPIN_MAX_DEFAULT, SPIN_MIN_DEFAULT, motor_channel, motor_prefix, pwm_range
 from .util import make_finding
 
 # AP_InternalError::error_t bit -> name (AP_InternalError.h, Copter-4.6.3).
@@ -314,7 +314,14 @@ def _outputs_frozen(log: FlightLog, mask: int) -> Finding | None:
     if t1 - t0 < FROZEN_S or np.count_nonzero((t >= t0) & (t <= t1)) < FROZEN_RECORDS:
         return None
     # Full correction pins the outputs at the ends of their range, and they stand still for that reason.
-    pinned = (pwm[:, at] >= pwm[:, held].max() - 5) | (pwm[:, at] <= pwm[:, held].min() + 5)
+    low, high = pwm_range(log)
+    spin_min, spin_max = (
+        log.params.get(motor_prefix(log) + f"SPIN_{end}", default)
+        for end, default in (("MIN", SPIN_MIN_DEFAULT), ("MAX", SPIN_MAX_DEFAULT))
+    )
+    pinned = (pwm[:, at] >= low + spin_max * (high - low) - 5) | (
+        pwm[:, at] <= low + spin_min * (high - low) + 5
+    )
     if pinned.any() and not names:
         return None
     return make_finding(

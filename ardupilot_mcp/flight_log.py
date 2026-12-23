@@ -621,13 +621,6 @@ class FlightLog:
         """A ground station's telemetry log: a missing message or a gap is the link, not the vehicle."""
         return self.meta.source == "tlog"
 
-    def climb_rate(self) -> tuple[np.ndarray, np.ndarray]:
-        """(times, climb rate in m/s) from Copter's CTUN.CRt: cm/s before 4.7, m/s since (ArduCopter/Log.cpp)."""
-        t, climb = self.series("CTUN", "CRt")
-        m = re.search(r"V(\d+)\.(\d+)", self.meta.firmware_version or "")
-        in_ms = m is not None and (int(m[1]), int(m[2])) >= (4, 7)
-        return t, climb if in_ms else climb / 100.0
-
     @property
     def arming_complete(self) -> bool:
         """True when every arm of the vehicle in this log must have left a record.
@@ -738,6 +731,9 @@ class FlightLog:
             and _is_number(r.get("timestamp"))
             and opened < float(r["timestamp"]) < first_disarm
         ]
+        if not flight and not self.has("EV"):  # Plane before 4.0 logs no events
+            t, up = self.series("STAT", "isFlying")
+            flight = t[(up > 0) & (t > opened) & (t < first_disarm)].tolist()
         if not flight:
             return 0.0 if since is None else None
         t = self.times("ATT")

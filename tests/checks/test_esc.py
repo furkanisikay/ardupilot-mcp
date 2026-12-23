@@ -188,7 +188,7 @@ def test_a_low_current_that_is_not_a_stopped_forward_motor():
 def test_a_craft_that_does_not_fall_kept_its_motors():
     # Forum log 125755_0: a fuel cell carried the load, so the battery current fell to nothing in a hover.
     log = _flight([8.5] * 150 + [0.2] * 150, [14.9] * N, [1300] * N)
-    for climb, expected in ((-50.0, 0), (-500.0, 1)):
+    for climb, expected in ((-0.5, 0), (-5.0, 1)):
         ctun = build_series(0.0, 10.0, CRt=[0.0] * 150 + [climb] * 150)
         msgs = {m: log.get(m) for m in ("BAT", "RCOU", "EV")} | {"CTUN": ctun}
         assert len(EscCheck().run(make_flight_log(msgs, params=PARAMS, vehicle_kind="copter"))) == expected
@@ -215,7 +215,7 @@ def test_a_helicopter_motor_that_stops_while_its_output_is_held():
         "BAT": build_series(0.0, 10.0, Volt=[42.3] * cut + [43.7] * cut, Curr=[17.0] * cut + [0.5] * cut),
         "RCOU": build_series(0.0, 10.0, C1=[1400.0] * n, C8=[1660.0] * n),
         "EV": [{"TimeUS": 0, "Id": 10}],
-        "CTUN": build_series(0.0, 10.0, CRt=[0.0] * (cut + 25) + [-400.0] * (cut - 25)),
+        "CTUN": build_series(0.0, 10.0, CRt=[0.0] * (cut + 25) + [-4.0] * (cut - 25)),
     }
     params = {
         "FRAME_CLASS": 6,

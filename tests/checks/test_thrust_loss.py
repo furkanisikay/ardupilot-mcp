@@ -25,7 +25,7 @@ def _flight(
     seconds: float = 3.0,
     thr_in: float = 1.5,
     thr_out: float = 1.0,
-    climb: float = -200.0,
+    climb: float = -2.0,
     des_roll: float = 9.7,
     roll: float = -5.0,
     msgs: list[tuple[float, str]] | None = None,
@@ -118,7 +118,7 @@ def test_shorter_than_a_second_is_ignored():
 
 
 def test_climbing_is_not_thrust_loss():
-    assert ThrustLossCheck().run(_flight(climb=150.0)) == []
+    assert ThrustLossCheck().run(_flight(climb=1.5)) == []
 
 
 def test_low_throttle_is_not_thrust_loss():
@@ -437,18 +437,40 @@ def test_a_detection_in_a_descent_that_even_motors_were_ending_is_a_warning():
         log = _flight(outputs, msgs=[(12.0, "Potential Thrust Loss (1)")], params={"MOT_PWM_MIN": 1000})
         ctun = log.get("CTUN")
         for r in ctun[200:]:
-            r["CRt"] = -800.0 + slows * (r["timestamp"] - 10.0)
+            r["CRt"] = -8.0 + slows * (r["timestamp"] - 10.0)
         msgs = {m: log.get(m) for m in ("RCOU", "ATT", "EV", "MSG")}
         [f] = ThrustLossCheck().run(
             make_flight_log({**msgs, "CTUN": ctun}, params=log.params, vehicle_kind="copter")
         )
         return f
 
-    even = (1900.0, 1880.0, 1900.0, 1890.0)
-    f = run(even, 300.0)
+    even = (1780.0, 1760.0, 1780.0, 1770.0)
+    f = run(even, 3.0)
     assert f.severity == Severity.WARN and "from 5.0 to 2.0 m/s" in f.explanation
-    assert run(even, 50.0).severity == Severity.CRITICAL  # still falling: not enough thrust
-    assert run(LOST_2, 300.0).severity == Severity.CRITICAL  # one motor far above the rest
+    assert run(even, 0.5).severity == Severity.CRITICAL  # still falling: not enough thrust
+    assert run(LOST_2, 3.0).severity == Severity.CRITICAL  # one motor far above the rest
+    # Every motor near full output: a dead one would not show in the outputs.
+    f = run((1950.0, 1930.0, 1950.0, 1940.0), 3.0)
+    assert f.severity == Severity.WARN and "no failed motor" not in f.title + f.explanation
+
+
+def test_a_motor_that_stands_in_the_esc_telemetry_is_a_thrust_loss_even_when_the_fall_slows():
+    from ardupilot_mcp.checks.thrust_loss import slowing_descent
+
+    log = _flight((1950.0, 1930.0, 1950.0, 1940.0))
+    ctun = [
+        r | {"CRt": -8.0 + 3.0 * (r["timestamp"] - 10.0)} if r["timestamp"] >= 10.0 else r
+        for r in log.get("CTUN")
+    ]
+    for dead_rpm, slowing in ((5000.0, True), (0.0, False)):
+        esc = [
+            r | {"Instance": i}
+            for i in range(4)
+            for r in build_series(0.0, 10.0, RPM=[dead_rpm if i == 1 else 5000.0] * 130)
+        ]
+        msgs = {m: log.get(m) for m in ("RCOU", "ATT", "EV")} | {"CTUN": ctun, "ESC": esc}
+        found = slowing_descent(make_flight_log(msgs, params=log.params, vehicle_kind="copter"), 12.0)
+        assert (found is not None) == slowing
 
 
 def test_a_calm_fall_is_judged_at_the_loss_of_attitude():

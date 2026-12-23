@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.health import HealthCheck, health_owns
+from ardupilot_mcp.checks.health import FROZEN_TITLE, HealthCheck, health_owns
 from ardupilot_mcp.checks.prearm import StartupMessagesCheck
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, make_flight_log
@@ -156,3 +156,22 @@ def test_outputs_pinned_by_full_correction_or_not_on_a_motor_are_not_frozen():
     assert len(found(mid)) == 1
     on_aux = {f"SERVO{n}_FUNCTION": 24.0 + n for n in range(9, 13)}  # motors 1-4 on outputs 9-12
     assert found(mid, **on_aux) == []
+
+
+def test_outputs_frozen_in_the_middle_of_a_calm_hover_are_reported():
+    # The held values are also the highest and lowest seen in flight; only the ends of the motor range excuse them.
+    n = 400
+    held = {"C1": 1620.0, "C2": 1430.0, "C3": 1500.0, "C4": 1510.0}
+    rcou = build_series(
+        0.0, 10.0, **{c: [v + (i % 3 - 1) for i in range(200)] + [v] * 200 for c, v in held.items()}
+    )
+    log = make_flight_log(
+        {
+            "RCOU": rcou,
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}],
+            "CTUN": build_series(0.0, 10.0, ThO=[0.4] * n, Alt=[20.0] * n),
+        },
+        params={"MOT_PWM_MIN": 1000, "MOT_PWM_MAX": 2000},
+        vehicle_kind="copter",
+    )
+    assert any(f.title == FROZEN_TITLE and f.severity == Severity.CRITICAL for f in HealthCheck().run(log))

@@ -302,3 +302,14 @@ def test_ekf_ratios_stored_as_whole_hundredths_are_scaled(tmp_path, monkeypatch)
     build_bin(p, [("XKF4", {"TimeUS": i * 100_000, "SV": 17, "FS": 3}) for i in range(20)])
     (first, *_) = parse_bin(p).get("XKF4")
     assert first["SV"] == pytest.approx(0.17) and first["FS"] == 3
+
+
+def test_copter_climb_rates_are_read_in_metres_per_second(tmp_path, monkeypatch):
+    # ArduCopter/Log.cpp: an int16 in cm/s, a float in m/s in later 4.7 builds; V4.7.0-dev logs have either.
+    from tests import synth_bin
+
+    for code, value in (("h", -150), ("f", -1.5)):
+        monkeypatch.setitem(synth_bin.FORMATS, "CTUN", (201, "Q" + code, ["TimeUS", "CRt"]))
+        p = str(tmp_path / f"{code}.bin")
+        build_bin(p, [("CTUN", {"TimeUS": i * 100_000, "CRt": value}) for i in range(20)])
+        assert parse_bin(p).get("CTUN")[0]["CRt"] == pytest.approx(-1.5)

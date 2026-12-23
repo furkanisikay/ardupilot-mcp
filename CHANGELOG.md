@@ -471,6 +471,14 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- Copter climb rates are read in m/s from the type the log stores them in, not from the version text: V4.7.0-dev logs carry
+  either unit and were read 100 times too large.
+- `flight_log`: a second flight of an old Plane log, which records no arming, is found from its flying flag (forum log 21768).
+- `power`: two packs that drop together under a doubled current are one load, not two loose connectors (forum log 90510), and
+  a drop that comes before the crash is reported ahead of a larger one during it.
+- `attitude`: a later flight in the same log no longer softens the loss of control that ended an earlier one.
+- `esc`, `health`, `events`: a lean the craft had recovered from does not explain a later power cut, outputs frozen in a calm
+  hover are reported, and a helicopter that autorotated down after its interlock went off is not a crash.
 - `forum_report`: the first finding, a CRITICAL and a finding that another one names as its cause are listed under Findings even
   when they hold for the whole flight; that section no longer says that nothing in it is the cause.
 - `motors`: the advice after a yaw spin no longer suggests FRAME_TYPE 18 without saying that it renumbers the motors.

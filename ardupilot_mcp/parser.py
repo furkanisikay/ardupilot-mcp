@@ -174,6 +174,9 @@ _NP_SCALE = {"c": 0.01, "C": 0.01, "e": 0.01, "E": 0.01, "L": 1e-7}
 # hundredths ("H", with FMTU's 1e-2 multiplier), where every release writes them as "c"
 # (libraries/AP_NavEKF3/LogStructure.h); pymavlink reads them 100 times too large.
 _EKF_RATIOS = {(m, f) for m in ("XKF4", "NKF4") for f in ("SV", "SP", "SH", "SM", "SVT")}
+# Copter's climb rates are an int16 ("h") in cm/s with a multiplier only the unit table knows, and a float in m/s in
+# later 4.7 builds (ArduCopter/Log.cpp): read as m/s in both.
+_CLIMB_RATES = {("CTUN", "CRt"), ("CTUN", "DCRt")}
 # Bound the temporary (rows x bytes) gather index to ~32 MB per chunk.
 _GATHER_BYTES = 4_000_000
 
@@ -225,7 +228,9 @@ def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int]:
             v = arr[col]
             if ch in _NP_SCALE:
                 v = v.astype(np.float64) * _NP_SCALE[ch]
-            elif ch == "H" and (fmt.name, col) in _EKF_RATIOS:
+            elif (ch == "H" and (fmt.name, col) in _EKF_RATIOS) or (
+                ch == "h" and (fmt.name, col) in _CLIMB_RATES
+            ):
                 v = v.astype(np.float64) * 0.01
             elif ch in "nNZ":
                 v = np.array([_cstr(x) for x in v], dtype=object)

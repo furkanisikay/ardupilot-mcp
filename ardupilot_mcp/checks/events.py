@@ -78,6 +78,8 @@ LAND_EVENT_WINDOW_S = 5.0
 # Design choice: a vehicle whose barometric height moved by less than STOOD_ALT_M from STOOD_BEFORE_S before its motors
 # stopped to STOOD_AFTER_S after, under DISARM_MIN_HEIGHT_M, stood on the ground, whatever the land detector says; a fall covers 4 m in the first second.
 STOOD_BEFORE_S, STOOD_AFTER_S, STOOD_ALT_M = 3.0, 3.0, 0.7
+# Design choice: a helicopter whose sink stays under this over every second after its interlock went off autorotated.
+GLIDE_MS = 12.0
 # Design choice: a commanded disarm brought the vehicle down when it was this high above the place it armed at,
 # its lean error had stayed under ArduCopter's 15 deg "controlled" limit (THRUST_LOSS_CHECK_ANGLE_DEVIATION_CD)
 # for CONTROLLED_S, and it then fell DISARM_FALL_M (or the log ends before DISARM_FALL_S is over).
@@ -124,6 +126,13 @@ def _dropped_from_control(log: FlightLog, t: float) -> tuple[float, float] | Non
             break
         end = float(tb[i])
     return height, end
+
+
+def _fastest_sink(log: FlightLog, start: float, end: float) -> float:
+    """The largest barometric height lost in one second between ``start`` and ``end``, m/s."""
+    tb, alt = log.series("BARO", "Alt", 0 if log.instances("BARO") else None)
+    at = np.arange(start, end, 0.1)
+    return float(np.max(np.interp(at, tb, alt) - np.interp(at + 1.0, tb, alt), initial=0.0))
 
 
 @register_check
@@ -185,9 +194,16 @@ class EventsCheck(Check):
         stops = [(a, b) for a, b in log.interlock_stops() if _airborne_at(log, a)]
         if not stops:
             return []
-        drops = [(t, d) for t, _ in stops if (d := _dropped_from_control(log, t)) is not None]
-        on_stick = stick_arm_switch(log.params, INTERLOCK_AUX)
         heli = log.meta.vehicle_kind == "heli"
+        drops = [
+            (t, d)
+            for t, _ in stops
+            if (d := _dropped_from_control(log, t)) is not None
+            and not (
+                heli and _fastest_sink(log, t, d[1]) < GLIDE_MS
+            )  # an autorotation came down in one piece
+        ]
+        on_stick = stick_arm_switch(log.params, INTERLOCK_AUX)
         msg = (
             f"The motor interlock went off at t={', '.join(f'{a:.1f}' for a, _ in stops)}s (EV "
             "MOTORS_INTERLOCK_DISABLED) while the vehicle was armed and flying, so the "

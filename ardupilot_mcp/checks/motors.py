@@ -470,11 +470,18 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
         & (np.abs(demand_s) >= YAW_REV_MIN_DPS)
         & (np.sign(out_s) == np.sign(demand_s))
     )
+    # STAT.isFlying starts with the lift throttle, seconds before a QuadPlane eased up leaves the ground, so there one
+    # flight that spins right after takeoff is enough and the others may do it later (20896_0).
+    plane = log.meta.vehicle_kind == "plane"
     spins = []
     for flight in flights:
         hit = None
         for iv in intervals_above(t, against.astype(float), 0.5, YAW_REV_MIN_S):
-            if flight.start_s <= iv.start_s <= flight.start_s + YAW_REV_TAKEOFF_S:
+            if (
+                flight.start_s
+                <= iv.start_s
+                <= (flight.end_s if plane else flight.start_s + YAW_REV_TAKEOFF_S)
+            ):
                 window = (t >= iv.start_s) & (t <= iv.end_s)
                 peak = float(np.max(np.abs(rate[window])))
                 lasting = (
@@ -486,7 +493,7 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
         if hit is None:
             return None
         spins.append(hit)
-    if not spins:
+    if not spins or min(s[0] for s in spins) > YAW_REV_TAKEOFF_S:
         return None
     first = spins[0][1]
     peak = max(s[2] for s in spins)
@@ -688,7 +695,7 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
     flying, armed = log.flying_mask(t), log.armed_intervals()
     if t.size == 0 or tb.size == 0 or flying is None or not armed:
         return None
-    tc, climb = log.climb_rate()
+    tc, climb = log.series("CTUN", "CRt")
     if tc.size == 0:
         return None
     climb = np.interp(t, tc, climb)

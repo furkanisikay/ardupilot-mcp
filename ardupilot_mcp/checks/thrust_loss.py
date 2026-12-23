@@ -97,7 +97,8 @@ H_RSC_RUNUP_DEFAULT_S = 10.0
 # AP_MotorsMatrix::check_for_failed_motor calls the thrust balanced while the highest output is at most BALANCED times
 # the mean. Design choice: with that, a sink that shrank by SLOWING_MS in the second before the detection shows more
 # thrust than weight: 104106_0 went from 8.0 to 2.3 m/s; at the other detections it shrank by 1.2 m/s at most.
-BALANCED, SLOWING_MS = 1.25, 2.0
+# ROOM_LEFT: 1 / BALANCED, the mean output above which no motor can stand out by that ratio. STANDS_RPM: design choice.
+BALANCED, SLOWING_MS, ROOM_LEFT, STANDS_RPM = 1.25, 2.0, 0.8, 0.25
 # Design choice: a fall out of a calm hover straight at one motor (CALM_COS), whose output had risen by CALM_RISE to
 # CALM_FULL while the rate controller pushed the other way (CALM_OUT), when CALM_FROM_S to CALM_TO_S before the tilt
 # error passed CALM_TILT_DEG it was under CALM_ERR_DEG and the rate output moved by CALM_SWING at most. It is for the
@@ -211,13 +212,13 @@ def undriven_spans(log: FlightLog) -> list[tuple[float, float]]:
     return log.motor_stops() + [(a, b + runup) for a, b in log.interlock_stops()]
 
 
-def slowing_descent(log: FlightLog, ts: float) -> tuple[float, float, float] | None:
-    """(sink before, sink then, thrust balance) when the thrust at a detection at ``ts`` was even and beat the weight.
+def slowing_descent(log: FlightLog, ts: float) -> tuple[float, float, float, bool] | None:
+    """(sink before, sink then, thrust balance, all near full output) when the thrust at a detection at ``ts`` was even and beat the weight.
 
     The firmware's check asks only whether the craft sinks, not whether the sink grows.
     """
     n = len(frame_geometry(log) or [])
-    tc, climb = log.climb_rate()
+    tc, climb = log.series("CTUN", "CRt")
     if not n or tc.size < 2 or not tc[0] <= ts - 1.0 or not log.has("RCOU"):
         return None
     was, now = (-float(np.interp(x, tc, climb)) for x in (ts - 1.0, ts))
@@ -230,7 +231,20 @@ def slowing_descent(log: FlightLog, ts: float) -> tuple[float, float, float] | N
             return None
         out.append(float(np.mean(last - pmin)) / (pmax - pmin))
     balance = max(out) / max(float(np.mean(out)), 1e-6)
-    return (was, now, balance) if was - now >= SLOWING_MS and balance <= BALANCED else None
+    if was - now < SLOWING_MS or balance > BALANCED or _one_motor_stands(log, ts):
+        return None
+    return was, now, balance, float(np.mean(out)) > ROOM_LEFT
+
+
+def _one_motor_stands(log: FlightLog, ts: float) -> bool:
+    """Whether the ESC telemetry shows a motor turning at under STANDS_RPM of the median of all in the second before ``ts``."""
+    speeds = []
+    for inst in log.instances("ESC"):
+        t, rpm = log.series("ESC", "RPM", inst)
+        last = rpm[(t >= ts - 1.0) & (t <= ts)]
+        if last.size:
+            speeds.append(float(np.median(last)))
+    return len(speeds) > 2 and min(speeds) < STANDS_RPM * float(np.median(speeds))
 
 
 def configured_channel(log: FlightLog, motor: int) -> str | None:
@@ -483,6 +497,7 @@ class ThrustLossCheck(Check):
         named = [] if heli else fw["motors"]
         slowing = [s for t in fw["times"] if (s := slowing_descent(log, t)) is not None]
         even = bool(slowing) and len(slowing) == len(fw["times"])
+        full = even and any(s[3] for s in slowing)  # then even outputs tell nothing about a dead motor
         motor_txt = f" on motor {', '.join(str(m) for m in named)}" if named else ""
         wired = {m: configured_channel(log, m) for m in named}
         outputs = ", ".join(f"motor {m} = output {c}" for m, c in wired.items() if c)
@@ -510,7 +525,13 @@ class ThrustLossCheck(Check):
                 else "the check does not ask whether the sink grows. Here it was shrinking, from "
                 f"{slowing[0][0]:.1f} to {slowing[0][1]:.1f} m/s within the second before (CTUN.CRt), with the outputs "
                 f"even (the highest {slowing[0][2]:.2f} times the mean; the firmware calls up to {BALANCED} balanced). The "
-                "motors gave more than the craft's weight, so this is no failed motor: look at what made it fall."
+                "motors gave more than the craft's weight"
+                + (
+                    ". With all of them near full output the outputs cannot show whether one gave no thrust, so check the "
+                    "motor the message names and look at what made the craft fall."
+                    if full
+                    else ", so this is no failed motor: look at what made it fall."
+                )
             )
             + (f" Wiring from SERVOn_FUNCTION: {outputs}." if outputs else "")
             + (
@@ -538,10 +559,18 @@ class ThrustLossCheck(Check):
         return make_finding(
             self.id,
             Severity.WARN if even else Severity.CRITICAL,
-            "Thrust-loss warning in a descent, no failed motor" if even else f"Thrust loss{motor_txt}",
+            (
+                "Thrust-loss warning in a descent at full output"
+                if full
+                else "Thrust-loss warning in a descent, no failed motor"
+            )
+            if even
+            else f"Thrust loss{motor_txt}",
             explanation,
             recommendation="Find what stopped the rotor's drive or its collective before flying again."
             if heli
+            else "Find what made the craft fall, and check the motor the message names, its ESC and its propeller."
+            if full
             else "Find what made the craft fall; no motor needs to be replaced for this message."
             if even
             else (

@@ -45,6 +45,8 @@ DROP_THROTTLE_RISE = 0.3
 # Design choice: a pack whose median voltage from this long after its lowest point is above the low level only sagged
 # (116493_0: 30.4 V at 93 A, then 36.5 V for an hour).
 RECOVERED_AFTER_S = 30.0
+# Design choice: two packs whose voltage steps start within this long of each other fell to one load (90510_0).
+TOGETHER_S = 0.2
 # A pack that gives way on a tumbling vehicle did not start the upset. Design choice: roll or pitch was more than
 # DROP_TILT_DEG off its target within DROP_TILT_S before the step (consequences.py also asks for the loss of control).
 DROP_TILT_DEG, DROP_TILT_S = 60.0, 5.0
@@ -164,6 +166,7 @@ class PowerCheck(Check):
                         f.title += f" (battery {inst + 1})"
                         f.evidence.samples["battery_instance"] = inst
                     findings.append(f)
+        _packs_fell_together(findings)
         findings.extend(self._vcc_findings(log))
         return findings
 
@@ -596,7 +599,10 @@ class PowerCheck(Check):
         post_lo = np.searchsorted(times, times, side="right")
         post_hi = np.searchsorted(times, times + 1.0, side="right")
         worst_i = -1
-        for i in sorted((int(j) for j in steps), key=lambda j: float(drops[j - 1]), reverse=True):
+        # The first step past DROP_CRIT_V goes before a larger one later: that one may come from the crash it caused.
+        order = [int(j) for j in steps if drops[j - 1] > DROP_CRIT_V]
+        order += sorted((int(j) for j in steps), key=lambda j: float(drops[j - 1]), reverse=True)
+        for i in order:
             lo, hi = int(post_lo[i]), int(post_hi[i])
             if hi > lo and float(np.max(volts[lo:hi])) >= float(volts[i - 1]) - drops[i - 1] / 2.0:
                 continue
@@ -638,6 +644,7 @@ class PowerCheck(Check):
                 message_types=[src],
                 samples={
                     "drop_volt": round(worst_drop, 2),
+                    **_load_step(log, src, inst, worst_t0),
                     "lean_error_before_deg": round(_lean_error_before(log, worst_t0)),
                     "drop_dt_s": round(worst_dt, 4),
                     "drop_threshold_volt": DROP_WARN_V,
@@ -721,6 +728,39 @@ def _ended_tumbling(log: FlightLog) -> bool:
     last = t > (t[-1] - TUMBLE_S if t.size else 0.0)
     lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)[last]
     return bool((lean_err > TUMBLE_LEAN_DEG).any())
+
+
+def _load_step(log: FlightLog, src: str, inst: int, t0: float) -> dict[str, float]:
+    """Median current in the second before the step at ``t0`` and the highest in the half second after it."""
+    t, amps = log.series(src, "Curr", inst)
+    before, after = amps[(t > t0 - 1.0) & (t <= t0)], amps[(t > t0) & (t <= t0 + 0.5)]
+    if not before.size or not after.size:
+        return {}
+    return {
+        "current_before_a": round(float(np.median(before)), 1),
+        "current_after_a": round(float(after.max()), 1),
+    }
+
+
+def _packs_fell_together(findings: list[Finding]) -> None:
+    """Two separate packs that step down at once while their currents double carry a load; no connector does that."""
+    drops = [
+        f
+        for f in findings
+        if f.title.startswith("Sudden voltage drop")
+        and f.evidence.samples.get("current_after_a", 0.0)
+        >= max(2.0 * f.evidence.samples.get("current_before_a", 0.0), HIGH_CURRENT_A)
+    ]
+    starts = [f.evidence.time_start_s or 0.0 for f in drops]
+    if len(drops) < 2 or max(starts) - min(starts) > TOGETHER_S:
+        return
+    for f in drops:
+        f.severity = Severity.WARN
+        f.explanation += (
+            f" The other pack fell in the same instant and both currents rose (this one from "
+            f"{f.evidence.samples['current_before_a']:.0f} to {f.evidence.samples['current_after_a']:.0f} A): two packs do "
+            "not lose a connector or a cell at once, so a sudden load, such as motors at full output or a stalled one, did it."
+        )
 
 
 def _lean_error_before(log: FlightLog, t0: float) -> float:
