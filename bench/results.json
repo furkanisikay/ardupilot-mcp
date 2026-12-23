@@ -2,8 +2,8 @@
  "summary": {
   "logs": 118,
   "scored": 103,
-  "top1_hits": 87,
-  "top3_hits": 93,
+  "top1_hits": 88,
+  "top3_hits": 94,
   "logs_with_false_critical": 35,
   "false_criticals_total": 53,
   "false_criticals_by_check": {
@@ -23,11 +23,11 @@
   "false_criticals_before_impact": 47,
   "false_criticals_explained": 32,
   "cause_scored": 98,
-  "cause_top1": 76,
-  "cause_top3": 80,
+  "cause_top1": 78,
+  "cause_top3": 82,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "7b25ccf"
+   "revision": "bac51f9"
   },
   "unavailable": [
    "144203_1",
@@ -1380,15 +1380,15 @@
     "attitude",
     "motors"
    ],
-   "top_check": "attitude",
+   "top_check": "motors",
    "hit": true,
    "top3": true,
-   "onset_check": "attitude",
+   "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "141765_0",
@@ -2162,15 +2162,15 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "timing",
-   "hit": false,
-   "top3": false,
-   "onset_check": "timing",
+   "top_check": "motors",
+   "hit": true,
+   "top3": true,
+   "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "137474_0",
