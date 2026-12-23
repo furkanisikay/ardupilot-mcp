@@ -53,6 +53,80 @@ CLIP_EPISODE_GAP_S = 5.0
 CLIP_STEADY_EPISODES = 3
 CLIP_STEADY_SPAN_S = 8.0
 
+# A helicopter that holds its height with a collective running from one end of its travel to the other and back. Design
+# choice: the 10th to 90th percentile of CTUN.ThO spans COLLECTIVE_SWING of the travel over COLLECTIVE_WINDOW_S while it
+# crosses the middle COLLECTIVE_CROSSINGS times, for COLLECTIVE_FOR_S, in a mode that holds the height. Of the four forum helicopters with such a flight 145101_0 (a failed bearing in the rotor head)
+# spans 0.8-1.0 with 14-21 crossings from 13 s before the crash; the others move 0.03-0.04 as a rule and up to 0.67 in
+# a climb or a descent, which crosses the middle once.
+COLLECTIVE_SWING, COLLECTIVE_WINDOW_S, COLLECTIVE_CROSSINGS, COLLECTIVE_FOR_S = 0.5, 3.0, 6, 3.0
+COLLECTIVE_BEFORE_S = 10.0
+COLLECTIVE_SWING_TITLE = "Collective swings end to end while holding height"
+
+
+def _collective_swing_finding(log: FlightLog) -> Finding | None:
+    """Helicopter: the collective runs from end to end in a mode that holds the height."""
+    from .attitude import ALTITUDE_MODES
+
+    if log.meta.vehicle_kind != "heli" or "ThO" not in log.fields("CTUN"):
+        return None
+    t, out = log.series("CTUN", "ThO")
+    flying = log.flying_mask(t)
+    if not t.size or flying is None:
+        return None
+    use = flying & log.mode_mask(t, ALTITUDE_MODES) & np.isfinite(out)
+    t, out = t[use], out[use]
+    windows = []
+    for a in np.arange(t[0], t[-1] - COLLECTIVE_WINDOW_S, 1.0) if t.size else []:
+        part = out[(t >= a) & (t < a + COLLECTIVE_WINDOW_S)]
+        if part.size < 3 * COLLECTIVE_CROSSINGS:
+            continue
+        low, high = np.percentile(part, [10, 90])
+        crossings = np.count_nonzero(np.diff(part > (low + high) / 2))
+        windows.append((a, high - low >= COLLECTIVE_SWING and crossings >= COLLECTIVE_CROSSINGS))
+    if not windows:
+        return None
+    starts, swings = (np.array(x, dtype=float) for x in zip(*windows, strict=True))
+    run = next(iter(intervals_above(starts, swings, 0.5, COLLECTIVE_FOR_S)), None)
+    if run is None:
+        return None
+    a, b = float(run.start_s), float(run.end_s) + COLLECTIVE_WINDOW_S
+    during = out[(t >= a) & (t <= b)]
+    # The first window reaches into the calm before: begin where the collective first leaves the middle of its swing.
+    middle = (during.min() + during.max()) / 2
+    a = float(t[(t >= a) & (np.abs(out - middle) > COLLECTIVE_SWING / 2)][0])
+    tv, vibe = log.series("VIBE", "VibeZ", primary_imu(log, log.instances("VIBE")))
+    tv, vibe = tv[np.isfinite(vibe)], vibe[np.isfinite(vibe)]
+    before, now = vibe[(tv >= a - COLLECTIVE_BEFORE_S) & (tv < a)], vibe[(tv >= a) & (tv <= b)]
+    samples = {
+        "collective_low": round(float(during.min()), 2),
+        "collective_high": round(float(during.max()), 2),
+    }
+    rise = ""
+    if before.size and now.size:
+        z0, z1 = float(np.median(before)), float(np.median(now))
+        samples |= {"vibe_z_before": round(z0, 1), "vibe_z_during": round(z1, 1)}
+        rise = f" The vertical vibration was {z0:.0f} m/s^2 in the {COLLECTIVE_BEFORE_S:.0f} s before and {z1:.0f} m/s^2 during it."
+    return make_finding(
+        "vibration",
+        Severity.CRITICAL,
+        COLLECTIVE_SWING_TITLE,
+        f"From t={a:.1f}s to t={b:.1f}s the height controller drove the collective between {during.min():.2f} and "
+        f"{during.max():.2f} of its travel and back, over and over (CTUN.ThO), in a mode that holds the height."
+        + rise
+        + " "
+        "The controller answers the vertical acceleration it measures, so either the rotor head shakes the helicopter up "
+        "and down or the vertical gains are too high. Gains do not change in flight: if it flew calmly before this moment, "
+        "something in the rotor head or the collective linkage has come loose or broken.",
+        recommendation="Do not fly it again before the rotor head is taken apart: check the bearings (main shaft, feathering "
+        "spindle, thrust bearings), dampers, blade grips, swashplate, links and servos for play or damage, and the blade "
+        "tracking. If all of it is sound, lower "
+        f"{log.param_name('PSC_D_ACC_P', 'PSC_ACCZ_P')} and {log.param_name('PSC_D_ACC_I', 'PSC_ACCZ_I')}.",
+        time_start_s=a,
+        time_end_s=b,
+        message_types=["CTUN", "VIBE"],
+        samples=samples,
+    )
+
 
 @register_check
 class VibrationCheck(Check):
@@ -60,12 +134,14 @@ class VibrationCheck(Check):
     title = "Vibration levels"
     category = "vibration"
     requires = {"VIBE"}
-    description = "Per-axis vibration magnitude and accelerometer clipping from VIBE."
+    description = "Per-axis vibration magnitude and accelerometer clipping from VIBE, and a helicopter collective that swings end to end."
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
         findings.extend(self._axis_findings(log))
         findings.extend(self._clip_findings(log))
+        if (swing := _collective_swing_finding(log)) is not None:
+            findings.append(swing)
         return findings
 
     def _axis_findings(self, log: FlightLog) -> list[Finding]:

@@ -506,6 +506,20 @@ def test_attitude_losses_after_a_steep_launch_name_it():
     assert stall.severity == Severity.CRITICAL and stall.explained_by == [launch.title]
     assert wreck.severity == Severity.WARN and "come down" in wreck.explanation  # 143223_0
     assert next_flight.severity == Severity.CRITICAL and next_flight.explained_by == []
+    slow, loss = _crit("launch", "Launched too slowly to fly", 18.0, 20.0), _att(19.0, 19.9)
+    slow.evidence.samples["on_ground_until_s"] = 60.0
+    link_attitude_loss_to_steep_launch([slow, loss])
+    assert loss.explained_by == [slow.title] and "too slow to fly" in loss.explanation
+
+
+def test_a_stall_replaces_the_roll_against_the_ailerons():
+    from ardupilot_mcp.checks.calibration import ROLLS_AGAINST_TITLE
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
+
+    stall = _crit("attitude", "Stalled: too slow to stay in the air", 959.0, 962.0)
+    rolls = _crit("calibration", ROLLS_AGAINST_TITLE, 959.5, 961.0)
+    assert link_attitude_loss_to_running_fault([stall, rolls]) == [stall]
+    assert link_attitude_loss_to_running_fault([rolls]) == [rolls]
 
 
 def test_the_first_attitude_loss_names_a_switched_off_integrator():

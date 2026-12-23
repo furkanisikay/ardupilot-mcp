@@ -79,6 +79,14 @@ THROTTLE_DZ_DEFAULT = 30  # Copter::default_dead_zones (ArduCopter/radio.cpp)
 SPIN_ARM_DEFAULT = 0.10  # AP_MOTORS_SPIN_ARM_DEFAULT (AP_MotorsMulticopter.h)
 IDLE_IN_AIR_TITLE = "Motors at idle in the air"
 THROTTLE_CUT_TITLE = "Throttle input cut off in one step"
+# Stabilize and Acro hand the throttle stick to the motors (ArduCopter/mode_stabilize.cpp), so a copter switched there with
+# the stick down falls. Design choice: stick in its lowest DROP_STICK at the switch out of a mode that holds the height,
+# DROP_HEIGHT_M up or more, and half of that height or more gone DROP_WITHIN_S later. Critical when it came within
+# DROP_GROUND_M of the takeoff height. Of 223 forum copters 104106_0 (7.7 m up, down at 8 m/s), 141295_0 (fell 20 m) and
+# 145881_0 do this, the last one through its RC loss, which is reported instead.
+DROP_STICK, DROP_HEIGHT_M, DROP_WITHIN_S, DROP_GROUND_M = 0.05, 3.0, 4.0, 2.0
+STICK_TO_MOTOR_MODES = {0, 1}
+DROP_TITLE = "Switched to a manual throttle mode with the throttle stick at zero"
 RECOVERED_TXT = (
     f" The link came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after the last loss, "
     "so the loss did not end the flight."
@@ -98,7 +106,14 @@ class RCInputCheck(Check):
 
     def run(self, log: FlightLog) -> list[Finding]:
         idle = _idle_in_air_finding(log)
-        return ([idle] if idle else []) + self._link_findings(log)
+        found = ([idle] if idle else []) + self._link_findings(log)
+        drop = _switched_with_throttle_down(log)
+        if drop is not None:
+            t = drop.evidence.time_start_s or 0.0
+            # A dead link pulls the throttle and the mode channel down together: the RC loss is the cause then.
+            if not any(abs((f.evidence.time_start_s or np.inf) - t) < DROP_WITHIN_S for f in found):
+                found.append(drop)
+        return found
 
     def _link_findings(self, log: FlightLog) -> list[Finding]:
         if log.has("RCI2"):
@@ -427,6 +442,60 @@ def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Findi
             time_end_s=end,
             message_types=["RCIN", "BARO"],
             samples={"height_m": round(height, 1), "throttle_us": float(stack[ch - 1][i + 1])},
+        )
+    return None
+
+
+def _switched_with_throttle_down(log: FlightLog) -> Finding | None:
+    """Copter: it fell after a switch in flight to Stabilize or Acro with the throttle stick down."""
+    from .attitude import ALTITUDE_MODES
+
+    if log.meta.vehicle_kind != "copter" or not log.has_all("RCIN", "BARO", "MODE"):
+        return None
+    ch = int(log.params.get("RCMAP_THROTTLE", 3))
+    low, high = log.params.get(f"RC{ch}_MIN", 1000.0), log.params.get(f"RC{ch}_MAX", 2000.0)
+    t, pwm = log.series("RCIN", f"C{ch}")
+    tb, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
+    tb, alt = tb[np.isfinite(alt)], alt[np.isfinite(alt)]
+    flying = log.flying_mask(t)
+    if high <= low or t.size < 2 or not tb.size or flying is None:
+        return None
+    stick = (pwm - low) / (high - low)
+    if log.params.get(f"RC{ch}_REVERSED") or log.params.get(f"RC{ch}_REV") == -1:  # REV before 3.5
+        stick = 1 - stick
+    into = log.mode_mask(t, STICK_TO_MOTOR_MODES)
+    switched = into[1:] & log.mode_mask(t, ALTITUDE_MODES)[:-1] & flying[1:] & (stick[1:] <= DROP_STICK)
+    for i in (np.flatnonzero(switched) + 1).tolist():
+        t0 = float(t[i])
+        ground = next((float(np.interp(a, tb, alt)) for a, b in log.armed_intervals() if a <= t0 <= b), None)
+        after = (tb >= t0) & (tb <= t0 + DROP_WITHIN_S)
+        if ground is None or not after.any():
+            continue
+        height, lowest = float(np.interp(t0, tb, alt)) - ground, float(np.min(alt[after])) - ground
+        if height < DROP_HEIGHT_M or height - lowest < height / 2:
+            continue
+        back = np.flatnonzero((t > t0) & (stick > DROP_STICK))
+        held = float(t[back[0]]) - t0 if back.size else float(t[-1]) - t0
+        return make_finding(
+            RCInputCheck.id,
+            Severity.CRITICAL if lowest < DROP_GROUND_M else Severity.WARN,
+            DROP_TITLE,
+            f"At t={t0:.1f}s, {height:.1f} m up, the mode was switched from one that holds the height to Stabilize or Acro while "
+            f"the throttle stick was at {pwm[i]:.0f} us, {max(stick[i], 0.0) * 100:.0f}% of its travel. In those modes the "
+            "stick drives the motors directly, so they went to idle and the copter fell: "
+            f"it was {max(lowest, 0.0):.1f} m up at the lowest point of the next {DROP_WITHIN_S:.0f} s. The stick stayed there for "
+            f"{held:.1f} s after the switch.",
+            recommendation="Before switching to Stabilize or Acro in flight, put the throttle stick near its hover position. "
+            "As the way out of trouble set AltHold, or Loiter with a good GPS fix, on the switch: they keep the height with "
+            "the stick in the middle.",
+            time_start_s=t0,
+            time_end_s=t0 + DROP_WITHIN_S,
+            message_types=["MODE", "RCIN", "BARO"],
+            samples={
+                "height_m": round(height, 1),
+                "lowest_m": round(lowest, 1),
+                "stick_down_s": round(held, 1),
+            },
         )
     return None
 

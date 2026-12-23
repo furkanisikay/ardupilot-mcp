@@ -133,7 +133,7 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 |---|---|---|---|---|---|
 | `integrity` | integrity | all | `.bin` | — | Reports whether the log parsed cleanly, was truncated/partial, or stopped while armed. |
 | `rcin` | rc | all | `.bin`, `.tlog` | `RCIN` | Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels dropping to a low/no-pulse value together. |
-| `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE. |
+| `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE, and a helicopter collective that swings end to end. |
 | `firmware` | events | all | `.bin`, `.tlog` | — | In-flight conclusions the autopilot logged itself: crash disarm, EKF failsafe, yaw imbalance, vibration compensation, failsafe-driven mode changes (MODE.Rsn) and a battery failsafe the pilot overrode. |
 | `events` | events | all | `.bin`, `.tlog` | — | Errors, failsafes and the flight mode/event timeline from ERR/MODE/EV. |
 | `power` | power | all | `.bin`, `.tlog` | — | Per-battery voltage vs failsafe thresholds, sudden brown-out drops and sag under load (BAT/CURR), plus flight-controller board voltage (POWR.Vcc). |
@@ -142,7 +142,7 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 | `compass` | compass | all | `.bin`, `.tlog` | `MAG` | Per-compass field-strength stability from MAG, and the field the motor current adds from MAG + IMU + BAT/CTUN (offsets are covered by the calibration check). |
 | `circling` | compass | copter, plane | `.bin`, `.tlog` | `MODE`, `PSCE`, `PSCN` | Toilet bowling: the position error turning the same way, orbit after orbit, in LOITER / POSHOLD / QLOITER, the circling a heading (compass) error causes. |
 | `attitude` | attitude | copter, heli, plane | `.bin`, `.tlog` | `ATT` | Compares demanded vs achieved roll/pitch/yaw from ATT to catch loss of control. |
-| `launch` | launch | plane | `.bin`, `.tlog` | `ATT`, `BARO`, `IMU` | A hand or bungee launch thrown so nose-high that the plane never gained flying speed and came straight back down. |
+| `launch` | launch | plane | `.bin`, `.tlog` | `ATT`, `BARO`, `IMU` | A hand or bungee launch so nose-high or so slow that the plane never gained flying speed and came straight back down. |
 | `landing` | landing | plane | `.bin`, `.tlog` | `MSG` | Automatic landings: an approach steeper than the plane can flare out of, and flares (the firmware's Flare message) that left most of the sink rate in place, so the aircraft met the ground at nearly its approach descent rate. |
 | `motors` | motors | copter, plane | `.bin`, `.tlog` | `RCOU` | Per-motor PWM output balance and saturation from RCOU, a constant yaw correction, a yaw loop reversed at takeoff, a tip-over at takeoff against the full correction, and a hover throttle above the usual range (multirotors; of these a QuadPlane gets the yaw and tip-over tests). |
 | `thrust_loss` | motors | copter, heli, plane | `.bin`, `.tlog` | — | Firmware thrust-loss detection (message, ERR, MOTB thrust boost) and the same signature in the motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle, or the same outputs on a controlled vehicle that then tips toward that motor outside the firmware's gates. |

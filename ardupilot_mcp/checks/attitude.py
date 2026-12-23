@@ -377,6 +377,11 @@ STALL_SLOW_PERCENTILE = 5.0
 STALL_SLOW_SHARE = 0.8
 STALL_DROP_DEG = 60.0
 STALL_DROP_S = 3.0
+# A QuadPlane's lift motors hold its attitude until the transition ends; then the wing and the control surfaces must.
+# Design choice: the motors had run for LIFT_ENDED_RUN_S and stopped at most LIFT_ENDED_S before the error began. Of the 54
+# QuadPlane logs, seven are lost or upset within 0.7 s of that moment and none between 0.7 and 3.5 s.
+LIFT_ENDED_RUN_S = 1.0
+LIFT_ENDED_S = 1.0
 # A loss of attitude the vehicle got out of. Design choice: the last critical excursion ended STALL_MIN_HEIGHT_M or
 # more up, the vehicle then flew on for RECOVERED_FLIGHT_S, and in the last RECOVERED_LEVEL_S before it landed it
 # leaned RECOVERED_LEAN_DEG at most. Of the 74 forum logs with an attitude CRITICAL four do (108252_0, 128317_0,
@@ -802,6 +807,13 @@ class AttitudeTrackingCheck(Check):
                 msg += held[0]
                 samples.update(held[1])
                 types.append("PIDR" if axis == "roll" else "PIDP")
+            ended = _lift_ended_note(log, t0)
+            if ended is not None:
+                msg += ended[0]
+                samples.update(ended[1])
+                rec = ended[2] + rec
+                title += " as the transition to forward flight ended"
+                types += [m for m in ended[3] if m not in types]
             flat = _plane_surfaces_note(log, axis, t0, t1)
             if flat is not None:
                 msg += flat[0]
@@ -1940,6 +1952,49 @@ def _plane_surfaces_note(
         "why the synthetic estimate stayed low, then confirm the surfaces move in a VTOL-assisted transition."
     )
     return text, samples, rec, types + ["CTUN", "GPS"]
+
+
+def _lift_ended_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str, list[str]] | None:
+    """A QuadPlane whose attitude went as the lift motors stopped at the end of a transition."""
+    if t0 is None or not log.params.get("Q_ENABLE"):
+        return None
+    t = np.arange(t0 - LIFT_ENDED_RUN_S - LIFT_ENDED_S, t0 + STALL_GRID_S, STALL_GRID_S / 2)
+    on = vtol_motors_on(log, t) & ~log.mode_mask(t, {0})  # in MANUAL they are off by the pilot's choice
+    ends = np.flatnonzero(on[:-1] & ~on[1:])
+    if not ends.size or log.mode_mask(t[ends[-1:] + 1], PLANE_Q_MODES)[0]:
+        return None
+    end = float(t[ends[-1]])
+    if end < t0 - LIFT_ENDED_S or not on[(t > end - LIFT_ENDED_RUN_S) & (t <= end)].all():
+        return None
+    times, (roll, pitch, want_roll, want_pitch) = log.series_many(
+        "ATT", ["Roll", "Pitch", "DesRoll", "DesPitch"]
+    )
+    held = (times > end - LIFT_ENDED_RUN_S) & (times <= end)
+    error = np.maximum(np.abs(wrap_180(roll - want_roll)), np.abs(pitch - want_pitch))[held]
+    if not error.size or error.max() > CRIT_DEG:
+        return None  # it was out of control already
+    speed, source, types = _plane_speed(log, np.array([end]))
+    name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    text = (
+        f" It began as the lift motors stopped (QTUN, t={end:.1f}s): up to then they had held the attitude, from then on "
+        "only the wing and the control surfaces did, and they could not. Either the plane was still too slow for its "
+        "wing, or a surface works backwards, is loose or is trimmed wrong, or the centre of gravity is off; in a hover "
+        "none of these shows."
+    )
+    samples = {"lift_motors_stopped_s": round(end, 1)}
+    if np.isfinite(speed[0]):
+        text += f" It flew at {speed[0]:.1f} m/s ({name} {log.params.get(name, 0.0):.0f} m/s); the speed is {source}."
+        samples["speed_at_lift_end_mps"] = round(float(speed[0]), 1)
+    rec = (
+        f"Check in FBWA on the ground that every surface moves against a tilt of the aircraft, balance it, and set {name} "
+        "20% above the measured stall speed: the transition ends as soon as it is reached. "
+    )
+    if log.params.get("Q_TILT_MASK"):
+        rec += (
+            f"Until then the tilting motors lean at most Q_TILT_MAX ({log.params.get('Q_TILT_MAX', 45.0):.0f} deg); if the "
+            "plane gains speed slowly there, raise it. "
+        )
+    return text, samples, rec, ["QTUN", *types]
 
 
 def _held(
