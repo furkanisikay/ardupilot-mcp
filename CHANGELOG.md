@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `baro` (Plane): **barometer altitude that changes with the airspeed**: the slipstream makes it read 10 m or more off the GPS altitude
+  once the plane reaches flying speed, so it flies lower (or higher) than it believes. Names the BARO1_WCF_FWD that corrects it.
 - `landing` (Plane): **an approach that is too steep**: an automatic landing flown to its flare on a glide slope of 10 deg or more
   (ArduPilot advises 10%, 5.7 deg).
 - `attitude` (Plane): **rolled over in flight** (CRITICAL): past 90 deg of bank in a mode that cannot ask for it, when no axis was
