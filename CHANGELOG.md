@@ -1257,6 +1257,9 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- A loss of roll or pitch that nothing else explains **names the control that was too weak to follow**: a rate gain far under the default, a
+  helicopter that follows its targets late, or an axis without an integrator. That finding is listed first (forum logs 69913, 90253, 135104,
+  81252).
 - **The advice of the most common findings starts at the step that solves the problem**, measured against what the owners and experts of 69 forum logs
   did. Titles, severities and order stay as they were.
   - `attitude`: an output that oscillates all flight asks for lower rate gains until the hover is quiet, and only then for the harmonic notch

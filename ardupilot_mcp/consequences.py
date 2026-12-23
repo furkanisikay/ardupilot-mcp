@@ -30,6 +30,7 @@ from .checks.attitude import (
     LEVEL_AGAIN_S,
     NOISE_TITLE,
     OSC_AT_LOSS,
+    SLUGGISH_TITLE,
     STALL_TITLE,
     TONE_TITLE,
     flew_on_level,
@@ -1195,13 +1196,14 @@ def _loss_it_explains(title: str, fault: Finding, losses: list[Finding]) -> Find
 def link_attitude_loss_to_missing_tune(findings: list[Finding]) -> list[Finding]:
     """The first attitude CRITICAL that nothing else explains names a tune that was never made for this airframe.
 
-    Runs after every other link: these two settings are no fault, only a missing step.
+    Runs after every other link: these settings are no fault that shows a moment, only a missing step.
     """
     losses = _attitude_losses(findings)
     if not losses or losses[0].explained_by:
         return findings
     first = losses[0]
     axis = "_RLL_" if "(roll)" in first.title else "_PIT_" if "(pitch)" in first.title else None
+    lost = {"_RLL_": "roll", "_PIT_": "pitch"}.get(axis or "")
     for f in findings:
         if f.title.startswith(UNTUNED_TITLE):
             text = "on firmware-default tuning (see the parameter finding), a starting point that may not hold this airframe"
@@ -1211,6 +1213,12 @@ def link_attitude_loss_to_missing_tune(findings: list[Finding]) -> list[Finding]
                 + ("" if axis is None or axis in f.title else ", on the other axis than the one it lost")
                 + ": its roll and pitch tune may not hold this airframe"
             )
+        elif lost and f.severity == Severity.WARN and f.title.startswith(f"Unusually low {lost} rate gain"):
+            text = f"with a {lost} rate gain far under the default (see the parameter finding), too weak to follow its target"
+        elif lost and f.title == SLUGGISH_TITLE:
+            text = "with roll and pitch that already followed their targets late (see that finding)"
+        elif lost and f.title.startswith(f"Constant {lost} offset in flight"):
+            text = f"with no integrator on the {lost} axis (see the offset finding), so nothing took a steady error up"
         else:
             continue
         first.explained_by.append(f.title)

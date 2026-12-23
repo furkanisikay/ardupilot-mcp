@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
@@ -631,6 +633,27 @@ def test_an_unexplained_attitude_loss_names_a_missing_tune():
     explained.explained_by = ["Thrust loss on motor 2"]
     link_attitude_loss_to_missing_tune([explained, untuned])
     assert explained.explained_by == ["Thrust loss on motor 2"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Unusually low roll rate gain",  # forum logs 69913_0, 90253_0
+        "Sluggish roll and pitch: the helicopter follows its targets late",  # 135104_0
+        "Constant roll offset in flight (6 deg off the target)",  # 81252_0
+    ],
+)
+def test_an_unexplained_roll_loss_names_a_roll_control_too_weak_to_follow(title):
+    from ardupilot_mcp.consequences import link_attitude_loss_to_missing_tune
+
+    weak = make_finding("param_audit", Severity.WARN, title, "x.")
+    roll, pitch = _att(9.0, 12.0), _att(9.0, 12.0)
+    roll.title, pitch.title = "Attitude tracking failure (roll)", "Attitude tracking failure (pitch)"
+    link_attitude_loss_to_missing_tune([roll, weak])
+    assert roll.explained_by == [title]
+    if "roll and pitch" not in title:
+        link_attitude_loss_to_missing_tune([pitch, weak])
+        assert pitch.explained_by == []
 
 
 def test_an_attitude_loss_nothing_else_explains_names_an_angle_gain_out_of_range():
