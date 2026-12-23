@@ -166,6 +166,11 @@ def test_rejections_during_critical_vibration_name_it():
     link_rejections_to_vibration([before, during, compass, shake])
     assert during.explained_by == [shake.title]
     assert before.explained_by == [] and compass.explained_by == []
+    # Forum log 90207_0: both began at one moment, 0.8 ms apart in two message types. Half a second is not one moment.
+    together, earlier = _ekf(12.6992), _ekf(12.2)
+    link_rejections_to_vibration([together, earlier, shake])
+    assert together.explained_by == [shake.title] and "began 0.0 s into" in together.explanation
+    assert earlier.explained_by == []
 
 
 def test_a_compass_rejection_names_motor_interference_on_a_compass_in_use():

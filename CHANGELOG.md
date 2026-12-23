@@ -130,7 +130,7 @@ All notable changes to this project are documented here. The format is based on
 - `esc`: **all motors lost their power, seen by the accelerometer** (Copter): free fall without a yaw spin while the outputs ask
   for thrust, for logs without a usable current reading (forum logs 137243, 144337). The thrust loss of
   the one motor the craft tips toward afterwards is listed after it, as its effect.
-- `motors`: **a climb with the throttle at zero** (Copter, CRITICAL): the minimum motor output lifts the copter. The height
+- `motors`: **a climb with the throttle at zero** (Copter, CRITICAL): MOT_SPIN_MIN and the roll and pitch corrections on top of it lift the copter. The height
   fence breach and the in-flight disarm that follow name it (forum log 139902).
 - `attitude` (QuadPlane): **a rate controller output that oscillates on the lift motors**, judged as on copters; when the D term makes the
   noise the finding names Q_A_RAT_RLL_D or Q_A_RAT_PIT_D (forum log 81822).

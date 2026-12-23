@@ -642,6 +642,10 @@ def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Find
     return findings
 
 
+# Design choice: two checks that read one moment from different messages (10 Hz) can be a sample apart.
+SAME_SAMPLE_S = 0.1
+
+
 def link_rejections_to_vibration(findings: list[Finding]) -> list[Finding]:
     """An EKF velocity, position or height CRITICAL that begins during critical vibration names it.
 
@@ -656,10 +660,10 @@ def link_rejections_to_vibration(findings: list[Finding]) -> list[Finding]:
             t = f.evidence.time_start_s
             if f.check_id != "ekf" or f.severity != Severity.CRITICAL or t is None or "(SM)" in f.title:
                 continue
-            if s0 < t <= s1 and shake.title not in f.explained_by:
+            if s0 - SAME_SAMPLE_S <= t <= s1 and shake.title not in f.explained_by:
                 f.explained_by.append(shake.title)
                 f.explanation += (
-                    f" It began {t - s0:.1f} s into critical vibration ({shake.title.lower()}): the EKF integrates the "
+                    f" It began {max(t - s0, 0.0):.1f} s into critical vibration ({shake.title.lower()}): the EKF integrates the "
                     "accelerometers, so shaken ones make its prediction disagree with the GPS and the barometer. "
                     "Fix the vibration first."
                 )

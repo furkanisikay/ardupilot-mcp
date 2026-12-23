@@ -712,7 +712,9 @@ ZERO_THROTTLE, ZERO_CLIMB_S, ZERO_CLIMB_MS, ZERO_CLIMB_M = 0.01, 1.0, 0.5, 2.0
 # forum copter on such a signal passes 0.25 before its takeoff.
 ESC_ASLEEP_S, ESC_ASLEEP_OUT, ESC_REST_VIBE, ESC_WAKE_S = 1.0, 0.3, 0.1, 0.5
 ESC_ANALOG_TYPES = {0, 1, 2}
-ZERO_CLIMB_TITLE = "Climbs with the throttle at zero: the minimum motor output lifts the copter"
+ZERO_CLIMB_TITLE = (
+    "Climbs with the throttle at zero: MOT_SPIN_MIN and the attitude corrections lift the copter"
+)
 # A QuadPlane hovers when it is in a VTOL mode, off the ground and slow. Design choice: faster than this its wing carries
 # part of the weight or its lift motors push it along (137162_0 ran at 0.79 at 13 m/s with a failing battery and 0.37 slow).
 # Q_M_THST_HOVER is not used: it is often a leftover (0.50 on 136346_0, which hovers at 0.85; 0.66 on 142017_0, at 0.26).
