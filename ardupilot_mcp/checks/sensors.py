@@ -20,7 +20,9 @@ flags a sensor whose configuration and data clearly disagree:
 * **Airspeed** — the firmware itself says each time it stops using an airspeed sensor that disagrees
   with the GPS or the EKF. Two or more times in one flight: WARN.
 * **Accelerometer** (Copter, heli) — over a flight the vertical axis has to average 1 g. Further off than the EKF can
-  learn as a bias: WARN.
+  learn as a bias: WARN. One that contradicts another unit for seconds: WARN when an EKF core runs on it.
+* **Readings no craft can produce** — a barometer height or an airspeed that jumps while the GPS stays, and a rangefinder
+  that calls 0 m good in the air. WARN when the flight answered it, otherwise a note.
 
 This check always runs (``requires`` is empty) and guards every source
 individually: a missing parameter or message simply skips that part, so the
@@ -102,6 +104,7 @@ BARO_JUMP_M = 50.0
 # A smaller step, 20 m/s, counts when the GPS did not move, the craft had held its height and its throttle, and both the
 # height estimate and the throttle answered it (20157_0: 9 m, and the copter sank into the ground).
 BARO_STEP_M, BARO_HELD_M, BARO_FOLLOWED_M = 5.0, 0.5, 1.0
+BARO_STEP_OVER_NOISE = 5.0  # times what the barometer moved in the second before (111390_0 wanders by 5 m)
 BARO_THROTTLE_STEADY, BARO_THROTTLE_SHARE = 0.05, 0.2
 BARO_JUMP_TITLE = "Barometer height jumped in flight"
 # AP_RangeFinder_Backend::update_status (Copter-4.6.3): under RNGFNDn_MIN is status 2, over the maximum 3, else 4 (good), so with
@@ -124,7 +127,7 @@ class SensorsCheck(Check):
     title = "Sensor presence & health"
     category = "sensors"
     requires: set[str] = set()  # always runs; each source is guarded inside run()
-    description = "Configured-but-silent sensors, unhealthy sensors, a gyro that failed, an accelerometer whose average is wrong in flight and an airspeed sensor disabled in flight, from params + RFND/GPS/MAG/IMU/MSG."
+    description = "Configured-but-silent sensors, unhealthy sensors, a gyro that failed, an accelerometer whose average is wrong or that fails in flight, an airspeed sensor disabled in flight, and barometer, airspeed and rangefinder readings no craft can produce, from params + RFND/GPS/MAG/IMU/BARO/ARSP/MSG."
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
@@ -649,6 +652,7 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
     tl, lane = log.series(lane_type, "PI")
     tg, (gps_alt, status) = log.series_many("GPS", ["Alt", "Status"], min(log.instances("GPS"), default=None))
     tg, gps_alt = tg[status >= 3], gps_alt[status >= 3]
+    primary = int(log.params.get("BARO_PRIMARY", 0) or 0)
     found = []
     for inst in log.instances("BARO"):
         t, alt = log.series("BARO", "Alt", inst)
@@ -664,13 +668,14 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
             said = []
             before, after = throttle[(tc >= at - 1.0) & (tc < at)], throttle[(tc > at) & (tc <= at + 1.5)]
             answered = followed = False
-            if holds and before.size and after.size:
+            # The height is taken from one barometer; another one's step moves nothing.
+            if holds and inst == primary and before.size and after.size:
                 usual = float(np.median(before))
                 got = float(after.min() if by > 0 else after.max())
                 # Up means less throttle, down more.
                 answered = (
                     usual > 0
-                    and float(np.ptp(before)) <= BARO_THROTTLE_STEADY
+                    and (size[i] >= BARO_JUMP_M or float(np.ptp(before)) <= BARO_THROTTLE_STEADY)
                     and (usual - got) * np.sign(by) >= BARO_THROTTLE_SHARE * usual
                 )
                 error = height - target
@@ -689,11 +694,14 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
             near = (tl > at - 0.1) & (tl <= at + 1.0)
             if size[i] >= BARO_JUMP_M and np.count_nonzero(near) > 1 and np.ptp(lane[near]) > 0:
                 said.append("the EKF changed its primary core")
-            if size[i] >= BARO_JUMP_M or (gps is not None and answered and followed):
+            calm = alt[(t >= at - 1.0) & (t < at - JUMP_WITHIN_S)]
+            quiet = calm.size > 0 and float(np.ptp(calm)) * BARO_STEP_OVER_NOISE <= size[i]
+            if size[i] >= BARO_JUMP_M or (gps is not None and answered and followed and quiet):
                 found.append((bool(said), float(size[i]), at, by, inst, gps, said, float(alt[i])))
     if not found:
         return None
     felt, _, at, by, inst, gps, said, level = max(found, key=lambda f: f[:2])
+    found = [f for f in found if f[4] == inst]
     name = "barometer" if len(log.instances("BARO")) < 2 else f"barometer {inst + 1}"
     return make_finding(
         SensorsCheck.id,
@@ -788,7 +796,6 @@ def _airspeed_jump_finding(log: FlightLog) -> Finding | None:
 
     if log.meta.vehicle_kind != "plane" or not log.has("ARSP"):
         return None
-    lost = _lean_lost(log)
     tg, (ground, status) = log.series_many("GPS", ["Spd", "Status"], min(log.instances("GPS"), default=None))
     tg, ground = tg[status >= 3], ground[status >= 3]
     for inst in log.instances("ARSP"):
@@ -797,7 +804,7 @@ def _airspeed_jump_finding(log: FlightLog) -> Finding | None:
         if flying is None or t.size < 10 or not tg.size:
             continue
         # The wash of lift motors reaches the tube, so only wing-borne flight counts.
-        wing = flying & (t < lost) & ~log.mode_mask(t, PLANE_Q_MODES) & ~vtol_motors_on(log, t)
+        wing = flying & ~log.mode_mask(t, PLANE_Q_MODES) & ~vtol_motors_on(log, t)
         steady = np.abs(np.interp(t + 1.0, tg, ground) - np.interp(t - 1.0, tg, ground)) < ARSPD_GROUND_MS
         size, change = _jumps(t, speed)
         at = _starts(t, np.where(wing & steady, size, 0.0), ARSPD_JUMP_MS)

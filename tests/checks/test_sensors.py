@@ -464,3 +464,180 @@ def test_a_log_that_never_armed_with_one_imu_still_gets_its_sensor_findings():
     }
     log = make_flight_log(msgs, params={"RNGFND1_TYPE": 10}, vehicle_kind="copter")
     assert [f.title for f in SensorsCheck().run(log)] == ["Rangefinder configured but no data logged"]
+
+
+# -- readings no craft can produce -------------------------------------------
+
+
+def _hover(height=None, gps=None, throttle=None, estimate=None, lane=None, params=None, armed=True):
+    """60 s of a copter at 10 Hz, 20 m up; each argument is a function time -> value."""
+    t = np.arange(600) / 10
+
+    def line(f, default):
+        return [float((f or (lambda _: default))(x)) for x in t]
+
+    msgs = {
+        "EV": [{"TimeUS": 0, "Id": 10 if armed else 11}],
+        "BARO": build_series(0.0, 10.0, I=[0] * 600, Alt=line(height, 20.0)),
+        "GPS": build_series(0.0, 10.0, I=[0] * 600, Alt=line(gps, 120.0), Spd=[0.0] * 600, Status=[3] * 600),
+        "CTUN": build_series(
+            0.0, 10.0, Alt=line(estimate, 20.0), DAlt=[20.0] * 600, ThO=line(throttle, 0.30)
+        ),
+        "XKF4": build_series(0.0, 10.0, C=[0] * 600, PI=[int(x) for x in line(lane, 0)]),
+    }
+    log = make_flight_log(msgs, params=params or {}, vehicle_kind="copter")
+    return [f for f in SensorsCheck().run(log) if f.title == "Barometer height jumped in flight"]
+
+
+def _spike(by, seconds=0.1):
+    return lambda t: 20.0 + (by if 30.0 <= t < 30.0 + seconds else 0.0)
+
+
+def test_a_barometer_value_no_craft_can_reach():
+    # Forum logs 51345_0 (one value 2214 m down, the EKF changed its core) and 126100_0 (5106 m up, the throttle closed).
+    (f,) = _hover(_spike(-2200.0), lane=lambda t: 2 if 30.2 <= t < 30.4 else 0)
+    assert f.severity == Severity.WARN and "the EKF changed its primary core" in f.explanation
+    assert f.evidence.samples["jumps"] == 1 and abs(f.evidence.samples["jump_m"]) == 2200.0
+    (f,) = _hover(_spike(5000.0), throttle=lambda t: 0.2 if 30.2 <= t < 30.6 else 0.35)
+    assert f.severity == Severity.WARN and "from 0.35 to 0.20" in f.explanation
+    (f,) = _hover(_spike(-2200.0))  # 132168_1: nothing came of it
+    assert f.severity == Severity.INFO and "did not answer" in f.explanation
+    assert not _hover(_spike(20.0))  # what propeller wash and gusts do
+    assert not _hover(_spike(-2200.0), armed=False)
+    # A fast climb both sensors see is none, and neither is the impact that ends it.
+    climb = [lambda t, base=b: base + 60.0 * min(max(t - 20.0, 0.0), 10.0) for b in (20.0, 120.0)]
+    assert not _hover(climb[0], gps=climb[1])
+
+
+def test_a_barometer_step_that_moved_the_copter():
+    # Forum log 20157_0: 9 m in 0.3 s in a steady hover; the throttle closed and the copter sank into the ground.
+    step = _spike(9.0, 1.2)
+    felt = {
+        "throttle": lambda t: 0.22 if 30.3 <= t < 31.5 else 0.30,
+        "estimate": lambda t: 21.2 if 30.5 <= t < 32.0 else 20.0,
+    }
+    (f,) = _hover(step, **felt)
+    assert f.severity == Severity.WARN and "followed it by up to 1.2 m" in f.explanation
+    assert not _hover(step)
+    assert not _hover(step, throttle=felt["throttle"])  # the estimate did not follow
+    assert not _hover(step, gps=lambda t: 126.0 if t >= 30.0 else 120.0, **felt)  # it really climbed
+    assert not _hover(step, params={"BARO_PRIMARY": 1.0}, **felt)  # the height came from another one
+    # 111390_0: a barometer that wanders by metres all the time.
+    assert not _hover(lambda t: step(t) + 2.0 * (int(t * 10) % 2), **felt)
+
+
+def test_an_ekf_that_answers_a_barometer_jump_names_it():
+    from ardupilot_mcp.checks.sensors import BARO_JUMP_TITLE
+    from ardupilot_mcp.checks.util import make_finding
+    from ardupilot_mcp.consequences import link_to_barometer_jump
+
+    def explained(title, start, check="ekf"):
+        jump = make_finding("sensors", Severity.WARN, BARO_JUMP_TITLE, "x.", time_start_s=30, time_end_s=30.2)
+        f = make_finding(check, Severity.INFO, title, "x.", time_start_s=start)
+        link_to_barometer_jump([f, jump])
+        return f.explained_by
+
+    assert explained("EKF primary core changed (lane switch)", 30.4) == [BARO_JUMP_TITLE]
+    assert explained("EKF height variance (SH) (core 1)", 30.5) == [BARO_JUMP_TITLE]
+    assert not explained("EKF height variance (SH) (core 1)", 40.0)
+    assert not explained("EKF velocity variance (SV) (core 1)", 30.5)
+
+
+def test_a_rangefinder_that_calls_zero_a_good_distance_in_the_air():
+    # Forum log 86311_1: RNGFND1_MIN_CM 0, and the mission's landing climbed to 50 m.
+    def found(dist=0.0, status=4, up=20.0, target=lambda t: 6.0 + max(0.0, t - 20.0), mode=3, **params):
+        t = np.arange(600) / 10
+        log = make_flight_log(
+            {
+                "EV": [{"TimeUS": 0, "Id": 10}],
+                "MODE": [{"TimeUS": 0, "ModeNum": mode, "Mode": mode}],
+                "BARO": build_series(0.0, 10.0, I=[0] * 600, Alt=[0.0 if x < 5 else up for x in t]),
+                "CTUN": build_series(0.0, 10.0, Alt=[up] * 600, DAlt=[target(x) for x in t]),
+                "RFND": build_series(
+                    0.0,
+                    10.0,
+                    Instance=[0] * 600,
+                    Dist=[dist if x >= 10 else 5.0 for x in t],
+                    Stat=[status] * 600,
+                ),
+            },
+            params={"RNGFND1_TYPE": 20.0, "RNGFND1_MIN_CM": 0.0} | params,
+            vehicle_kind="copter",
+        )
+        return [f for f in SensorsCheck().run(log) if f.title.startswith("Rangefinder reads zero")]
+
+    (f,) = found()
+    assert (
+        f.severity == Severity.WARN and "(RNGFND1_MIN_CM is 0)" in f.title and "rose by 40 m" in f.explanation
+    )
+    assert [f.severity for f in found(WPNAV_RFND_USE=0.0)] == [Severity.INFO]
+    assert [f.severity for f in found(target=lambda t: 6.0)] == [Severity.INFO]
+    assert [f.severity for f in found(mode=5)] == [Severity.INFO]  # the pilot climbed in Loiter
+    assert not found(status=2) and not found(dist=0.2) and not found(up=1.0)
+
+
+def _plane_airspeed(airspeed, ground=lambda t: 25.0, qtun=False, **params):
+    t = np.arange(600) / 10
+    msgs = {
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * 600),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "GPS": build_series(0.0, 10.0, I=[0] * 600, Spd=[ground(x) for x in t], Status=[3] * 600),
+        "ARSP": build_series(0.0, 10.0, I=[0] * 600, Airspeed=[airspeed(x) for x in t]),
+    }
+    if qtun:
+        msgs["QTUN"] = build_series(0.0, 10.0, ThO=[0.4] * 600)
+    log = make_flight_log(msgs, params=params, vehicle_type="ArduPlane", vehicle_kind="plane")
+    return [f for f in SensorsCheck().run(log) if f.title == "Airspeed sensor reading jumps in flight"]
+
+
+def test_an_airspeed_that_jumps_while_the_ground_speed_stays():
+    # Forum logs 32941_0 (falls to zero for one sample, over and over) and 143068_0 (the same with ARSPD_USE 0).
+    def drops(t):
+        return 0.0 if round(t * 10) % 50 == 25 else 25.0
+
+    (f,) = _plane_airspeed(drops, ARSPD_USE=1.0)
+    assert f.severity == Severity.WARN and f.evidence.samples["jumps"] == 12
+    (f,) = _plane_airspeed(drops, ARSPD_USE=0.0)
+    assert f.severity == Severity.INFO and "did not fly on it" in f.explanation
+    assert not _plane_airspeed(drops, qtun=True)  # the wash of the lift motors
+    assert not _plane_airspeed(lambda t: 0.0 if 30 <= t < 30.1 else 25.0)  # once
+    assert not _plane_airspeed(lambda t: 25.0 + 8.0 * np.sin(t))  # gusts and turns
+
+    def rush(t):
+        return 25.0 if int(t / 2.5) % 2 else 10.0
+
+    assert not _plane_airspeed(rush, ground=rush)  # the GPS sees it too
+
+
+def _accels(*units, params=None):
+    """Copter in flight at 10 Hz for 20 s; each unit is a function time -> (x, y, z) in m/s^2."""
+    recs = [
+        {"TimeUS": i * 100_000, "I": n, "AccX": a[0], "AccY": a[1], "AccZ": a[2]}
+        for i in range(200)
+        for n, unit in enumerate(units)
+        for a in [unit(i / 10)]
+    ]
+    log = make_flight_log(
+        {"IMU": recs, "EV": [{"TimeUS": 0, "Id": 10}]},
+        params={"EK3_ENABLE": 1.0, "EK3_IMU_MASK": 3.0} | (params or {}),
+        vehicle_kind="copter",
+    )
+    return [f for f in SensorsCheck().run(log) if f.title.startswith("Accelerometer of IMU")]
+
+
+def test_an_accelerometer_that_fails_in_flight():
+    # Forum logs 26675_0 (stuck at 179, 182, 175 m/s^2) and 53229_0 (off by 8, 7 and -7 from one moment on).
+    def good(t):
+        return 0.0, 0.0, -9.8
+
+    def bad(t):
+        return (8.0, 7.0, -17.0) if t >= 10 else good(t)
+
+    (f,) = _accels(good, bad)
+    assert (f.title, f.severity) == ("Accelerometer of IMU1 failed in flight", Severity.WARN)
+    assert f.evidence.time_start_s == 10.0 and f.evidence.samples["ekf_core"] == 1
+    (f,) = _accels(good, good, bad)  # 128352_0: no core runs on the third unit
+    assert f.severity == Severity.INFO and "ekf_core" not in f.evidence.samples
+    assert not _accels(good, bad, params={"INS_USE2": 0.0})
+    assert not _accels(good, lambda t: bad(t) if t < 12 else good(t))  # a knock
+    assert not _accels(bad, bad) and not _accels(bad)

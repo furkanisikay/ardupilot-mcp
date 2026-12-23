@@ -60,6 +60,7 @@ from .consequences import (
     link_shaking_stop_to_oscillation,
     link_thrust_loss_to_oscillation,
     link_thrust_loss_to_underpowered,
+    link_to_barometer_jump,
     link_to_running_cause,
     link_velocity_rejections_to_gps_loss,
     link_velocity_rejections_to_late_vz,
@@ -173,6 +174,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_velocity_rejections_to_gps_loss(findings)
     # Height rejections during lane switches that the barometer set off name them.
     findings = link_height_rejections_to_barometer(findings)
+    findings = link_to_barometer_jump(findings)
     # Velocity rejections with a receiver whose vertical velocity comes late are its effect.
     findings = link_velocity_rejections_to_late_vz(findings)
     # Height and velocity rejections on an accelerometer that averages wrong name it.

@@ -73,6 +73,12 @@ FORMATS: dict[str, tuple[int, str, str, str]] = {
     ),
     "POS": (81, "QLLfff", "TimeUS,Lat,Lng,Alt,RelHomeAlt,RelOriginAlt", "sDUmmm"),
     "RCI2": (82, "QHHHB", "TimeUS,C15,C16,OMask,Flags", "sYY--"),
+    "BARO": (
+        83,
+        "QBfffcfIffB",
+        "TimeUS,I,Alt,AltAMSL,Press,Temp,CRt,SMS,Offset,GndTemp,Health",
+        "s#mmPOnsmO-",
+    ),
 }
 
 _STRUCT = {

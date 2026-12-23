@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `sensors`: **readings no craft can produce**, with what they did to the flight. A warning when the autopilot answered them, otherwise a note:
+  - **a barometer height that jumps** while the GPS stays, with the EKF core change or the throttle change behind it (forum logs 51345, 126100, 20157).
+    The lane switches and height rejections it set off name it as their cause.
+  - **a rangefinder that reads 0 m in the air and calls it good**, which a minimum distance of 0 allows (forum log 86311).
+  - **an airspeed that jumps again and again** on the wing while the GPS speed stays (forum logs 32941, 143068).
+  - **an accelerometer that contradicts another one** of the board for seconds in flight (forum logs 26675, 53229).
 - `calibration` (Plane): **a stick off its trim that steered the automatic modes**, with the bank and pitch it added through STICK_MIXING. A
   warning, measured over the automatic flight alone, so a stick far off its trim counts too (forum log 68946).
 - `param_audit` (Plane): **a throttle stick above the middle that sped up the whole automatic flight** (THROTTLE_NUDGE), as a note with the
