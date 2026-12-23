@@ -2,12 +2,12 @@
  "summary": {
   "logs": 138,
   "scored": 118,
-  "top1_hits": 92,
-  "top3_hits": 101,
-  "logs_with_false_critical": 43,
-  "false_criticals_total": 66,
+  "top1_hits": 95,
+  "top3_hits": 104,
+  "logs_with_false_critical": 44,
+  "false_criticals_total": 67,
   "false_criticals_by_check": {
-   "attitude": 37,
+   "attitude": 38,
    "ekf": 11,
    "firmware": 4,
    "power": 4,
@@ -20,14 +20,14 @@
    "param_audit": 1,
    "rcin": 1
   },
-  "false_criticals_before_impact": 60,
-  "false_criticals_explained": 33,
+  "false_criticals_before_impact": 61,
+  "false_criticals_explained": 34,
   "cause_scored": 115,
-  "cause_top1": 84,
-  "cause_top3": 92,
+  "cause_top1": 85,
+  "cause_top3": 93,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "94580c6"
+   "revision": "63f5b0f"
   },
   "unavailable": [
    "144203_1",
@@ -2236,10 +2236,10 @@
     "motors",
     "thrust_loss"
    ],
-   "top_check": "attitude",
-   "hit": false,
-   "top3": false,
-   "onset_check": "ekf",
+   "top_check": "thrust_loss",
+   "hit": true,
+   "top3": true,
+   "onset_check": "thrust_loss",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -2275,15 +2275,17 @@
     "motors",
     "thrust_loss"
    ],
-   "top_check": "power",
-   "hit": false,
-   "top3": false,
-   "onset_check": "vibration",
-   "false_criticals": [],
-   "false_criticals_before_impact": 0,
-   "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "top_check": "thrust_loss",
+   "hit": true,
+   "top3": true,
+   "onset_check": "thrust_loss",
+   "false_criticals": [
+    "attitude"
+   ],
+   "false_criticals_before_impact": 1,
+   "false_criticals_explained": 1,
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "134473_0",
@@ -2395,9 +2397,9 @@
    "expected": [
     "attitude"
    ],
-   "top_check": "power",
-   "hit": false,
-   "top3": false,
+   "top_check": "attitude",
+   "hit": true,
+   "top3": true,
    "onset_check": "ekf",
    "false_criticals": [
     "power"
