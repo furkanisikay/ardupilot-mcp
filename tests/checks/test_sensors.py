@@ -502,6 +502,8 @@ def test_a_barometer_value_no_craft_can_reach():
     assert f.severity == Severity.WARN and "from 0.35 to 0.20" in f.explanation
     (f,) = _hover(_spike(-2200.0))  # 132168_1: nothing came of it
     assert f.severity == Severity.INFO and "did not answer" in f.explanation
+    (f,) = _hover(_spike(-2200.0), lane=lambda t: 2 if 30.2 <= t < 30.4 else 0, params={"BARO_PRIMARY": 1.0})
+    assert f.severity == Severity.INFO and "takes its height from barometer 2" in f.explanation
     assert not _hover(_spike(20.0))  # what propeller wash and gusts do
     assert not _hover(_spike(-2200.0), armed=False)
     # A fast climb both sensors see is none, and neither is the impact that ends it.
@@ -531,9 +533,10 @@ def test_an_ekf_that_answers_a_barometer_jump_names_it():
     from ardupilot_mcp.checks.util import make_finding
     from ardupilot_mcp.consequences import link_to_barometer_jump
 
-    def explained(title, start, check="ekf"):
-        jump = make_finding("sensors", Severity.WARN, BARO_JUMP_TITLE, "x.", time_start_s=30, time_end_s=30.2)
-        f = make_finding(check, Severity.INFO, title, "x.", time_start_s=start)
+    def explained(title, start, in_use=1.0):
+        span = {"time_start_s": 30.0, "time_end_s": 30.2, "samples": {"in_use": in_use}}
+        jump = make_finding("sensors", Severity.WARN, BARO_JUMP_TITLE, "x.", **span)
+        f = make_finding("ekf", Severity.INFO, title, "x.", time_start_s=start)
         link_to_barometer_jump([f, jump])
         return f.explained_by
 
@@ -541,6 +544,9 @@ def test_an_ekf_that_answers_a_barometer_jump_names_it():
     assert explained("EKF height variance (SH) (core 1)", 30.5) == [BARO_JUMP_TITLE]
     assert not explained("EKF height variance (SH) (core 1)", 40.0)
     assert not explained("EKF velocity variance (SV) (core 1)", 30.5)
+    assert not explained(
+        "EKF height variance (SH) (core 1)", 30.5, in_use=0.0
+    )  # 47984_0: the second barometer
 
 
 def test_a_rangefinder_that_calls_zero_a_good_distance_in_the_air():

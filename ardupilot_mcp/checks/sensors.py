@@ -652,7 +652,7 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
     tl, lane = log.series(lane_type, "PI")
     tg, (gps_alt, status) = log.series_many("GPS", ["Alt", "Status"], min(log.instances("GPS"), default=None))
     tg, gps_alt = tg[status >= 3], gps_alt[status >= 3]
-    primary = int(log.params.get("BARO_PRIMARY", 0) or 0)
+    primary = int(log.params.get(log.param_name("BARO_PRIMARY", "GND_PRIMARY"), 0) or 0)  # renamed in 4.1
     found = []
     for inst in log.instances("BARO"):
         t, alt = log.series("BARO", "Alt", inst)
@@ -692,7 +692,12 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
                         f"the height estimate followed it by up to {float((off * np.sign(by)).max()):.1f} m",
                     )
             near = (tl > at - 0.1) & (tl <= at + 1.0)
-            if size[i] >= BARO_JUMP_M and np.count_nonzero(near) > 1 and np.ptp(lane[near]) > 0:
+            if (
+                inst == primary
+                and size[i] >= BARO_JUMP_M
+                and np.count_nonzero(near) > 1
+                and np.ptp(lane[near]) > 0
+            ):
                 said.append("the EKF changed its primary core")
             calm = alt[(t >= at - 1.0) & (t < at - JUMP_WITHIN_S)]
             quiet = calm.size > 0 and float(np.ptp(calm)) * BARO_STEP_OVER_NOISE <= size[i]
@@ -711,12 +716,18 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
         "No craft moves like that, so the reading is wrong"
         + (f"; the GPS altitude moved {gps:.1f} m in that time" if gps is not None else "")
         + ". "
-        + (f"Then {' and '.join(said)}. " if said else "The flight did not answer it. ")
+        + (
+            f"Then {' and '.join(said)}. "
+            if said
+            else "The flight did not answer it. "
+            if inst == primary
+            else f"The autopilot takes its height from barometer {primary + 1}, so the flight did not feel it. "
+        )
         + (f"It happened {len(found)} times in this flight. " if len(found) > 1 else "")
         + "A single wrong value comes from the sensor or its bus. One that lasts longer can also be pressure: wind or "
         "propeller wash on the flight controller, or a hatch that opens.",
         recommendation="Check the barometer: its solder joints, cable and bus if it is external, and the foam and cover over it. If the "
-        "jumps come back, use another barometer (BARO_PRIMARY) or replace the board. BARO_FLTR_RNG makes the driver drop "
+        "jumps come back, use another barometer (BARO_PRIMARY, GND_PRIMARY before 4.1) or replace the board. BARO_FLTR_RNG makes the driver drop "
         "single readings that are far from the average.",
         time_start_s=min(f[2] for f in found),
         time_end_s=max(f[2] for f in found) + JUMP_WITHIN_S,
@@ -725,6 +736,7 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
             "barometer": inst,
             "jump_m": round(by, 1),
             "jump_at_s": round(at, 1),
+            "in_use": float(inst == primary),
             "jumps": len(found),
         },
     )
