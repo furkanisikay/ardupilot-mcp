@@ -49,6 +49,7 @@ CONTINUE_AUTO_MSG = "Radio Failsafe - Continuing Auto"
 # Design choice: the announcement belongs to a loss window when it is logged this close to it
 # (RC_FS_TIMEOUT defaults to 1 s; benchmark 145382_0 logs it 0.0 s after the loss began).
 CONTINUE_AUTO_SLACK_S = 1.5
+COPTER_AUTO = 3
 # Design choice: a loss after whose last window the vehicle kept flying this long did not end the
 # flight. Real logs: the RC losses that ended in a crash stopped 8.5-17 s before the log did; the
 # recovered ones flew on for 217-1065 s.
@@ -301,7 +302,7 @@ def flew_on_after(log: FlightLog, end: float) -> bool:
 
 
 def continued_auto(log: FlightLog, start_s: float, end_s: float) -> bool:
-    """Copter announced it flew the mission on through this loss (FS_OPTIONS bit 0, events.cpp)."""
+    """Copter announced it flew the mission on through this loss (FS_OPTIONS bit 0, events.cpp), or was set to."""
     if log.meta.vehicle_kind not in ("copter", "heli"):
         return False
     for rec in log.get("MSG"):
@@ -309,4 +310,8 @@ def continued_auto(log: FlightLog, start_s: float, end_s: float) -> bool:
         if isinstance(text, str) and ts is not None and text.strip() == CONTINUE_AUTO_MSG:
             if start_s - CONTINUE_AUTO_SLACK_S <= float(ts) <= end_s + CONTINUE_AUTO_SLACK_S:
                 return True
-    return False
+    # Before 4.0, which brought FS_OPTIONS, FS_THR_ENABLE 2 did the same without a message.
+    if log.params.get("FS_THR_ENABLE") != 2 or "FS_OPTIONS" in log.params:
+        return False
+    modes = [r.get("Mode") for r in log.get("MODE") if float(r.get("timestamp", np.inf)) <= start_s]
+    return bool(modes) and modes[-1] == COPTER_AUTO

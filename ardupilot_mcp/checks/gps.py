@@ -718,6 +718,23 @@ class GpsCheck(Check):
         t0 = loss_intervals[0].start_s
         t1 = loss_intervals[-1].end_s
         longest = longest_run_above(post_times, -post_status, float(-FIX_3D))
+        # A receiver that sends nothing leaves one NO_FIX record per GPS_TIMEOUT_S, the first one that long after its
+        # last frame, so the outage runs from the last good frame to the next one.
+        silence = ""
+        period = float(np.median(np.diff(post_times)))
+        good = np.flatnonzero(post_status >= FIX_3D)
+        for a, b in zip(good[:-1], good[1:], strict=True):
+            start, end = float(post_times[a]), float(post_times[b])
+            flew = log.flying_mask(np.array([(start + end) / 2]))
+            if b - a < 2 or end - start - period <= longest or (flew is not None and not flew[0]):
+                continue
+            longest, t0, t1 = end - start - period, min(t0, start), max(t1, end)
+            silence = (
+                f"The receiver sent nothing at all from t={start:.1f}s to t={end:.1f}s, which points to its cable, "
+                "connector or supply rather than to the sky view. "
+                if post_times[a + 1] - start > GPS_TIMEOUT_S - 0.1
+                else ""
+            )
         lasting = longest >= LOSS_MIN_DURATION_S
         return make_finding(
             self.id,
@@ -726,6 +743,7 @@ class GpsCheck(Check):
             f"{label} first reached a 3D fix at t={first_fix_t:.1f}s but then dropped below 3D "
             f"(Status fell to {int(min_after)}) in {len(loss_intervals)} window(s) between "
             f"t={t0:.1f}s and t={t1:.1f}s, the longest {longest:.1f} s. "
+            + silence
             + (
                 "A mid-flight fix loss removes GPS position aiding and can trigger EKF failsafes or position drift."
                 if lasting

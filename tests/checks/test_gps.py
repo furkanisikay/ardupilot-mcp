@@ -605,3 +605,23 @@ def test_gps_and_compass_that_stop_together_point_to_their_unit():
 def test_a_compass_that_stops_at_another_time_or_is_internal_is_not_the_gps_unit():
     for findings in (_unit(23.0), _unit(20.6, external=0.0)):
         assert not [f for f in findings if "stopped together" in f.title]
+
+
+def test_a_silent_receiver_is_out_until_its_next_frame():
+    # 58812_0: frames up to 1154.6 s, one NO_FIX record 4 s later, frames again from 1166.0 s.
+    def fix(gap):
+        t = [i * 0.2 for i in range(100)] + [19.8 + gap] + [31.2 + i * 0.2 for i in range(50)]
+        recs = [
+            {
+                "TimeUS": int(s * 1e6),
+                "Status": 0 if i == 100 else 4,
+                "NSats": 0 if i == 100 else 18,
+                "HDop": 0.6,
+            }
+            for i, s in enumerate(t)
+        ]
+        return next(f for f in GpsCheck().run(_log(recs)) if "3D fix" in f.title)
+
+    f = fix(4.0)
+    assert f.severity == Severity.CRITICAL and "sent nothing at all from t=19.8s to t=31.2s" in f.explanation
+    assert "sent nothing" not in fix(0.2).explanation  # the receiver itself reported the lost fix

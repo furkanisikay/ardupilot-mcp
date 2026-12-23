@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.events import EventsCheck
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
-from ardupilot_mcp.checks.rcin import RCInputCheck
+from ardupilot_mcp.checks.rcin import RCInputCheck, continued_auto
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -176,6 +176,16 @@ def test_a_loss_the_mission_flew_through_is_a_warning():
     )
     assert [x.severity for x in f] == [Severity.WARN]
     assert "Continuing Auto" in f[0].explanation
+
+
+def test_copter_3_6_flies_the_mission_on_without_saying_so():
+    def continued(mode, params):
+        log = make_flight_log({"MODE": [{"TimeUS": 0, "Mode": mode}]}, params=params, vehicle_kind="copter")
+        return continued_auto(log, 10.0, 13.0)
+
+    assert continued(3, {"FS_THR_ENABLE": 2})
+    assert not continued(5, {"FS_THR_ENABLE": 2}) and not continued(3, {"FS_THR_ENABLE": 1})
+    assert not continued(3, {"FS_THR_ENABLE": 2, "FS_OPTIONS": 0})  # 4.0 and later announce it
 
 
 def test_a_3_s_loss_with_a_failsafe_action_stays_critical():

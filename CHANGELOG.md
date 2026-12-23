@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `gps`: a receiver that **falls silent** is measured from its last frame to its next one. The firmware logs one NO_FIX record
+  every 4 s meanwhile, which used to read as a 0.2 s dropout. The firmware's EKF variance during a lost fix names it.
 - `health` (Copter): **motor outputs that froze in flight** (CRITICAL), with the firmware's iomcu_reset or iomcu_fail when it was
   raised: the board's IO processor restarted or died. The attitude, motor-power and RC losses after it name it.
 - `attitude` (Copter): a loss of control that starts while AutoTune runs says so, is dated from its first swing, and points at
