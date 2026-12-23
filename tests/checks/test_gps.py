@@ -6,6 +6,7 @@ import numpy as np
 
 from ardupilot_mcp.checks.gps import GpsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
+from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
@@ -569,3 +570,38 @@ def test_a_gps_altitude_that_leaves_the_barometer():
     assert crit.severity == Severity.CRITICAL
     assert 37.5 < crit.evidence.time_start_s < 38.5  # where its own accuracy went bad
     assert run(second=alt, EK3_SRC1_POSZ=3.0) == []  # both receivers agree: the barometer is wrong
+
+
+def _unit(mag_stop, external=1.0):
+    """GPS silent from 20 s (one empty record at 24 s, back at 28 s); compass 1 unhealthy from mag_stop to 28 s."""
+    sec = [i / 5 for i in range(200) if i / 5 <= 20 or i / 5 >= 28]
+    gps = [{"TimeUS": int(t * 1e6), "Status": 3, "NSats": 14, "HDop": 0.8} for t in sec]
+    gps.append({"TimeUS": 24_000_000, "Status": 1, "NSats": 0, "HDop": 0.8})
+    mag = [{"TimeUS": i * 100_000, "Health": int(not mag_stop <= i / 10 < 28)} for i in range(400)]
+    msgs = {
+        "GPS": interleave_instances("I", {0: sorted(gps, key=lambda r: r["TimeUS"])}),
+        "MAG": interleave_instances("I", {0: mag}),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "MSG": [
+            {"TimeUS": 100, "Message": "GPS 1: specified as DroneCAN1-125"},
+            {"TimeUS": 26_000_000, "Message": "EKF variance"},
+        ],
+    }
+    params = {"COMPASS_DEV_ID": 97539.0, "COMPASS_EXTERNAL": external}
+    return diagnose(make_flight_log(msgs, params=params, vehicle_kind="copter")).findings
+
+
+def test_gps_and_compass_that_stop_together_point_to_their_unit():
+    # Forum log 91009_0: broken CAN cable to a combined GPS and compass unit.
+    findings = _unit(20.6)
+    assert (
+        findings[0].title == "GPS and compass stopped together" and findings[0].severity == Severity.CRITICAL
+    )
+    assert findings[0].evidence.samples["can_node"] == 125
+    variance = next(f for f in findings if f.title == "Firmware reported EKF variance")
+    assert variance.explained_by == [findings[0].title]
+
+
+def test_a_compass_that_stops_at_another_time_or_is_internal_is_not_the_gps_unit():
+    for findings in (_unit(23.0), _unit(20.6, external=0.0)):
+        assert not [f for f in findings if "stopped together" in f.title]

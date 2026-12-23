@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `gps`: **a GPS and a compass that stop at the same moment** (CRITICAL) point to the unit, the cable or the
+  supply they share; the report says when both are the same CAN node. The EKF variance, compass and GPS
+  errors that follow name it (forum log 91009, a broken CAN cable). In a loss of control it is a warning.
 - **Vibration behind EKF rejections leads the report.** When the firmware switched on vibration
   compensation in normal flight with the vibration already high on the IMU of the EKF lane in use, that
   vibration is CRITICAL and the lane's velocity, position and height rejections name it (forum logs

@@ -5,6 +5,7 @@ from __future__ import annotations
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
     downgrade_rejections_after_loss_of_control,
+    link_faults_to_stopped_unit,
     link_attitude_loss_to_thrust_loss,
     link_velocity_rejections_to_late_vz,
     note_oscillation_on_power_loss,
@@ -565,3 +566,14 @@ def test_velocity_rejections_name_a_late_receiver_only_when_it_was_in_use():
 
     assert run(1.0) == ["GPS2 vertical velocity lags its altitude by 0.4 s"]
     assert run(0.1) == []
+
+
+def test_a_gps_unit_that_stops_in_a_loss_of_control_is_not_the_cause():
+    # Forum logs 135472_0, 140954_0 and 143216_0.
+    unit = make_finding(
+        "gps", Severity.CRITICAL, "GPS and compass stopped together", "x", time_start_s=11.0, time_end_s=30.0
+    )
+    ekf = _ekf(12.0)
+    link_faults_to_stopped_unit([_att(10.0, 15.0), unit, ekf])
+    assert unit.severity == Severity.WARN and "did not cause it" in unit.explanation
+    assert ekf.explained_by == []

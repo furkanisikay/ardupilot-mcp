@@ -162,6 +162,20 @@ ALT_RUNAWAY_M, ALT_RUNAWAY_WINDOW_S = 40.0, 10.0
 SPEED_ACC_BAD = 1.0
 
 
+# A receiver that sends nothing for GPS_TIMEOUT_MS is logged once with no fix and no satellites (AP_GPS.cpp
+# update_instance), so a record that late, without a fix, means silence rather than a poor signal. A compass
+# is unhealthy (MAG.Health 0) once it is 500 ms without a reading (AP_Compass::read). Copter-4.6.3.
+GPS_TIMEOUT_S = 4.0
+COMPASS_TIMEOUT_S = 0.5
+# Design choice: GPS and compass stopped together when their last readings are this close. On the forum logs
+# the four such pairs are 0.0-0.5 s apart.
+STOPPED_TOGETHER_S = 1.0
+STOPPED_TITLE = "and compass stopped together"
+# "GPS 1: specified as DroneCAN1-125": the CAN node (UAVCAN before 4.3).
+GPS_NODE_RE = re.compile(r"GPS (\d): specified as (?:UAVCAN|DroneCAN)\d-(\d+)")
+DEVID_BUS_CAN = 3  # AP_HAL::Device::BUS_TYPE_UAVCAN: bits 0-2 of a COMPASS_DEV_ID; bits 8-15 are the node.
+
+
 def _vz_lag_windows(log: FlightLog, inst: int) -> list[tuple[float, float, float, float]]:
     """(start, end, lag s, correlation) of each flight window where GPS.VZ aligns with GPS.Alt.
 
@@ -284,10 +298,87 @@ class GpsCheck(Check):
                 self._accuracy_finding(log, inst, label),
                 self._vz_lag_finding(log, inst, label),
                 self._altitude_runaway_finding(log, inst, label, receivers),
+                self._stopped_with_compass_finding(log, inst, label, receivers),
             ):
                 if extra is not None:
                     findings.append(extra)
         return findings
+
+    def _stopped_with_compass_finding(
+        self, log: FlightLog, inst: int, label: str, receivers: list[int]
+    ) -> Finding | None:
+        """The receiver and an external compass going silent at the same moment: their shared unit or cable."""
+        if not log.has("MAG") or "Health" not in log.fields("MAG"):
+            return None
+        t, status = log.series("GPS", "Status", inst)
+        if t.size < 2:
+            return None
+        silent = (np.diff(t) > GPS_TIMEOUT_S - 0.1) & (status[:-1] >= FIX_3D) & (status[1:] < 2)
+        flying = log.flying_mask(t[:-1])
+        if flying is not None:
+            silent &= flying
+        for k in np.flatnonzero(silent):
+            for mag in log.instances("MAG") or [0]:
+                devid, internal = _compass_device(log, mag)
+                if internal:
+                    continue
+                tm, health = log.series("MAG", "Health", mag if log.instances("MAG") else None)
+                stops = tm[1:][(health[1:] == 0) & (health[:-1] > 0)]
+                stops = stops[np.abs(stops - COMPASS_TIMEOUT_S - t[k]) <= STOPPED_TOGETHER_S]
+                if stops.size:
+                    return self._stopped_finding(
+                        log, inst, label, receivers, mag, devid, float(t[k]), stops[0]
+                    )
+        return None
+
+    def _stopped_finding(
+        self,
+        log: FlightLog,
+        inst: int,
+        label: str,
+        receivers: list[int],
+        mag: int,
+        devid: int,
+        last: float,
+        stop: float,
+    ) -> Finding:
+        t, status = log.series("GPS", "Status", inst)
+        tm, health = log.series("MAG", "Health", mag if log.instances("MAG") else None)
+        fixed, healthy = t[(t > last) & (status >= FIX_3D)], tm[(tm > stop) & (health > 0)]
+        back = max(float(fixed[0]), float(healthy[0])) if fixed.size and healthy.size else None
+        nodes = [m for m in (GPS_NODE_RE.match(str(r.get("Message", ""))) for r in log.get("MSG")) if m]
+        node = next((int(m.group(2)) for m in nodes if int(m.group(1)) == inst + 1), None)
+        shared = node is not None and devid & 7 == DEVID_BUS_CAN and devid >> 8 & 0xFF == node
+        f = make_finding(
+            self.id,
+            Severity.CRITICAL,
+            f"{label} {STOPPED_TITLE}",
+            f"{label} sent its last position at t={last:.1f}s and compass {mag + 1} its last reading within "
+            f"{max(abs(stop - COMPASS_TIMEOUT_S - last), 0.1):.1f} s of that. The receiver then sent nothing for at least "
+            f"{GPS_TIMEOUT_S:.0f} s; "
+            + (f"both were back at t={back:.1f}s. " if back is not None else "they did not both come back. ")
+            + (
+                f"Both are the same CAN node ({node}), one unit on one cable. "
+                if shared
+                else "The two usually share one mast unit, one cable and one supply. "
+            )
+            + "Two sensors that stop at once point to what they share, not to interference or the sky view.",
+            recommendation=(
+                "Check the cable, the connectors and the supply of the combined GPS and compass unit: wiggle the "
+                "cable with the vehicle powered and watch both for a dropout. Replace the cable before the unit."
+            ),
+            time_start_s=last,
+            time_end_s=back if back is not None else float(t[-1]),
+            message_types=["GPS", "MAG"],
+            samples={
+                "gps_instance": inst,
+                "compass": mag + 1,
+                **({"can_node": node} if shared and node else {}),
+            },
+        )
+        if len(receivers) > 1:
+            self._downgrade_if_covered(log, f, inst, receivers)
+        return f
 
     def _rate_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
         """The receiver updating too slowly for AP_GPS's health test (GPA.Delta, 4.x)."""
@@ -771,6 +862,17 @@ class GpsCheck(Check):
                 "crit_threshold": HDOP_CRIT,
             },
         )
+
+
+def _compass_device(log: FlightLog, mag: int) -> tuple[int, bool]:
+    """(device id, known to be internal) of the compass logged as MAG instance ``mag`` (priority order)."""
+    slots = {
+        int(log.params.get(f"COMPASS_DEV_ID{n}", 0) or 0): log.params.get(ext)
+        for n, ext in (("", "COMPASS_EXTERNAL"), ("2", "COMPASS_EXTERN2"), ("3", "COMPASS_EXTERN3"))
+    }
+    own = f"COMPASS_DEV_ID{mag + 1 if mag else ''}"
+    devid = int(log.params.get(f"COMPASS_PRIO{mag + 1}_ID", 0) or log.params.get(own, 0) or 0)
+    return devid, slots.get(devid) == 0
 
 
 def _pilot_disabled(log: FlightLog, times: np.ndarray) -> np.ndarray:

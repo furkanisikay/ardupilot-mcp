@@ -24,6 +24,7 @@ from .consequences import (
     link_attitude_loss_to_yaw_imbalance,
     link_compass_rejection_to_interference,
     link_disarm_to_rc_return,
+    link_faults_to_stopped_unit,
     link_position_rejections_to_late_gps,
     link_recording_end_to_loss_of_control,
     link_rejections_to_earlier_compass,
@@ -88,6 +89,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = merge_duplicates(findings, log.params)
     # An EKF rejection that began during a loss of control is its consequence, not a cause.
     findings = downgrade_rejections_after_loss_of_control(findings)
+    # A GPS and a compass that stopped at one moment explain what the EKF and the firmware did next.
+    findings = link_faults_to_stopped_unit(findings)
     # An EKF position rejection the GPS rate finding traced to late frames names it as its cause.
     findings = link_position_rejections_to_late_gps(findings)
     # EKF rejections of a GPS that lost its altitude while it was the height source name it.

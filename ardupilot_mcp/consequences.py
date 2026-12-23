@@ -27,7 +27,7 @@ from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.esc import POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
-from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, VZ_LAG_TITLE
+from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, STOPPED_TITLE, VZ_LAG_TITLE
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
 from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
@@ -281,6 +281,45 @@ def link_rejections_to_vibration_trigger(findings: list[Finding]) -> list[Findin
                 f"measured on this lane's IMU ({cause.title.lower()}): the EKF integrates the accelerometers, so shaken "
                 "ones make its prediction disagree with the GPS and the barometer. Fix the vibration first."
             )
+    return findings
+
+
+def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
+    """What a GPS and compass that stopped together caused names them, unless they stopped in a loss of control.
+
+    Then the fall, the impact or the power loss stopped them, and the finding becomes a WARN that says so.
+    """
+    windows = [(a, b, what) for a, b, what, _ in _loss_of_control(findings)]
+    for cause in findings:
+        a, b = cause.evidence.time_start_s, cause.evidence.time_end_s
+        if cause.check_id != "gps" or not cause.title.endswith(STOPPED_TITLE) or a is None or b is None:
+            continue
+        hit = [(w0, what) for w0, w1, what in windows if w0 < a <= w1 + SLACK_S]
+        if hit:
+            onset, what = min(hit)
+            cause.severity = Severity.WARN
+            cause.explanation += (
+                f" They stopped {a - onset:.1f} s after {what} at t={onset:.1f}s, so this did not cause it."
+            )
+            continue
+        for f in findings:
+            t = f.evidence.time_start_s
+            if f is cause or t is None or not a <= t <= b + SLACK_S:
+                continue
+            if (
+                f.check_id == "ekf"
+                or f.title == "Firmware reported EKF variance"
+                or f.title.startswith(("Error: COMPASS", "Error: GPS", "Error: EKF"))
+                or (f.check_id == "gps" and f.severity != Severity.INFO)
+            ):
+                f.explained_by.append(cause.title)
+                f.explanation += (
+                    f" The GPS and a compass had stopped together at t={a:.1f}s; this followed from it."
+                )
+                if f.check_id == "gps":
+                    f.explanation += (
+                        " The receiver was silent, so the outage is longer than its few records show."
+                    )
     return findings
 
 
