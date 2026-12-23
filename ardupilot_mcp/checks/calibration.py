@@ -134,7 +134,7 @@ COLLECTIVE_REVERSED_TITLE = "Collective works backwards"
 # (AC_HELI_PID::update_leaky_i), so what a swashplate out of level, the centre of gravity or a wrong trim needs beyond it stays as
 # an angle error, and the helicopter drifts (hover trim and "Setting IMAX and ILMI":
 # https://ardupilot.org/copter/docs/traditional-helicopter-tuning-other-topics.html). Design choice: the median of target less
-# actual angle over HOVER_OFFSET_S of hover is HOVER_OFFSET_DEG or more, and four fifths of the samples lie on that side. Of 17
+# actual angle over HOVER_OFFSET_S of hover is HOVER_OFFSET_DEG or more, and four fifths of the samples lie on that side. Of 18
 # forum helicopters with such a hover five have it (4.3 to 14 deg), four with ILMI at 0 and one at 0.05; the next is at 3.1 deg.
 HOVER_OFFSET_DEG, HOVER_OFFSET_S, HOVER_OFFSET_SIDE = 4.0, 20.0, 0.8
 HOVER_OFFSET_HEIGHT_M, HOVER_OFFSET_SPEED_MS = 0.7, 2.0
