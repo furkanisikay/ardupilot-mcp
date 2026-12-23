@@ -52,6 +52,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .attitude import (
+    GRAVITY_MSS,
     PLANE_NO_TARGET_MODES,
     TAILSITTER_FRAME_CLASS,
     _aloft,
@@ -109,6 +110,7 @@ TRIM_AT_END_TITLE = "Stick centre set at the end of its travel"
 # Benchmark and 4 forum pools (29 plane logs): forum 33501 (an expert named the orientation)
 # banks against the turn in 1596 of 1596 samples, correlation -0.90; of the 12 other logs with
 # 100 samples or more, the highest share is 0.64 (correlation +0.72), the rest 0.10 or less.
+MIRRORED_TITLE = "Attitude estimate mirrored against the GPS motion"
 ORIENT_MIN_SPEED_MS = 12.0
 ORIENT_MIN_BANK_DEG = 20.0
 ORIENT_MIN_TURN_DPS = 5.0
@@ -201,17 +203,25 @@ ROLL_BANK_DEG = 45.0
 # over at 37 m/s against 30% at a scaler of 0.39. Down to 0.1 a scaler is read as one.
 ROLL_SCALER_MIN = 0.1
 # The mirror of the rising nose, for any plane: the elevator is held up and the nose goes down all the same. That is also what
-# a stall looks like, so the speed has to rule one out: AIRSPEED_MIN times DIVE_SPEED, where the wing carries four times the
-# plane's weight. Design choice: DIVE_OUT of the travel, the nose falling at DIVE_MIN_DPS or more for DIVE_S and by DIVE_DEG in all,
-# on a demand that is not lower. Of 130 forum planes 120353_0 (its elevator no longer moved the plane) and 91481_0 have it, at 3.4 and
-# 3.7 times AIRSPEED_MIN; the next ones are at 1.2 times or less, and those stalled.
+# a stall looks like, so the speed has to rule one out: AIRSPEED_MIN times DIVE_SPEED, where the wing carries more than twice the
+# plane's weight, as much as a level turn at 60 deg of bank asks of it. Design choice: DIVE_OUT of the travel, the nose falling at DIVE_MIN_DPS or more for DIVE_S and by DIVE_DEG in all,
+# on a demand that is not lower. Of 232 forum planes 120353_0 (its elevator no longer moved the plane), 91481_0 and 103447_1 (a loose
+# elevator servo plug) have it, at 3.4, 3.7 and 1.6 times AIRSPEED_MIN; the next ones are at 1.2 times or less, and those stalled.
 NOSE_FALLS_TITLE = "Nose falls against full up elevator"
-DIVE_OUT, DIVE_MIN_DPS, DIVE_S, DIVE_DEG, DIVE_SPEED = 0.5, 5.0, 1.0, 15.0, 2.0
+DIVE_OUT, DIVE_MIN_DPS, DIVE_S, DIVE_DEG, DIVE_SPEED = 0.5, 5.0, 1.0, 15.0, 1.5
 # Design choice: ailerons that bring the roll back to its target within ROLL_BACK_S, for a second, work; what turned the plane
 # (a wake, a gust) was only stronger for a moment.
 ROLL_BACK_S, ROLL_BACK_DEG = 4.0, 10.0
 # Design choice: nor does a plane whose ailerons work backwards fly on level for this long.
 ROLL_FLOWN_S = 10.0
+# Ailerons that are held over and turn nothing, or are overpowered from the start, so that no roll rate grows with them. Design choice:
+# ROLL_AIL_TO of the travel or more (after the speed scaler) toward a bank UNANSWERED_ERR_DEG or more away for UNANSWERED_S, while the
+# bank moves toward it at UNANSWERED_DPS or less on average; or a roll of UNANSWERED_OVER_DEG against them in one go.
+# Ailerons that work turn a plane at tens of deg/s there. A stalled wing does not answer them either: DIVE_SPEED rules it out as long as the
+# lift (IMU.AccZ in g) is less than the wing can give at that speed, (V / AIRSPEED_MIN)^2. Of 250 forum planes 15 have it.
+UNANSWERED_TITLE = "Roll does not answer the ailerons"
+UNANSWERED_ERR_DEG, UNANSWERED_S, UNANSWERED_DPS = 20.0, 2.0, 5.0
+UNANSWERED_OVER_DEG, UNANSWERED_OVER_S, UNANSWERED_OUT = 90.0, 1.0, 0.4
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
@@ -232,7 +242,7 @@ class CalibrationCheck(Check):
     description = (
         "Compass offset magnitudes and accelerometer calibration from parameters; radio stick centres; a plane "
         "attitude mirrored against the GPS motion (board orientation) or a rudder that yaws it backwards; "
-        "compasses that point different ways (compass orientation)."
+        "compasses that point different ways (compass orientation); a plane that does not answer its ailerons or elevator."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -261,6 +271,9 @@ class CalibrationCheck(Check):
             f.title == SURFACE_TITLES["roll"] for f in findings
         ):  # measured over the whole flight, so it says more
             findings = [f for f in findings if f.title != ROLLS_AGAINST_TITLE]
+        said = {SURFACE_TITLES["roll"], ROLLS_AGAINST_TITLE, MIRRORED_TITLE} & {f.title for f in findings}
+        if not said and (unanswered := _roll_unanswered_finding(log)):
+            findings.append(unanswered)
         return findings
 
     # -- compass offsets -----------------------------------------------------
@@ -568,7 +581,7 @@ def _plane_orientation_finding(log: FlightLog) -> Finding | None:
     return make_finding(
         "calibration",
         Severity.CRITICAL,
-        "Attitude estimate mirrored against the GPS motion",
+        MIRRORED_TITLE,
         f"In {share * 100:.0f}% of {int(turning.sum())} samples of banked, turning flight the attitude "
         "(ATT.Roll) banked away from the turn the GPS course showed, and the pitch moved against the "
         f"climb and descent of the GPS flight path (correlation {corr:.2f}). A plane banks into its turns "
@@ -1090,6 +1103,110 @@ def _rolls_against_finding(log: FlightLog) -> Finding | None:
             },
         )
     return None
+
+
+def _roll_unanswered_finding(log: FlightLog) -> Finding | None:
+    """Plane: the ailerons are held over for seconds and the bank does not move the way they ask."""
+    vmin_name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    vmin = log.params.get(vmin_name)
+    if log.meta.vehicle_kind != "plane" or not vmin or not log.has_all("AETR", "ATT", "GPS"):
+        return None
+    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+        return None
+    ta, ail = log.series("AETR", "Ail")
+    tt, (roll, want) = log.series_many("ATT", ["Roll", "DesRoll"])
+    if min(ta.size, tt.size) < 2:
+        return None
+    t = np.arange(max(ta[0], tt[0]), min(ta[-1], tt[-1]), NOSE_STEP_S)
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 5:
+        return None
+    out = np.interp(t, ta, ail) / 4500.0
+    speed, source, types = _plane_speed(log, t)
+    ts, scaler = log.series("AETR", "SS")
+    small = (
+        np.interp(t, ts, scaler)
+        if ts.size
+        else log.params.get("SCALING_SPEED", 0.0) / np.maximum(np.nan_to_num(speed), 1.0)
+    )
+    small = np.where(small > 0.0, np.clip(small, ROLL_SCALER_MIN, 1.0), 1.0)
+    # The bank without its jumps from 180 to -180 deg.
+    bank = np.interp(t, tt, np.degrees(np.unwrap(np.radians(roll))))
+    error = wrap_180(np.interp(t, tt, np.degrees(np.unwrap(np.radians(want)))) - bank)
+    # MANUAL and ACRO have no bank to reach; STABILIZE and TRAINING level the wings unless the stick moves the output itself.
+    held = flying & ~vtol_motors_on(log, t) & ~log.mode_mask(t, {0, 4}) & (speed >= vmin)
+    held &= (np.abs(out) >= UNANSWERED_OUT) & (np.abs(out) / small >= ROLL_AIL_TO)
+    runs = []
+    for side in (1.0, -1.0):
+        toward = held & (out * side > 0)
+        for asked, least in (
+            (toward & (error * side >= UNANSWERED_ERR_DEG), UNANSWERED_S),
+            (toward, UNANSWERED_OVER_S),
+        ):
+            for iv in intervals_above(t, asked.astype(float), 0.5, least):
+                a, b = np.searchsorted(t, [iv.start_s, iv.end_s])
+                moved = float(bank[b] - bank[a]) * side
+                if (
+                    least == UNANSWERED_S and moved <= UNANSWERED_DPS * iv.duration_s
+                ) or moved <= -UNANSWERED_OVER_DEG:
+                    runs.append((a, b, moved))
+    if not runs:
+        return None
+    a, b, moved = min(runs, key=lambda r: r[2])
+    during = (t >= t[a]) & (t <= t[b])
+    ti, lift = log.series("IMU", "AccZ", min(log.instances("IMU"), default=None))
+    load = np.abs(np.interp(t[during], ti, lift)) / GRAVITY_MSS if ti.size else np.full(during.sum(), np.nan)
+    slowest = float(np.nanmin(speed[during]))
+    carried, could = float(np.median(load)), (slowest / vmin) ** 2
+    no_wind = types == ["GPS"]
+    no_stall = not no_wind and slowest >= DIVE_SPEED * vmin and carried < could
+    used, fast = float(np.median(np.abs(out[during]))), 1 / float(np.median(small[during]))
+    start, end = (float(wrap_180(bank[k : k + 1])[0]) for k in (a, b))
+    times = len({run[0] for run in runs})
+    return make_finding(
+        "calibration",
+        # A speed worked out from a wind estimate can be off, most of all soon after take-off.
+        Severity.CRITICAL if no_stall and types == ["ARSP"] and moved <= -ROLL_BANK_DEG else Severity.WARN,
+        UNANSWERED_TITLE,
+        f"From t={t[a]:.1f}s the ailerons were held to the {'right' if out[a] > 0 else 'left'} for {t[b] - t[a]:.1f} s, at a median "
+        f"{used * 100:.0f}% of their travel (AETR.Ail)"
+        + (
+            f" (at that speed, {fast:.1f} times SCALING_SPEED, the same travel gives {fast**2:.0f} times the force)"
+            if used < ROLL_AIL_TO
+            else ""
+        )
+        + ". In that time the plane "
+        + (
+            f"rolled {-moved:.0f} deg the other way"
+            if round(moved) < 0
+            else f"rolled only {moved:.0f} deg the way they ask"
+        )
+        + f", from {start:+.0f} to {end:+.0f} deg of bank."
+        + (f" The log has {times} such moments." if times > 1 else "")
+        + f" The plane flew at {slowest:.0f} m/s or more, {vmin_name} is {vmin:.0f} m/s; the speed is {source}. "
+        + (
+            f"The wing carried {carried:.1f} g and can carry {could:.1f} g at that speed, so it had not stalled. The ailerons (or elevons)"
+            if no_stall
+            else "Two faults look like this and the log does not tell them apart: a wing that stalled (too slow for its bank and weight"
+            + (", with a tailwind in the ground speed" if no_wind else "")
+            + "), and ailerons (or elevons) that"
+        )
+        + " did not do what they were told: a servo without power or with a loose plug, a horn or linkage that came off, a surface that "
+        "bends in the air or has too little travel, or a wing that is damaged, twisted or heavy on one side."
+        + (
+            " A SCALING_SPEED far below the speed flown keeps the travel this small as well."
+            if used < ROLL_AIL_TO
+            else ""
+        ),
+        recommendation="On the ground in FBWA, bank the plane by hand: both ailerons must move fully against it. Hold each surface and "
+        "try to turn it by hand: servo, horn and linkage must not give. Wiggle the servo plugs while the surfaces move, and measure the "
+        "servo supply under load. Then check the wing for damage and twist, and the balance from side to side."
+        + ("" if no_stall else f" Check that {vmin_name} is 20% above the speed at which this plane stalls."),
+        time_start_s=float(t[a]),
+        time_end_s=float(t[b]),
+        message_types=["AETR", "ATT", *(["IMU"] if no_stall else []), *types],
+        samples={"bank_start_deg": round(start), "bank_end_deg": round(end), "times": times},
+    )
 
 
 def _rudder_reversed_finding(log: FlightLog) -> Finding | None:

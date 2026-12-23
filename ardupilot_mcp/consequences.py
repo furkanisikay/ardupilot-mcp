@@ -42,6 +42,7 @@ from .checks.calibration import (
     RUDDER_REVERSED_TITLE,
     SURFACE_TITLES,
     TRIM_AT_END_TITLE,
+    UNANSWERED_TITLE,
 )
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
@@ -1081,7 +1082,7 @@ def link_attitude_loss_to_running_fault(
     findings = [
         f
         for f in findings
-        if f.title != ROLLS_AGAINST_TITLE
+        if f.title not in (ROLLS_AGAINST_TITLE, UNANSWERED_TITLE)
         or not s0 - STALL_DROP_S <= (f.evidence.time_start_s or 0.0) <= s1 + SLACK_S
     ]
     for f in findings:
@@ -1158,7 +1159,12 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
 
 
 # Faults measured at one moment of the flight, and the axis they are on.
-MOMENTARY_FAULTS = {ROLLS_AGAINST_TITLE: "(roll)", NOSE_FALLS_TITLE: "(pitch)", NOSE_RISES_TITLE: "(pitch)"}
+MOMENTARY_FAULTS = {
+    ROLLS_AGAINST_TITLE: "(roll)",
+    UNANSWERED_TITLE: "(roll)",
+    NOSE_FALLS_TITLE: "(pitch)",
+    NOSE_RISES_TITLE: "(pitch)",
+}
 
 
 def _attitude_losses(findings: list[Finding]) -> list[Finding]:
@@ -1238,6 +1244,7 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
             "pitch"
         ]: "with an elevator that works backwards (see that finding): every correction pitched it further",
         ROLLS_AGAINST_TITLE: "with a roll that ran away against its ailerons (see that finding)",
+        UNANSWERED_TITLE: "with a roll that did not answer the ailerons (see that finding)",
         NOSE_FALLS_TITLE: "with a nose that fell against up elevator (see that finding)",
         NOSE_RISES_TITLE: "with a nose that rose against full down elevator (see that finding)",
         TRIM_AT_END_TITLE: "with a stick centre set at the end of its travel (see that finding): the released stick itself "
