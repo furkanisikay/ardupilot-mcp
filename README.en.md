@@ -80,7 +80,7 @@ The server runs on the MCP Python SDK 2. It speaks the 2026-07-28 protocol revis
 
 ## Accuracy and limits
 
-The engine is measured on <!-- gen:bench-logs -->296<!-- /gen:bench-logs --> real crash logs from the ArduPilot forum, each labelled with the cause that a developer or an experienced helper stated after reading the log. Current scores and the method are in [bench/README.md](bench/README.md).
+The engine is measured on <!-- gen:bench-logs -->341<!-- /gen:bench-logs --> real crash logs from the ArduPilot forum, each labelled with the cause that a developer or an experienced helper stated after reading the log. Current scores and the method are in [bench/README.md](bench/README.md).
 
 - Circular drift (toilet bowl) is detected in position-hold modes from the position controller log (PSCN/PSCE, 4.1 and later); a log without it cannot show it.
 - A log with corrupted format definitions fails with a clear error instead of a partial result.
