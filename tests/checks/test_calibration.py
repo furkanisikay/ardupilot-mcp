@@ -658,6 +658,8 @@ def _unanswered(
     seconds=4.0,
     scaler=1.0,
     lift=None,
+    ground=None,
+    wind=-1.0,
 ):
     """Banked 30 deg for 10 s, then the ailerons go left at once and the bank changes at ``rate`` deg/s."""
     n, k = 750, round(seconds * 50)
@@ -669,13 +671,15 @@ def _unanswered(
         "AETR": build_series(0.0, 50.0, Ail=-4500 * aileron * held, Elev=zero, Rudd=zero, SS=zero + scaler),
         "IMU": build_series(0.0, 50.0, GyrX=np.radians(p), GyrY=zero, GyrZ=zero, AccZ=zero - 9.8 * load),
         "ATT": build_series(0.0, 50.0, Roll=roll, DesRoll=np.where(held > 0, want, 30.0), Pitch=zero),
-        "GPS": build_series(0.0, 50.0, Spd=[speed] * n, GCrs=zero),
+        "GPS": build_series(0.0, 50.0, Spd=[ground or speed] * n, GCrs=zero),
         "ARSP": build_series(0.0, 50.0, Airspeed=[speed] * n),
         "EV": [{"TimeUS": 0, "Id": 10}],
         "MODE": [{"TimeUS": 0, "ModeNum": mode}],
     }
     if lift is not None:
         msgs["QTUN"] = build_series(0.0, 50.0, ThO=[lift] * n)
+    if wind is not None:
+        msgs["XKF2"] = build_series(0.0, 50.0, VWN=[wind] * n, VWE=zero)
     params = {"AIRSPEED_MIN": 12.0, "ARSPD_TYPE": 1.0, "ARSPD_USE": float(sensor)}
     log = make_flight_log(msgs, params=params, vehicle_kind="plane")
     return [f for f in CalibrationCheck().run(log) if f.title == UNANSWERED_TITLE]
@@ -685,17 +689,24 @@ def test_a_roll_that_goes_on_against_held_ailerons_far_above_the_stall_is_critic
     [f] = _unanswered(25.0)  # 33873_0a: 34 m/s, over on its back at a steady 25 deg/s
     assert f.severity == Severity.CRITICAL and "it had not stalled" in f.explanation
     assert "deg the other way" in f.explanation and f.evidence.samples["bank_start_deg"] == 30
-    assert (
-        len(_unanswered(25.0, aileron=0.5, scaler=0.4)) == 1
-    )  # half the travel is all the scaler gives there
+    # Half the travel is all the scaler gives there.
+    assert len(_unanswered(25.0, aileron=0.5, scaler=0.4)) == 1
     assert _unanswered(25.0, aileron=0.5) == []
 
 
 def test_a_stall_is_named_where_the_speed_does_not_rule_it_out():
-    for f in (*_unanswered(25.0, speed=13.0), *_unanswered(25.0, load=7.0), *_unanswered(25.0, sensor=False)):
+    for doubt in (
+        {"speed": 13.0},
+        {"load": 7.0},
+        {"ground": 9.0},  # a blocked tube reads fast in a stall
+        {"wind": None},  # no wind estimate: nothing backs the sensor
+        {"sensor": False, "wind": None},
+    ):
+        [f] = _unanswered(25.0, **doubt)
         assert f.severity == Severity.WARN and "a wing that stalled" in f.explanation
-    [f] = _unanswered(25.0, sensor=False)
     assert "tailwind" in f.explanation
+    [f] = _unanswered(25.0, sensor=False)  # an estimated wind rules it out, but is no ground for a CRITICAL
+    assert f.severity == Severity.WARN and "it had not stalled" in f.explanation
     assert _unanswered(25.0, speed=10.0) == []  # below AIRSPEED_MIN
 
 

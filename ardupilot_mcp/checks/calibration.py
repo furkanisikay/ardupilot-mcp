@@ -205,7 +205,7 @@ ROLL_SCALER_MIN = 0.1
 # The mirror of the rising nose, for any plane: the elevator is held up and the nose goes down all the same. That is also what
 # a stall looks like, so the speed has to rule one out: AIRSPEED_MIN times DIVE_SPEED, where the wing carries more than twice the
 # plane's weight, as much as a level turn at 60 deg of bank asks of it. Design choice: DIVE_OUT of the travel, the nose falling at DIVE_MIN_DPS or more for DIVE_S and by DIVE_DEG in all,
-# on a demand that is not lower. Of 232 forum planes 120353_0 (its elevator no longer moved the plane), 91481_0 and 103447_1 (a loose
+# on a demand that is not lower. Of 250 forum planes 120353_0 (its elevator no longer moved the plane), 91481_0 and 103447_1 (a loose
 # elevator servo plug) have it, at 3.4, 3.7 and 1.6 times AIRSPEED_MIN; the next ones are at 1.2 times or less, and those stalled.
 NOSE_FALLS_TITLE = "Nose falls against full up elevator"
 DIVE_OUT, DIVE_MIN_DPS, DIVE_S, DIVE_DEG, DIVE_SPEED = 0.5, 5.0, 1.0, 15.0, 1.5
@@ -1160,13 +1160,20 @@ def _roll_unanswered_finding(log: FlightLog) -> Finding | None:
     carried, could = float(np.median(load)), (slowest / vmin) ** 2
     no_wind = types == ["GPS"]
     no_stall = not no_wind and slowest >= DIVE_SPEED * vmin and carried < could
+    sensor = types == ["ARSP"]
+    if no_stall and sensor:  # a blocked tube reads fast in a stall: GPS less wind has to agree
+        second, _, others = _plane_speed(log, t[during], use_sensor=False)
+        backed = float(np.min(np.nan_to_num(second)))
+        no_stall = others != ["GPS"] and backed >= DIVE_SPEED * vmin and carried < (backed / vmin) ** 2
+        if no_stall:
+            source, types = f"{source}, and GPS less the wind ({others[1]}) agrees", [*types, *others]
     used, fast = float(np.median(np.abs(out[during]))), 1 / float(np.median(small[during]))
     start, end = (float(wrap_180(bank[k : k + 1])[0]) for k in (a, b))
     times = len({run[0] for run in runs})
     return make_finding(
         "calibration",
         # A speed worked out from a wind estimate can be off, most of all soon after take-off.
-        Severity.CRITICAL if no_stall and types == ["ARSP"] and moved <= -ROLL_BANK_DEG else Severity.WARN,
+        Severity.CRITICAL if no_stall and sensor and moved <= -ROLL_BANK_DEG else Severity.WARN,
         UNANSWERED_TITLE,
         f"From t={t[a]:.1f}s the ailerons were held to the {'right' if out[a] > 0 else 'left'} for {t[b] - t[a]:.1f} s, at a median "
         f"{used * 100:.0f}% of their travel (AETR.Ail)"
