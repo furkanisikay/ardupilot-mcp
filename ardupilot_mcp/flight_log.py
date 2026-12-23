@@ -46,6 +46,8 @@ NEVER_FLEW_MS = 5.0
 # they have to be at the value that stops them, and the barometer must not run more than LOST_DISARM_STILL_M meanwhile.
 LOST_DISARM_GAP_S, LOST_DISARM_GAP_FACTOR, LOST_DISARM_RECORDS = 0.5, 10.0, 10
 LOST_DISARM_STILL_M, LOST_DISARM_STILL_S = 5.0, 5.0
+# With OneShot125 the logged outputs are pulses of 125 to 250 us, an eighth of the usual width (53229_0).
+ONESHOT125_MAX, ONESHOT125_DIVIDER = 500.0, 8.0
 MOTOR_FUNCTIONS = {*range(33, 41), *range(82, 86)}  # SERVOn_FUNCTION of motors 1 to 12
 ARM_RESUME_GAP_S, ARM_MODE_TOL_S = 0.5, 0.3  # Copter: a pause that ends at the MODE record written on arming
 
@@ -861,6 +863,8 @@ class FlightLog:
         hole = dt[k] > max(LOST_DISARM_GAP_S, LOST_DISARM_GAP_FACTOR * float(np.median(dt)))
         # SHUT_DOWN writes the lowest pulse, idling is above it (AP_MotorsMulticopter::output_to_pwm, Copter-4.6.3).
         lowest = self.params.get("MOT_PWM_MIN") or self.params.get("RC3_MIN") or 1000.0
+        if max(float(o.max()) for o in outs) < ONESHOT125_MAX:
+            lowest /= ONESHOT125_DIVIDER
         stopped = all(o[k + 1] <= lowest for o in outs)
         tb, alt = self.series("BARO", "Alt")
         alt = alt[(tb >= t[k + 1]) & (tb <= t[k + 1] + LOST_DISARM_STILL_S)]

@@ -372,12 +372,12 @@ def test_deg_per_s_rates_are_left_alone_even_when_the_imu_also_logged_the_ground
 
 def test_a_disarm_lost_in_a_hole_of_the_record_ends_the_armed_time_there():
     # Forum log 135798_1 with the block that holds its disarm deleted: carrying the copter away was an attitude loss.
-    def armed(hole=slice(100, 130), moves_after=False, kind="copter", then=1000, sink=0.0, first=1):
+    def armed(hole=slice(100, 130), moves_after=False, kind="copter", then=1000, sink=0.0, first=1, width=1):
         n = 300
         out = [then if i >= 115 and not moves_after else 1400 + i % 7 for i in range(n)]
         camera = [1500 if i >= 115 else 1100 for i in range(n)]
         cols = {f"C{k}": camera for k in range(1, first)} | {f"C{first + k}": out for k in range(4)}
-        rcou = build_series(0.0, 10.0, **cols)
+        rcou = build_series(0.0, 10.0, **{k: [x / width for x in v] for k, v in cols.items()})
         del rcou[hole]
         baro = build_series(0.0, 10.0, Alt=[50.0 - sink * i / 10 for i in range(n)])
         messages = {"RCOU": rcou, "EV": [{"TimeUS": 1_000_000, "Id": 10}], "BARO": baro}
@@ -392,5 +392,7 @@ def test_a_disarm_lost_in_a_hole_of_the_record_ends_the_armed_time_there():
     # Outputs that stand still are not stopped motors: idling on a closed throttle (142840_0, 5.5 s), or all at full.
     assert armed(then=1030) == whole and armed(then=1950) == whole
     assert armed(sink=8.0) == whole  # stopped by a switch, and falling
+    assert armed(then=1030, width=8) == whole  # OneShot125: an eighth of the pulse, the same idling
+    assert armed(width=8) == [(1.0, pytest.approx(13.0))]
     assert armed(first=5) == [(1.0, pytest.approx(13.0))]
     assert armed(first=5, moves_after=True) == whole  # the camera on output 1 stands still, the motors do not

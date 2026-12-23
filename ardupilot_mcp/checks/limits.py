@@ -11,7 +11,7 @@ import re
 
 import numpy as np
 
-from ..flight_log import FlightLog
+from ..flight_log import ONESHOT125_DIVIDER, ONESHOT125_MAX, FlightLog
 from ..model import Finding, Severity
 from ..param_meta import ParamCatalog, catalog_for, oldest_catalog
 from .util import make_finding, wrap_180
@@ -88,8 +88,6 @@ UNMET_OUTPUT, UNMET_S = 0.3, 0.3
 LOW_THROTTLE, LOW_MOTOR = 0.05, 0.25
 ALOFT_M = 3.0
 STABILIZE = {0}
-# With OneShot125 the logged outputs are pulses of 125 to 250 us, an eighth of the usual width (53229_0).
-ONESHOT125_MAX, ONESHOT125_DIVIDER = 500.0, 8.0
 
 # --- Servo outputs that only work as a pair: the mixer writes both halves (tiltrotor.cpp, ArduPlane-4.0.9 and 4.6.3; elevon, V-tail
 # and differential thrust in servos.cpp), and a half without a SERVOn_FUNCTION goes nowhere. None of the 184 forum planes that
