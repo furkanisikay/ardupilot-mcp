@@ -50,6 +50,27 @@ def test_a_quadplane_noisy_output_comes_after_other_warnings():
     assert sorted([noise, rally], key=lambda f: _finding_sort_key(f, set())) == [noise, rally]
 
 
+def test_what_the_firmware_reported_and_the_summaries_come_after_the_measured_findings():
+    def order(severity: Severity, *findings: tuple[str, str, float]) -> list[str]:
+        made = [make_finding(c, severity, title, "x", time_start_s=t) for c, title, t in findings]
+        return [f.title for f in sorted(made, key=lambda f: _finding_sort_key(f, set()))]
+
+    # Forum logs 40946_0, 82913_0 and 65365_4: the report came first in time and names no fault.
+    swing = ("attitude", "Uncommanded roll oscillation", 31.0)
+    variance = ("firmware", "Firmware reported EKF variance", 1.0)
+    assert order(Severity.WARN, variance, swing) == [swing[1], variance[1]]
+    disarm = ("events", "Disarmed in flight (RC switch)", 125.0)
+    fence = ("events", "Error: FAILSAFE_FENCE (ECode 4)", 83.0)
+    assert order(Severity.CRITICAL, fence, variance, disarm) == [disarm[1], variance[1], fence[1]]
+    # A failsafe the firmware triggered is an event of its own, and so is a disarm: they keep their place in time.
+    failsafe = ("firmware", "Firmware triggered a battery failsafe", 20.0)
+    assert order(Severity.CRITICAL, disarm, failsafe) == [failsafe[1], disarm[1]]
+    # Forum log 122069_0: the summaries are notes on the flight, not findings about it.
+    modes, events = ("events", "Flight mode timeline", 0.0), ("events", "Flight events summary", 2.0)
+    rtk = ("gps", "GPS RTK stayed at float for 55% of the flight", 5.0)
+    assert order(Severity.INFO, modes, events, rtk) == [rtk[1], modes[1], events[1]]
+
+
 def test_a_warning_that_reports_a_symptom_comes_after_the_measured_ones():
     # Forum logs 71308_0 and 73403_0: the EKF's rejection came first in time, the fault behind it was measured later.
     def finding(check: str, title: str, t: float, severity: Severity = Severity.WARN):
