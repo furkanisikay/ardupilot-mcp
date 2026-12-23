@@ -11,6 +11,14 @@ All notable changes to this project are documented here. The format is based on
   backwards" (CRITICAL).
 - `attitude`: a slow swing in Loiter, RTL or AUTO that ends in a loss of control is named as an oscillation even though the
   position controller moves the target with it, and points at rate gains that are too low when they are.
+- `attitude` (Plane): **a stall** (CRITICAL): control was lost while the plane flew slower than AIRSPEED_MIN
+  times the load factor of its bank, the limit ArduPlane itself uses. The text says which airspeed was used
+  (the sensor, or GPS speed less the EKF wind). The attitude losses name it, and a compass rejection is
+  listed after it. Landings, launches and hovering QuadPlanes are left out. Forum logs 57706 and 82892 now
+  lead with it.
+- `esc` (Plane): **a forward motor that stopped pulling at open throttle** (CRITICAL): the current fell to a
+  fraction of what the same throttle drew earlier in the flight while the voltage held and the plane lost
+  height and speed. A stall that follows names it and is a warning. Forum log 99302 now leads with it.
 - `motors`: **a copter that its own correction tips over at takeoff** (CRITICAL): a motor on the wrong
   output, a motor or propeller turning the wrong way, or a wrong AHRS_ORIENTATION. The craft leans
   away faster the harder the roll or pitch controller pushes back, in a log where it never flew.

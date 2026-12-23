@@ -21,11 +21,11 @@ oscillation crosses zero every swing).
 
 from __future__ import annotations
 
-from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE
+from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE, STALL_TITLE
 from .checks.calibration import COLLECTIVE_REVERSED_TITLE, RUDDER_REVERSED_TITLE, SURFACE_TITLES
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
-from .checks.esc import POWER_LOSS_TITLE
+from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, VZ_LAG_TITLE
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
@@ -85,13 +85,19 @@ RUNNING_FAULTS = (
         "the motors lost power while still commanded (see that finding): without them nothing holds the attitude.",
     ),
     (
+        "esc",
+        FORWARD_POWER_LOSS_TITLE,
+        "the forward motor lost power (see that finding): without thrust the plane can only trade height for speed, "
+        "and it gets too slow to be held.",
+    ),
+    (
         "attitude",
         "Attitude tracking failure",
         "the attitude was lost on another axis (see that finding): the same loss of control, not a second fault.",
     ),
 )
 # Checks whose CRITICAL is a loss of control: attitude lost, or motors that stopped driving
-# (the esc check has no other CRITICAL).
+# (the esc check's other CRITICAL, a plane's forward motor, leaves the plane gliding under control).
 LOSS_OF_CONTROL_CHECKS = {
     "attitude": "the loss of attitude control",
     "esc": "the loss of motor power",
@@ -112,6 +118,7 @@ def _loss_of_control(findings: list[Finding]) -> list[tuple[float, float, str, F
         if f.check_id in LOSS_OF_CONTROL_CHECKS
         and f.severity == Severity.CRITICAL
         and (f.check_id != "events" or f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE)))
+        and f.title != FORWARD_POWER_LOSS_TITLE
         and f.evidence.time_start_s is not None
     ]
     # An attitude warning whose roll/pitch error went past the firmware's loss-of-control
@@ -428,6 +435,24 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
             if m0 < t <= m1 + SLACK_S and m.title not in f.explained_by:
                 f.explained_by.append(m.title)
                 f.explanation += f" It began {t - m0:.1f} s after {why}"
+        if f.title == STALL_TITLE and FORWARD_POWER_LOSS_TITLE in f.explained_by:
+            f.severity = Severity.WARN  # how the motor failure ended, not a second fault
+    stall = next((f for f in findings if f.title == STALL_TITLE), None)
+    if stall is None:
+        return findings
+    for f in findings:
+        t, end = f.evidence.time_start_s, stall.evidence.time_end_s
+        if (
+            f is stall
+            or f.check_id != "attitude"
+            or f.severity != Severity.CRITICAL
+            or t is None
+            or end is None
+        ):
+            continue
+        if (stall.evidence.time_start_s or 0.0) < t <= end + SLACK_S:
+            f.explained_by.insert(0, stall.title)
+            f.explanation += " The plane was too slow to fly when control was lost (see the stall finding)."
     return findings
 
 
@@ -632,6 +657,11 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     loss = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
     t = loss.evidence.time_start_s or 0.0
     named = {title for f in losses for title in f.explained_by}
+    # A stall is a matter of airspeed. The heading can reach it only through the EKF's wind estimate, when that
+    # stands in for a sensor and the autopilot sets the throttle by it.
+    stalled = loss.title == STALL_TITLE and (
+        "ARSP" in loss.evidence.message_types or bool(loss.evidence.samples.get("pilot_set_throttle"))
+    )
     survived = []
     for f in findings:
         t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
@@ -649,6 +679,12 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
             f.explanation += (
                 f" The vehicle flew on under control until {t:.1f}s, {t - t0:.0f} s after this began, so it is a "
                 f"separate fault to fix and not the first suspect for the loss of control ({loss.title})."
+            )
+        elif stalled and (f.check_id == "compass" or "magnetometer" in f.title):
+            survived.append(f)
+            f.explanation += (
+                " A compass fault turns the heading and does not slow the plane, so it is a separate fault to fix and "
+                "not the first suspect for the stall."
             )
     rest = [f for f in findings if f not in survived]
     at = max(rest.index(f) for f in losses) + 1

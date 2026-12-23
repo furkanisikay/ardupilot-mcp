@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""ESC power and temperature check (multirotor).
+"""ESC power and temperature check.
 
-Two things the forum's crash threads keep finding and the other checks do not:
+Three things the forum's crash threads keep finding and the other checks do not:
 
 * **The motors lost their power while the autopilot still commanded them.** The battery
   current collapses to almost nothing in flight, the motor outputs (RCOU) still ask for
@@ -10,6 +10,9 @@ Two things the forum's crash threads keep finding and the other checks do not:
   drawing current: an ESC shut down (thermal or other protection, a desync it did not
   recover from) or the ESCs' power feed failed. A battery or FC power loss looks different:
   the voltage collapses or the log stops (the power and integrity checks).
+* **A plane's forward motor stopped pulling while the throttle was open.** The same picture on
+  a fixed wing, which glides on for minutes: the current falls to a fraction of what the same
+  throttle drew earlier in the flight, the voltage holds, and the plane loses height and speed.
 * **ESC temperature** from ESC telemetry (``ESC.Temp``). BLHeli_S limits motor power once
   the MCU passes its thermal-protection threshold, which is programmable between 80 and
   140 degC, in four steps down to 0% (BLHeli_S manual Rev16.x, "Thermal protection");
@@ -50,6 +53,24 @@ VOLTAGE_HELD_SHARE = 0.90
 # the ground (a crash the firmware had not disarmed yet); one that falls without motors tumbles.
 LYING_GYRO_RADS = 0.1
 
+# --- a plane's forward motor ---------------------------------------------------------
+# Design choice: with the throttle (CTUN.ThO, percent) at FORWARD_THROTTLE or more without a break, the current stayed
+# at or below FORWARD_CUT_SHARE of the median it drew earlier in the flight within FORWARD_SAME_THROTTLE points of the
+# same throttle, for FORWARD_CUT_S. That much is left because the current also feeds the electronics and servos. In
+# the 51 forum plane logs (41 with a current sensor) 99302_0 held it for 152 s, 4.7 A against 56 A, and no other for
+# longer than 1.5 s, the same at a share of 0.2 or 0.4. FORWARD_REFERENCE_S of earlier flight at that throttle and
+# MIN_FLIGHT_CURRENT_A there keep out a current sensor that never read. A throttle cut is not commanded, a failing
+# battery loses its voltage too (VOLTAGE_HELD_SHARE), and a sensor that died alone costs the plane no energy: height
+# plus speed^2/2g must have fallen by FORWARD_ENERGY_LOST_M (99302_0: 260 m).
+FORWARD_THROTTLE = 50.0
+FORWARD_CUT_SHARE = 0.3
+FORWARD_SAME_THROTTLE = 10.0
+FORWARD_CUT_S = 5.0
+FORWARD_REFERENCE_S = 5.0
+FORWARD_ENERGY_LOST_M = 5.0
+FORWARD_GRID_S = 0.5
+FORWARD_POWER_LOSS_TITLE = "Forward motor lost power while still commanded"
+
 # --- temperature -----------------------------------------------------------------
 # BLHeli_S thermal protection threshold range (BLHeli_S manual Rev16.x).
 ESC_TEMP_PROTECT_MIN_C = 80.0
@@ -67,10 +88,10 @@ class EscCheck(Check):
     title = "ESC power & temperature"
     category = "motors"
     requires: set[str] = set()  # BAT+RCOU for the power cut, ESC for temperature
-    vehicles = {"copter", "plane"}  # plane: a QuadPlane's VTOL motors (Q_ENABLE)
+    vehicles = {"copter", "plane"}  # plane: the forward motor, and a QuadPlane's VTOL motors (Q_ENABLE)
     description = (
         "Motors losing power while still commanded (battery current collapses, voltage holds, the log "
-        "continues) and ESC temperatures against the ESC firmware's thermal-protection range."
+        "continues), a plane's forward motor included, and ESC temperatures against the ESC firmware's thermal-protection range."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -78,6 +99,10 @@ class EscCheck(Check):
         cut = self.power_cut(log)
         if cut is not None:
             findings.append(cut)
+        if log.meta.vehicle_kind == "plane":
+            forward = _forward_motor_cut(log)
+            if forward is not None:
+                findings.append(forward)
         findings.extend(self._temperatures(log))
         return findings
 
@@ -360,3 +385,80 @@ def _held_max(times: np.ndarray, vals: np.ndarray, hold_s: float) -> float:
         if times[i] - times[j] >= hold_s * 0.9:
             best = max(best, float(np.min(vals[j : i + 1])))
     return best if np.isfinite(best) else float(np.max(vals))
+
+
+def _forward_motor_cut(log: FlightLog) -> Finding | None:
+    """Plane: the throttle stayed open while the current collapsed against the same throttle earlier."""
+    from .attitude import PLANE_Q_MODES, vtol_motors_on
+
+    src = next((m for m in ("BAT", "CURR") if "Curr" in log.fields(m)), None)
+    field = next((f for f in ("ThO", "ThrOut") if f in log.fields("CTUN")), None)  # ThrOut before 4.0
+    if src is None or field is None or not log.has_all("BARO", "GPS"):
+        return None
+    bt, (volt, curr) = log.series_many(src, ["Volt", "Curr"], min(log.instances(src), default=None))
+    ct, thr = log.series("CTUN", field)
+    if not bt.size or not ct.size or not np.nanmax(curr) >= MIN_FLIGHT_CURRENT_A:
+        return None
+    t = np.arange(max(bt[0], ct[0]), min(bt[-1], ct[-1]), FORWARD_GRID_S)
+    volt, curr, thr = np.interp(t, bt, volt), np.interp(t, bt, curr), np.interp(t, ct, thr)
+    fly = ~log.mode_mask(t, PLANE_Q_MODES) & ~vtol_motors_on(log, t)
+    flying = log.flying_mask(t)
+    if flying is not None:
+        fly &= flying
+    is_open = fly & (thr >= FORWARD_THROTTLE)
+
+    def usual(start: int, i: int) -> float:
+        """Median current before ``start`` at the throttle of ``i``."""
+        same = curr[:start][fly[:start] & (np.abs(thr[:start] - thr[i]) <= FORWARD_SAME_THROTTLE)]
+        return float(np.median(same)) if same.size * FORWARD_GRID_S >= FORWARD_REFERENCE_S else 0.0
+
+    i = 0
+    while i < t.size:
+        start, reference = i, usual(i, i) if is_open[i] else 0.0
+        while (
+            i < t.size
+            and is_open[i]
+            and reference >= MIN_FLIGHT_CURRENT_A
+            and curr[i] <= FORWARD_CUT_SHARE * reference
+        ):
+            i += 1
+            if i < t.size:
+                reference = usual(start, i) or reference
+        run = slice(start, i)
+        i = max(i, start + 1)
+        if (run.stop - start) * FORWARD_GRID_S < FORWARD_CUT_S:
+            continue
+        t0, t1 = float(t[start]), float(t[run.stop - 1])
+        v_before, v_after = float(np.median(volt[max(0, start - 20) : start])), float(np.median(volt[run]))
+        ends = np.array([t0, t1])
+        alt = np.interp(ends, *log.series("BARO", "Alt", min(log.instances("BARO"), default=None)))
+        spd = np.interp(ends, *log.series("GPS", "Spd", min(log.instances("GPS"), default=None)))
+        energy = alt + spd**2 / (2 * 9.80665)
+        if v_after < VOLTAGE_HELD_SHARE * v_before or energy[0] - energy[1] < FORWARD_ENERGY_LOST_M:
+            continue
+        drew, now = usual(start, run.stop - 1) or usual(start, start), float(np.median(curr[run]))
+        return make_finding(
+            "esc",
+            Severity.CRITICAL,
+            FORWARD_POWER_LOSS_TITLE,
+            f"From {t0:.1f} s, for {t1 - t0:.0f} s, the throttle was at {np.median(thr[run]):.0f}% but the battery gave only "
+            f"{now:.1f} A; the same throttle had drawn {drew:.0f} A earlier in this flight. The voltage held ({v_before:.1f} V "
+            f"before, {v_after:.1f} V after), so the battery was still there: the motor had stopped pulling. The plane went "
+            f"from {alt[0]:.0f} m and {spd[0]:.0f} m/s to {alt[1]:.0f} m and {spd[1]:.0f} m/s. That is an ESC that shut down "
+            "or limited itself (heat, low-voltage or another protection, a desync), its power lead or signal, or the motor.",
+            recommendation="Check the ESC's rating, cooling and protection settings (thermal and low-voltage cut-off), its "
+            "power and signal connections, and the motor. Run full throttle on the bench for as long as the climb lasted "
+            "and watch the current and the ESC's temperature.",
+            time_start_s=t0,
+            time_end_s=t1,
+            message_types=[src, "CTUN", "BARO", "GPS"],
+            samples={
+                "current_a": round(now, 1),
+                "current_same_throttle_earlier_a": round(drew, 1),
+                "throttle_pct": round(float(np.median(thr[run])), 0),
+                "volt_before": round(v_before, 2),
+                "volt_after": round(v_after, 2),
+                "energy_height_lost_m": round(float(energy[0] - energy[1]), 0),
+            },
+        )
+    return None
