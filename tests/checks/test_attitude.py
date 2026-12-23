@@ -734,6 +734,27 @@ def test_a_slow_swing_that_drags_its_target_along_names_low_rate_gains():
     assert "halve" in f.recommendation
 
 
+def test_a_loss_that_swings_up_during_autotune_names_autotune():
+    # Forum log 145446_0: the roll swung 129 deg one way and 72 the other, the pilot left AutoTune, then it fell.
+    n = 200  # 20 s at 10 Hz
+    roll = np.zeros(n)
+    roll[100:125] = np.repeat([50.0, -60.0, 70.0, -80.0, 90.0], 5)
+    roll[104:125:5] = 0.0  # through the target
+    roll[125:145] = 60.0
+    zero = np.zeros(n)
+    att = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero)
+    for mode, named in ((15, True), (5, False)):
+        modes = [
+            {"TimeUS": 5_000_000, "Mode": mode, "ModeNum": mode},
+            {"TimeUS": 12_400_000, "Mode": 0, "ModeNum": 0},
+        ]
+        log = make_flight_log({"ATT": att, "MODE": modes}, vehicle_kind="copter")
+        (f,) = [x for x in AttitudeTrackingCheck().run(log) if x.severity == Severity.CRITICAL]
+        assert f.title.endswith("during AutoTune") is named
+        assert ("an oscillation the rate loop did not damp" in f.explanation) is named
+        assert (f.evidence.time_start_s == 10.0) is named
+
+
 def test_copter_oscillation_note_keeps_a_warning_a_warning():
     # Under 30 deg the lean finding stays a warning; the note never raises the severity.
     f = AttitudeTrackingCheck().run(_oscillating_copter(lean_deg=25.0))

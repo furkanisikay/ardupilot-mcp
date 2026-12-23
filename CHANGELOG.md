@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (Copter): a loss of control that starts while AutoTune runs says so, is dated from its first swing, and points at
+  the gains AutoTune started from.
 - `calibration`: a helicopter that climbs on less collective than it stood on the ground with is reported as "Collective works
   backwards" (CRITICAL).
 - `attitude`: a slow swing in Loiter, RTL or AUTO that ends in a loss of control is named as an oscillation even though the

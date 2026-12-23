@@ -64,6 +64,10 @@ LEAN_CRIT_DEG = 30.0
 LEAN_CRIT_S = 1.0
 # Design choice: critical excursions this close together are one loss of control, dated from the first.
 EPISODE_GAP_S = 5.0
+# Design choice: in AutoTune (Copter mode 15) excursions past the lean limit SWING_GAP_S or less apart are one swinging
+# loss of control, dated from the first, and the AUTOTUNE_LOOK_S after it are searched for a swing to both sides of
+# the target (145446_0: 129 and 72 deg of roll 5 s into AutoTune).
+SWING_GAP_S, AUTOTUNE_LOOK_S, COPTER_AUTOTUNE = 1.0, 3.0, 15
 # Above this lean error the attitude controller scales its yaw correction down, and above twice
 # it stops correcting heading (AC_ATTITUDE_THRUST_ERROR_ANGLE, AC_AttitudeControl.h/.cpp).
 THRUST_ERROR_YAW_LIMIT_DEG = 30.0
@@ -557,6 +561,16 @@ class AttitudeTrackingCheck(Check):
                 if t0 - iv.end_s > EPISODE_GAP_S:
                     break
                 t0 = iv.start_s
+            if rule == "lean":
+                # A craft that swings through its target restarts the 1 s clock at every pass, so an AutoTune loss
+                # is dated from its first swing: the pilot has often switched away by the time one holds.
+                first = t0
+                for iv in reversed([iv for iv in intervals_above(times, abs_err, crit_deg) if iv.end_s < t0]):
+                    if first - iv.end_s > SWING_GAP_S:
+                        break
+                    first = iv.start_s
+                if log.mode_mask(np.array([first]), {COPTER_AUTOTUNE})[0]:
+                    t0 = first
             if worst is not None and t0 < worst.start_s:
                 msg += f" It first went past that line at {t0:.1f} s; the figures are from the worst excursion, at {worst.start_s:.1f} s."
         t1 = worst.end_s if worst is not None else None
@@ -620,6 +634,14 @@ class AttitudeTrackingCheck(Check):
                 )
                 types += [m for m in ("RCOU", "RATE") if m not in types]
 
+            tune = _autotune_note(log, t0) if sev == Severity.CRITICAL else None
+            if tune is not None:
+                msg += tune[0]
+                samples.update(tune[1])
+                rec = tune[2] + rec
+                title += " during AutoTune"
+                types.append("MODE")
+
         finding = make_finding(
             self.id,
             sev,
@@ -644,6 +666,35 @@ class AttitudeTrackingCheck(Check):
             if vals.size and float(np.mean(vals)) >= MOTOR_SATURATION_US:
                 return True
         return False
+
+
+def _autotune_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
+    """(text, samples, advice) when Copter's AutoTune was twitching the craft as the attitude went."""
+    if t0 is None or not log.mode_mask(np.array([t0]), {COPTER_AUTOTUNE})[0]:
+        return None
+    t, (des_r, roll, des_p, pitch) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    win = (t >= t0 - SWING_GAP_S) & (t <= t0 + AUTOTUNE_LOOK_S)
+    errs = {"roll": (roll - des_r)[win], "pitch": (pitch - des_p)[win]}
+    text = (
+        " AutoTune was running: it throws the craft from side to side on purpose and changes the rate gains between "
+        "throws, so the gains in use then, not a flight demand, are the first suspect."
+    )
+    both = {a: (float(e.min()), float(e.max())) for a, e in errs.items() if e.size}
+    axis = max(both, key=lambda a: min(-both[a][0], both[a][1]), default=None)
+    samples = {"in_autotune": 1.0}
+    if axis is not None and min(-both[axis][0], both[axis][1]) >= WARN_DEG:
+        low, high = both[axis]
+        text += (
+            f" The {axis} then swung {-low:.0f} deg to one side of its target and {high:.0f} deg to the other: an "
+            "oscillation the rate loop did not damp."
+        )
+        samples |= {"swing_low_deg": round(low, 1), "swing_high_deg": round(high, 1)}
+    advice = (
+        "Do not restart AutoTune from these gains: it needs a craft that already hovers steadily. Set the initial "
+        "parameters for the propeller and battery, tune the rate gains by hand until quick stick inputs settle at once, "
+        "then run AutoTune in calm air, high, one axis at a time (AUTOTUNE_AXES). "
+    )
+    return text, samples, advice
 
 
 def _swings(log: FlightLog, field: str, t0: float) -> list[tuple[float, float, float]]:
