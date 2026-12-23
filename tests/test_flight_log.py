@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
@@ -328,3 +330,31 @@ def test_the_climb_rate_is_in_metres_per_second_before_and_since_4_7():
         == rate(None, -150.0)
         == [-1.5] * 3
     )
+
+
+def _rates(scale: float, *, imu_rest_s: float = 0.0):
+    """RATE and gyro of one swing; ``imu_rest_s`` of still gyro is logged before RATE starts."""
+    dps = [30.0, -20.0, 10.0, -40.0] * 25
+    rest = int(imu_rest_s * 10)
+    gyro = [0.001] * rest + [math.radians(v) for v in dps]
+    raw = [v * scale for v in dps]
+    return make_flight_log(
+        {
+            "IMU": build_series(0.0, 10.0, GyrX=gyro, GyrY=gyro, GyrZ=gyro),
+            "RATE": build_series(
+                imu_rest_s, 10.0, RDes=raw, R=raw, PDes=raw, P=raw, YDes=raw, Y=raw, YOut=[0.4] * 100
+            ),
+        }
+    )
+
+
+def test_centidegree_rates_of_old_firmware_are_read_as_deg_per_s():
+    log = _rates(100.0)
+    assert log.series("RATE", "Y")[1][:2].tolist() == [30.0, -20.0]
+    assert log.series("RATE", "RDes")[1][:2].tolist() == [30.0, -20.0]
+    assert log.series("RATE", "YOut")[1][0] == 0.4  # an output, not a rate
+
+
+def test_deg_per_s_rates_are_left_alone_even_when_the_imu_also_logged_the_ground():
+    log = _rates(1.0, imu_rest_s=60.0)
+    assert log.series("RATE", "Y")[1][:2].tolist() == [30.0, -20.0]

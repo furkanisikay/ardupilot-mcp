@@ -131,6 +131,15 @@ MOVING_RATE_DEG_S = 5.0
 LAG_TCONSTS = 4.0
 TCONST_DEFAULT_S = 0.5  # RLL2SRV_TCONST / PTCH2SRV_TCONST default
 # RLL2SRV_RMAX, PTCH2SRV_RMAX_UP and _DN default to 0, which disables the rate limit.
+# Bank no plane mode with an attitude target can ask for: ROLL_LIMIT_DEG and Q_ANGLE_MAX end at 90 and 80 deg
+# (Parameters.cpp, quadplane.cpp). Design choices: held ROLLED_OVER_S; dated from the last moment within
+# ROLLED_OVER_LEAD_S before it that roll and pitch were both inside LEAN_CRIT_DEG.
+ROLLED_OVER_DEG = 90.0
+ROLLED_OVER_S = 0.2
+ROLLED_OVER_LEAD_S = 3.0
+PLANE_ACRO_MODES = {23}  # QACRO: the pilot commands rates, so rolling over is allowed
+INVERTED_OPTION = 43  # RC_Channel.h AUX_FUNC INVERTED: upside down on purpose
+TAILSITTER_FRAME_CLASS = 10  # AP_Motors_Class.h MOTOR_FRAME_TAILSITTER
 # ArduPlane VTOL modes run the multicopter attitude controller, not the fixed-wing one.
 PLANE_Q_MODES = {17, 18, 19, 20, 21, 22, 23, 25}  # QSTABILIZE..QACRO, LOITER_ALT_QLAND
 # Plane's roll and pitch rate controllers command the surface as the sum of their P, I, D, FF
@@ -343,6 +352,10 @@ class AttitudeTrackingCheck(Check):
             swing = _vtol_swing_finding(log, self.id)
             blips = _circle_entry_finding(log, self.id)
             findings.extend(f for f in (stall, swing, blips) if f is not None)
+            if all(f.severity != Severity.CRITICAL for f in findings):
+                rolled = _rolled_over_finding(log)
+                if rolled is not None:
+                    findings.append(rolled)
         return findings
 
     def recovered_at(self, log: FlightLog) -> float | None:
@@ -1591,6 +1604,53 @@ def _wing_drop_deg(log: FlightLog, t0: float) -> float:
         return 0.0
     side = float(np.sign(np.median(des[now])))
     return float(np.max(side * (des[after] - act[after])))
+
+
+def _rolled_over_finding(log: FlightLog) -> Finding | None:
+    """Plane: banked past any angle its flight mode can ask for, when no axis was critical against its demand."""
+    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+        return None  # nose-up hover: Euler roll means nothing near 90 deg of pitch
+    if any(log.params.get(f"RC{n}_OPTION") == INVERTED_OPTION for n in range(1, 17)):
+        return None
+    t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    self_flown = ~log.mode_mask(t, PLANE_NO_TARGET_MODES | PLANE_ACRO_MODES)
+    flying = log.flying_mask(t)
+    if flying is not None:
+        self_flown &= flying
+    over = self_flown & (np.abs(roll) > ROLLED_OVER_DEG)
+    runs = intervals_above(t, over.astype(float), 0.5, min_duration_s=ROLLED_OVER_S)
+    if not runs:
+        return None
+    iv = runs[0]
+    level = (np.maximum(np.abs(roll), np.abs(pitch)) <= LEAN_CRIT_DEG) & (
+        t >= iv.start_s - ROLLED_OVER_LEAD_S
+    )
+    before = t[level & (t < iv.start_s)]
+    t0 = float(before[-1]) if before.size else iv.start_s
+    around = (t >= t0) & (t <= iv.end_s)
+    peak = float(np.max(np.abs(roll[around])))
+    nose = float(pitch[around][np.argmax(np.abs(pitch[around]))])
+    return make_finding(
+        "attitude",
+        Severity.CRITICAL,
+        "Rolled over in flight",
+        f"At {iv.start_s:.1f} s the aircraft went past 90 deg of bank, to {peak:.0f} deg, and stayed there for "
+        f"{iv.duration_s:.1f} s; its nose reached {nose:+.0f} deg around it. No bank limit of the mode it flew in allows that "
+        "(ROLL_LIMIT_DEG, Q_ANGLE_MAX), so nobody asked for it: control was lost, even if the aircraft recovered. The "
+        "error against the demand does not show it, because a pilot's switch to another mode there takes the actual "
+        "attitude as the new demand.",
+        recommendation="Look at the seconds before it: speed (a stall), the elevator and aileron outputs (AETR; a surface "
+        "at its stop that does not bring the nose back points at a tail-heavy balance, a weak or a reversed surface), and on a "
+        "QuadPlane whether the VTOL motors still ran (QTUN.ThO) before the wing carried it.",
+        time_start_s=t0,
+        time_end_s=iv.end_s,
+        message_types=["ATT", "MODE"],
+        samples={
+            "peak_bank_deg": round(peak),
+            "peak_pitch_deg": round(nose),
+            "past_90_s": round(iv.duration_s, 1),
+        },
+    )
 
 
 def vtol_motors_on(log: FlightLog, times: np.ndarray) -> np.ndarray:

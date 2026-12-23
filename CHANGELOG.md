@@ -33,6 +33,12 @@ All notable changes to this project are documented here. The format is based on
   the slowest level-equivalent speed of the flight, then a roll away from the commanded side (forum log 103274).
 - `param_audit`: a **low-battery reserve of half the pack or more** (BATT_LOW_MAH) and an **angle gain below its
   documented range**.
+- `baro` (Plane): **barometer altitude that changes with the airspeed**: the slipstream makes it read 10 m or more off the GPS altitude
+  once the plane reaches flying speed, so it flies lower (or higher) than it believes. Names the BARO1_WCF_FWD that corrects it.
+- `landing` (Plane): **an approach that is too steep**: an automatic landing flown to its flare on a glide slope of 10 deg or more
+  (ArduPilot advises 10%, 5.7 deg).
+- `attitude` (Plane): **rolled over in flight** (CRITICAL): past 90 deg of bank in a mode that cannot ask for it, when no axis was
+  critical against its demand. A pilot's switch into QSTABILIZE takes the actual attitude as the new demand, which hid the upset.
 - `rcin`: **RC glitches**, several stick channels that fall to one impossible value for a moment. `power`: a pack that
   **collapses under load** is critical before the failsafe's timer runs out.
 - `rcin` (Copter): **throttle input cut off in one step**: a failsafe preset or a throttle-cut switch flown as a real
@@ -484,6 +490,10 @@ All notable changes to this project are documented here. The format is based on
   gave four false CRITICALs (forum log 142285).
 - An attitude loss (or stall) the vehicle recovered from, flew on and landed level after is a WARN, not a CRITICAL.
 - A later flight in a log whose arm was not recorded (LOG_DISARMED 0) counts as armed, so its checks run.
+- `power`: with no failsafe voltage configured, a pack that sagged below the estimated critical level and then held a healthy voltage
+  for the rest of the flight is a warning about its discharge rating, no longer a CRITICAL "reached critical voltage".
+- RATE of old firmware (ArduPlane before 3.7, Copter before 3.4) is in centidegrees per second and is now read as such; a slow
+  turn of 8 deg/s used to look like a spin of 800.
 - The firmware's thrust-loss message while the pilot's emergency stop holds the motors is no longer a thrust loss.
 - A sudden voltage drop that comes while the motors fight a loss of control, in a log without a current reading, is a WARN.
 - A motor emergency stop whose clearing was not logged no longer hides every later flight in the log: arming again

@@ -68,3 +68,40 @@ def test_gps_lag_in_hard_climbs_is_not_a_thrust_effect():
     h = 20 + np.cumsum(climb) / 10.0
     gps = np.interp(t - 1.0, t, h)  # 1 s late
     assert BaroThrustCheck().run(_log(h, gps, thr)) == []
+
+
+def _transition(ratio: float, *, kind: str = "plane"):
+    """Hover at 40 m, 60 s at 20 m/s in level flight, hover again; the baro is off by ratio * v^2 / 2g."""
+    speed = np.where((np.arange(N) >= 300) & (np.arange(N) < 900), 20.0, 1.0)
+    gps = np.full(N, 140.0)
+    baro = 40.0 + ratio * speed**2 / 19.6133
+    msgs = {
+        "GPS": build_series(0.0, 10.0, Alt=list(gps), Spd=list(speed), Status=[3] * N),
+        "BARO": build_series(0.0, 10.0, Alt=list(baro)),
+        "CTUN": build_series(0.0, 10.0, ThO=[0.5] * N),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    return make_flight_log(msgs, vehicle_kind=kind)
+
+
+def test_plane_barometer_that_steps_with_the_airspeed_warns():
+    # 145846_0: the baro read about 20 m high in forward flight and the quadplane met the ground on its approach.
+    f = BaroThrustCheck().run(_transition(0.8))
+    assert [(x.severity, x.title) for x in f] == [
+        (Severity.WARN, "Barometer altitude changes with the airspeed")
+    ]
+    assert f[0].evidence.samples == {"altitude_step_m": 16.3, "pressure_ratio": 0.8, "speed_mps": 20.0}
+    assert "16 m higher" in f[0].explanation and "BARO1_WCF_FWD (about -0.8" in f[0].recommendation
+
+
+def test_plane_barometer_that_reads_low_in_flight_warns_too():
+    f = BaroThrustCheck().run(_transition(-0.6))
+    assert "12 m lower" in f[0].explanation and "about +0.6" in f[0].recommendation
+
+
+def test_plane_barometer_with_a_usual_pressure_error_is_clean():
+    assert BaroThrustCheck().run(_transition(0.3)) == []
+
+
+def test_copter_is_not_judged_by_its_airspeed():
+    assert BaroThrustCheck().run(_transition(0.75, kind="copter")) == []

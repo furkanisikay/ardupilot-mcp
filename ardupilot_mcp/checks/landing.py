@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Plane: a flare that did not slow the descent before touchdown.
+"""Plane: a landing approach that was too steep, and a flare that did not slow the descent before touchdown.
 
 The flare is the last stage of an automatic landing: the autopilot cuts the throttle and
 raises the pitch so the aircraft sinks onto the ground at TECS_LAND_SINK. It starts when the
@@ -13,10 +13,15 @@ For each announced flare the check follows the climb rate TECS logs (TECS.dh) to
 the descent stops, which is the touchdown, and compares the sink rate just before it with the
 one at the flare. A flare that left most of the sink in place put the aircraft on the ground
 at nearly its approach sink rate: a hard landing.
+
+The approach before it follows a straight line from the last waypoint to the landing point, and the firmware
+announces its angle as "Landing glide slope %.1f degrees" (AP_Landing_Slope::setup_landing_glide_slope). See
+STEEP_SLOPE_DEG.
 """
 
 from __future__ import annotations
 
+import math
 import re
 
 import numpy as np
@@ -41,25 +46,37 @@ SINK_KEPT_RATIO = 0.5
 TECS_LAND_SINK_DEFAULT = 0.25  # AP_TECS.cpp LAND_SINK default (m/s)
 GRAVITY = 9.80665
 
+SLOPE_RE = re.compile(r"^Landing glide slope ([\d.]+) degrees")
+# The wiki (Automatic Landing, "Controlling the glide slope") advises a slope of at most 10%, 5.7 deg: steeper, the
+# plane cannot flare in time and gains speed the throttle can no longer take away. Design choice: reported from
+# 10 deg on, well past that advice. The forum landings split there: 4.6-7.1 deg (142129_0, 142129_1, 108252_0,
+# 101251_0's first) and 16.6-36.1 deg (82633_0, whose steep approach was named as the cause of its crash, 82633_1,
+# 104947_0, 101251_0's later ones).
+STEEP_SLOPE_DEG = 10.0
+ADVISED_SLOPE_PCT = 10.0
+# Design choice: a slope belongs to the flare that follows it within this time (the firmware recomputes it on the way).
+APPROACH_MAX_S = 120.0
+
 
 @register_check
 class FlareCheck(Check):
     id = "landing"
     title = "Landing flare"
     category = "landing"
-    requires = {"MSG", "TECS"}
+    requires = {"MSG"}
     vehicles = {"plane"}
     description = (
-        "Automatic-landing flares (the firmware's Flare message) that left most of the sink rate in place, "
+        "Automatic landings: an approach steeper than the plane can flare out of, and flares (the firmware's Flare message) that left most of the sink rate in place, "
         "so the aircraft met the ground at nearly its approach descent rate."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
+        flares = _flares(log)
+        steep = _steep_approach_finding(log, [f[0] for f in flares])
+        findings = [steep] if steep is not None else []
         t, dh = log.series("TECS", "dh")
         if t.size < 2:
-            return []
-        findings = []
-        flares = _flares(log)
+            return findings
         last = max((f[0] for f in flares), default=None)
         for t_flare, height, sink in flares:
             if sink < MIN_FLARE_SINK:
@@ -131,6 +148,41 @@ class FlareCheck(Check):
             message_types=["MSG", "TECS"],
             samples=samples,
         )
+
+
+def _steep_approach_finding(log: FlightLog, flares: list[float]) -> Finding | None:
+    """The steepest approach flown down to its flare, when it was steeper than STEEP_SLOPE_DEG."""
+    slopes = []
+    for rec in log.get("MSG"):
+        text, ts = rec.get("Message"), rec.get("timestamp")
+        m = SLOPE_RE.match(text.strip()) if isinstance(text, str) else None
+        if m and ts is not None:
+            slopes.append((float(ts), float(m.group(1))))
+    flown = []
+    for flare in flares:
+        before = [s for s in slopes if flare - APPROACH_MAX_S <= s[0] < flare]
+        if before:
+            flown.append((before[-1][1], before[-1][0], flare))  # the slope in force at the flare
+    if not flown or max(flown)[0] < STEEP_SLOPE_DEG:
+        return None
+    slope, start, flare = max(flown)
+    pct = math.tan(math.radians(slope)) * 100.0
+    return make_finding(
+        "landing",
+        Severity.WARN,
+        "Landing approach too steep",
+        f"The automatic landing came down a {slope:.1f} deg glide slope ({pct:.0f}%), against the {ADVISED_SLOPE_PCT:.0f}% "
+        f"ArduPilot advises to start with. On it the plane must lose {pct / 10.0:.1f} m of height each second for every "
+        "10 m/s of ground speed: it picks up speed even with the throttle closed, or cannot stay on the slope, and the "
+        "flare has more sink to stop, so it hits hard, or balloons and drops when the speed is gone.",
+        recommendation="Make the approach flatter: move the last waypoint before the landing point further out or lower "
+        f"(for {ADVISED_SLOPE_PCT:.0f}%, 100 m of distance for each 10 m of height). If obstacles need a steep approach, "
+        "use flaps or reverse thrust to hold the speed.",
+        time_start_s=start,
+        time_end_s=flare,
+        message_types=["MSG"],
+        samples={"glide_slope_deg": slope, "glide_slope_pct": round(pct)},
+    )
 
 
 def _flares(log: FlightLog) -> list[tuple[float, float, float]]:
