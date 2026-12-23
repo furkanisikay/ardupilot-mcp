@@ -105,6 +105,9 @@ class IntegrityCheck(Check):
                     "targets, but it turned back and forth far faster than the controller asked for. A craft that shakes like that "
                     "breaks up or loses its supply in the air, so the recording most likely stopped with the crash."
                     if shaking
+                    else "The file goes on after this point, but what follows could not be read, so this is where the reading "
+                    "stopped and not where the recording did."
+                    if log.meta.end_unread
                     else "A flight normally ends with a disarm, so the recording was cut while "
                     "the motors were armed — typical of an in-flight power loss, brown-out or crash."
                 ),
@@ -119,6 +122,8 @@ class IntegrityCheck(Check):
                     else "Look for the cause of the shaking first: the oscillation and vibration findings, the rate gains and the "
                     "airframe. Then check the battery connector and the power module."
                     if shaking
+                    else "Download the log again, or copy it straight from the SD card, and analyse the whole file."
+                    if log.meta.end_unread
                     else "Look at the last seconds of the log (power, attitude, motor outputs); check battery "
                     "connector, power module and the SD card."
                 ),

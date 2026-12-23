@@ -81,6 +81,9 @@ def test_log_ending_armed_is_the_impact():
     assert tl.log_ended_armed
     assert tl.impact_basis == "log ended while armed"
     assert tl.impact_s is not None and abs(tl.impact_s - 29.9) < 1e-6
+    # The file goes on, but a corrupt block stopped the reading: nothing says how the flight ended (forum log 69170).
+    log.meta.end_unread = True
+    assert build_timeline(log, diagnose(log).findings).impact_s is None
 
 
 def test_log_ending_armed_on_the_ground_is_not_an_impact():
