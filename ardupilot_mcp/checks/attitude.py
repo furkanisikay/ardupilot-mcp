@@ -31,6 +31,7 @@ additive.
 
 from __future__ import annotations
 
+import math
 import re
 
 import numpy as np
@@ -174,6 +175,12 @@ OSC_BIN_S = 0.1
 OSC_MIN_BLOCKS = 2
 OSC_RATE_DPS = 30.0
 OSC_MIN_SWINGS = 4
+# A position or velocity loop around the attitude loop moves the target with the swing. Then the swing is the
+# controller's when the attitude covers OSC_OVERSHOOT times what the target does over OSC_MIN_SWINGS_MOVING swings
+# (four cycles). Design choice: 98528_0 has 12 swings of 114 deg against 52 deg of target; the next most are 5.
+OSC_OVERSHOOT, OSC_MIN_SWINGS_MOVING = 1.5, 8
+# Rate P gain of the multirotor roll and pitch loops by default (AC_ATC_MULTI_RATE_RP_P), and the angle P gain.
+RATE_P_DEFAULT, ANGLE_P_DEFAULT = 0.135, 4.5
 OSC_LOOKBACK_S = 10.0
 # Roll and pitch output that jumps from one sample to the next all flight long: gains or filtering that let noise or
 # an oscillation through to the motors, which heats them and the ESCs. The jump is the rms difference between samples
@@ -576,11 +583,7 @@ class AttitudeTrackingCheck(Check):
                 msg += osc[0]
                 samples.update(osc[1])
                 title += f" after a {osc[2]} oscillation"
-                rec = (
-                    "Retune before flying again: set the gyro filter and acceleration limits for the propeller "
-                    "size (ArduPilot's tuning set-up), halve the roll and pitch rate P, I and D until it hovers "
-                    "without oscillating (initial tuning flight), and check the frame for flex. " + rec
-                )
+                rec = osc[3] + rec
                 types.append("RATE")
             corner = corner_note(log, t0)
             if corner is not None:
@@ -700,8 +703,8 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
     )
 
 
-def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
-    """An uncommanded roll or pitch oscillation that ran into a copter lean finding starting at ``t0``."""
+def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str, str] | None:
+    """(text, samples, axis, advice) of the roll or pitch oscillation that ran into a lean finding at ``t0``."""
     if t0 is None or not log.has_all("RATE", "ATT"):
         return None
     best: tuple[str, list[tuple[float, float, float]], float] | None = None
@@ -709,10 +712,12 @@ def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
         swings = _swings(log, field, t0)
         if len(swings) < OSC_MIN_SWINGS:
             continue
-        ta, des = log.series("ATT", target)
-        des = des[(ta >= swings[0][0]) & (ta <= t0)]
-        moved = float(np.ptp(des)) if des.size else np.inf
-        if moved < WARN_DEG and (best is None or len(swings) > len(best[1])):
+        ta, (des, act) = log.series_many("ATT", [target, target[3:]])
+        during = (ta >= swings[0][0]) & (ta <= t0)
+        moved = float(np.ptp(des[during])) if during.any() else np.inf
+        swung = float(np.ptp(act[during])) if during.any() else 0.0
+        overshot = len(swings) >= OSC_MIN_SWINGS_MOVING and swung >= OSC_OVERSHOOT * moved
+        if (moved < WARN_DEG or overshot) and (best is None or len(swings) > len(best[1])):
             best = (axis, swings, moved)
     if best is None:
         return None
@@ -723,10 +728,35 @@ def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
     text = (
         f" It began as an uncommanded {axis} oscillation: {len(swings)} {axis}-rate swings in alternating "
         f"directions over {span:.1f} s (about {hz:.1f} Hz), from {peaks[0]:.0f} to {peaks[-1]:.0f} deg/s, "
-        f"while the {axis} target moved only {moved:.1f} deg (RATE, ATT). Swings the target does not ask for "
-        "that end in a loss of tracking are the controller overcorrecting: rate gains, filters or acceleration "
-        "limits too aggressive for this airframe, or a flexible frame feeding back into the loop."
+        f"while the {axis} target moved only {moved:.1f} deg (RATE, ATT). "
     )
+    code = "RLL" if axis == "roll" else "PIT"
+    rate_p = log.params.get(f"ATC_RAT_{code}_P", RATE_P_DEFAULT)
+    angle_p = log.params.get(f"ATC_ANG_{code}_P", ANGLE_P_DEFAULT)
+    if hz <= angle_p / (2 * math.pi) and rate_p < RATE_P_DEFAULT:
+        # The angle loop crosses over at ATC_ANG_P rad/s: a swing that slow is that loop's, undamped by the rate loop.
+        text += (
+            f"A swing this slow is the angle loop's own (ATC_ANG_{code}_P {angle_p:g} makes it act at about "
+            f"{angle_p / (2 * math.pi):.1f} Hz), which the rate loop inside it did not damp: ATC_RAT_{code}_P is {rate_p:g}, "
+            f"under the firmware's default of {RATE_P_DEFAULT:g}. The rate gains look too low for the angle gain, not "
+            "too high."
+        )
+        advice = (
+            f"Retune before flying again: low roll and pitch rate gains with a normal angle gain swing like this. Lower "
+            f"ATC_ANG_RLL_P and ATC_ANG_PIT_P for the next hover, raise ATC_RAT_{code}_P in small steps in a low hover "
+            "(or run AutoTune once it hovers steadily), and leave Loiter, RTL and AUTO until it does. "
+        )
+    else:
+        text += (
+            "Swings the target does not ask for that end in a loss of tracking are the controller overcorrecting: rate "
+            "gains, filters or acceleration limits too aggressive for this airframe, or a flexible frame feeding back "
+            "into the loop."
+        )
+        advice = (
+            "Retune before flying again: set the gyro filter and acceleration limits for the propeller size "
+            "(ArduPilot's tuning set-up), halve the roll and pitch rate P, I and D until it hovers without "
+            "oscillating (initial tuning flight), and check the frame for flex. "
+        )
     samples = {
         "osc_swings": float(len(swings)),
         "osc_first_dps": round(peaks[0], 1),
@@ -734,7 +764,7 @@ def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
         "osc_hz": round(hz, 2),
         "osc_target_moved_deg": round(moved, 1),
     }
-    return text, samples, axis
+    return text, samples, axis, advice
 
 
 def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], int] | None:

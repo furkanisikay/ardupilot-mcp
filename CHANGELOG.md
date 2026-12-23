@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude`: a slow swing in Loiter, RTL or AUTO that ends in a loss of control is named as an oscillation even though the
+  position controller moves the target with it, and points at rate gains that are too low when they are.
 - `motors`: **a copter that its own correction tips over at takeoff** (CRITICAL): a motor on the wrong
   output, a motor or propeller turning the wrong way, or a wrong AHRS_ORIENTATION. The craft leans
   away faster the harder the roll or pitch controller pushes back, in a log where it never flew.

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from ardupilot_mcp.checks.attitude import NOISE_TITLE, AttitudeTrackingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
@@ -708,6 +710,28 @@ def test_copter_lean_finding_after_an_uncommanded_oscillation_names_it():
     assert s["osc_swings"] >= 4 and s["osc_target_moved_deg"] == 0.0
     assert "uncommanded roll oscillation" in f[0].explanation
     assert "RATE" in f[0].evidence.message_types
+
+
+def test_a_slow_swing_that_drags_its_target_along_names_low_rate_gains():
+    # Forum log 98528_0: 0.6 Hz in Loiter, the attitude covering twice what the target did, rate P at half the default.
+    n = 400  # 40 s at 10 Hz
+    wave = np.sin(2 * np.pi * 0.6 * np.arange(n) / 10)
+    grow = np.where(np.arange(n) < 100, 0.0, np.where(np.arange(n) < 300, 25.0, 0.0))
+    zero = np.zeros(n)
+    att = build_series(0.0, 10.0, DesPitch=grow * wave * 0.4, Pitch=grow * wave, DesRoll=zero, Roll=zero)
+    att = [a | {"DesYaw": 0.0, "Yaw": 0.0, "Roll": 80.0 * (25.0 <= i / 10 < 28.0)} for i, a in enumerate(att)]
+    rate = build_series(0.0, 10.0, P=grow * 3.8 * np.roll(wave, -4), R=zero, Y=zero)
+    log = make_flight_log(
+        {"ATT": att, "RATE": rate},
+        params={"ATC_RAT_PIT_P": 0.075, "ATC_ANG_PIT_P": 4.5},
+        vehicle_kind="copter",
+    )
+    (f,) = [x for x in AttitudeTrackingCheck().run(log) if x.severity == Severity.CRITICAL]
+    assert "after a pitch oscillation" in f.title and "too low for the angle gain" in f.explanation
+    assert "halve" not in f.recommendation
+    log.params["ATC_RAT_PIT_P"] = 0.2
+    (f,) = [x for x in AttitudeTrackingCheck().run(log) if x.severity == Severity.CRITICAL]
+    assert "halve" in f.recommendation
 
 
 def test_copter_oscillation_note_keeps_a_warning_a_warning():
