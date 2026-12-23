@@ -408,6 +408,9 @@ def _earth_field(log: FlightLog, inst: int) -> tuple[np.ndarray, np.ndarray, np.
     """(times, body field 3xN, body-to-down unit rows 3xN) of one compass, by ATT roll and pitch."""
     t, field = log.series_many("MAG", ["MagX", "MagY", "MagZ"], inst)
     ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    if not ta.size:  # records without a readable angle
+        t, field = t[:0], [f[:0] for f in field]
+        ta = roll = pitch = np.zeros(1)
     r, p = np.radians(np.interp(t, ta, roll)), np.radians(np.interp(t, ta, pitch))
     return t, np.vstack(field), np.vstack([-np.sin(p), np.cos(p) * np.sin(r), np.cos(p) * np.cos(r)])
 

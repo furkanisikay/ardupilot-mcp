@@ -2742,6 +2742,459 @@
      "motor 3"
     ]
    ]
+  },
+  {
+   "id": "134912_0",
+   "topic_url": "https://discuss.ardupilot.org/t/134912",
+   "title": "Copter flipped and crashed - EKF3 innovations high - seeking help for analysis",
+   "source_url": "https://drive.usercontent.google.com/download?id=111tuIpvOFUXL0wIIUM3ErecjMEexYezk&export=download&confirm=t",
+   "sha256": "a2f887f56bca448fa85ed5aecc6a4a7e54bf741009302df6fb787180113799c3",
+   "bytes": 202690560,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "rmackay9",
+   "label_post": "https://discuss.ardupilot.org/t/134912/7",
+   "rationale": "Motor 3 (front left) stopped after its ESC had been reporting errors for minutes; its output went to maximum and its RPM flat-lined, and the quad flipped towards it.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 3"
+    ]
+   ]
+  },
+  {
+   "id": "99302_0",
+   "topic_url": "https://discuss.ardupilot.org/t/99302",
+   "title": "Plane Crashed after 3 flight succesed",
+   "source_url": "https://www.dropbox.com/s/rf5tsbkrw5ow96l/00000017.BIN?dl=1",
+   "sha256": "5c73dd925ade9a62ca8c9e8e96642a126ef0eacc777aa9582083a2e132a757c3",
+   "bytes": 127705088,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "jreise-d",
+   "label_post": "https://discuss.ardupilot.org/t/99302/5",
+   "rationale": "Fixed wing: motor current fell to about 5 A while the autopilot was asking for full throttle, so the motor or ESC had stopped responding; an ESC thermal cut-off is the likely reason and the OP agreed.",
+   "cause": [
+    [
+     "thrust_loss|esc",
+     "thrust loss|lost power"
+    ],
+    [
+     "power",
+     "current"
+    ]
+   ]
+  },
+  {
+   "id": "114819_0",
+   "topic_url": "https://discuss.ardupilot.org/t/114819",
+   "title": "Sudden flip of 20kg tiltrotor quadcopter",
+   "source_url": "https://drive.usercontent.google.com/download?id=17e-TC7Ts6VcfDQeJkbUoik5CVSHNJWxX&export=download&confirm=t",
+   "sha256": "ec8c1d7a2a58a813e576b68664dbfb20fd04f7cd4c59037dfdcc84b0bcecaa21",
+   "bytes": 12058624,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "rmackay9",
+   "label_post": "https://discuss.ardupilot.org/t/114819/2",
+   "rationale": "Tiltrotor quadplane flipped in hover in a way that matches motor 2 failing; the OP then found a bad connection to one ESC and called it the probable culprit (post 5).",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 2"
+    ]
+   ]
+  },
+  {
+   "id": "134473_0",
+   "topic_url": "https://discuss.ardupilot.org/t/134473",
+   "title": "Flight mode from stabilize to PosHlod cause power loss",
+   "source_url": "https://drive.usercontent.google.com/download?id=1E9_OtP3FdI3cf0oTABj94Duot9kZ1Msv&export=download&confirm=t",
+   "sha256": "dd7364dea51f6a318cd144f2c99e424ce6e78b760a764159de16536627054c41",
+   "bytes": 43962368,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "power_brownout",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/134473/2",
+   "rationale": "All power was lost in flight and logging stopped; the mode change just before it was a coincidence. The OP accepted and went to check the power wiring and setup.",
+   "cause": [
+    [
+     "integrity",
+     "ended while armed"
+    ],
+    [
+     "power",
+     "Vcc|brown"
+    ]
+   ]
+  },
+  {
+   "id": "97012_0",
+   "topic_url": "https://discuss.ardupilot.org/t/97012",
+   "title": "Drone Power Shut Off While On The Air",
+   "source_url": "https://drive.usercontent.google.com/download?id=1fWJbDZ6upQ5uR_JDI5uBoKhIIprvd2dM&export=download&confirm=t",
+   "sha256": "25018255516ab135c8522735d6dd42227cd76fcf4d27f0960b7efc187ca19c5b",
+   "bytes": 6836224,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "power_brownout",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "firebblade",
+   "label_post": "https://discuss.ardupilot.org/t/97012/19",
+   "rationale": "The log ends abruptly in the air because the flight controller lost power (dkemxr, post 2); the OP found the switch between battery and distribution board burnt. The GPS date in the log is about 11 weeks older than the thread.",
+   "cause": [
+    [
+     "integrity",
+     "ended while armed"
+    ],
+    [
+     "power",
+     "Vcc|brown"
+    ]
+   ]
+  },
+  {
+   "id": "91009_0",
+   "topic_url": "https://discuss.ardupilot.org/t/91009",
+   "title": "Drone starts do descend, forced landing, ekf error",
+   "source_url": "https://drive.usercontent.google.com/download?id=1LQRdwEo1ivlJA0D24T6adnsiI64NMKz_&export=download&confirm=t",
+   "sha256": "0cfe2262ea2d63f54b25a4bf6f8cff25d9149e6d8f3f2abec81f8524698a237e",
+   "bytes": 1947196,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "gps",
+   "secondary": [
+    "compass_interference"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "Axel1",
+   "label_post": "https://discuss.ardupilot.org/t/91009/8",
+   "rationale": "A broken CAN cable made the external GPS/compass unit drop out, which set off the EKF failsafe and a forced landing; the break was measured with a multimeter.",
+   "cause": [
+    [
+     "gps|sensors",
+     "3D fix|satellite|glitch|lost|stopped|dropped"
+    ],
+    [
+     "compass|sensors",
+     "lost|stopped|dropped|no data|unhealthy"
+    ]
+   ]
+  },
+  {
+   "id": "102980_0",
+   "topic_url": "https://discuss.ardupilot.org/t/102980",
+   "title": "EKF Lane Switch messages",
+   "source_url": "https://drive.usercontent.google.com/download?id=1ipxpX1dz846FyywvOhCnYpn3co7OUtct&export=download&confirm=t",
+   "sha256": "6d23f9c484b95c8b8b61511df9a23fc42ba78e09be64f303c0a27d171c6eefdb",
+   "bytes": 26162694,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "ekf",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "Mauro.Tanure",
+   "label_post": "https://discuss.ardupilot.org/t/102980/13",
+   "rationale": "Repeated EKF lane switches came from the barometer: the new airframe was sealed too tightly from outside pressure and baro was the only height source.",
+   "cause": [
+    [
+     "baro|ekf|sensors",
+     "baro"
+    ]
+   ]
+  },
+  {
+   "id": "134514_0",
+   "topic_url": "https://discuss.ardupilot.org/t/134514",
+   "title": "Ground Mag Anomaly - Potential Here4 magnetometer issue",
+   "source_url": "https://drive.usercontent.google.com/download?id=1lY8S1yFkH-2_G-jdE1jrf3OiwSWrIA8h&export=download&confirm=t",
+   "sha256": "23fb2cd50d2869a80e18d7f0ab6d8eed93936b6d24630396ca8a56526cb7af2e",
+   "bytes": 4215900,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "compass_interference",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "Mauro.Tanure",
+   "label_post": "https://discuss.ardupilot.org/t/134514/4",
+   "rationale": "Compass 1 (external GPS unit) was faulty and noisy on its Z axis, causing a yaw re-alignment after take-off; replacing the unit cured it. A hardware fault, not magnetic interference.",
+   "cause": [
+    [
+     "compass|sensors|calibration",
+     "interference|unstable|inconsistent|faulty|disagree|noisy"
+    ]
+   ]
+  },
+  {
+   "id": "94668_0",
+   "topic_url": "https://discuss.ardupilot.org/t/94668",
+   "title": "Quadcopter Fly Away on second flight of the day",
+   "source_url": "https://www.dropbox.com/s/3ppsdhvjmw0k3hf/00000076.BIN?dl=1",
+   "sha256": "05756daa1e9734846cf3424fa01204fe1ae27b2c738f880996e344b749ca2240",
+   "bytes": 65737817,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "vibration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/94668/4",
+   "rationale": "The fly-away was caused by vibration and accelerometer clipping; GPS reception was fine despite the OP's first suspicion.",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "98528_0",
+   "topic_url": "https://discuss.ardupilot.org/t/98528",
+   "title": "Stiff wobbles after switching from loiter to rtl",
+   "source_url": "https://drive.usercontent.google.com/download?id=1wCh0xs0SkITMn7LlWR0tHhhTbs_1m69I&export=download&confirm=t",
+   "sha256": "c7367c585c08baf1cc69a90ef6b8776d3e4aedad820bfdc0f786913e22ff2618",
+   "bytes": 12484608,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/98528/20",
+   "rationale": "Octocopter with roll and pitch rate gains set to about half the default oscillated until it became unstable in Loiter and RTL; the OP accepted that the PIDs were the main point (post 23).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "oscillat|Initial tuning parameters never set|low (roll|pitch) rate gain"
+    ]
+   ]
+  },
+  {
+   "id": "94127_0",
+   "topic_url": "https://discuss.ardupilot.org/t/94127",
+   "title": "Helicopter Starts Rotating Rapidly when Switching into AltHold Mode",
+   "source_url": "https://drive.usercontent.google.com/download?id=1ta_V0G7KdLK0Q2Y9iXtNMol42SmtvgHg&export=download&confirm=t",
+   "sha256": "ad4d3c4503ced86c2aa6f76b01636fcfc669793f391ce3e2a2647cc15ae9bce0",
+   "bytes": 84770816,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "bnsgeyer",
+   "label_post": "https://discuss.ardupilot.org/t/94127/5",
+   "rationale": "Traditional helicopter: collective was set up reversed, so the autopilot took up collective for down, and entering AltHold led to the crash.",
+   "cause": [
+    [
+     "param_audit|config|calibration",
+     "collective"
+    ]
+   ]
+  },
+  {
+   "id": "113798_0",
+   "topic_url": "https://discuss.ardupilot.org/t/113798",
+   "title": "Battery failsafe crash from \"Land\" function [solved]",
+   "source_url": "https://drive.usercontent.google.com/download?id=1De4Pxeoz5hgc9QPM1DHlHzU-_qL0ZUTH&export=download&confirm=t",
+   "sha256": "85c525ee8ad3e6a263a3991e840f498ed0b51399cdde67265d7ece3a9a12afb2",
+   "bytes": 4435714,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [
+    "ekf"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "Tristan_Redish",
+   "label_post": "https://discuss.ardupilot.org/t/113798/5",
+   "rationale": "Indoor flight on motion capture: the rigid body and calibration were 90 degrees off, so external yaw disagreed with the EKF and the copter slid into a wall when it started to land. chobitsfan pointed to it in post 2.",
+   "cause": [
+    [
+     "ekf|compass|param_audit|config|sensors",
+     "yaw (error|offset|disagree|mismatch)|external yaw|heading"
+    ]
+   ]
+  },
+  {
+   "id": "93198_0",
+   "topic_url": "https://discuss.ardupilot.org/t/93198",
+   "title": "Oh shit moment. Copter rises without any throttle input",
+   "source_url": "https://drive.usercontent.google.com/download?id=1n-N61GIrIBo4-aVH27N1O5jBSwFJ_nTd&export=download&confirm=t",
+   "sha256": "251a6cc3d158a7acfd68f8d59359c5d1d4d6108508b8e906626d2bb81b12a912",
+   "bytes": 2650512,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [
+    "rc_failsafe_link",
+    "pilot_error"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/93198/4",
+   "rationale": "The GCS failsafe was set to RTL, so the copter climbed by itself when the ground station link dropped; the pilot panicked and hit the emergency stop. This replaced an earlier vibration guess in post 2.",
+   "cause": [
+    [
+     "events|config|param_audit|firmware",
+     "GCS"
+    ]
+   ]
+  },
+  {
+   "id": "57706_0",
+   "topic_url": "https://discuss.ardupilot.org/t/57706",
+   "title": "Bixler QuadPlane Crash after Perfect Transition to FBWA Mode",
+   "source_url": "https://www.dropbox.com/s/zky7vut6duwh0f4/00000032.BIN?dl=1",
+   "sha256": "4cf95c3d177356177eb53f2038d27728d2ba9a2fedca175cc3b7d4cb46ed1974",
+   "bytes": 44855296,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "pilot_error",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "Leonardthall",
+   "label_post": "https://discuss.ardupilot.org/t/57706/8",
+   "rationale": "QuadPlane in FBWA lost speed in a turn and went into a stall and spin; Q_ASSIST was off. The OP agreed he should have kept the throttle up.",
+   "cause": [
+    [
+     "attitude|circling|launch|landing|config|param_audit|sensors|events",
+     "stall|flew below|too slow|low airspeed"
+    ]
+   ]
+  },
+  {
+   "id": "82892_0",
+   "topic_url": "https://discuss.ardupilot.org/t/82892",
+   "title": "Crash without any error, Undesired high Roll",
+   "source_url": "https://drive.usercontent.google.com/download?id=1nImhlTC-4KwYPjbnhZbppqrdVXHU1WGp&export=download&confirm=t",
+   "sha256": "72e901d211d607ab99b133d2c3ac2283f57187c71de5e3ecb4e7e756c6801412",
+   "bytes": 18259968,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "pilot_error",
+   "secondary": [
+    "tuning_oscillation"
+   ],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/82892/4",
+   "rationale": "Fixed wing stalled several times at very low airspeed with high bank and pitch demand during a half-finished autotune in strong wind; the OP accepted it.",
+   "cause": [
+    [
+     "attitude|circling|launch|landing|config|param_audit|sensors|events",
+     "stall|flew below|too slow|low airspeed"
+    ]
+   ]
+  },
+  {
+   "id": "87096_0",
+   "topic_url": "https://discuss.ardupilot.org/t/87096",
+   "title": "FBWA Mode Crash Plane 4.1.7 [Log Uploaded]",
+   "source_url": "https://drive.usercontent.google.com/download?id=1U2i1IjA1MY4cBCO9amanMWLes_U62heO&export=download&confirm=t",
+   "sha256": "ef33fb63992bb6ed4d723e0ddd94b22b4565c342dc8785d99fa827ea7b5460d5",
+   "bytes": 2244608,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "mechanical_frame",
+   "secondary": [
+    "tuning_oscillation"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "tridge",
+   "label_post": "https://discuss.ardupilot.org/t/87096/4",
+   "rationale": "Fixed wing was very nose heavy: MANUAL needed almost full up elevator, and it entered FBWA well above the configured maximum airspeed, so the controller could not hold the nose up.",
+   "cause": [
+    [
+     "calibration",
+     "Elevator"
+    ],
+    [
+     "calibration|param_audit",
+     "nose.heavy|pitch trim|above .*maximum"
+    ]
+   ]
+  },
+  {
+   "id": "141295_0",
+   "topic_url": "https://discuss.ardupilot.org/t/141295",
+   "title": "Uncontrollable Climb in GPS Assisted Modes",
+   "source_url": "https://drive.usercontent.google.com/download?id=1ZowrioVZV4zrRBedxyvk2YUqzkzaDsuC&export=download&confirm=t",
+   "sha256": "ed21f5129413e7ad91a541c23ae981588213a16bb96dd47bde34558679eb7c7a",
+   "bytes": 14118912,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "rmackay9",
+   "label_post": "https://discuss.ardupilot.org/t/141295/9",
+   "rationale": "Uncommanded climbs in assisted modes came from vibration high enough to clip the accelerometers, so the EKF climb rate disagreed with the barometer; insufficient isolation of the autopilot.",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "100832_0",
+   "topic_url": "https://discuss.ardupilot.org/t/100832",
+   "title": "Vertical Pulsing in Altitude Modes",
+   "source_url": "https://drive.usercontent.google.com/download?id=1m-fzy0BQbUf0hDJaLXgOfxZdvSDBM2Vo&export=download&confirm=t",
+   "sha256": "0bac578e8496446fea61a2e166240cab605c13bd1ac44c6625bd6ef8ab9402e9",
+   "bytes": 19640320,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/100832/22",
+   "rationale": "Final check flight after manual tuning: the helper found it very good, dkemxr agreed and the OP was happy with how it flew."
+  },
+  {
+   "id": "142278_0",
+   "topic_url": "https://discuss.ardupilot.org/t/142278",
+   "title": "Weird jumping / Hopping in flight",
+   "source_url": "https://drive.usercontent.google.com/download?id=11Ds8eiVW4TaITrTsq1BSstlxOGtUndbi&export=download&confirm=t",
+   "sha256": "46dfa2c18c6118619066a8e8b6f5dde68bf1f98e1fce0e20d6acc95bde2f3a5f",
+   "bytes": 8146944,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "MattJN",
+   "label_post": "https://discuss.ardupilot.org/t/142278/16",
+   "rationale": "Check flight after the vertical gains were halved: the hopping was gone and the OP was satisfied. Only the hopping is cleared: the helper still listed disabled arming checks, a missing notch filter and wrong battery thresholds, and an earlier log had high vibration."
+  },
+  {
+   "id": "94526_0",
+   "topic_url": "https://discuss.ardupilot.org/t/94526",
+   "title": "GPS alt lower than reality",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/8JNaeYE7y2FnfqLkue13wfzFEpG.bin",
+   "sha256": "508991a8f57bec53260a5322f8fe0d1bfdacb7545c29833c440f2321eb13758a",
+   "bytes": 821496,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/94526/24",
+   "rationale": "The OP suspected a wrong altitude, but baro and GPS altitude agree closely and the dips on the ground are prop wash. Only the altitude question is cleared; earlier complaints about vibration, tuning and EKF warnings were not closed, and the OP did not reply."
   }
  ]
 }

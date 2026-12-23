@@ -406,6 +406,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- A log whose attitude, rate or compass messages hold only one record or no readable value no longer
+  makes the `attitude`, `motors` or `calibration` check fail.
 - `compass`: **motor interference is measured as a vector**, with the craft's own rotation taken out by
   the gyro, against the battery current or, without a sensor, the throttle. It now works on planes and
   sees a sideways field that leaves the magnitude unchanged; a field that only varied while the craft

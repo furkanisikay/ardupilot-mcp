@@ -662,7 +662,7 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
     for axis, field in (("roll", "ROut"), ("pitch", "POut")):
         t, out = log.series("RATE", field)
         flying = log.flying_mask(t)
-        if flying is None or not flying.any():
+        if flying is None or int(flying.sum()) < 2:
             return None
         t, out = t[flying], out[flying]
         keep = np.unique(np.searchsorted(t, np.arange(t[0], t[-1], NOISE_STEP_S)))

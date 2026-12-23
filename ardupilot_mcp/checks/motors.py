@@ -440,9 +440,7 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     """Every flight spinning up against the yaw demand right after takeoff."""
     if not log.has("RATE") or not _yaws_by_torque(log):
         return None
-    t, rate = log.series("RATE", "Y")
-    _, demand = log.series("RATE", "YDes")
-    _, out = log.series("RATE", "YOut")
+    t, (rate, demand, out) = log.series_many("RATE", ["Y", "YDes", "YOut"])
     flying = log.flying_mask(t)
     if flying is None or t.size < 10:
         return None
