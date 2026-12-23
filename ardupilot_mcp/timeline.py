@@ -26,10 +26,17 @@ from __future__ import annotations
 import numpy as np
 
 from .ardupilot_meta import ERR_EKF_PRIMARY, err_subsystem_name, ev_name, mode_name
-from .checks.attitude import NOISE_TITLE, SLOW_RATE_TITLE, SLUGGISH_TITLE, flew_on_level
+from .checks.attitude import (
+    NOISE_TITLE,
+    SLOW_RATE_TITLE,
+    SLUGGISH_TITLE,
+    TAILSITTER_FRAME_CLASS,
+    flew_on_level,
+)
 from .checks.firmware import FAILSAFE_REASONS, verdict_for
 from .checks.gps import FIX_3D
 from .checks.power import VCC_UNSTABLE_TITLE
+from .checks.util import flown_after, wrap_180
 from .flight_log import FlightLog
 from .model import Finding, IncidentTimeline, Severity, TimelineEvent
 
@@ -71,6 +78,12 @@ IDLE_SHARE, HIT_BEFORE_END_S = 0.5, 60.0
 # crashes the stop rule misses end so (18.9-39.5 m/s, sinking 6.5-67.2 m/s); every other log ends
 # at rest (0.9 m/s at most), so no log that ends in normal flight was there to test against.
 END_DIVE_WINDOW_S = 1.0
+# A hard hit (hard_hits) is the impact when the flight was over HIT_DOWN_S later at most and one of these holds: the craft lay
+# at FELL_OVER_DEG or more in the seconds after it, roll and pitch were UPSET_DEG or more off their targets in the 2 s before
+# it (the 30 deg of Copter's crash check), or the first GPS receiver read a descent of STOP_SINK_MS or more there. Copter's
+# own crash check says so only after 2 s of motionless lying (CRASH_CHECK_TRIGGER_SEC, crash_check.cpp).
+HIT_DOWN_S, UPSET_DEG = 15.0, 30.0
+HIT_LABEL = "hard hit that ended the flight"
 END_DIVE_LABEL = "log ended in a dive at flying speed"
 # A log that ends armed is the impact only when the last armed stretch shows flight: Copter's
 # NOT_LANDED event, or a barometric altitude range or GPS ground speed of at least these. Design
@@ -361,7 +374,10 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     stop = _plane_abrupt_stop(log, armed)
     if stop is not None:
         impacts.append((stop, "abrupt stop from flying speed"))
-    impact = min(impacts) if impacts else None
+    impacts += [(h, HIT_LABEL) for h in hard_hits(log) if _ended_the_flight(log, h)]
+    # The first impact of the last flight that had one: what a log is sent in for is at its end.
+    crashed = max((a for a, _ in armed if a <= max(t for t, _ in impacts)), default=0.0) if impacts else 0.0
+    impact = min((i for i in impacts if i[0] >= crashed), default=None)
     impact_s = impact[0] if impact else None
 
     armed_total = sum(b - a for a, b in armed) if armed else (log.meta.duration_s or 0.0)
@@ -414,7 +430,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             e.phase = "onset"
         else:
             e.phase = "after_onset"
-    if impact_label in ("log ended while armed", END_DIVE_LABEL, END_FALL_LABEL, REST_LABEL):
+    if impact_label in ("log ended while armed", END_DIVE_LABEL, END_FALL_LABEL, REST_LABEL, HIT_LABEL):
         events.append(TimelineEvent(time_s=impact_s, source="log", label=impact_label, phase="impact"))
     order = {"before_onset": 0, "onset": 1, "after_onset": 2, "impact": 3, "after_impact": 4, "unknown": 5}
     events.sort(key=lambda e: (e.time_s if e.time_s is not None else float("inf"), order[e.phase]))
@@ -537,6 +553,24 @@ def hard_hits(log: FlightLog) -> list[float]:
         if armed[i] and jolt[at] >= STOP_JOLT_MS2 and not launched:
             hits.append(float(t[i]))
     return hits
+
+
+def _ended_the_flight(log: FlightLog, hit: float) -> bool:
+    """Whether the hard hit at ``hit`` was a crash: the craft came out of control or fast into it, or lay on its side after."""
+    if flown_after(log, hit) > HIT_DOWN_S:
+        return False
+    gps = log.instances("GPS")
+    t, (vz, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
+    if (vz[(t >= hit - 1.0) & (t <= hit + 0.3) & (fix >= FIX_3D)] >= STOP_SINK_MS).any():
+        return True
+    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+        return False  # it stands on its tail: its lean and error say nothing
+    t, (want_roll, roll, want_pitch, pitch) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    before, after = (t >= hit - HIT_CALM_S) & (t < hit), (t >= hit + 1.0) & (t < hit + 6.0)
+    off = np.maximum(np.abs(wrap_180(roll - want_roll)), np.abs(pitch - want_pitch))
+    lean = np.hypot(roll, pitch)
+    lay = after.any() and float(np.median(lean[after])) >= FELL_OVER_DEG
+    return bool((off[before] >= UPSET_DEG).any() or lay)
 
 
 def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> float | None:
