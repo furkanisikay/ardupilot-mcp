@@ -157,6 +157,21 @@ def _plane_log(aspd, params):
     )
 
 
+def test_plane_flying_below_its_airspeed_minimum():
+    def found(aspd, name="ARSPD_FBW_MIN", **more):
+        log = _plane_log(aspd, {name: 18.0, **more})
+        return [f for f in ParamAuditCheck().run(log) if f.title.endswith("above the speed flown")]
+
+    [f] = found(
+        [14.0] * 700 + [19.0] * 200
+    )  # 56689_0: the roll integrator stood still and the plane flew away
+    assert f.title.startswith("ARSPD_FBW_MIN") and f.severity == Severity.WARN
+    assert found([14.0] * 700, name="AIRSPEED_MIN")[0].title.startswith("AIRSPEED_MIN")
+    assert found([14.0] * 450 + [19.0] * 450) == []  # half of the flight: slow turns, a glide
+    assert found([14.0] * 300) == []  # 30 s
+    assert found([0.3] * 900) == []  # an estimate that stands still (57706_0)
+
+
 def test_plane_flying_far_above_airspeed_max():
     # A wing at ~40 m/s with AIRSPEED_MAX 28 and SCALING_SPEED 15 (a real forum crash):
     # the surfaces get SCALING_SPEED / airspeed of their deflection (calc_speed_scaler).

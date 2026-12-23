@@ -256,6 +256,11 @@ NOISE_TITLE = "Rate controller output oscillates"
 # (anything over 5 Hz folds down), so it is given from TONE_TRUE_HZ of logging on. Design choices: TONE_RATE_DPS rms over
 # TONE_MIN_WINDOWS windows in a row, or one window of TONE_BURST_DPS (134167_1, 150 deg/s for 5 s). A craft that has
 # already lost its attitude is not judged. Eight of 331 forum logs have it without NOISE_WARN; none is a flight without a fault.
+# A flight that ends in a hop holds too few whole windows. There (less than TONE_HOP_S of flight) the windows slide by TONE_STEP_S
+# and TONE_HOP_WINDOWS in a row (10 s) are enough, but the output has to swing by TONE_HOP_OUTPUT. Design choice: of the forum
+# logs with so little flight four have it: 95644_1 (0.30 of the output), 94084_0 and 142783_0, labelled as gains too high, and
+# 97340_1 (0.43).
+TONE_HOP_S, TONE_STEP_S, TONE_HOP_WINDOWS, TONE_HOP_OUTPUT = 30.0, 1.0, 6, 0.1
 TONE_WIN_S, TONE_MIN_WINDOWS, TONE_MIN_SAMPLES = 5.0, 3, 25
 TONE_SHARE, TONE_BAND, TONE_BAND_MIN_HZ, TONE_MIN_HZ, TONE_TRUE_HZ = 0.6, 0.15, 0.5, 1.0, 50.0
 TONE_RATE_DPS, TONE_BURST_DPS, TONE_TARGET_SHARE, TONE_OUTPUT = 5.0, 60.0, 0.5, 0.02
@@ -1377,11 +1382,10 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
     """One axis whose rate loop oscillates by itself (TONE_*), in the multicopter or the fixed-wing controller."""
     letter, name = axis[0].upper(), {"roll": "RLL", "pitch": "PIT", "yaw": "YAW"}[axis]
     plane = log.meta.vehicle_kind == "plane"
-    sources = [
-        ("RATE", f"{letter}Des", letter, "PIQ" if plane else "PID", "Q_A_RAT_" if plane else "ATC_RAT_")
-    ]
+    rates = ("RATE", f"{letter}Des", letter, "PIQ" if plane else "PID", "Q_A_RAT_" if plane else "ATC_RAT_")
+    sources = [(*rates, False), (*rates, True)]
     if plane and axis != "yaw":
-        sources.append((f"PID{letter}", "Tar", "Act", "PID", ""))
+        sources.append((f"PID{letter}", "Tar", "Act", "PID", "", False))
     ta, (des, act) = log.series_many("ATT", [f"Des{axis.capitalize()}", axis.capitalize()])
     if ta.size < 2:
         return None
@@ -1389,7 +1393,7 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
         des = np.degrees(np.unwrap(np.radians(des)))
     error = np.abs(wrap_180(act - des))
     swept = log.times("SIDD")  # system identification shakes the craft on purpose
-    for message, want, got, pid, gains in sources:
+    for message, want, got, pid, gains, hop in sources:
         wing = message != "RATE"
         terms = ("P", "I", "D", "FF")
         if wing:
@@ -1414,7 +1418,9 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
         )
         run: list[tuple[float, float, float, float, float]] = []
         best: list[tuple[float, float, float, float, float]] = []
-        for start in np.arange(t[0], t[-1] - TONE_WIN_S, TONE_WIN_S):
+        if hop and float(np.minimum(np.diff(t), TONE_STEP_S)[flying[1:]].sum()) >= TONE_HOP_S:
+            continue
+        for start in np.arange(t[0], t[-1] - TONE_WIN_S, TONE_STEP_S if hop else TONE_WIN_S):
             win = slice(*np.searchsorted(t, [start, start + TONE_WIN_S]))
             free = flying[win].all() and not ((swept >= start) & (swept < start + TONE_WIN_S)).any()
             tone = _tone(t[win], rate[win], floor=slowest if wing else 0.0) if free else None
@@ -1433,7 +1439,7 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
                     and drive is not None
                     and asked[1] <= TONE_TARGET_SHARE * size
                     and (wing or moved[1] * 2 * math.pi * hz <= TONE_TARGET_SHARE * size)
-                    and drive[1] >= effort
+                    and drive[1] >= (TONE_HOP_OUTPUT if hop else effort)
                     and (wing or float(np.max(error[held])) < LEAN_CRIT_DEG)
                 )
                 if hit and drive is not None:
@@ -1442,7 +1448,7 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
                 run = []
             if run and _tone_rank(run) > _tone_rank(best):
                 best = run
-        if not _tone_rank(best)[0] or (wing and len(best) < WING_WINDOWS):
+        if not _tone_rank(best)[0] or len(best) < (WING_WINDOWS if wing else TONE_HOP_WINDOWS if hop else 0):
             continue
         peak = max(best, key=lambda r: r[2])
         prefix = {"roll": "RLL_RATE_", "pitch": "PTCH_RATE_"}[axis] if wing else f"{gains}{name}_"
@@ -1493,7 +1499,7 @@ def _tone_report(
         k: f"{prefix}{k}" + (f" ({log.params[prefix + k]:.3g})" if prefix + k in log.params else "")
         for k in "PID"
     }
-    seconds = len(run) * TONE_WIN_S
+    seconds = min(len(run) * TONE_WIN_S, run[-1][0] - run[0][0] + TONE_WIN_S)
     text = (
         f"For about {seconds:.0f} s the {axis} rate swung back and forth {pace}, {size:.0f} deg/s rms at its worst, while "
         + ("the rate target" if wing else "neither the attitude target nor the rate target")

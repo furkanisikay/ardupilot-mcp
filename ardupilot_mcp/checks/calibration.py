@@ -44,12 +44,13 @@ Informational, because the vehicle can still fly; just worth noting.
 from __future__ import annotations
 
 import math
+from itertools import product
 
 import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
-from .attitude import PLANE_NO_TARGET_MODES, TAILSITTER_FRAME_CLASS, _plane_speed, vtol_motors_on
+from .attitude import PLANE_NO_TARGET_MODES, TAILSITTER_FRAME_CLASS, _held, _plane_speed, vtol_motors_on
 from .base import Check, register_check
 from .util import intervals_above, make_finding, wrap_180
 
@@ -156,12 +157,28 @@ NOSE_OUT, NOSE_MIN_DPS, NOSE_BANK_DEG, NOSE_S, NOSE_GAIN_DPS, NOSE_STEP_S = 0.5,
 ELEV_LEVEL_DEG, ELEV_MIN_S, ELEV_OFFSET, ELEV_SPREAD, ELEV_MIN_SPEED_MS = 10.0, 30.0, 0.5, 0.1, 8.0
 ELEV_CLIMB_MS = 1.0
 ELEV_FULL = 4500.0  # AETR.Elev in centidegrees, held to +/- 4500 (AP_PitchController.cpp)
+# The airspeed sensor against GPS: with turns to every side the wind drops out as a constant. Design choice: a factor SCALE_OFF or
+# more off 1 (an ARSPD_RATIO a quarter off), over SCALE_MIN_S on the wing with SCALE_SIDES of the 12 sides of 30 deg, and at most
+# SCALE_SPREAD_MS left over. Of 25 forum planes with that much flight five have it: 101680_0, 120562_0 and 139620_0 (airspeed
+# named as the fault), 82892_0 and 107732_0 (lost to something else, their sensors 15% low); the next ones are 10% off.
+SCALE_OFF, SCALE_MIN_S, SCALE_SIDES, SCALE_SPREAD_MS, SCALE_MIN_AIR_MS = 0.12, 180.0, 10, 2.5, 4.0
 # The same for the roll, on any plane fast enough to fly. Design choice: the ailerons go from less than ROLL_AIL_FROM of
 # their travel to ROLL_AIL_TO against the roll without a break, and the roll rate is then ROLL_GAIN_DPS higher and within
 # 10% of its highest, past ROLL_BANK_DEG of bank and still going over. Ailerons that work slow a roll down, whatever started it (a gust, 108252_0: 92 to 37 deg/s).
 ROLLS_AGAINST_TITLE = "Rolls away against its ailerons"
 ROLL_AIL_FROM, ROLL_AIL_TO, ROLL_MIN_S, ROLL_GAIN_DPS, ROLL_PEAK_SHARE = 0.4, 0.75, 0.5, 20.0, 0.9
 ROLL_BANK_DEG = 45.0
+# The travel is counted after the speed scaler (AETR.SS = SCALING_SPEED / airspeed, calc_speed_scaler in ArduPlane/Attitude.cpp): the
+# force on a surface grows with the square of the speed, so at twice the scaling speed half the travel does more than all of it
+# there. 122950_0 rolled over at 37 m/s against 30% at a scaler of 0.39. Down to 0.1 a scaler is read as one.
+ROLL_SCALER_MIN = 0.1
+# The mirror of the rising nose, for any plane: the elevator is held up and the nose goes down all the same. That is also what
+# a stall looks like, so the speed has to rule one out: AIRSPEED_MIN times DIVE_SPEED, where the wing carries four times the
+# plane's weight. Design choice: DIVE_OUT of the travel, the nose falling at DIVE_MIN_DPS or more for DIVE_S and by DIVE_DEG in all,
+# on a demand that is not lower. Of 130 forum planes 120353_0 (its elevator no longer moved the plane) and 91481_0 have it, at 3.4 and
+# 3.7 times AIRSPEED_MIN; the next ones are at 1.2 times or less, and those stalled.
+NOSE_FALLS_TITLE = "Nose falls against full up elevator"
+DIVE_OUT, DIVE_MIN_DPS, DIVE_S, DIVE_DEG, DIVE_SPEED = 0.5, 5.0, 1.0, 15.0, 2.0
 # Design choice: ailerons that bring the roll back to its target within ROLL_BACK_S, for a second, work; what turned the plane
 # (a wake, a gust) was only stronger for a moment.
 ROLL_BACK_S, ROLL_BACK_DEG = 4.0, 10.0
@@ -203,8 +220,10 @@ class CalibrationCheck(Check):
             _surface_reversed_finding(log, "roll"),
             _surface_reversed_finding(log, "pitch"),
             _nose_rises_finding(log),
+            _nose_falls_finding(log),
             _rolls_against_finding(log),
             _collective_reversed_finding(log),
+            _airspeed_scale_finding(log),
             _elevator_offset_finding(log),
         ):
             if extra is not None:
@@ -745,15 +764,16 @@ def _surface_reversed_finding(log: FlightLog, axis: str) -> Finding | None:
 
 
 def _nose_rises_finding(log: FlightLog) -> Finding | None:
-    """QuadPlane: with the lift motors off the nose rises ever faster while the elevator is held down."""
-    if log.meta.vehicle_kind != "plane" or not log.params.get("Q_ENABLE") or not log.has_all("AETR", "ATT"):
+    """Plane: with no lift motor running the nose rises ever faster while the elevator is held down."""
+    if log.meta.vehicle_kind != "plane" or not log.has_all("AETR", "ATT"):
         return None
+    quadplane = bool(log.params.get("Q_ENABLE"))
     if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
         return None  # it stands on its tail by design
     ta, elev = log.series("AETR", "Elev")
     ti, gyro = log.series("IMU", "GyrY", min(log.instances("IMU"), default=None))
     tt, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
-    if min(ta.size, ti.size, tt.size, log.times("QTUN").size) < 2:
+    if min(ta.size, ti.size, tt.size, log.times("QTUN").size if quadplane else 2) < 2:
         return None
     t = np.arange(max(ta[0], ti[0]), min(ta[-1], ti[-1]), NOSE_STEP_S)
     flying = log.flying_mask(t)
@@ -777,19 +797,78 @@ def _nose_rises_finding(log: FlightLog) -> Finding | None:
             "calibration",
             Severity.CRITICAL,
             NOSE_RISES_TITLE,
-            f"From t={iv.start_s:.1f}s the lift motors were off (QTUN) and the autopilot held the elevator down (AETR.Elev, "
+            f"From t={iv.start_s:.1f}s {'the lift motors were off (QTUN) and ' if quadplane else ''}the autopilot held the elevator down (AETR.Elev, "
             f"{float(np.median(down[(t >= iv.start_s) & (t <= iv.end_s)])) * 100:.0f}% of full travel), yet within "
             f"{iv.duration_s:.1f} s the nose went from {nose[0]:+.0f} to {nose[1]:+.0f} deg and rose faster and faster, from "
             f"{first:.0f} to {last:.0f} deg/s. A plane that is balanced and has its elevator the right way round drops its nose "
             "then, also in a stall. So either the elevator (or elevons) works backwards, or the centre of gravity is too "
-            "far back for the wing alone. In a hover neither shows: the lift motors hold the pitch.",
+            "far back for the wing alone."
+            + (" In a hover neither shows: the lift motors hold the pitch." if quadplane else ""),
             recommendation="On the ground in FBWA, lift the nose: the elevator (both elevons) must go down; if it goes up, flip "
             "SERVOn_REVERSED on that output. Then balance the aircraft at the centre of gravity its maker or the wing's "
-            "geometry gives, and only then try the transition again, high enough to switch back to QHOVER.",
+            "geometry gives, and only then "
+            + (
+                "try the transition again, high enough to switch back to QHOVER."
+                if quadplane
+                else "fly again: a glide with hands off shows whether it holds its nose."
+            ),
             time_start_s=iv.start_s,
             time_end_s=iv.end_s,
-            message_types=["AETR", "IMU", "ATT", "QTUN"],
+            message_types=["AETR", "IMU", "ATT", *(["QTUN"] if quadplane else [])],
             samples={"nose_rate_start_dps": round(float(first)), "nose_rate_end_dps": round(float(last))},
+        )
+    return None
+
+
+def _nose_falls_finding(log: FlightLog) -> Finding | None:
+    """Plane: far above its stall speed the nose drops while the elevator is held up."""
+    vmin_name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    vmin = log.params.get(vmin_name)
+    if log.meta.vehicle_kind != "plane" or not vmin or not log.has_all("AETR", "ATT", "GPS"):
+        return None
+    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+        return None
+    ta, elev = log.series("AETR", "Elev")
+    ti, gyro = log.series("IMU", "GyrY", min(log.instances("IMU"), default=None))
+    tt, (pitch, demand) = log.series_many("ATT", ["Pitch", "DesPitch"])
+    if min(ta.size, ti.size, tt.size) < 2:
+        return None
+    t = np.arange(max(ta[0], ti[0]), min(ta[-1], ti[-1]), NOSE_STEP_S)
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 5:
+        return None
+    up = np.interp(t, ta, elev) / ELEV_FULL
+    rate = np.convolve(np.degrees(np.interp(t, ti, gyro)), np.ones(5) / 5, "same")
+    speed, source, types = _plane_speed(log, t)
+    falling = flying & ~vtol_motors_on(log, t) & ~log.mode_mask(t, PLANE_NO_TARGET_MODES)
+    falling &= (up >= DIVE_OUT) & (rate <= -DIVE_MIN_DPS) & (speed >= DIVE_SPEED * vmin)
+    for iv in intervals_above(t, falling.astype(float), 0.5, DIVE_S):
+        nose, asked = (np.interp([iv.start_s, iv.end_s], tt, v) for v in (pitch, demand))
+        if nose[0] - nose[1] < DIVE_DEG or asked[1] < nose[1] + DIVE_DEG:
+            continue
+        held = (t >= iv.start_s) & (t <= iv.end_s)
+        no_wind = types == ["GPS"]
+        return make_finding(
+            "calibration",
+            Severity.WARN if no_wind else Severity.CRITICAL,
+            NOSE_FALLS_TITLE,
+            f"From t={iv.start_s:.1f}s the autopilot held the elevator up (AETR.Elev, a median {float(np.median(up[held])) * 100:.0f}% of "
+            f"full travel), yet within {iv.duration_s:.1f} s the nose fell from {nose[0]:+.0f} to {nose[1]:+.0f} deg, with "
+            f"{asked[1]:+.0f} deg demanded. The plane flew at {float(np.nanmin(speed[held])):.0f} m/s or more, {vmin_name} is {vmin:.0f} m/s: "
+            + (
+                "a speed over the ground, so rule out a strong tailwind first. Otherwise this is no stall, and the elevator"
+                if no_wind
+                else "far too fast for a stall. So the elevator"
+            )
+            + " did not do what it was told: a servo, horn or linkage that let go or stalled against the air, a surface or "
+            f"tail that bends or broke off, or an elevator that works backwards. The speed is {source}.",
+            recommendation="Hold the elevator and try to turn it by hand against its servo: horn, linkage and hinge must not give, and "
+            "the servo must have the torque for the plane's top speed. Then lift the nose on the ground in FBWA: the elevator must "
+            "go down. Look for the first broken part in the wreck at the elevator and its servo.",
+            time_start_s=iv.start_s,
+            time_end_s=iv.end_s,
+            message_types=["AETR", "IMU", "ATT", *types],
+            samples={"nose_start_deg": round(float(nose[0])), "nose_end_deg": round(float(nose[1]))},
         )
     return None
 
@@ -812,12 +891,17 @@ def _rolls_against_finding(log: FlightLog) -> Finding | None:
     if flying is None or t.size < 5:
         return None
     out = np.interp(t, ta, ail) / 4500.0
+    ts, scaler = log.series("AETR", "SS")
+    small = np.clip(np.interp(t, ts, scaler), ROLL_SCALER_MIN, 1.0) if ts.size else np.ones(t.size)
+    worth = np.minimum(np.abs(out) / small, 1.0)  # of what the autopilot allows itself at this speed
     rate = np.convolve(np.degrees(np.interp(t, ti, gyro)), np.ones(5) / 5, "same")
     against = flying & ~vtol_motors_on(log, t) & (out * rate < 0)
-    for iv in intervals_above(t, against.astype(float), 0.5, ROLL_MIN_S):
+    runs = intervals_above(t, against.astype(float), 0.5, ROLL_MIN_S)
+    # The whole travel first: with a small scaler the share of it is reached before the roll has grown.
+    for iv, travel in product(runs, (np.abs(out), worth)):
         a, b = np.searchsorted(t, [iv.start_s, iv.end_s])
-        full = a + int(np.argmax(np.abs(out[a : b + 1]) >= ROLL_AIL_TO))
-        if abs(out[full]) < ROLL_AIL_TO or abs(out[a]) > ROLL_AIL_FROM or t[full] - t[a] < ROLL_MIN_S:
+        full = a + int(np.argmax(travel[a : b + 1] >= ROLL_AIL_TO))
+        if travel[full] < ROLL_AIL_TO or abs(out[a]) > ROLL_AIL_FROM or t[full] - t[a] < ROLL_MIN_S:
             continue
         rates = np.abs(rate[a : full + 1])
         if rates[-1] - rates[0] < ROLL_GAIN_DPS or rates[-1] < ROLL_PEAK_SHARE * rates.max():
@@ -854,7 +938,13 @@ def _rolls_against_finding(log: FlightLog) -> Finding | None:
             ROLLS_AGAINST_TITLE,
             f"From t={t[a]:.1f}s the plane rolled one way while the ailerons were held the other way (AETR.Ail against "
             f"IMU.GyrX). As they went from {abs(out[a]) * 100:.0f}% to {abs(out[full]) * 100:.0f}% of their travel within "
-            f"{t[full] - t[a]:.1f} s, the roll got faster and not slower, from {rates[0]:.0f} to {rates[-1]:.0f} deg/s (bank "
+            f"{t[full] - t[a]:.1f} s"
+            + (
+                f" ({worth[full] * 100:.0f}% of what the speed scaler, AETR.SS {small[full]:.2f}, leaves them at that speed)"
+                if abs(out[full]) < ROLL_AIL_TO
+                else ""
+            )
+            + f", the roll got faster and not slower, from {rates[0]:.0f} to {rates[-1]:.0f} deg/s (bank "
             f"{bank[0]:+.0f} to {bank[1]:+.0f} deg). The plane flew at {np.nanmin(speed):.0f} m/s or more, {vmin_name} is "
             f"{vmin:.0f} m/s. "
             + (
@@ -942,6 +1032,74 @@ def _rudder_reversed_finding(log: FlightLog) -> Finding | None:
         message_types=["AETR", "IMU", "GPS", "PARM"],
         samples={"rudder_yaw_correlation": round(corr, 2), "rudder_yaw_effect": round(alone, 2)},
     )
+
+
+def _airspeed_scale_finding(log: FlightLog) -> Finding | None:
+    """Plane: over turns to every side the airspeed sensor reads a constant factor off the speed GPS saw, less the wind."""
+    if log.meta.vehicle_kind != "plane" or not log.has_all("ARSP", "GPS", "ATT"):
+        return None
+    receiver = min(log.instances("GPS"), default=None)
+    t, (ground, course) = log.series_many("GPS", ["Spd", "GCrs"], receiver)
+    tt, (roll, yaw) = log.series_many("ATT", ["Roll", "Yaw"])
+    flying = log.flying_mask(t)
+    if t.size < 2 or tt.size < 2 or flying is None:
+        return None
+    wing = flying & ~vtol_motors_on(log, t) & (ground > ELEV_MIN_SPEED_MS)
+    wing &= np.abs(np.interp(t, tt, roll)) < NOSE_BANK_DEG
+    heading = np.interp(t, tt, np.unwrap(np.radians(yaw)))
+    height = _held(log, "CTUN", "E2T", t)  # true over indicated airspeed
+    dense = np.where(np.isfinite(height) & (height >= 1.0), height, 1.0)
+    sensors: list[int | None] = [*log.instances("ARSP")] or [None]
+    for sensor in sensors:
+        air = _held(log, "ARSP", "Airspeed", t, sensor) * dense
+        use = wing & np.isfinite(air) & (air > SCALE_MIN_AIR_MS) & np.isfinite(course)
+        seconds = float(np.minimum(np.diff(t), 1.0)[use[1:]].sum())
+        sides = np.unique(np.degrees(heading[use]) % 360 // 30).size
+        if seconds < SCALE_MIN_S or sides < SCALE_SIDES:
+            continue
+        # The speed over the ground is the airspeed along the nose, times the factor, plus one steady wind.
+        n, a, h, c = int(use.sum()), air[use], heading[use], np.radians(course[use])
+        one, none = np.ones(n), np.zeros(n)
+        parts = np.vstack(
+            [np.column_stack([a * np.cos(h), one, none]), np.column_stack([a * np.sin(h), none, one])]
+        )
+        seen = np.concatenate([ground[use] * np.cos(c), ground[use] * np.sin(c)])
+        (factor, north, east), *_ = np.linalg.lstsq(parts, seen, rcond=None)
+        spread = float(np.std(seen - parts @ np.array([factor, north, east])))
+        if abs(factor - 1.0) < SCALE_OFF or spread > SCALE_SPREAD_MS:
+            continue
+        number = (sensor or 0) + 1
+        name = "ARSPD_RATIO" if number == 1 else f"ARSPD{number}_RATIO"
+        ratio = log.params.get(name)
+        used = log.params.get("ARSPD_USE" if number == 1 else f"ARSPD{number}_USE", 0) > 0
+        return make_finding(
+            "calibration",
+            Severity.WARN,
+            f"Airspeed sensor {number} reads about {abs(1.0 / factor - 1.0) * 100:.0f}% too {'low' if factor > 1 else 'high'}",
+            f"Over {seconds:.0f} s on the wing, with headings to {sides} of 12 sides, the speed over the ground fits the airspeed along the "
+            f"nose times {factor:.2f} plus one steady wind of {math.hypot(north, east):.1f} m/s (GPS.Spd and GCrs, ATT.Yaw, "
+            f"ARSP.Airspeed with the air density taken out; {spread:.1f} m/s left over). A right sensor gives 1.0. "
+            + (
+                "The autopilot flew by this reading: its speed limits, the height and throttle control (TECS) and the surface "
+                "scaling are all off by that much."
+                if used
+                else "The autopilot did not use this sensor here. With it switched on it would fly at the wrong speed, and TECS and "
+                "the surface scaling would act on it."
+            ),
+            recommendation="Calibrate the sensor before relying on it: "
+            + (
+                f"{name} is {ratio:.2f} and the flight asks for about {ratio * factor**2:.2f}. "
+                if ratio
+                else ""
+            )
+            + "Set the zero offset on the ground with the tube covered from the wind, then fly circles with ARSPD_AUTOCAL=1. If the "
+            "ratio lands far from 2, look for a leaking hose or a tube in disturbed air first.",
+            time_start_s=float(t[use][0]),
+            time_end_s=float(t[use][-1]),
+            message_types=["ARSP", "GPS", "ATT"],
+            samples={"sensor": float(number), "airspeed_factor": round(float(factor), 2)},
+        )
+    return None
 
 
 def _elevator_offset_finding(log: FlightLog) -> Finding | None:

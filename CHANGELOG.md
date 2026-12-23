@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `calibration` (Plane): **a nose that falls while the elevator is held up**, at twice AIRSPEED_MIN or more, where it cannot be a stall: an
+  elevator, servo or linkage that let go (forum logs 120353, 91481). An attitude loss that follows names it.
+- `calibration` (Plane): **an airspeed sensor that reads a constant factor off**, measured against GPS over full turns so that the wind
+  drops out, with the ARSPD_RATIO the flight asks for (forum logs 120562, 101680, 139620).
+- `param_audit` (Plane): **AIRSPEED_MIN above the speed flown**: the roll and pitch integrators stand still there (forum log 56689).
+- `calibration` (Plane): a nose that rises against full down elevator is now found on planes without lift motors too (forum log 89643), and a
+  roll against the ailerons also when the speed scaler leaves them only a part of their travel (forum log 122950).
+- `attitude`: an oscillating rate loop is also found in a flight of less than 30 s (forum log 95644).
+- Logs from Plane 4.0 and older: the airspeed estimate (`CTUN.Aspd`) is read as `CTUN.As`, so the airspeed checks no longer pass them by.
 - `attitude` (heli): **roll and pitch that follow their targets 0.15 s or more late** are a warning, with the gains and the order in which
   ArduPilot's helicopter guide tunes them (forum logs 138486, 135104). Helicopter findings link to that guide, not to the multirotor pages.
 - `attitude` (Copter): **a rate output that oscillates on a light copter is found**: the jump also counts from 30% of the hover throttle on,
@@ -584,6 +593,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `motors` (QuadPlane): a lift motor at its maximum on an aircraft that already lies on its back or side is no longer named as the overloaded
+  corner (forum log 145153).
 - A hard touchdown a plane went around from is no longer taken for the impact, which turned every later critical into a warning.
 - `power`: an analog battery voltage whose BATT_VOLT_MULT is 1000 or more is noise: it is reported as such and no longer as an empty pack
   or a voltage drop (forum log 106024).

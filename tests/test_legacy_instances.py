@@ -124,6 +124,8 @@ def test_a_copter_3_3_log_gets_the_later_names_and_scales():
 def test_a_current_log_and_a_plane_keep_their_fields():
     plane = make_flight_log({"CTUN": build_series(0.0, 10.0, ThrOut=[45.0] * 5)}, vehicle_kind="plane")
     assert plane.fields("CTUN")[1:] == ["ThrOut"]
+    plane = make_flight_log({"CTUN": build_series(0.0, 10.0, Aspd=[15.0] * 5)}, vehicle_kind="plane")
+    assert plane.fields("CTUN")[1:] == ["As"]  # Plane up to 4.0
     rate = {k: [1.2] * 5 for k in ("ROut", "POut", "YOut", "AOut")}
     log = make_flight_log(
         {"RATE": build_series(0.0, 10.0, **rate)}, params={"FRAME_CLASS": 2.0, "FRAME_TYPE": 0.0}

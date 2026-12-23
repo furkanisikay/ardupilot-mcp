@@ -722,6 +722,8 @@ QHOVER_MIN_HEIGHT_M, QHOVER_MAX_SPEED_MS = 1.5, 4.0
 # motor alone there for LIFT_ALONE_S, the others all under LIFT_OTHERS_MAX, is a standing load and no correction. Of the
 # 27 forum QuadPlane logs with such data 140119_0 (centre of gravity over the rear motor) held it 24 s, no other over 2.7 s.
 LIFT_MAX_SLACK, LIFT_OTHERS_MAX, LIFT_ALONE_S = 0.02, 0.75, 5.0
+# Past this lean it has already fallen, and the outputs only fight the ground (145153_0, on its back); design choice.
+LIFT_LEAN_DEG = 60.0
 # A quad's two motors of one spin direction (a diagonal) at Q_M_SPIN_MAX/MOT_SPIN_MAX less DIAGONAL_SLACK, both others at most
 # DIAGONAL_OTHERS_MAX: only a yaw demand does that, and seconds of it is a torque the craft cannot hold. Design choice, from 376
 # forum logs: a tailsitter blamed on its airframe holds it for 20, 12 and 11 s; the longest anywhere else is 1.7 s.
@@ -782,6 +784,10 @@ def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
     if armed is None or not t.size:
         return None
     vtol = _slow_vtol(log, t)
+    ta, angles = log.series_many("ATT", ["Roll", "Pitch"])
+    if ta.size:
+        roll, pitch = (np.interp(t, ta, np.radians(a)) for a in angles)
+        vtol = vtol & (np.cos(roll) * np.cos(pitch) >= np.cos(np.radians(LIFT_LEAN_DEG)))
     level = (np.array(pwm) - low) / (high - low)
     top = params.get("Q_M_SPIN_MAX", 0.95) - LIFT_MAX_SLACK
     worst: tuple[float, float, float, int] | None = None

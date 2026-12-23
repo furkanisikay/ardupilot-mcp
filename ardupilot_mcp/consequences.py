@@ -35,6 +35,7 @@ from .checks.attitude import (
 )
 from .checks.calibration import (
     COLLECTIVE_REVERSED_TITLE,
+    NOSE_FALLS_TITLE,
     NOSE_RISES_TITLE,
     ROLLS_AGAINST_TITLE,
     RUDDER_REVERSED_TITLE,
@@ -1060,6 +1061,7 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
             "pitch"
         ]: "with an elevator that works backwards (see that finding): every correction pitched it further",
         ROLLS_AGAINST_TITLE: "with a roll that ran away against its ailerons (see that finding)",
+        NOSE_FALLS_TITLE: "with a nose that fell against up elevator (see that finding)",
         NOSE_RISES_TITLE: "with a nose that rose against full down elevator (see that finding)",
         TRIM_AT_END_TITLE: "with a stick centre set at the end of its travel (see that finding): the released stick itself "
         "demanded the lean it could not reach",

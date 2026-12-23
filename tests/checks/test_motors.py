@@ -466,7 +466,7 @@ def test_lift_motors_working_hard_outside_a_hover_say_nothing_about_the_margin()
     assert not _quadplane_hover(0.85, n=20)
 
 
-def _lift_motors(at_max_s, *, others=1530.0, mode=17, function=36):
+def _lift_motors(at_max_s, *, others=1530.0, mode=17, function=36, roll=0.0):
     # Forum log 140119_0: a tricopter QuadPlane whose centre of gravity sits over the rear motor.
     n = 400
     high = int(at_max_s * 20)
@@ -475,6 +475,7 @@ def _lift_motors(at_max_s, *, others=1530.0, mode=17, function=36):
         "MODE": [{"TimeUS": 0, "ModeNum": mode}],
         "EV": [{"TimeUS": 0, "Id": 10}],
         "RCOU": build_series(0.0, 20.0, C3=[others] * n, C4=rear, C5=[others] * n, C6=[1900.0] * n),
+        "ATT": build_series(0.0, 20.0, Roll=[roll] * n, Pitch=[0.0] * n),
     }
     params = {
         "Q_ENABLE": 1.0,
@@ -498,6 +499,7 @@ def test_one_lift_motor_held_at_its_maximum_is_reported():
     assert not _lift_motors(2.7)  # a correction (103274_1)
     assert not _lift_motors(12.0, others=1850.0)  # all of them near the top: no margin, not one corner
     assert not _lift_motors(12.0, mode=5)
+    assert _lift_motors(12.0, roll=20.0) and not _lift_motors(12.0, roll=179.0)  # 145153_0: on its back
 
 
 def test_a_climb_that_a_closed_throttle_does_not_stop_is_lifted_by_the_minimum_output():

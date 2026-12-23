@@ -382,6 +382,7 @@ class ParamAuditCheck(Check):
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))
             out.extend(_weak_pitch_control(log))
+            out.extend(_flown_below_airspeed_min(log))
         out.extend(self._dead_integrators(log))
         if log.meta.vehicle_kind == "heli":
             out.extend(self._collective_range(p))
@@ -952,12 +953,56 @@ class ParamAuditCheck(Check):
         return out
 
 
+# AP_RollController and AP_PitchController keep the old integrator while the airspeed is at or below AIRSPEED_MIN (4.0.5 to 4.6.3).
+# Design choice: BELOW_MIN_SHARE of at least BELOW_MIN_S on the wing at or below it, with a median of at least BELOW_MIN_REAL of it (an
+# estimate near 0 is no speed). Of 130 forum planes 56689_0 (named as the fault) and 107732_0 have it, at 0.68 and 0.71; the
+# next has 0.52.
+BELOW_MIN_S, BELOW_MIN_SHARE, BELOW_MIN_REAL = 60.0, 0.6, 0.5
+
+
 def _inflight_airspeed(log: FlightLog) -> tuple[np.ndarray, np.ndarray]:
     """Times and values of the airspeed estimate (CTUN.As) in flight."""
     times, aspd = log.series("CTUN", "As")
     flying = log.flying_mask(times)
     ok = np.isfinite(aspd) if flying is None else np.isfinite(aspd) & flying
     return times[ok], aspd[ok]
+
+
+def _flown_below_airspeed_min(log: FlightLog) -> list[Finding]:
+    """Plane: AIRSPEED_MIN lies above the speed the plane flies at, so its rate integrators stand still."""
+    from .attitude import vtol_motors_on
+
+    name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    vmin = _p(log.params, name)
+    times, aspd = _inflight_airspeed(log)
+    if not vmin or vmin <= 0 or times.size < 2:
+        return []
+    wing = ~vtol_motors_on(log, times)
+    times, aspd = times[wing], aspd[wing]
+    if times.size < 2:
+        return []
+    seconds = float(np.minimum(np.diff(times), 1.0).sum())
+    speed, share = float(np.median(aspd)), float(np.mean(aspd <= vmin))
+    if seconds < BELOW_MIN_S or share < BELOW_MIN_SHARE or speed < BELOW_MIN_REAL * vmin:
+        return []
+    return [
+        make_finding(
+            ParamAuditCheck.id,
+            Severity.WARN,
+            f"{name} above the speed flown",
+            f"The plane flew {share:.0%} of {seconds:.0f} s on the wing at or below {name} ({vmin:.0f} m/s), at a median airspeed of "
+            f"{speed:.1f} m/s (CTUN.As). At or below that speed ArduPlane locks the integrators of the roll and pitch rate "
+            "controllers. Whatever only they can trim out then stays: a twisted wing or a lopsided load keeps the plane from "
+            "reaching its bank, and it turns too wide or not at all. The parameter sets the slowest speed the autopilot may fly, "
+            "not the one it does fly.",
+            recommendation=f"Find the real stall speed and set {name} about 20-30% above it, and AIRSPEED_CRUISE (TRIM_ARSPD_CM before 4.5) "
+            "well above that. If it is right as it stands, fly faster, and check that the airspeed itself is right "
+            "against the GPS speed over a full circle.",
+            time_start_s=float(times[0]),
+            message_types=["CTUN"],
+            samples={"median_airspeed": round(speed, 1), "share_below_min": round(share, 2)},
+        )
+    ]
 
 
 def flew_above_airspeed_max(log: FlightLog) -> tuple[str, float, float, np.ndarray, np.ndarray] | None:
