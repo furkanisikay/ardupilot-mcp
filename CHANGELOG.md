@@ -694,6 +694,10 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `bench`: **sixteen more labelled flights**, scored once before anyone read their reports or changed
+  a check for them: top finding right on 7 of 16, in the top three on 10; labelled cause first on 4
+  of 12. `bench/README.md` keeps these unseen scores apart from the re-measured ones. A disarm by a
+  mission item counts as a configuration finding (category first 62 to 63 of 82, top three unchanged).
 - `bench`: a CRITICAL finding that states an entry's labelled cause itself is no longer counted as a
   false critical, and the results say how many false criticals the report itself traces to another
   finding. The same reports score 35 false criticals under the old rule and 30 under the new one.
