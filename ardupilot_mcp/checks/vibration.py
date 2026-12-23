@@ -311,10 +311,15 @@ class VibrationCheck(Check):
                 )
             else:
                 sev = Severity.WARN
+                short = (
+                    f"fewer than {CLIP_CRIT_COUNT}"
+                    if flown.sum() < CLIP_CRIT_COUNT
+                    else "not as a steady rise"
+                )
                 meaning = (
                     (
                         f"{int(flown.sum())} of them came in flight, in {episodes} burst(s) (the longest "
-                        f"{longest_span:.1f} s), not as a steady rise: the IMU"
+                        f"{longest_span:.1f} s), {short}: the IMU"
                         if episodes
                         else "They came with the landing or on the ground, not in flight: the IMU"
                     )

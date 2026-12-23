@@ -1181,12 +1181,12 @@ def _other_cause_open(log: FlightLog, lost: float) -> bool:
     return unseen or any(lost - OSC_HIT_S <= h <= lost for h in hard_hits(log))
 
 
-def flew_on_level(log: FlightLog, end: float) -> bool:
-    """Whether the vehicle flew on its attitude targets for LEVEL_AGAIN_S from a second after ``end``."""
+def flew_on_level(log: FlightLog, end: float, hold_s: float = LEVEL_AGAIN_S) -> bool:
+    """Whether the vehicle flew on its attitude targets for ``hold_s`` from a second after ``end``."""
     t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
-    after = (t > end + 1.0) & (t <= end + 1.0 + LEVEL_AGAIN_S)
+    after = (t > end + 1.0) & (t <= end + 1.0 + hold_s)
     flying = log.flying_mask(t)
-    if not after.any() or t[-1] < end + 1.0 + LEVEL_AGAIN_S or flying is None or not flying[after].all():
+    if not after.any() or t[-1] < end + 1.0 + hold_s or flying is None or not flying[after].all():
         return False
     return float(np.maximum(np.abs(wrap_180(r - dr)), np.abs(p - dp))[after].max()) < WARN_DEG
 

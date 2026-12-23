@@ -248,7 +248,8 @@ def test_an_airspeed_sensor_the_firmware_keeps_disabling():
             {
                 "STAT": build_series(0.0, 10.0, isFlying=[0] * 100 + [1] * 900),
                 "EV": [{"TimeUS": 0, "Id": 10}],
-                "MSG": [{"TimeUS": int(t * 1e6), "Message": text[off]} for t, off in said],
+                "MSG": [{"TimeUS": int(t * 1e6), "Message": text[off]} for t, off in said]
+                + [{"Message": text[True]}],
             },
             vehicle_type="ArduPlane",
             vehicle_kind="plane",

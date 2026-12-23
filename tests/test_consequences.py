@@ -1272,7 +1272,13 @@ def test_what_follows_in_the_same_fall_is_a_consequence_until_the_vehicle_is_lev
     # Forum log 78702_0: the EKF and the radio went after the attitude finding had ended, in the same fall.
     fallen = _flight({"Roll": [0.0] * 100 + [90.0] * 500})
     level = _flight({"Roll": [0.0] * 100 + [90.0] * 50 + [0.0] * 450})
-    for log, severity in ((fallen, Severity.WARN), (level, Severity.CRITICAL), (None, Severity.CRITICAL)):
+    short = _flight({"Roll": [0.0] * 100 + [90.0] * 50 + [0.0] * 60}, n=210)  # it ends six seconds later
+    for log, severity in (
+        (fallen, Severity.WARN),
+        (level, Severity.CRITICAL),
+        (short, Severity.CRITICAL),
+        (None, Severity.CRITICAL),
+    ):
         ekf, rc = _ekf(20.0), _crit("firmware", "Firmware triggered a radio failsafe", 20.0, 21.0)
         downgrade_rejections_after_loss_of_control([_att(10.0, 15.0), ekf], log)
         downgrade_rc_loss_after_loss_of_control([_att(10.0, 15.0), rc], log)
@@ -1333,12 +1339,17 @@ def test_what_began_after_the_impact_is_a_warning_until_the_next_arming():
 def test_a_critical_pack_that_carried_the_flight_home_is_a_warning():
     # Forum logs 108977_0 and 144548_0, against 103338_0 (thrust lost) and 25581_0 (the pack collapsed).
     def severity(
-        *others, cell: float = 3.28, volts: float = 13.0, impact: float | None = None
+        *others,
+        cell: float = 3.28,
+        volts: float = 13.0,
+        impact: float | None = None,
+        log=None,
+        hits: tuple[float, ...] = (),
     ) -> list[Severity]:
         pack = _crit("power", "Battery reached critical voltage", 50.0, 60.0)
         pack.evidence.samples.update({"min_volt": volts, "crit_volt": 13.2, "min_cell_volt": cell})
         failsafe = _crit("firmware", "Firmware triggered a battery failsafe", 48.0, 48.0)
-        downgrade_critical_battery_flown_out([pack, failsafe, *others], [(0.0, 90.0)], impact)
+        downgrade_critical_battery_flown_out([pack, failsafe, *others], [(0.0, 90.0)], impact, log, hits)
         return [pack.severity, failsafe.severity]
 
     home, kept = [Severity.WARN] * 2, [Severity.CRITICAL] * 2
@@ -1348,6 +1359,14 @@ def test_a_critical_pack_that_carried_the_flight_home_is_a_warning():
     assert severity(cell=2.7) == kept
     assert severity(volts=9.0) == kept
     assert severity(impact=80.0) == kept
+    assert severity(hits=(85.0,)) == kept  # it came down hard
+    flown_on = _crit("thrust_loss", "Thrust loss on motor 1, flown on the other motors", 20.0, 80.0)
+    flown_on.severity = Severity.WARN
+    assert severity(flown_on) == kept
+    assert severity(log=_flight()) == kept  # no motor outputs in the log: nobody knows
+    alone = _crit("firmware", "Firmware triggered a battery failsafe", 48.0, 48.0)
+    downgrade_critical_battery_flown_out([alone], [(0.0, 90.0)], None)
+    assert alone.severity == Severity.CRITICAL  # no voltage finding to judge the pack by
     stopped = _crit("integrity", "Recording ended while armed", 65.0, 65.0)
     stopped.severity = Severity.WARN
     assert severity(stopped) == kept

@@ -21,6 +21,8 @@ oscillation crosses zero every swing).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 
 from .checks.attitude import (
@@ -275,6 +277,8 @@ LOSS_OF_CONTROL_CHECKS = {
 # Design choice: a loss of control goes on after its finding ends until the vehicle flies on its targets again, but for
 # no more than this. In the forum logs what followed in the same fall came 2.3 to 6.8 s after the finding's end.
 FALL_S = 10.0
+# Design choice: a tumbling vehicle does not stay within 15 deg of its targets for this long.
+FALL_OVER_S = 2.0
 
 
 def _leaned(log: FlightLog, start: float, end: float) -> bool:
@@ -289,7 +293,7 @@ def _until_level(log: FlightLog | None, end: float) -> float:
     if log is None:
         return end
     last = min(next((b for a, b in log.armed_intervals() if a <= end <= b), end), end + FALL_S)
-    while end < last and not flew_on_level(log, end):
+    while end < last and not flew_on_level(log, end, FALL_OVER_S):
         end = min(end + 1.0, last)
     return end
 
@@ -1489,20 +1493,28 @@ EMPTY_AT_END_S = 30.0
 
 
 def downgrade_critical_battery_flown_out(
-    findings: list[Finding], armed: list[tuple[float, float]], impact_s: float | None
+    findings: list[Finding],
+    armed: list[tuple[float, float]],
+    impact_s: float | None,
+    log: FlightLog | None = None,
+    hits: Sequence[float] = (),
 ) -> list[Finding]:
     """A pack that only just reached its critical level, in a flight that lost no thrust, control or supply, is a WARN.
 
     The level asks for a landing at once; the pack still held the vehicle up until it was down.
     """
+    if log is not None and (log.is_telemetry or not log.has_all("ATT", "RCOU")):
+        return findings  # it cannot tell what the pack did to the flight, or how the flight ended
     lost = [
         g.evidence.time_start_s
         for g in findings
-        if g.check_id in ("attitude", "esc", "thrust_loss", "motors", "integrity")
-        and g.severity == Severity.CRITICAL
-        and g.evidence.time_start_s is not None
+        if g.evidence.time_start_s is not None
+        and (
+            g.check_id == "thrust_loss"
+            or (g.check_id in ("attitude", "esc", "motors", "integrity") and g.severity == Severity.CRITICAL)
+        )
     ]
-    lost += [impact_s] if impact_s is not None else []
+    lost += [*hits, *([impact_s] if impact_s is not None else [])]
     stopped = [
         g.evidence.time_start_s
         for g in findings
@@ -1514,7 +1526,7 @@ def downgrade_critical_battery_flown_out(
         failsafe = f.check_id == "firmware" and f.title == BATTERY_FAILSAFE_TITLE
         if f.severity != Severity.CRITICAL or t is None or end is None or not (failsafe or f in packs):
             continue
-        if not all(_battery_held(p) for p in ([f] if f in packs else packs)):
+        if not packs or not all(_battery_held(p) for p in ([f] if f in packs else packs)):
             continue
         took_off = max((a for a, _ in armed if a <= t), default=0.0)
         if any(x >= took_off for x in lost) or any(0.0 <= x - end <= EMPTY_AT_END_S for x in stopped):

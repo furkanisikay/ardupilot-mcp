@@ -584,6 +584,7 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- A hard touchdown a plane went around from is no longer taken for the impact, which turned every later critical into a warning.
 - `power`: an analog battery voltage whose BATT_VOLT_MULT is 1000 or more is noise: it is reported as such and no longer as an empty pack
   or a voltage drop (forum log 106024).
 - A helicopter on old firmware without FRAME_CLASS (3.4.6) is judged as one, not as an underpowered multirotor (forum log 17026).

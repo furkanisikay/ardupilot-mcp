@@ -777,7 +777,7 @@ def test_a_cut_feed_the_vehicle_flew_on_with_is_a_warning_and_judging_goes_on():
 
 def test_a_rail_that_falls_as_the_recording_ends_in_the_air_is_a_lost_supply():
     # Forum log 112596_0: a plane, no arming records, 4.78 V until the last 0.4 s.
-    def vcc_finding(tail: list[float], flying: float = 1.0, roll: float = 0.0):
+    def vcc_finding(tail: list[float], flying: float = 1.0, roll: float = 0.0, jolt: float = 0.0):
         vcc = [4.78] * (300 - len(tail)) + tail
         att = {"DesRoll": [0.0] * 300, "Roll": [roll] * 300, "DesPitch": [0.0] * 300, "Pitch": [0.0] * 300}
         log = make_flight_log(
@@ -785,6 +785,13 @@ def test_a_rail_that_falls_as_the_recording_ends_in_the_air_is_a_lost_supply():
                 "POWR": build_series(0.0, 10.0, Vcc=vcc),
                 "STAT": build_series(0.0, 10.0, isFlying=[flying] * 300),
                 "ATT": build_series(0.0, 10.0, **att),
+                "IMU": build_series(
+                    0.0,
+                    50.0,
+                    AccX=[0.0] * 1475 + [jolt] * 3 + [0.0] * 18,
+                    AccY=[0.0] * 1496,
+                    AccZ=[-9.8] * 1496,
+                ),
             },
             params={"LOG_DISARMED": 0},
             vehicle_type="ArduPlane",
@@ -801,6 +808,7 @@ def test_a_rail_that_falls_as_the_recording_ends_in_the_air_is_a_lost_supply():
     assert round(lost.evidence.time_start_s or 0.0, 1) == 29.6
     assert vcc_finding([*fall, 4.78]).severity == Severity.WARN  # the rail came back
     assert vcc_finding(fall, flying=0.0).severity == Severity.WARN  # unplugged on the ground
+    assert vcc_finding(fall, jolt=90.0).severity == Severity.WARN  # it flew into the ground, level
     assert vcc_finding(fall, roll=80.0).severity == Severity.WARN  # it had tumbled: the impact cut it
 
 

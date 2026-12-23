@@ -626,7 +626,16 @@ def test_a_steady_elevator_in_level_flight_is_an_offset():
 
 
 def _runaway(
-    rate_end, *, aileron=4500, speed=15.0, bank=-20.0, lift=None, wind=-1.0, recovers=False, mode=None
+    rate_end,
+    *,
+    aileron=4500,
+    speed=15.0,
+    bank=-20.0,
+    lift=None,
+    wind=-1.0,
+    recovers=False,
+    mode=None,
+    after_s=2,
 ):
     """A plane that flies level for 10 s, then rolls left for 1 s at 20 to ``rate_end`` deg/s as the ailerons go right."""
     n, k = 600, 50
@@ -645,7 +654,12 @@ def _runaway(
     if recovers:
         for k, r in enumerate(msgs["ATT"][560:]):
             r["Roll"] = min(r["Roll"] + 4.0 * k, 0.0)
-        msgs["ATT"] += [r | {"TimeUS": r["TimeUS"] + 2_000_000, "Roll": 0.0} for r in msgs["ATT"][-100:]]
+        tail = msgs["ATT"][-100:]
+        msgs["ATT"] += [
+            r | {"TimeUS": r["TimeUS"] + s * 1_000_000, "Roll": 0.0}
+            for s in range(2, after_s + 1, 2)
+            for r in tail
+        ]
     if mode is not None:
         msgs["MODE"] = [{"TimeUS": 0, "ModeNum": 5}, {"TimeUS": 11_100_000, "ModeNum": mode}]
     if wind is not None:
@@ -678,6 +692,9 @@ def test_a_roll_against_the_ailerons_that_is_over_in_seconds_or_only_fast_over_g
     assert _runaway(110, recovers=True) == []
     # In MANUAL and ACRO the target is the roll itself, so being on it says nothing about the ailerons.
     assert len(_runaway(110, recovers=True, mode=0)) == len(_runaway(110, recovers=True, mode=4)) == 1
+    assert (
+        _runaway(110, recovers=True, mode=0, after_s=30) == []
+    )  # but reversed ailerons do not fly on for long
     [f] = _runaway(110, wind=None)
     assert f.severity == Severity.WARN and "with a tailwind the wing may simply have stalled" in f.explanation
 

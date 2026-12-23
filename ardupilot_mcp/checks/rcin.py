@@ -92,6 +92,7 @@ THROTTLE_CUT_TITLE = "Throttle input cut off in one step"
 # DROP_GROUND_M of the takeoff height. Of 223 forum copters 104106_0 (7.7 m up, down at 8 m/s), 141295_0 (fell 20 m) and
 # 145881_0 do this, the last one through its RC loss, which is reported instead.
 DROP_STICK, DROP_HEIGHT_M, DROP_WITHIN_S, DROP_GROUND_M = 0.05, 3.0, 4.0, 2.0
+DROP_FALL_MS = 3.0  # over half a second; a slower one is a descent
 DROP_HELD_S, DROP_RAISED = 0.5, 0.3  # past DROP_RAISED sooner than this the stick was on its way up
 STICK_TO_MOTOR_MODES = {0, 1}
 DROP_TITLE = "Switched to a manual throttle mode with the throttle stick at zero"
@@ -334,9 +335,10 @@ def _plane_failsafe_findings(log: FlightLog) -> list[Finding]:
     if log.meta.vehicle_kind != "plane":
         return []
     said = [
-        (float(t), PLANE_FAILSAFE_MSG[text])
-        for t, r in zip(log.times("MSG"), log.get("MSG"), strict=True)
+        (float(r["timestamp"]), PLANE_FAILSAFE_MSG[text])
+        for r in log.get("MSG")
         if (text := str(r.get("Message", "")).strip()) in PLANE_FAILSAFE_MSG
+        and r.get("timestamp") is not None
     ]
     limit = log.params.get("FS_LONG_TIMEOUT", FS_LONG_TIMEOUT_DEFAULT_S)
     # A plane whose failsafe changes no mode, as in Auto with FS_LONG_ACTN 0, just flies its mission without a pilot (145846_0).
@@ -553,6 +555,9 @@ def _switched_with_throttle_down(log: FlightLog) -> Finding | None:
         before = float(np.interp(t0 - 1.0, tb, alt)) - ground
         t_low = float(tb[after][int(np.argmax(alt[after] <= alt[after].min() + 0.5))])
         if height - lowest - max(before - height, 0.0) * (t_low - t0) < height / 2:
+            continue
+        ts, h = tb[after], alt[after]
+        if float(np.max(h - np.interp(ts + 0.5, ts, h))) < DROP_FALL_MS / 2:
             continue
         back = np.flatnonzero((t > t0) & (stick > DROP_STICK))
         held = float(t[back[0]]) - t0 if back.size else float(t[-1]) - t0

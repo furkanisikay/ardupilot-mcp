@@ -75,6 +75,7 @@ YAW_BIAS_SHARE = 0.90
 # three quarters of the flight beyond YAW_BIAS_OUT. Of 376 forum logs 7 more pass (0.20-0.43): five whose thread names a yaw
 # imbalance or a twisted frame, one that lost a motor and a V-tail QuadPlane that reports none. Next below: median 0.19, quartile 0.09.
 YAW_BIAS_STRONG, YAW_BIAS_STRONG_SHARE = 0.20, 0.75
+YAW_BIAS_MIN_S = 10.0  # QuadPlane: a shorter hover shows no constant correction
 # Reversed yaw: with the props or motors turning the other way from what FRAME_TYPE says (a
 # props-out build on a props-in frame type, swapped motor directions), the yaw controller's
 # torque turns the copter the wrong way, so its correction feeds the error and the copter spins
@@ -365,7 +366,7 @@ def _yaw_bias_finding(log: FlightLog) -> Finding | None:
     if plane:
         hover = _slow_vtol(log, t)
         t, out = t[hover], out[hover]
-    if out.size < 50:
+    if out.size < 50 or (plane and np.minimum(np.diff(t), 1.0).sum() < YAW_BIAS_MIN_S):
         return None
     median = float(np.median(out))
     size = np.sign(median) * out
@@ -725,6 +726,7 @@ LIFT_MAX_SLACK, LIFT_OTHERS_MAX, LIFT_ALONE_S = 0.02, 0.75, 5.0
 # DIAGONAL_OTHERS_MAX: only a yaw demand does that, and seconds of it is a torque the craft cannot hold. Design choice, from 376
 # forum logs: a tailsitter blamed on its airframe holds it for 20, 12 and 11 s; the longest anywhere else is 1.7 s.
 DIAGONAL_SLACK, DIAGONAL_OTHERS_MAX, DIAGONAL_S = 0.03, 0.80, 5.0
+DIAGONAL_YAW_DPS = 20.0  # a turn asked for at this rate drives one diagonal pair by design
 
 
 def _underpowered_finding(log: FlightLog) -> Finding | None:
@@ -848,6 +850,9 @@ def _diagonal_at_maximum_finding(log: FlightLog) -> Finding | None:
         held = (level[pair].min(axis=0) >= top) & (level[rest].max(axis=0) <= DIAGONAL_OTHERS_MAX)
         if flying is not None:
             held &= flying
+        turns, asked = log.series("RATE", "YDes")
+        if turns.size:
+            held &= np.abs(np.interp(t, turns, asked)) < DIAGONAL_YAW_DPS
         runs = intervals_above(t, held.astype(float), 0.5, DIAGONAL_S)
         if runs and (found is None or runs[0].start_s < found[0][0].start_s):
             found = runs, pair, rest

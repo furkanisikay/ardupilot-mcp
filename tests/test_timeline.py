@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from ardupilot_mcp.checks.attitude import SLUGGISH_TITLE
+from ardupilot_mcp.checks.util import make_finding
+from ardupilot_mcp.model import Severity
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.timeline import END_DIVE_LABEL, build_timeline
 from tests.helpers import build_series, make_flight_log
@@ -337,3 +340,28 @@ def test_crash_flight_without_anomalies_has_no_onset():
     tl = build_timeline(_two_flights([gps, {"TimeUS": 70_000_000, "Subsys": 12, "ECode": 1}]), [])
     assert tl.impact_s == 70.0 and tl.onset_s is None
     assert any("earlier flight" in c for c in tl.caveats)
+
+
+def test_a_hard_touchdown_the_plane_went_around_from_is_no_impact():
+    def impact(roll):
+        zero = [0.0] * 600
+        att = build_series(
+            0.0, 10.0, DesRoll=zero, Roll=[0.0] * 200 + [roll] * 400, DesPitch=zero, Pitch=zero
+        )
+        log = make_flight_log(
+            {"EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 59_000_000, "Id": 11}], "ATT": att},
+            vehicle_kind="plane",
+        )
+        hard = make_finding(
+            "landing", Severity.WARN, "Flare did not slow the descent", "x.", time_start_s=19.0
+        )
+        hard.evidence.samples["final_touchdown_s"] = 20.0
+        return build_timeline(log, [hard]).impact_s
+
+    assert impact(0.0) is None and impact(60.0) == 20.0
+
+
+def test_a_helicopter_that_follows_late_all_flight_is_a_condition_and_not_the_onset():
+    late = make_finding("attitude", Severity.WARN, SLUGGISH_TITLE, "x.", time_start_s=30.0, time_end_s=60.0)
+    timeline = build_timeline(_crash_log(), [late])
+    assert SLUGGISH_TITLE in timeline.conditions and timeline.onset_s != 30.0

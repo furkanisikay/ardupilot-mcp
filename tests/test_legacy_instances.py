@@ -129,6 +129,9 @@ def test_a_current_log_and_a_plane_keep_their_fields():
         {"RATE": build_series(0.0, 10.0, **rate)}, params={"FRAME_CLASS": 2.0, "FRAME_TYPE": 0.0}
     )
     assert log.series("RATE", "YOut")[1][0] == 1.2 and log.frame() == (2, 0)
+    rate = {k: [1.2] * 19 + [5e30] for k in rate}  # one damaged record: 145787_1
+    log = make_flight_log({"RATE": build_series(0.0, 10.0, **rate)})
+    assert log.series("RATE", "YOut")[1][0] == 1.2
 
 
 def test_a_heli_built_before_frame_class_is_a_heli(tmp_path):

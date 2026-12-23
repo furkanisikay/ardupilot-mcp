@@ -592,14 +592,16 @@ def test_a_strong_yaw_bias_that_gusts_interrupt_is_still_one():
     assert not found([-0.3] * 70 + [0.1] * 30)
 
 
-def _quadplane_quad(yaw_out=0.0, *, outputs=(1500.0,) * 4, mode=19, speed=1.0, seconds=20.0, **params):
+def _quadplane_quad(
+    yaw_out=0.0, *, outputs=(1500.0,) * 4, mode=19, speed=1.0, seconds=20.0, asked=0.0, **params
+):
     n = int(seconds * 10)
     log = make_flight_log(
         {
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
             "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
-            "RATE": build_series(0.0, 10.0, YOut=[yaw_out] * n),
+            "RATE": build_series(0.0, 10.0, YOut=[yaw_out] * n, YDes=[asked] * n),
             "GPS": build_series(0.0, 10.0, Spd=[speed] * n, Status=[3] * n),
             "RCOU": build_series(0.0, 10.0, **{f"C{5 + i}": [v] * n for i, v in enumerate(outputs)}),
         },
@@ -621,6 +623,7 @@ def test_a_quadplane_hover_shows_a_yaw_imbalance():
     assert _quadplane_quad(0.3) == ["Yaw imbalance"]  # 146551_0
     assert _quadplane_quad(0.3, mode=5) == []  # on the wing the rudder holds the heading
     assert _quadplane_quad(0.3, speed=15.0) == []
+    assert _quadplane_quad(0.3, seconds=8.0) == []  # a few seconds of hover
     assert _quadplane_quad(0.3, Q_TILT_ENABLE=1.0) == []  # yaws by tilting its motors
 
 
@@ -629,5 +632,6 @@ def test_both_motors_of_one_spin_direction_at_their_maximum():
     pinned = (1950.0, 1940.0, 1650.0, 1670.0)
     assert _quadplane_quad(outputs=pinned, mode=10, speed=36.0) == [title]  # 146571_0, a tailsitter in AUTO
     assert _quadplane_quad(outputs=pinned, seconds=4.0) == []  # a turn on the spot
+    assert _quadplane_quad(outputs=pinned, mode=10, speed=36.0, asked=60.0) == []  # a long one
     assert _quadplane_quad(outputs=(1950.0, 1940.0, 1900.0, 1890.0)) == []  # all near the top: too heavy
     assert _quadplane_quad(outputs=(1950.0, 1650.0, 1940.0, 1670.0)) == []  # one side: a pitch or roll demand

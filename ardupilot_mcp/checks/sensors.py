@@ -221,9 +221,10 @@ class SensorsCheck(Check):
 def _airspeed_disabled_finding(log: FlightLog) -> Finding | None:
     """Plane stopped using an airspeed sensor again and again in flight because it disagreed with the other speeds."""
     said: dict[int, list[float]] = {}
-    for t, rec in zip(log.times("MSG"), log.get("MSG"), strict=True):
-        if m := AIRSPEED_DISABLED.search(str(rec.get("Message", ""))):
-            said.setdefault(int(m[1]), []).append(float(t))
+    for rec in log.get("MSG"):
+        m = AIRSPEED_DISABLED.search(str(rec.get("Message", "")))
+        if m and rec.get("timestamp") is not None:
+            said.setdefault(int(m[1]), []).append(float(rec["timestamp"]))
     for number, times in sorted(said.items(), key=lambda kv: -len(kv[1])):
         flying = log.flying_mask(np.array(times))
         at = [t for t, up in zip(times, flying, strict=True) if up] if flying is not None else times

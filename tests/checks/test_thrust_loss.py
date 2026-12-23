@@ -278,6 +278,10 @@ def test_default_output_is_not_claimed_as_configured():
 def test_pwm_range_zero_falls_back_to_the_throttle_channel():
     log = make_flight_log({}, params={"MOT_PWM_MIN": 0, "MOT_PWM_MAX": 0, "RC3_MIN": 1100, "RC3_MAX": 1900})
     assert pwm_range(log) == (1100.0, 1900.0)
+    old = make_flight_log(
+        {}, params={"FRAME": 1, "RC3_MIN": 1100, "RC3_MAX": 1900}
+    )  # no MOT_PWM_MIN before 3.4
+    assert pwm_range(old) == (1100.0, 1900.0)
     assert pwm_range(make_flight_log({}, params={"MOT_PWM_MIN": 0, "MOT_PWM_MAX": 0})) == (1000.0, 2000.0)
     assert pwm_range(make_flight_log({}, params={"MOT_PWM_MIN": 1050, "MOT_PWM_MAX": 1950})) == (
         1050.0,

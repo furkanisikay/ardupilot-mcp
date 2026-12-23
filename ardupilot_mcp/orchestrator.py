@@ -207,7 +207,9 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     timeline = build_timeline(log, findings)
     findings = downgrade_after_impact(findings, log.armed_intervals(), timeline.impact_s)
     # A pack that reached its critical level and still carried the vehicle to the end of the flight.
-    findings = downgrade_critical_battery_flown_out(findings, log.armed_intervals(), timeline.impact_s)
+    findings = downgrade_critical_battery_flown_out(
+        findings, log.armed_intervals(), timeline.impact_s, log, hits
+    )
     # An attitude loss the vehicle recovered from and landed after did not bring it down.
     if timeline.impact_s is None and any(
         f.check_id == "attitude" and f.severity == Severity.CRITICAL for f in findings

@@ -101,7 +101,7 @@ OLD_OUTPUT_FIELD = re.compile(r"Ch(?:an)?(\d+)")
 OLD_CTUN_THROTTLE = {"ThrIn": "ThI", "ThrOut": "ThO"}
 OLD_RATE_FULL = {"ROut": 5000.0, "POut": 5000.0, "YOut": 4500.0, "AOut": 1000.0}
 #: A share of full output passes 1 by a little when its terms add up; design choice, far from both scales.
-OLD_RATE_MIN = 10.0
+OLD_RATE_MIN, OLD_RATE_RECORDS = 10.0, 5
 #: "Frame: QUAD" (FRAME_CONFIG_STRING) names the class in logs from before Copter 3.5, whose firmware was built for one
 #: frame and has no FRAME_CLASS. Values: AP_Motors_Class.h.
 OLD_FRAME_CLASS = {
@@ -359,7 +359,8 @@ class FlightLog:
             ctun.rename(OLD_CTUN_THROTTLE)
         if rate is not None and set(OLD_RATE_FULL) <= set(rate.cols):
             peak = max(float(np.nanmax(np.abs(rate.cols[k]), initial=0.0)) for k in ("ROut", "POut", "YOut"))
-            if peak > OLD_RATE_MIN and float(np.nanmax(rate.cols["AOut"], initial=0.0)) > OLD_RATE_MIN:
+            # One damaged record does not make a log an old one.
+            if peak > OLD_RATE_MIN and np.count_nonzero(rate.cols["AOut"] > OLD_RATE_MIN) >= OLD_RATE_RECORDS:
                 for k, full in OLD_RATE_FULL.items():
                     rate.scale(k, 1.0 / full)
 

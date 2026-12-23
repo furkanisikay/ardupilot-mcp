@@ -26,7 +26,7 @@ from __future__ import annotations
 import numpy as np
 
 from .ardupilot_meta import ERR_EKF_PRIMARY, err_subsystem_name, ev_name, mode_name
-from .checks.attitude import NOISE_TITLE
+from .checks.attitude import NOISE_TITLE, SLUGGISH_TITLE, flew_on_level
 from .checks.firmware import FAILSAFE_REASONS, verdict_for
 from .checks.gps import FIX_3D
 from .flight_log import FlightLog
@@ -128,7 +128,7 @@ def _in_armed(t: float, armed: list[tuple[float, float]], never_armed: bool = Fa
 # message), not a moment in the flight. They are reported as conditions, never as onset.
 _CONDITION_CHECKS = {"compass", "calibration", "config", "param_audit", "sensors", "prearm"}
 # Statistics of a whole flight reported by a check that otherwise reports events.
-_CONDITION_TITLES = (NOISE_TITLE, "Overpowered: hovers at", "Underpowered: hovers at")
+_CONDITION_TITLES = (NOISE_TITLE, SLUGGISH_TITLE, "Overpowered: hovers at", "Underpowered: hovers at")
 # Design choice: a finding present from the start of the flight (window opening
 # within the first CONDITION_START_SHARE of armed time) and covering at least
 # CONDITION_SHARE of it is a flight-long condition, not an event.
@@ -327,7 +327,9 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     for f in findings:
         # A hard touchdown at the end of the log's last automatic landing (checks/landing.py).
         touchdown = f.evidence.samples.get("final_touchdown_s") if f.check_id == "landing" else None
-        if touchdown is not None:
+        if touchdown is not None and not flew_on_level(
+            log, float(touchdown)
+        ):  # not a landing it went around from
             impacts.append((float(touchdown), "hard touchdown after the flare"))
     stop = _plane_abrupt_stop(log, armed)
     if stop is not None:

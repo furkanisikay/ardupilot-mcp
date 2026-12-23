@@ -243,7 +243,9 @@ def pwm_range(log: FlightLog, channel: str | None = None) -> tuple[float, float]
         )
         if 1 <= smin < smax:
             return smin, smax
-    pmin = float(log.params.get(mot + "PWM_MIN", PWM_MIN_DEFAULT))
+    # Copter 3.3 and older has no MOT_PWM_MIN at all and takes the throttle channel's range too.
+    old = "FRAME" in log.params and "FRAME_CLASS" not in log.params
+    pmin = float(log.params.get(mot + "PWM_MIN", 0.0 if old else PWM_MIN_DEFAULT))
     pmax = float(log.params.get(mot + "PWM_MAX", PWM_MAX_DEFAULT))
     if 1 <= pmin < pmax:
         return pmin, pmax

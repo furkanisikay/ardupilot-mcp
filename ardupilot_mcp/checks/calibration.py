@@ -165,6 +165,8 @@ ROLL_BANK_DEG = 45.0
 # Design choice: ailerons that bring the roll back to its target within ROLL_BACK_S, for a second, work; what turned the plane
 # (a wake, a gust) was only stronger for a moment.
 ROLL_BACK_S, ROLL_BACK_DEG = 4.0, 10.0
+# Design choice: nor does a plane whose ailerons work backwards fly on level for this long.
+ROLL_FLOWN_S = 10.0
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
@@ -839,6 +841,11 @@ def _rolls_against_finding(log: FlightLog) -> Finding | None:
             if tt[-1] >= s + 1.0 and not off[(tt >= s) & (tt <= s + 1.0)].any()
         ]
         if back and bool(log.flying_mask(np.array([back[0] + 1.0]))[0]):  # type: ignore[index]
+            continue
+        # Nor does a plane with reversed ailerons fly on for ROLL_FLOWN_S, in any mode, on its wing alone.
+        later = (tt > t[full] + ROLL_BACK_S) & (tt <= t[full] + ROLL_BACK_S + ROLL_FLOWN_S)
+        level = log.flying_mask(tt) & (np.abs(roll) < ROLL_BANK_DEG) & ~vtol_motors_on(log, tt)
+        if tt[-1] >= t[full] + ROLL_BACK_S + ROLL_FLOWN_S and later.any() and level[later].all():
             continue
         no_wind = types == ["GPS"]
         return make_finding(

@@ -101,6 +101,7 @@ VCC_BROWNOUT_LOW_SHARE = 0.10
 # Design choice: a rail that was healthy until then and is low in the last sample of the recording, this close to its end
 # and in recorded flight, is the supply going away. POWR is logged at 10 Hz.
 VCC_CUT_S = 0.5
+VCC_AFTER_HIT_S = 2.0  # a hard hit this shortly before the end cut the supply
 # Past 30 deg of attitude error (Copter's CRASH_CHECK_ANGLE_DEVIATION_DEG) within the last 3 s, the log ended in the
 # impact and says nothing about the supply (114819_0 tumbled first; 144427_0 stopped level).
 TUMBLE_LEAN_DEG, TUMBLE_S = 30.0, 3.0
@@ -345,6 +346,7 @@ class PowerCheck(Check):
             # autopilot lost its supply in flight.
             from ..timeline import (
                 ended_after_landing,
+                hard_hits,
                 log_ended_armed,
             )  # local: timeline imports the checks package
 
@@ -363,6 +365,7 @@ class PowerCheck(Check):
                 and log.flight_state_logged
                 and flying is not None
                 and bool(flying[-1])
+                and not any(hit > float(times[-1]) - VCC_AFTER_HIT_S for hit in hard_hits(log))
                 and not _ended_tumbling(log)
                 and not ended_after_landing(log)
             )
