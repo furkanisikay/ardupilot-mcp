@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `param_audit`: a **low-battery reserve of half the pack or more** (BATT_LOW_MAH) and an **angle gain below its
+  documented range**.
 - `rcin`: **RC glitches**, several stick channels that fall to one impossible value for a moment. `power`: a pack that
   **collapses under load** is critical before the failsafe's timer runs out.
 - `rcin` (Copter): **throttle input cut off in one step**: a failsafe preset or a throttle-cut switch flown as a real
@@ -828,6 +830,7 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `ekf`: a compass variance names a velocity or position rejection only when it was high in the 10 s before it.
 - `power`: a sudden voltage drop with a current surge, or after the vehicle had already tipped past 60 degrees, is a WARN.
   `events`: so is an EKF failsafe before the takeoff. `motors`: the tip-over test takes the peak rate, and a yaw imbalance
   counts from 12% of the yaw authority.

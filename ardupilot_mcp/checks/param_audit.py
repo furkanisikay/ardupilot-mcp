@@ -29,6 +29,12 @@ from .util import intervals_above, make_finding
 # AC_AttitudeControl_Heli.h), so a low or zero P is normal there.
 RATE_P_DEFAULT = 0.135
 RATE_P_LOW = 0.04  # well below default -> unusually low
+# The lowest value of the documented range (AC_AttitudeControl.cpp, @Range 3 to 12 of ANG_RLL_P and ANG_PIT_P). The
+# highest one is not checked: AUTOTUNE leaves small copters above it, 27 of 278 forum logs.
+ANGLE_P_MIN = 3.0
+# Design choice: BATT_LOW_MAH is the charge LEFT when the failsafe fires; at half the pack or more it was meant as the
+# charge used. 120807_0 (1000 of 1300 mAh) is the only one of 278 forum logs from 0.4 up.
+LOW_MAH_SHARE = 0.5
 RATE_P_HIGH = 0.5  # above the usual valid range -> unusually high
 _MULTIROTOR = {"copter", "heli", None}
 # Design choice: a pack is outside MOT_BAT_VOLT_MAX/_MIN only when it is 2% beyond it (the
@@ -179,6 +185,30 @@ def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
     return out
 
 
+def _angle_gains(p: dict[str, float]) -> list[Finding]:
+    """Roll or pitch angle gain below the range ArduPilot documents for it."""
+    low = {
+        k: v
+        for k in ("ATC_ANG_RLL_P", "ATC_ANG_PIT_P")
+        if (v := _p(p, k)) is not None and v < ANGLE_P_MIN - 0.005
+    }
+    if not low:
+        return []
+    named = ", ".join(f"{k}={v:.1f}" for k, v in low.items())
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            f"Angle gain below its documented range ({named})",
+            f"{named}: ArduPilot documents {ANGLE_P_MIN:.0f} to 12 for this gain, with a default of 4.5. Below it the "
+            "vehicle turns back to the demanded angle so slowly that a disturbance can carry it a long way off.",
+            recommendation="Go back to the default (4.5) on both axes, tune the rate gains first, then run AUTOTUNE.",
+            message_types=["PARM"],
+            samples={k: round(v, 3) for k, v in low.items()},
+        )
+    ]
+
+
 @register_check
 class ParamAuditCheck(Check):
     id = "param_audit"
@@ -201,6 +231,7 @@ class ParamAuditCheck(Check):
             out.extend(self._voltage_compensation(log))
         if log.meta.vehicle_kind == "copter":
             out.extend(self._untuned(log))
+            out.extend(_angle_gains(p))
         if log.meta.vehicle_kind == "plane":
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))
@@ -676,6 +707,21 @@ class ParamAuditCheck(Check):
 
     def _contradictions(self, p: dict[str, float], multirotor: bool) -> list[Finding]:
         out: list[Finding] = []
+        pack, left = _p(p, "BATT_CAPACITY"), _p(p, "BATT_LOW_MAH")
+        if pack and left and left >= LOW_MAH_SHARE * pack:
+            out.append(
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    "Low-battery failsafe fires with most of the pack left",
+                    f"BATT_LOW_MAH={left:.0f} is the charge still in the pack when the low-battery failsafe fires, not the "
+                    f"charge used. With BATT_CAPACITY={pack:.0f} mAh it fires after {max(pack - left, 0):.0f} mAh, early in "
+                    "the flight, and can take the vehicle away from the pilot with a nearly full battery.",
+                    recommendation="Set BATT_LOW_MAH to the reserve to land with, about 20% of BATT_CAPACITY.",
+                    message_types=["PARM"],
+                    samples={"BATT_LOW_MAH": left, "BATT_CAPACITY": pack},
+                )
+            )
         crt, low = _p(p, "BATT_CRT_VOLT"), _p(p, "BATT_LOW_VOLT")
         if crt and low and crt > 0 and low > 0 and crt >= low:
             out.append(

@@ -426,6 +426,11 @@ def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+# Design choice: the compass variance was last high at most this long before the rejection. In 140808_0 it had been calm
+# for 29 s when the satellites went; in 144128_0, a compass fault, it was high at that moment.
+COMPASS_RECENT_S = 10.0
+
+
 def link_rejections_to_earlier_compass(findings: list[Finding]) -> list[Finding]:
     """An EKF velocity/position rejection inside an earlier compass rejection (same core) names it.
 
@@ -446,6 +451,7 @@ def link_rejections_to_earlier_compass(findings: list[Finding]) -> list[Finding]
                 and m0 is not None
                 and m1 is not None
                 and m0 < t <= m1
+                and f.evidence.samples.get("compass_high_s_before", 0.0) <= COMPASS_RECENT_S
                 and m.title not in f.explained_by
             ):
                 f.explained_by.append(m.title)

@@ -478,3 +478,25 @@ def test_a_pitch_loss_with_another_picture_is_not_a_weak_pitch_loop():
     assert not _weak(_pitch_loss_log(aspd=6.0))  # below AIRSPEED_MIN: a stall
     assert not _weak(_pitch_loss_log(mode=0))  # MANUAL: the pilot moved the elevator
     assert not _weak(_pitch_loss_log(mode=18))  # QHOVER: the motors hold the attitude
+
+
+def test_a_low_battery_reserve_of_most_of_the_pack_is_a_warning():
+    # Forum log 120807_0: 1000 of 1300 mAh, so RTL took over after 300 mAh.
+    def found(left):
+        log = make_flight_log(
+            {}, params={"BATT_CAPACITY": 1300.0, "BATT_LOW_MAH": left}, vehicle_kind="copter"
+        )
+        return [f.severity for f in ParamAuditCheck().run(log) if "most of the pack left" in f.title]
+
+    assert found(1000.0) == [Severity.WARN] and found(300.0) == [] and found(0.0) == []
+
+
+def test_an_angle_gain_below_the_documented_range_is_a_warning():
+    def found(roll):
+        log = make_flight_log(
+            {}, params={"ATC_ANG_RLL_P": roll, "ATC_ANG_PIT_P": 18.0}, vehicle_kind="copter"
+        )
+        return [f.title for f in ParamAuditCheck().run(log) if f.title.startswith("Angle gain")]
+
+    assert found(1.74) == ["Angle gain below its documented range (ATC_ANG_RLL_P=1.7)"]
+    assert found(3.0) == [] and found(20.0) == []  # AUTOTUNE leaves small copters above 12

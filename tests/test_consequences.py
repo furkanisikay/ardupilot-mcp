@@ -218,6 +218,12 @@ def test_a_velocity_rejection_inside_an_earlier_compass_rejection_names_it():
     link_rejections_to_earlier_compass([sm, sv, other_core, before])
     assert sv.explained_by == [sm.title]
     assert other_core.explained_by == [] and before.explained_by == []
+    calm = ekf("EKF velocity variance (SV) (core 0)", 30.0, 36.0, 0)
+    calm.evidence.samples["compass_high_s_before"] = (
+        25.0  # forum log 140808_0: the satellites went, not the compass
+    )
+    link_rejections_to_earlier_compass([sm, calm])
+    assert calm.explained_by == []
 
 
 def test_an_ekf_rejection_inside_an_attitude_warning_past_30_degrees_is_a_warning():
