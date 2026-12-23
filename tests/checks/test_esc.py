@@ -42,6 +42,26 @@ def test_landing_with_motors_at_idle_is_not_a_power_cut():
     assert EscCheck().run(_flight(curr, [14.9] * N, out)) == []
 
 
+def test_a_big_craft_that_falls_and_then_lies_armed_at_idle_lost_its_motors():
+    # Forum log 141765_0: 60 A -> 1.7 A (the electronics) at 182.7 s; it fell for 2 s and lay at idle.
+    curr = [60.0] * 150 + [1.7] * 150
+    out = [1650] * 170 + [1080] * 130
+    findings = EscCheck().run(_flight(curr, [21.0] * 150 + [22.1] * 150, out))
+    assert [f.title for f in findings] == ["Motors lost power while still commanded"]
+    assert findings[0].evidence.samples["mean_motor_output_pwm"] == 1650
+    brief = [1650] * 155 + [1080] * 145  # commanded for only 0.5 s after the current fell: a landing
+    assert EscCheck().run(_flight(curr, [21.0] * N, brief)) == []
+
+
+def test_a_wreck_lying_still_did_not_lose_its_motors_in_the_air():
+    # Benchmark log 128873_2: upside down on the ground for 0.5 s before the current ended.
+    log = _flight([34.0] * 150 + [0.9] * 150, [14.0] * N, [1450] * N)
+    for spin, expected in ((0.02, 0), (1.2, 1)):
+        imu = build_series(0.0, 10.0, GyrX=[spin] * N, GyrY=[0.0] * N, GyrZ=[0.0] * N)
+        msgs = {m: log.get(m) for m in ("BAT", "RCOU", "EV")} | {"IMU": imu}
+        assert len(EscCheck().run(make_flight_log(msgs, params=PARAMS, vehicle_kind="copter"))) == expected
+
+
 def test_battery_disconnect_is_left_to_the_power_check():
     curr = [8.5] * 150 + [0.0] * 150
     volt = [14.9] * 150 + [0.5] * 150  # the pack itself is gone

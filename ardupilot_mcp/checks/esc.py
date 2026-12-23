@@ -32,18 +32,23 @@ from .util import longest_run_above, make_finding
 BASELINE_WINDOW_S = 3.0
 # ...and must show the motors were really drawing power (a few amps for the smallest craft).
 MIN_FLIGHT_CURRENT_A = 3.0
-# The cut: current at or below this share of the baseline, and below CUT_FLOOR_A...
+# The cut: current at or below this share of the baseline, and below CUT_FLOOR_A or, on a big
+# craft whose electronics alone draw more, CUT_FLOOR_SHARE of the baseline...
 CUT_SHARE = 0.15
 CUT_FLOOR_A = 1.0
-# ...for at least this long (a single low sample is a sensor glitch).
+CUT_FLOOR_SHARE = 0.05
+# ...for at least this long while commanded (a single low sample is a sensor glitch).
 CUT_MIN_DURATION_S = 1.0
-# The motors were commanded to spin: mean output in the cut window at least MOT_SPIN_MIN
+# The motors were commanded to spin: mean output from the cut on at least MOT_SPIN_MIN
 # plus this share of the output range (MOT_SPIN_MIN default 0.15, AP_MotorsMulticopter).
 COMMAND_MARGIN = 0.10
 MOT_SPIN_MIN_DEFAULT = 0.15
 # The battery stayed connected: the voltage in the cut window at least this share of the
 # voltage before it (a disconnected pack falls to nothing, a loaded one only sags).
 VOLTAGE_HELD_SHARE = 0.90
+# A craft whose first second without current has a median rotation under this was already lying on
+# the ground (a crash the firmware had not disarmed yet); one that falls without motors tumbles.
+LYING_GYRO_RADS = 0.1
 
 # --- temperature -----------------------------------------------------------------
 # BLHeli_S thermal protection threshold range (BLHeli_S manual Rev16.x).
@@ -95,7 +100,14 @@ class EscCheck(Check):
         channels, pmin, pmax, spin_min = setup
         commanded_pwm = pmin + (spin_min + COMMAND_MARGIN) * (pmax - pmin)
 
-        low = np.flatnonzero(armed & (curr <= CUT_FLOOR_A))
+        per_channel = [log.series("RCOU", ch) for ch in channels]
+        per_channel = [(rt, rv) for rt, rv in per_channel if rt.size]
+        if not per_channel:
+            return None
+        out_t = per_channel[0][0]
+        out_mean = np.mean([np.interp(out_t, rt, rv) for rt, rv in per_channel], axis=0)
+
+        low = np.flatnonzero(armed & (curr <= max(CUT_FLOOR_A, CUT_FLOOR_SHARE * float(np.max(curr)))))
         checked_until = -np.inf
         for i in (int(k) for k in low):
             t = float(times[i])
@@ -105,7 +117,8 @@ class EscCheck(Check):
             if not np.any(before):
                 continue
             base_i = float(np.median(curr[before]))
-            if base_i < MIN_FLIGHT_CURRENT_A or float(curr[i]) > CUT_SHARE * base_i:
+            floor = max(CUT_FLOOR_A, CUT_FLOOR_SHARE * base_i)
+            if base_i < MIN_FLIGHT_CURRENT_A or float(curr[i]) > min(floor, CUT_SHARE * base_i):
                 continue
             # How long it stayed cut, armed throughout.
             j = i
@@ -113,25 +126,25 @@ class EscCheck(Check):
                 j += 1
             t_end = float(times[j])
             checked_until = t_end
+            # Judged only until the throttle was cut: the craft may lie armed at idle after the fall.
+            idle = out_t[(out_t >= t) & (out_t <= t_end) & (out_mean < commanded_pwm)]
+            if idle.size:
+                t_end = float(idle[0])
             if t_end - t < CUT_MIN_DURATION_S:
                 continue
             win = (times >= t) & (times <= t_end)
             v_before, v_after = float(np.median(volt[before])), float(np.median(volt[win]))
             if v_before <= 0 or v_after < VOLTAGE_HELD_SHARE * v_before:
                 continue  # the pack itself went away: the power check's territory
-            outs = []
-            for ch in channels:
-                rt, rv = log.series("RCOU", ch)
-                sel = (rt >= t) & (rt <= t_end)
-                if np.any(sel):
-                    outs.append(float(np.mean(rv[sel])))
-            if not outs or float(np.mean(outs)) < commanded_pwm:
-                continue  # the motors were not asked for thrust (landed, throttle cut)
+            commanded = (out_t >= t) & (out_t < t_end) & (out_mean >= commanded_pwm)
+            if not commanded.any() or _lying_still(log, t):
+                continue
+            outs = out_mean[commanded].tolist()
             return self._cut_finding(
                 log,
                 src,
                 t,
-                t_end,
+                checked_until,
                 base_i,
                 float(np.median(curr[win])),
                 v_before,
@@ -297,6 +310,14 @@ class EscCheck(Check):
                 },
             )
         ]
+
+
+def _lying_still(log: FlightLog, t: float) -> bool:
+    """Whether the first IMU measured no rotation in the second after ``t``."""
+    imu = log.instances("IMU")
+    ti, gyr = log.series_many("IMU", ["GyrX", "GyrY", "GyrZ"], imu[0] if imu else None)
+    win = (ti >= t) & (ti <= t + 1.0)
+    return bool(win.any()) and float(np.median(np.sqrt(sum(g[win] ** 2 for g in gyr)))) < LYING_GYRO_RADS
 
 
 def _motor_setup(log: FlightLog) -> tuple[list[str], float, float, float] | None:

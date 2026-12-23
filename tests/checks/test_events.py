@@ -238,6 +238,28 @@ def test_vibration_compensation_with_high_vibration_says_so():
     assert f and "Vibration was high" in f[0].explanation and "did not trigger" not in f[0].explanation
 
 
+@pytest.mark.parametrize(
+    ("source", "function", "expected"), [(4, 153, "CRITICAL"), (1, 153, "INFO"), (4, 9, "INFO")]
+)
+def test_disarm_in_flight_by_a_mission_item_is_critical(source, function, expected):
+    # Forum log 138209_0: DO_AUX_FUNCTION 153 low right after RTL, 32 us after the ARM record.
+    from tests.helpers import make_flight_log
+
+    log = make_flight_log(
+        {
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}],
+            "ARM": [
+                {"TimeUS": 0, "ArmState": 1, "Method": 2},
+                {"TimeUS": 30_000_000, "ArmState": 0, "Method": 2},
+            ],
+            "AUXF": [{"TimeUS": 30_000_032, "function": function, "pos": 0, "source": source, "result": 1}],
+        }
+    )
+    f = [x for x in EventsCheck().run(log) if x.title.startswith("Disarmed in flight")]
+    assert [x.severity.name for x in f] == [expected]
+    assert ("mission item" in f[0].title) == (expected == "CRITICAL")
+
+
 def test_disarm_by_an_arm_switch_on_the_yaw_stick_is_critical():
     from tests.helpers import make_flight_log
 

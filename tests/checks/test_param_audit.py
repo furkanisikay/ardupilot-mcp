@@ -323,3 +323,19 @@ def test_a_stale_hover_throttle_does_not_make_a_good_notch_reference_look_wrong(
         {"CTUN": build_series(0.0, 10.0, ThO=[0.2] * 100)}, params=params, vehicle_kind="copter"
     )
     assert [x for x in ParamAuditCheck().run(log) if "notch" in x.title]
+
+
+def test_a_rate_integrator_limited_to_zero_is_reported():
+    # Forum log 142017_0: Q_A_RAT_PIT_IMAX 0 on a tilt-tricopter that looped.
+    p = {
+        "Q_ENABLE": 1,
+        "Q_A_RAT_PIT_IMAX": 0,
+        "Q_A_RAT_PIT_I": 0.15,
+        "Q_A_RAT_RLL_IMAX": 0.5,
+        "Q_A_RAT_RLL_I": 0.15,
+    }
+    title = "Rate integrator switched off: Q_A_RAT_PIT_IMAX is 0"
+    assert title in _titles(_run(p, "plane"))
+    assert title not in _titles(_run(p | {"Q_A_RAT_PIT_IMAX": 0.5}, "plane"))
+    assert title not in _titles(_run(p | {"Q_A_RAT_PIT_I": 0}, "plane"))  # no integrator was asked for
+    assert title not in _titles(_run(p | {"Q_ENABLE": 0}, "plane"))  # VTOL gains unused

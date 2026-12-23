@@ -89,6 +89,8 @@ _COMPASS_USE = ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3")
 EKF_YAW_RESET_EV = 62
 YAW_JUMP_WINDOW_S = 1.0
 
+DEAD_INTEGRATOR_TITLE = "Rate integrator switched off"
+
 
 def _p(params: dict[str, float], name: str) -> float | None:
     v = params.get(name)
@@ -163,6 +165,7 @@ class ParamAuditCheck(Check):
         if log.meta.vehicle_kind == "plane":
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))
+        out.extend(self._dead_integrators(log))
         out.extend(self._height_source(p))
         if log.meta.vehicle_kind in ("copter", "heli"):
             out.extend(self._compassless_yaw_source(p, log))
@@ -360,6 +363,36 @@ class ParamAuditCheck(Check):
                     "Parameter Setup), then follow the tuning guide before flying missions."
                 ),
                 samples={"initial_params_at_default": float(len(last))},
+            )
+        ]
+
+    def _dead_integrators(self, log: FlightLog) -> list[Finding]:
+        """A rate controller whose integrator is limited to 0: AC_PID clamps it to +/- IMAX."""
+        p = log.params
+        prefixes = {"copter": ("ATC_RAT_",), "heli": ("ATC_RAT_",)}.get(log.meta.vehicle_kind or "", ())
+        if log.meta.vehicle_kind == "plane" and p.get("Q_ENABLE"):
+            prefixes = ("Q_A_RAT_",)
+        dead = [
+            f"{pre}{axis}_IMAX"
+            for pre in prefixes
+            for axis in ("RLL", "PIT", "YAW")
+            if p.get(f"{pre}{axis}_IMAX") == 0 and p.get(f"{pre}{axis}_I", 0) > 0
+        ]
+        if not dead:
+            return []
+        names = ", ".join(dead)
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"{DEAD_INTEGRATOR_TITLE}: {names} is 0",
+                f"{names} is 0, so the rate controller's I term on that axis is held at 0 whatever its _I gain says "
+                "(the firmware limits the integrator to +/- IMAX). Without it the controller cannot hold a steady "
+                "disturbance: an off-centre weight, the thrust of a tilted motor or wind leaves a lasting error "
+                "that grows with the disturbance.",
+                recommendation="Set it back to the firmware's default for this vehicle (0.5 on multicopters and "
+                "QuadPlanes) and check how it came to be 0 (a parameter file, a slip while editing) before flying.",
+                samples={"integrators_off": float(len(dead))},
             )
         ]
 

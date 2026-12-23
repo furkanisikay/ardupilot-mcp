@@ -288,6 +288,7 @@ ARM_DISARM_AUX = {153: "ArmDisarm", 154: "ArmDisarm with AirMode", 165: "Arm / E
 # (RC_Channel.cpp do_aux_function_armdisarm, AUX_FUNC::DISARM): 81 DISARM high, 153/154 low.
 # 165 low only sets the motor emergency stop; it never disarms.
 DISARMING_AUX = {81: ("Disarm", "high"), 153: ("ArmDisarm", "low"), 154: ("ArmDisarm with AirMode", "low")}
+AUXF_SOURCE_MISSION = 4  # RC_Channel::AuxFuncTriggerSource: a DO_AUX_FUNCTION mission item
 # RC_Channel.h: an aux switch reads low under 1200 us and high over 1800 us.
 AUX_SWITCH_PWM_LOW, AUX_SWITCH_PWM_HIGH = 1200.0, 1800.0
 # RC_Channel.h RC_MIN_LIMIT_PWM / RC_MAX_LIMIT_PWM: read_3pos_switch ignores a pulse at or past these.

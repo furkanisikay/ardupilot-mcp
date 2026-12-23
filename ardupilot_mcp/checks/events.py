@@ -31,7 +31,9 @@ from ..ardupilot_meta import (
     ARM_METHODS,
     ARM_METHODS_COMMANDED,
     ARM_METHODS_GROUND_OR_CRASH,
+    AUXF_SOURCE_MISSION,
     CRITICAL_ERR_SUBSYSTEMS,
+    DISARMING_AUX,
     ERR_EKF_PRIMARY,
     ERR_FLIGHT_MODE,
     err_subsystem_name,
@@ -102,13 +104,19 @@ class EventsCheck(Check):
         control was already lost. One the autopilot made (a failsafe or termination) is a
         WARN, since stopping the motors in flight brings the vehicle down. Crash and normal
         landing disarms are not reported here. A switch disarm made by a flight stick
-        (RCx_OPTION on a stick channel) is CRITICAL: flying the vehicle turned it off.
+        (RCx_OPTION on a stick channel) is CRITICAL: flying the vehicle turned it off. So is
+        one a mission item made (AUXF.source MISSION): nobody chose to stop the motors then.
         """
         out: list[Finding] = []
         for t, method in inflight_disarms(log):
             name = ARM_METHODS.get(method, f"method {method}")
-            on_stick = stick_arm_switch(log.params) if method == ARM_METHOD_AUXSWITCH else None
-            commanded = method in ARM_METHODS_COMMANDED and on_stick is None
+            mission = method == ARM_METHOD_AUXSWITCH and _mission_disarmed(log, t)
+            if mission:
+                name = "mission item"
+            on_stick = (
+                stick_arm_switch(log.params) if method == ARM_METHOD_AUXSWITCH and not mission else None
+            )
+            commanded = method in ARM_METHODS_COMMANDED and on_stick is None and not mission
             msg = (
                 f"The vehicle was disarmed by {name} (ARM.Method {method}) at t={t:.1f}s while it was still "
                 "flying (the land detector had not reported a landing), so the motors stopped in the air."
@@ -118,6 +126,12 @@ class EventsCheck(Check):
                 msg += (
                     f" The arm/disarm switch is the {stick} stick: RC{ch}_OPTION is {func}, so moving that stick "
                     "disarmed the vehicle."
+                )
+            elif mission:
+                msg += (
+                    " The command came from the mission: a DO_AUX_FUNCTION item that disarms (AUXF.source MISSION) "
+                    "ran as soon as the item before it was done, and it does not wait for a landing. Remove it; the "
+                    "vehicle disarms itself after LAND or RTL has landed."
                 )
             else:
                 msg += (
@@ -132,7 +146,11 @@ class EventsCheck(Check):
                 make_finding(
                     self.id,
                     # A flight stick that also disarms is no deliberate stop: it brought the vehicle down.
-                    Severity.INFO if commanded else Severity.CRITICAL if on_stick else Severity.WARN,
+                    Severity.INFO
+                    if commanded
+                    else Severity.CRITICAL
+                    if on_stick or mission
+                    else Severity.WARN,
                     f"Disarmed in flight ({name})",
                     msg,
                     time_start_s=t,
@@ -376,6 +394,16 @@ def _is_number(v: object) -> bool:
 
 def _is_finite(v: object) -> bool:
     return _is_number(v) and math.isfinite(float(v))  # type: ignore[arg-type]
+
+
+def _mission_disarmed(log: FlightLog, t: float) -> bool:
+    """Whether a mission's DO_AUX_FUNCTION item made the disarm at ``t`` (AUXF, Copter/Plane 4.1+)."""
+    return any(
+        r.get("source") == AUXF_SOURCE_MISSION
+        and r.get("function") in DISARMING_AUX
+        and abs(float(r.get("timestamp", np.inf)) - t) <= SAME_INSTANT_S
+        for r in log.get("AUXF")
+    )
 
 
 def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:

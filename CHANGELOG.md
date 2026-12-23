@@ -7,6 +7,21 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `events`: **a mission item that disarmed the vehicle in flight** (CRITICAL). A DO_AUX_FUNCTION
+  item that disarms runs as soon as the item before it is done and does not wait for a landing. The
+  finding reads who gave the command from AUXF.source; a pilot's own disarm switch stays a note.
+  Forum log 138209 now leads with it.
+- `param_audit` (Copter, heli, QuadPlane): **a rate integrator switched off by its limit** (WARNING).
+  An IMAX of 0 holds the I term at 0 whatever the I gain says. An attitude loss on such a vehicle
+  names it. Forum log 142017 (Q_A_RAT_PIT_IMAX 0) now leads with it.
+- **A navigation fault the vehicle had flown through is listed after the loss of control.** A GPS,
+  compass or EKF finding that ended 10 s before the loss, or had been running for a minute, stays
+  critical, says how long the vehicle flew on, and no longer leads the report.
+- `esc`: **power lost by the motors of a big craft, or shortly before the throttle was cut.** The
+  current floor now scales with the craft, and the motor outputs are judged only until the throttle
+  is cut, so a vehicle that fell for two seconds and then lay armed at idle counts. Forum log 141765
+  (60 A to 1.7 A at full throttle) now leads with it. A craft already lying still on the ground when
+  the current ends no longer counts (135472, 146546).
 - `launch` (Plane): **a launch thrown too steeply to fly** (CRITICAL). When a hand or bungee throw
   leaves with the nose at 45 degrees or more, the limit at which the firmware itself refuses a
   launch, and the plane is back at its launch height within seconds, the finding gives the angle,

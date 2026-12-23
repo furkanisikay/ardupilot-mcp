@@ -17,6 +17,7 @@ from .consequences import (
     downgrade_rejections_after_loss_of_control,
     downgrade_vibration_from_thrust_loss,
     explanations_first,
+    link_attitude_loss_to_dead_integrator,
     link_attitude_loss_to_running_fault,
     link_attitude_loss_to_steep_launch,
     link_attitude_loss_to_thrust_loss,
@@ -26,6 +27,7 @@ from .consequences import (
     link_recording_end_to_loss_of_control,
     link_rejections_to_earlier_compass,
     link_thrust_loss_to_underpowered,
+    survived_faults_last,
 )
 from .dedupe import merge_duplicates
 from .flight_log import FlightLog
@@ -91,6 +93,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_vibration_from_thrust_loss(findings)
     # An attitude loss inside a running battery, RC, yaw-spin or attitude fault is its consequence.
     findings = link_attitude_loss_to_running_fault(findings)
+    # An attitude loss on a vehicle whose parameters switched a rate integrator off names that.
+    findings = link_attitude_loss_to_dead_integrator(findings)
     # An attitude loss after a launch too steep to fly is the stall that launch caused.
     findings = link_attitude_loss_to_steep_launch(findings)
     # The in-flight disarm a switch made as the RC link returned names that finding.
@@ -102,6 +106,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings.sort(key=_finding_sort_key)
+    # A navigation fault the vehicle had flown through is not the first suspect for a loss of control.
+    findings = survived_faults_last(findings)
     # A finding another one names as its explanation is listed before it.
     findings = explanations_first(findings)
     incident = None

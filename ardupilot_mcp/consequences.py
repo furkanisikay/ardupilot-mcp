@@ -25,6 +25,7 @@ from .checks.attitude import LEAN_CRIT_DEG
 from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.gps import LATE_EKF_FOLLOW_S
 from .checks.motors import UNDERPOWERED_TITLE
+from .checks.param_audit import DEAD_INTEGRATOR_TITLE
 from .model import Finding, Severity
 
 # Design choice: an EKF rejection up to this long after a loss of control ends still
@@ -37,6 +38,9 @@ THRUST_LOSS_ATTITUDE_S = 5.0
 # The controller saturates a dead motor in answer to the lean it causes, so the attitude error can
 # pass its limit one 10 Hz sample earlier; the jolt of the failure shakes the IMU before either.
 THRUST_LOSS_LEAD_S, THRUST_LOSS_SHAKE_S = 0.1, 0.5
+# Design choice: a navigation fault that ended this long before the loss of control, or had been
+# running this long before it, was flown through.
+SURVIVED_GAP_S, SURVIVED_RUN_S = 10.0, 60.0
 # The findings that report the RC link loss itself (rcin, firmware and events checks).
 RC_LOSS_TITLES = {"RC signal loss", "Firmware triggered a radio failsafe", "Error: FAILSAFE_RADIO (ECode 1)"}
 # CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
@@ -297,6 +301,27 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
     return findings
 
 
+def link_attitude_loss_to_dead_integrator(findings: list[Finding]) -> list[Finding]:
+    """The first attitude CRITICAL names a rate integrator that the parameters switched off."""
+    dead = next((f for f in findings if f.title.startswith(DEAD_INTEGRATOR_TITLE)), None)
+    losses = [
+        f
+        for f in findings
+        if f.check_id == "attitude"
+        and f.severity == Severity.CRITICAL
+        and f.evidence.time_start_s is not None
+    ]
+    if dead is None or not losses:
+        return findings
+    first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
+    first.explained_by.append(dead.title)
+    first.explanation += (
+        " This vehicle flew with a rate integrator switched off (see the parameter finding): it could not trim "
+        "out a steady disturbance, so correct that parameter before looking further."
+    )
+    return findings
+
+
 def link_attitude_loss_to_steep_launch(findings: list[Finding]) -> list[Finding]:
     """Attitude CRITICALs from a too-steep launch until the aircraft next left the ground name it.
 
@@ -404,6 +429,44 @@ def _peak_tilt_error(f: Finding) -> float:
         if k.startswith("peak_err_deg_") and not k.endswith("_yaw") and isinstance(v, (int, float))
     ]
     return max(peaks, default=0.0)
+
+
+def survived_faults_last(findings: list[Finding]) -> list[Finding]:
+    """Move navigation CRITICALs the vehicle had already flown through behind the loss of control.
+
+    Runs on the sorted list. A GPS, compass or EKF fault that was over well before the attitude,
+    a motor or its thrust was lost, or that had been running for a minute of controlled flight,
+    is a real fault but not what brought the vehicle down. The loss's own explanations stay first.
+    """
+    losses = [
+        f
+        for f in findings
+        if f.check_id in ("attitude", "esc", "thrust_loss")
+        and f.severity == Severity.CRITICAL
+        and not f.after_impact
+        and f.evidence.time_start_s is not None
+    ]
+    if not losses:
+        return findings
+    loss = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
+    t = loss.evidence.time_start_s or 0.0
+    named = {title for f in losses for title in f.explained_by}
+    survived = []
+    for f in findings:
+        t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
+        if f.check_id not in ("gps", "compass", "ekf") or f.severity != Severity.CRITICAL or f.title in named:
+            continue
+        if t0 is None or t1 is None or f.after_impact:
+            continue
+        if t1 <= t - SURVIVED_GAP_S or t0 <= t - SURVIVED_RUN_S:
+            survived.append(f)
+            f.explanation += (
+                f" The vehicle flew on under control until {t:.1f}s, {t - t0:.0f} s after this began, so it is a "
+                f"separate fault to fix and not the first suspect for the loss of control ({loss.title})."
+            )
+    rest = [f for f in findings if f not in survived]
+    at = max(rest.index(f) for f in losses) + 1
+    return rest[:at] + survived + rest[at:]
 
 
 def explanations_first(findings: list[Finding]) -> list[Finding]:

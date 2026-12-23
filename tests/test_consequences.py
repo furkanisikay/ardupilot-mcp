@@ -376,3 +376,27 @@ def test_attitude_losses_after_a_steep_launch_name_it():
     assert stall.severity == Severity.CRITICAL and stall.explained_by == [launch.title]
     assert wreck.severity == Severity.WARN and "come down" in wreck.explanation  # 143223_0
     assert next_flight.severity == Severity.CRITICAL and next_flight.explained_by == []
+
+
+def test_the_first_attitude_loss_names_a_switched_off_integrator():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_dead_integrator
+
+    dead = make_finding(
+        "param_audit", Severity.WARN, "Rate integrator switched off: Q_A_RAT_PIT_IMAX is 0", "x."
+    )
+    first, second = _att(374.4, 376.0), _att(375.1, 376.0)
+    link_attitude_loss_to_dead_integrator([second, dead, first])
+    assert first.explained_by == [dead.title] and second.explained_by == []
+
+
+def test_a_navigation_fault_the_vehicle_flew_through_is_listed_after_the_loss_of_control():
+    from ardupilot_mcp.consequences import survived_faults_last
+
+    dead = _crit("esc", "Motors lost power while still commanded", 97.8, 98.9)  # forum log 143268_0
+    long_running = _crit("ekf", "EKF magnetometer variance (SM)", 4.2, 99.1)
+    over = _crit("gps", "GPS lost 3D fix during the flight", 60.0, 70.0)
+    recent = _crit("compass", "Unstable compass field strength", 90.0, 99.0)
+    order = survived_faults_last([long_running, over, recent, dead])
+    assert order == [recent, dead, long_running, over]
+    assert "flew on under control" in long_running.explanation and "flew on" not in recent.explanation
+    assert survived_faults_last([long_running, over]) == [long_running, over]  # no loss of control
