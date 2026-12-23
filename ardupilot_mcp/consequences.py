@@ -67,6 +67,7 @@ from .checks.param_audit import (
     LOW_MAH_TITLE,
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
+    WEAK_ROLL_TITLE,
 )
 from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE
 from .checks.rcin import DROP_TITLE, IDLE_IN_AIR_TITLE, PLANE_FAILSAFE_TITLE, THROTTLE_CUT_TITLE
@@ -1155,7 +1156,7 @@ def link_attitude_loss_to_missing_tune(findings: list[Finding]) -> list[Finding]
 
 def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding]:
     """The first attitude CRITICAL names a control path set up wrong: a dead integrator, a
-    reversed surface, no cyclic, an elevator hardly used. A fault measured at one moment is named by the first loss on its own
+    reversed surface, no cyclic, an elevator or ailerons hardly used. A fault measured at one moment is named by the first loss on its own
     axis that was under way then."""
     texts = {
         DEAD_INTEGRATOR_TITLE: "with a rate integrator switched off (see the parameter finding): it could not trim out "
@@ -1177,6 +1178,7 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         TRIM_AT_END_TITLE: "with a stick centre set at the end of its travel (see that finding): the released stick itself "
         "demanded the lean it could not reach",
         WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
+        WEAK_ROLL_TITLE: "with a roll control that had been too weak before (see the parameter finding)",
     }
     losses = _attitude_losses(findings)
     wrong = next(
@@ -1200,6 +1202,8 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         return findings  # a motor or its supply failed: no setting would have held it
     axis = "YAW" if "(yaw)" in first.title else "RLL" if "(roll)" in first.title else "PIT"
     if wrong[0].title.startswith(DEAD_INTEGRATOR_TITLE) and f"_{axis}_IMAX" not in wrong[0].title:
+        return findings
+    if wrong[0].title.startswith(WEAK_ROLL_TITLE) and axis != "RLL":
         return findings
     demand = wrong[0].evidence.samples.get(f"{first.title.partition('(')[2].rstrip(')')}_demand_deg", 0.0)
     if wrong[0].title.startswith(TRIM_AT_END_TITLE) and abs(demand) < TRIM_LEAN_DEG:

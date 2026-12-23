@@ -88,6 +88,9 @@ OPPOSITE_MAX_COS = -0.7
 # FRAME_TYPE 6 (PLUSREV, set_frame_class_and_type) has the single motor in front. FRAME_CLASS 7: AP_Motors_Class.h.
 TRI_CLASS, TRI_REVERSED_TYPE = 7, 6
 TRI_GEOMETRY = ((-0.5, 0.5), (0.5, 0.5), (0.0, 0.0), (0.0, -0.5))
+# Design choice: a craft whose attitude error stayed under LEAN_CRIT_DEG for this long had recovered from the loss before (an
+# AutoTune twitch, a gust), and the next one is a new loss. In 58812_0 the same fall passes it again after 4 s.
+RECOVERED_S = 5.0
 # Design choice: a motor-pattern episode outside the firmware's gates counts as a thrust loss
 # when the lean error passes CRASH_CHECK_ANGLE_DEVIATION_DEG from its start to this long after it.
 # Its motor's run at maximum starts at the first saturated sample with no gap longer than this
@@ -242,6 +245,9 @@ def opposite_side(geo: tuple[tuple[float, float], ...], motor: int) -> list[int]
     vn = np.linalg.norm(v)
     if vn == 0:
         return []
+    if len(geo) == len(TRI_GEOMETRY) and any(not any(w) for w in geo):
+        # On a tricopter no motor stands across: both others answer a corner, the front ones for roll, the rear one for pitch.
+        return [j for j, w in enumerate(geo) if any(w) and j != motor]
     cos = []
     for j, w in enumerate(geo):
         wn = np.linalg.norm(w)
@@ -764,14 +770,17 @@ class ThrustLossCheck(Check):
         return []
 
     def _fallen_corner_findings(self, log: FlightLog) -> list[Finding]:
-        """The first loss of attitude began with one corner falling while its motor was at full output.
+        """A loss of attitude began with one corner falling while its motor was at full output.
 
-        Not when an oscillation came first (it can desync an ESC or cook a motor, and is then the cause) or
-        when every motor had lost its power.
+        The first such loss counts, also after one the craft had recovered from: an AutoTune twitch, a gust or a motor that
+        cut out for a moment. Not when an oscillation came first (it can desync an ESC or cook a motor, and is then the
+        cause), when the motors turn the craft over at every takeoff (their order is wrong) or when every motor had lost
+        its power.
         """
-        # Both modules import this one.
+        # These modules import this one.
         from .attitude import LEAN_CRIT_DEG, WARN_DEG, corner_note, oscillation_note
         from .esc import EscCheck
+        from .motors import _tip_over_finding
 
         t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
         flying = log.flying_mask(t)
@@ -781,11 +790,17 @@ class ThrustLossCheck(Check):
         )
         if not lost.size:
             return []
-        t0 = float(t[lost[0]])
-        if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
-            return []
-        corner = corner_note(log, t0) or _calm_fall_note(log, t0) or _unanswered_note(log, t0)
-        if corner is None or oscillation_note(log, t0) is not None:
+        starts = [float(a) for a in t[lost][np.diff(t[lost], prepend=-np.inf) > RECOVERED_S]]
+        corner = None
+        for t0 in starts:
+            if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
+                continue
+            corner = corner_note(log, t0) or _calm_fall_note(log, t0) or _unanswered_note(log, t0)
+            if corner is not None and oscillation_note(log, t0) is not None:
+                corner = None
+            if corner is not None:
+                break
+        if corner is None or (t0 != starts[0] and _tip_over_finding(log) is not None):
             return []
         cut = EscCheck().power_cut(log)
         cut_first = cut is not None and cut.severity == Severity.CRITICAL  # a WARN came with the tumble

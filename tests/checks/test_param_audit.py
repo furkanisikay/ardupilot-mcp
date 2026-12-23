@@ -594,6 +594,59 @@ def test_a_pitch_loss_with_another_picture_is_not_a_weak_pitch_loop():
     assert not _weak(_pitch_loss_log(mode=18))  # QHOVER: the motors hold the attitude
 
 
+def _slow_roll_log(response=0.3, ail=500.0, aspd=20.0, mode=5, asked_s=6.0, drop=(), **params):
+    """FBWA with a 15 deg roll error (30 deg/s asked at the default time constant) while the plane rolls at ``response`` of it."""
+    n, on = 200, round(asked_s * 10)
+    roll = [0.0] * 100 + [30.0 * response * 0.1 * k for k in range(on)]
+    roll += [roll[-1]] * (n - len(roll))
+    want = [r + (15.0 if 100 <= k < 100 + on else 0.0) for k, r in enumerate(roll)]
+    zero = [0.0] * n
+    msgs = {
+        "MODE": [{"TimeUS": 0, "timestamp": 0.0, "ModeNum": mode}],
+        "ATT": build_series(0.0, 10.0, DesRoll=want, Roll=roll, DesPitch=zero, Pitch=zero),
+        "AETR": build_series(0.0, 10.0, Ail=[ail] * n, Elev=zero, SS=[0.5] * n),
+        "CTUN": build_series(0.0, 10.0, As=[aspd] * n),
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    return make_flight_log(
+        {m: rows for m, rows in msgs.items() if m not in drop},
+        params={"AIRSPEED_MIN": 9.0, "AIRSPEED_MAX": 30.0, "SCALING_SPEED": 13.0, **params},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+
+
+def _weak_roll(log):
+    return [f for f in ParamAuditCheck().run(log) if f.title.startswith("Roll control too weak")]
+
+
+def test_a_plane_that_rolls_slowly_with_aileron_travel_to_spare():
+    # Forum logs 56689_0, 94084_0, 137589_0 and 144973_0.
+    (f,) = _weak_roll(_slow_roll_log())
+    assert f.severity == Severity.WARN and f.title.endswith("travel to spare")
+    assert 0.2 < f.evidence.samples["roll_response"] < 0.4 and "RLL2SRV_P" in f.recommendation
+    assert f.evidence.samples["aileron_used_toward_target"] == 0.11
+    assert "RLL_RATE_FF" in _weak_roll(_slow_roll_log(RLL_RATE_P=0.05))[0].recommendation
+    (f,) = _weak_roll(_slow_roll_log(AIRSPEED_MAX=15.0))
+    assert f.title.endswith("(SCALING_SPEED)") and f.evidence.samples["speed_scaler"] == 0.5
+    # It rolls the other way (144973_0).
+    assert "not that way at all" in _weak_roll(_slow_roll_log(response=-0.2))[0].explanation
+
+
+def test_a_slow_roll_with_another_picture_is_not_a_weak_roll_loop():
+    assert not _weak_roll(_slow_roll_log(response=0.8))  # rolls as asked
+    assert not _weak_roll(
+        _slow_roll_log(ail=3600.0)
+    )  # nearly full aileron: a stall, a linkage, a warped wing
+    assert not _weak_roll(_slow_roll_log(aspd=8.0))  # below AIRSPEED_MIN the ailerons are weak
+    assert not _weak_roll(_slow_roll_log(asked_s=2.0))
+    assert not _weak_roll(_slow_roll_log(mode=0))  # MANUAL: no roll target is flown
+    assert not _weak_roll(_slow_roll_log(mode=18))  # QHOVER: the motors hold the attitude
+    for message in ("ATT", "AETR", "CTUN"):
+        assert not _weak_roll(_slow_roll_log(drop=(message,)))
+
+
 def test_a_low_battery_reserve_of_most_of_the_pack_is_a_warning():
     # Forum log 120807_0: 1000 of 1300 mAh, so RTL took over after 300 mAh.
     def found(left):

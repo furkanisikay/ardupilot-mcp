@@ -28,6 +28,12 @@ All notable changes to this project are documented here. The format is based on
 - `thrust_loss`, `attitude`: **a dead motor on a tricopter or tilt-rotor tricopter plane is named** when its corner falls while it is driven to
   full output (forum log 145153). QuadPlane logs from Plane 3.7 and older, and those with Q_FRAME_CLASS 0, are read with their own frame
   numbers and output names, so the motor checks run on them too.
+- `param_audit` (Plane): **roll control too weak: slow to turn with aileron travel to spare**. In flight, before any loss of roll, the plane
+  turned at under half the rate the autopilot asked for while more than half of the aileron stayed unused: gains or SCALING_SPEED that do not
+  fit the plane, or ailerons that move too little. A loss of roll later in the flight names it (forum logs 56689, 94084, 137589, 144973).
+- `thrust_loss`: **a motor that fails later in the flight is named** when the craft had already leaned past 30 degrees once and recovered,
+  as in an AutoTune twitch or a gust. Only the first loss of attitude was judged for a falling corner (forum logs 54786, 123680). The front
+  motors of a tricopter are judged against both other motors.
 - `attitude` (Copter): **a small but steady throttle oscillation while holding altitude is found**: one frequency of 2 Hz or more that jolts
   the craft by 0.05 g for 15 s, with the vertical gains to set from the hover throttle (forum logs 85103, 140342).
 - `attitude`: an uncommanded roll or pitch oscillation counts from 1% of the controller's output on, not 2%, as strong copters and

@@ -524,7 +524,7 @@ def _unanswered(
     **changes,
 ):
     """Quad X at 10 Hz: hover to 8.0 s, then motor 2 at maximum and motor 1 at minimum while the nose rises onto motor 2."""
-    n = 100
+    n = fall + 20
     out = {"C1": 1120.0, "C2": 1950.0, "C3": 1380.0, "C4": 1900.0} | changes.pop("outputs", {})
 
     def col(before, during):
@@ -711,11 +711,45 @@ def test_a_tricopter_corner_that_falls_names_its_motor():
     assert ThrustLossCheck().run(_unanswered(FRAME_TYPE=6.0, **tri)) == []
     log = _unanswered(**tri)
     geo = corner_geometry(log)
-    assert opposite_side(geo, 3) == [0, 1] and opposite_side(geo, 0) == opposite_side(geo, 1) == [3]
+    assert (opposite_side(geo, 3), opposite_side(geo, 0), opposite_side(geo, 1)) == ([0, 1], [1, 3], [0, 3])
     assert opposite_side(geo, 2) == []  # a tricopter has no motor 3
     assert (
         frame_geometry(log) is None
     )  # rules that compare a motor with all the others must not read output 3
+
+
+def test_a_front_corner_of_a_tricopter_names_its_motor():
+    # Forum log 123680_0: the left motor (2) at full output while the craft rolled left and motor 1 went down; the rear one held.
+    def run(**outputs):
+        log = _unanswered(FRAME_CLASS=7.0, outputs={"C1": 1300.0, "C3": 1500.0, "C4": 1650.0} | outputs)
+        msgs = {m: log.get(m) for m in ("RCOU", "EV", "CTUN")}
+        # Motor 2 has factors +roll, +pitch: without it the craft rolls left and pitches down.
+        msgs["ATT"] = [r | {"Pitch": -r["Pitch"]} for r in log.get("ATT")]
+        msgs["RATE"] = [r | {"P": -r["P"]} for r in log.get("RATE")]
+        return ThrustLossCheck().run(make_flight_log(msgs, params=log.params, vehicle_kind="copter"))
+
+    (f,) = run()
+    assert (f.severity, f.title) == (Severity.CRITICAL, "Thrust loss on motor 2")
+    assert "motor 1/4 at" in f.explanation
+    assert run(C1=1800.0, C4=1800.0) == []  # all motors high: overload, not one motor
+
+
+def test_a_motor_that_fails_after_an_earlier_loss_was_recovered():
+    # Forum logs 54786_0 and 123680_0: AutoTune twitches past 30 deg, level hover, then the failure.
+    def run(level_s):
+        log = _unanswered(fall=280)
+        att = log.get("ATT")
+        end = 280 - round(level_s * 10)
+        for r in att[end - 3 : end]:
+            r["Roll"] = 40.0
+        msgs = {m: log.get(m) for m in ("RATE", "RCOU", "CTUN", "EV")} | {"ATT": att}
+        return ThrustLossCheck().run(make_flight_log(msgs, params=log.params, vehicle_kind="copter"))
+
+    (f,) = run(12.0)
+    assert (f.severity, f.title) == (Severity.CRITICAL, "Thrust loss on motor 2")
+    assert 27.8 <= f.evidence.time_start_s <= 28.1
+    # Past 30 deg again after 3 s: still the same loss (58812_0, a landing without GPS into trees).
+    assert run(3.0) == []
 
 
 def test_the_frame_class_of_an_old_quadplane():
