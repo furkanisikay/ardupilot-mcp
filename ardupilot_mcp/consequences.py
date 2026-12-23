@@ -55,7 +55,7 @@ from .checks.param_audit import (
     WEAK_PITCH_TITLE,
 )
 from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE
-from .checks.rcin import DROP_TITLE, IDLE_IN_AIR_TITLE, THROTTLE_CUT_TITLE
+from .checks.rcin import DROP_TITLE, IDLE_IN_AIR_TITLE, PLANE_FAILSAFE_TITLE, THROTTLE_CUT_TITLE
 from .checks.sensors import GYRO_TITLE
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .flight_log import FlightLog
@@ -765,13 +765,41 @@ def link_recording_end_to_loss_of_control(findings: list[Finding]) -> list[Findi
     return findings
 
 
+def link_attitude_loss_to_plane_failsafe(findings: list[Finding]) -> list[Finding]:
+    """A plane lost while its radio failsafe was still on: nobody could take over, and it was flying where the failsafe sent it."""
+    off = next((f for f in findings if f.check_id == "rcin" and f.title == PLANE_FAILSAFE_TITLE), None)
+    if off is None or off.evidence.samples["returned"]:
+        return findings
+    m0, m1 = off.evidence.time_start_s or 0.0, off.evidence.time_end_s or 0.0
+    for f in findings:
+        t = f.evidence.time_start_s
+        if (
+            f.check_id == "attitude"
+            and f.severity == Severity.CRITICAL
+            and t is not None
+            and m0 < t <= m1 + SLACK_S
+        ):
+            f.explained_by.append(off.title)
+            f.explanation += (
+                f" The plane had been in its radio failsafe for {t - m0:.0f} s by then (see that finding): it flew on where the "
+                "failsafe had sent it and no pilot could take over, so start with the lost link."
+            )
+    return findings
+
+
 def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding]:
     """An attitude CRITICAL during a yaw imbalance that was already running names it.
 
     A constant yaw correction is a mechanical fault (twisted mounts, mismatched motors) that was
     there before the attitude was lost, and it had already used up part of the yaw headroom.
     """
-    imbalances = [f for f in findings if f.check_id == "motors" and f.title.startswith("Yaw imbalance")]
+    imbalances = [
+        f
+        for f in findings
+        if f.check_id == "motors"
+        and f.title.startswith("Yaw imbalance")
+        and "vtol_only" not in f.evidence.samples
+    ]  # a QuadPlane's was measured in its hover and says nothing about a loss on the wing
     for f in findings:
         t = f.evidence.time_start_s
         if f.check_id != "attitude" or f.severity != Severity.CRITICAL or t is None:

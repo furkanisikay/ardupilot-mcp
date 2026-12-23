@@ -592,3 +592,18 @@ def test_a_high_minimum_motor_output_that_motors_sat_on_is_named():
     assert found(0.3, 1300.0, roll=80.0) == []  # tumbling
     assert found(0.3, 1300.0, up=0.2) == []  # it stands, and the firmware has not seen the landing yet
     assert found(0.15, 1150.0) == []
+
+
+def test_a_scaling_speed_at_half_the_speed_flown():
+    def found(aspd, **params):
+        base = {"AIRSPEED_MAX": 70.0, "AIRSPEED_MIN": 27.0, "SCALING_SPEED": 15.0}
+        log = _plane_log(aspd, base | params)
+        return [f for f in ParamAuditCheck().run(log) if "SCALING_SPEED" in f.title]
+
+    (f,) = found([8.0] * 200 + [45.0] * 150)  # 143682_0; its taxi run does not count
+    assert f.severity == Severity.WARN and f.evidence.samples["median_speed_scaler"] == 0.33
+    assert f.evidence.time_start_s == 20.0
+    assert not found([29.0] * 300)  # 145690_12
+    assert not found([45.0] * 300, SCALING_SPEED=40.0)
+    # Above AIRSPEED_MAX the other finding says the same.
+    assert not found([45.0] * 300, AIRSPEED_MAX=35.0)

@@ -54,6 +54,12 @@ CONTINUE_AUTO_SLACK_S = 1.5
 DISARMING_MSG = "Radio Failsafe - Disarming"  # announce_failsafe, ArduCopter/events.cpp
 DISARM_WITHIN_S = 1.0  # design choice: the message, the ERR record and the disarm of one failsafe
 COPTER_AUTO = 3
+# Plane::control_failsafe (ArduPlane/radio.cpp, Plane-4.6.2) says so when it has had no usable RC input for a while; a receiver
+# that repeats its last values (CRSF, a preset) shows nothing in RCIN. FS_LONG_TIMEOUT's default (ArduPlane/Parameters.cpp): the
+# long failsafe follows then, so a shorter gap changed little.
+PLANE_FAILSAFE_MSG = {"Throttle failsafe on": True, "Throttle failsafe off": False}
+FS_LONG_TIMEOUT_DEFAULT_S = 5.0
+PLANE_FAILSAFE_TITLE = "Radio failsafe in flight"
 # Design choice: a loss after whose last window the vehicle kept flying this long did not end the
 # flight. Real logs: the RC losses that ended in a crash stopped 8.5-17 s before the log did; the
 # recovered ones flew on for 217-1065 s.
@@ -103,12 +109,15 @@ class RCInputCheck(Check):
     requires = {"RCIN"}
     description = (
         "Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels "
-        "dropping to a low/no-pulse value together."
+        "dropping to a low/no-pulse value together. Plane: also the firmware's own radio failsafe in flight."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
         idle = _idle_in_air_finding(log)
-        found = ([idle] if idle else []) + self._link_findings(log)
+        link = self._link_findings(log)
+        if not any(f.title == "RC signal loss" for f in link):
+            link += _plane_failsafe_findings(log)
+        found = ([idle] if idle else []) + link
         drop = _switched_with_throttle_down(log)
         if drop is not None:
             t = drop.evidence.time_start_s or 0.0
@@ -318,6 +327,59 @@ class RCInputCheck(Check):
                 },
             )
         ]
+
+
+def _plane_failsafe_findings(log: FlightLog) -> list[Finding]:
+    """Plane: the firmware's own radio failsafe in flight, whether or not RCIN shows the loss."""
+    if log.meta.vehicle_kind != "plane":
+        return []
+    said = [
+        (float(t), PLANE_FAILSAFE_MSG[text])
+        for t, r in zip(log.times("MSG"), log.get("MSG"), strict=True)
+        if (text := str(r.get("Message", "")).strip()) in PLANE_FAILSAFE_MSG
+    ]
+    limit = log.params.get("FS_LONG_TIMEOUT", FS_LONG_TIMEOUT_DEFAULT_S)
+    # A plane whose failsafe changes no mode, as in Auto with FS_LONG_ACTN 0, just flies its mission without a pilot (145846_0).
+    taken = [float(r["timestamp"]) for r in log.get("MODE") if r.get("Rsn") == MODE_REASON_RADIO_FAILSAFE]
+    worst: tuple[float, float, bool] | None = None
+    for i, (start, on) in enumerate(said):
+        flying = log.flying_mask(np.array([start])) if on else None
+        landed = next((b for a, b in log.armed_intervals() if a <= start <= b), None)
+        if flying is None or not flying[0] or landed is None:
+            continue
+        back = next((t for t, still in said[i + 1 :] if not still), np.inf)
+        end = min(back, landed)
+        if not any(start - 1.0 <= t <= end for t in taken):
+            continue
+        if end - start >= limit and (worst is None or end - start > worst[1] - worst[0]):
+            worst = start, end, back <= landed
+    if worst is None:
+        return []
+    start, end, returned = worst
+    enable, value = _failsafe_params(log)
+    return [
+        make_finding(
+            "rcin",
+            Severity.WARN,
+            PLANE_FAILSAFE_TITLE,
+            f'At t={start:.1f}s the plane lost its RC input in flight ("Throttle failsafe on") and '
+            + (
+                f"had it back after {end - start:.0f} s."
+                if returned
+                else f"never got it back: for the remaining {end - start:.0f} s nobody could take over with the transmitter."
+            )
+            + " The failsafe changed the flight mode, as FS_SHORT_ACTN and FS_LONG_ACTN say. The RCIN values can look normal all the while, "
+            "because many receivers repeat their last values or send a preset.",
+            recommendation="Find out why the link was lost: range, antenna position and shadowing by the airframe, the receiver's "
+            f"supply and the receiver itself. Test on the ground that the failsafe ({enable}, {value}) and the mode it chooses do "
+            "what you want, including what happens if the link never returns: a plane circling over home lands only when told to "
+            "(RTL_AUTOLAND, or Q_RTL_MODE on a QuadPlane) and otherwise flies until its battery is empty.",
+            time_start_s=start,
+            time_end_s=end,
+            message_types=["MSG", "RCIN"],
+            samples={"failsafe_s": round(end - start, 1), "returned": float(returned)},
+        )
+    ]
 
 
 def flew_on(log: FlightLog, intervals: list) -> bool:

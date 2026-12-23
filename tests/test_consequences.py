@@ -285,6 +285,11 @@ def test_an_attitude_loss_during_an_earlier_yaw_imbalance_names_it():
     late = _att(80.0, 82.0)
     link_attitude_loss_to_yaw_imbalance([late, yaw])
     assert late.explained_by == []
+    # A QuadPlane's imbalance was measured in its hover: it says nothing about a loss on the wing (135787_0).
+    yaw.evidence.samples["vtol_only"] = 1.0
+    winged = _att(51.0, 54.8)
+    link_attitude_loss_to_yaw_imbalance([winged, yaw])
+    assert winged.explained_by == []
 
 
 def test_a_recording_that_ended_at_the_end_of_a_loss_of_control_names_it():

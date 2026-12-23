@@ -80,7 +80,7 @@ def parse_bin(path: str) -> FlightLog:
     )
     log.params = _extract_params(log, reader)
     fw, vehicle = _extract_firmware(log)
-    kind = meta.vehicle_kind(vehicle, meta.frame_class(log.params))
+    kind = meta.vehicle_kind(vehicle, log.frame()[0])
     log.meta.vehicle_type = vehicle
     log.meta.vehicle_kind = kind
     log.meta.firmware_version = fw
