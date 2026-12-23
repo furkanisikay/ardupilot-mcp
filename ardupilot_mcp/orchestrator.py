@@ -11,7 +11,7 @@ never invents findings the engine did not produce.
 from __future__ import annotations
 
 from . import ardupilot_docs as docs
-from .checks.attitude import AttitudeTrackingCheck
+from .checks.attitude import NOISE_TITLE, AttitudeTrackingCheck
 from .checks.base import Check, get_checks
 from .consequences import (
     downgrade_rc_loss_before_return_disarm,
@@ -71,12 +71,13 @@ _GUIDANCE = (
 )
 
 
-def _finding_sort_key(f: Finding, critical: set[str]) -> tuple[bool, int, bool, float]:
+def _finding_sort_key(f: Finding, critical: set[str], plane: bool = False) -> tuple[bool, int, bool, float]:
     # Consequences of a crash last; then most severe first; then a warning that a critical finding already
-    # explains, and messages the vehicle took off with anyway, after those that stand on their own; then
-    # earliest evidence first.
+    # explains, messages the vehicle took off with anyway, and a QuadPlane's noisy lift-motor output (labelled as the
+    # cause on two of the 8 forum logs that have it, against six of 11 copters), after those that stand on their own; then earliest evidence first.
     t = f.evidence.time_start_s if f.evidence.time_start_s is not None else float("inf")
     later = f.check_id == "prearm" or not critical.isdisjoint(f.explained_by)
+    later = later or (plane and f.title.startswith(NOISE_TITLE))
     return (f.after_impact, -f.severity.rank, later and f.severity != Severity.CRITICAL, t)
 
 
@@ -155,7 +156,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     ):
         findings = downgrade_recovered_attitude_loss(findings, AttitudeTrackingCheck().recovered_at(log))
     critical = {f.title for f in findings if f.severity == Severity.CRITICAL}
-    findings.sort(key=lambda f: _finding_sort_key(f, critical))
+    findings.sort(key=lambda f: _finding_sort_key(f, critical, log.meta.vehicle_kind == "plane"))
     # A navigation fault the vehicle had flown through is not the first suspect for a loss of control.
     findings = survived_faults_last(findings)
     # A finding another one names as its explanation is listed before it.

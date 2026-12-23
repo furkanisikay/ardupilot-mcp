@@ -41,6 +41,15 @@ class _Boom(Check):
         raise RuntimeError("kaboom")
 
 
+def test_a_quadplane_noisy_output_comes_after_other_warnings():
+    noise = make_finding(
+        "attitude", Severity.WARN, "Rate controller output oscillates (roll)", "x", time_start_s=1.0
+    )
+    rally = make_finding("config", Severity.WARN, "RTL returned to a rally point", "x", time_start_s=838.0)
+    assert sorted([noise, rally], key=lambda f: _finding_sort_key(f, set(), True)) == [rally, noise]
+    assert sorted([noise, rally], key=lambda f: _finding_sort_key(f, set())) == [noise, rally]
+
+
 def test_severity_and_time_sorting():
     log = make_flight_log({})
     rep = diagnose(log, checks=[_Emit()])

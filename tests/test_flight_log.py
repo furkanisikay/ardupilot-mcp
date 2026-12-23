@@ -332,6 +332,14 @@ def test_the_climb_rate_is_in_metres_per_second_before_and_since_4_7():
     )
 
 
+def test_a_quadplane_climb_rate_is_in_metres_per_second_before_and_since_4_0():
+    # ArduPlane quadplane.cpp: QTUN.CRt is an int16 in cm/s in 3.x, scaled to m/s from 4.0.
+    for version, value in (("ArduPlane V3.8.5", -150.0), ("ArduPlane V4.0.9", -1.5), (None, -1.5)):
+        log = make_flight_log({"QTUN": build_series(0.0, 10.0, CRt=[value] * 3)}, vehicle_kind="plane")
+        log.meta.firmware_version = version
+        assert log.climb_rate()[1].tolist() == [-1.5] * 3
+
+
 def _rates(scale: float, *, imu_rest_s: float = 0.0):
     """RATE and gyro of one swing; ``imu_rest_s`` of still gyro is logged before RATE starts."""
     dps = [30.0, -20.0, 10.0, -40.0] * 25

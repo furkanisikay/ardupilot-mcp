@@ -224,6 +224,10 @@ NOISE_STEP_S = 0.1
 NOISE_WINDOW_S = 5.0
 NOISE_MIN_S = 20.0
 NOISE_WARN = 0.06
+# QuadPlane: the same jump in the logged D term, at least NOISE_D_LEAD times the P term's, is a D gain set too high for the
+# noise. The logged output shows less of it (81822_0: 0.05). Design choice: of the forum QuadPlanes the
+# two tailsitters with Q_A_RAT_PIT_D 0.04 (81822_0, 80746_0) have 0.09 and 0.06, 7.5 and 8 times P; the next with 0.06 has 2.2 times P (136161_0).
+NOISE_D_LEAD = 4.0
 NOISE_TITLE = "Rate controller output oscillates"
 # A corner that lost its thrust: the mixer drives that motor (group) to full output, or the opposite one to its
 # minimum, CORNER_LEAD or more apart, and the body still rotates toward that corner, against the rate the
@@ -351,7 +355,8 @@ class AttitudeTrackingCheck(Check):
             stall = _stall_finding(log, findings)
             swing = _vtol_swing_finding(log, self.id)
             blips = _circle_entry_finding(log, self.id)
-            findings.extend(f for f in (stall, swing, blips) if f is not None)
+            noise = _output_noise_finding(log, self.id)
+            findings.extend(f for f in (stall, swing, blips, noise) if f is not None)
             if all(f.severity != Severity.CRITICAL for f in findings):
                 rolled = _rolled_over_finding(log)
                 if rolled is not None:
@@ -1000,50 +1005,80 @@ def _vtol_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
 
 
 def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
-    """A roll or pitch controller output that oscillates through the whole flight."""
+    """A roll or pitch controller output that oscillates through the whole flight (a QuadPlane: on its lift motors)."""
     if log.meta.vehicle_kind == "heli":
         return None  # a helicopter's rate outputs drive the swashplate, not the motors
+    plane = log.meta.vehicle_kind == "plane"
+    gains, pid = ("Q_A_RAT_", "PIQ") if plane else ("ATC_RAT_", "PID")
     levels: dict[str, float] = {}
+    d_led: dict[str, tuple[float, float]] = {}
     span: tuple[float, float] | None = None
     for axis, field in (("roll", "ROut"), ("pitch", "POut")):
-        t, out = log.series("RATE", field)
-        flying = log.flying_mask(t)
-        if flying is None or int(flying.sum()) < 2:
+        out = _jump_level(log, "RATE", field)
+        if out is None:
             return None
-        t, out = t[flying], out[flying]
-        keep = np.unique(np.searchsorted(t, np.arange(t[0], t[-1], NOISE_STEP_S)))
-        t, out = t[keep], out[keep]
-        close = np.diff(t) < 3 * NOISE_STEP_S
-        jumps, window = np.diff(out)[close] ** 2 / 2, ((t[1:] - t[0]) // NOISE_WINDOW_S)[close]
-        full = [w for w in np.unique(window) if np.sum(window == w) >= NOISE_WINDOW_S / NOISE_STEP_S / 2]
-        if len(full) * NOISE_WINDOW_S < NOISE_MIN_S:
-            return None
-        levels[axis] = float(np.median([np.sqrt(np.mean(jumps[window == w])) for w in full]))
-        span = float(t[0]), float(t[-1])
-    loud = [axis for axis, level in levels.items() if level >= NOISE_WARN]
+        levels[axis], span = out[0], out[1:]
+        d, p = (_jump_level(log, pid + field[0], term) for term in ("D", "P"))
+        if plane and d is not None and p is not None and d[0] >= max(NOISE_WARN, NOISE_D_LEAD * p[0]):
+            d_led[axis] = d[0], p[0]
+    loud = [axis for axis, level in levels.items() if level >= NOISE_WARN or axis in d_led]
     if not loud or span is None:
         return None
+    d_names = {axis: f"{gains}{'RLL' if axis == 'roll' else 'PIT'}_D" for axis in d_led}
+    d_text = "".join(
+        f" On {axis} the D term makes the noise: it jumps by {d * 100:.0f}% and the P term by {p * 100:.0f}% "
+        f"({pid}{axis[0].upper()}.D and .P), so {d_names[axis]} ({log.params.get(d_names[axis], 0):.4g}) is too high."
+        for axis, (d, p) in d_led.items()
+    )
     return make_finding(
         check_id,
         Severity.WARN,
         f"{NOISE_TITLE} ({' and '.join(loud)})",
-        "Through most of the flight the rate controller's "
+        f"Through most of the {'time on the lift motors' if plane else 'flight'} the rate controller's "
         + " and ".join(
             f"{axis} output jumped by {level * 100:.0f}% of full output" for axis, level in levels.items()
         )
-        + " (rms) between one moment and the next (RATE.ROut, RATE.POut). A well-tuned copter stays near 1%. The "
-        "motors follow every jump, so they and their ESCs run hot and wear, and less output is left to fly with. "
-        "Rate gains too high for the frame, motor noise the notch filter does not remove, or a flexing frame cause it.",
+        + " (rms) between one moment and the next (RATE.ROut, RATE.POut). A well-tuned "
+        + ("craft" if plane else "copter")
+        + " stays near 1%. The "
+        + ("motors, and a tailsitter's elevons," if plane else "motors")
+        + " follow every jump, so they and their ESCs run hot and wear, and less output is left to fly with. "
+        "Rate gains too high for the frame, motor noise the notch filter does not remove, or a flexing frame cause it."
+        + d_text,
         recommendation=(
-            "Set up the harmonic notch filter first. If the output still oscillates in a hover, halve ATC_RAT_RLL_P/I/D "
-            "and ATC_RAT_PIT_P/I/D and repeat until it is quiet, then tune up again. Feel the motors after a short "
+            (f"Halve {' and '.join(d_names.values())} first. " if d_names else "")
+            + f"Set up the harmonic notch filter{'' if d_names else ' first'}. If the output still oscillates in a hover, halve {gains}RLL_P/I/D "
+            f"and {gains}PIT_P/I/D and repeat until it is quiet, then tune up again. Feel the motors after a short "
             "flight: they must not be hot."
         ),
         time_start_s=span[0],
         time_end_s=span[1],
-        message_types=["RATE"],
-        samples={f"{axis}_output_rms": round(level, 3) for axis, level in levels.items()},
+        message_types=["RATE", *(f"{pid}{axis[0].upper()}" for axis in d_led)],
+        samples={
+            **{f"{axis}_output_rms": round(level, 3) for axis, level in levels.items()},
+            **{f"{axis}_d_term_rms": round(d, 3) for axis, (d, _) in d_led.items()},
+        },
     )
+
+
+def _jump_level(log: FlightLog, message: str, field: str) -> tuple[float, float, float] | None:
+    """(typical jump between samples NOISE_STEP_S apart, start, end) of a rate-controller signal in flight."""
+    t, out = log.series(message, field)
+    flying = log.flying_mask(t)
+    if flying is not None and log.meta.vehicle_kind == "plane":
+        flying = flying & vtol_motors_on(log, t)
+    if flying is None or int(flying.sum()) < 2:
+        return None
+    t, out = t[flying], out[flying]
+    keep = np.unique(np.searchsorted(t, np.arange(t[0], t[-1], NOISE_STEP_S)))
+    t, out = t[keep], out[keep]
+    close = np.diff(t) < 3 * NOISE_STEP_S
+    jumps, window = np.diff(out)[close] ** 2 / 2, ((t[1:] - t[0]) // NOISE_WINDOW_S)[close]
+    full = [w for w in np.unique(window) if np.sum(window == w) >= NOISE_WINDOW_S / NOISE_STEP_S / 2]
+    if len(full) * NOISE_WINDOW_S < NOISE_MIN_S:
+        return None
+    level = float(np.median([np.sqrt(np.mean(jumps[window == w])) for w in full]))
+    return level, float(t[0]), float(t[-1])
 
 
 def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str, str] | None:

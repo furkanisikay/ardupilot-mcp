@@ -114,7 +114,7 @@ def test_temperature_already_high_with_the_motor_stopped_is_not_judged():
     assert findings[0].severity == Severity.INFO
 
 
-def _quadplane(curr, volt, out, params=None):
+def _quadplane(curr, volt, out, params=None, second_curr=None):
     p = {
         "Q_ENABLE": 1,
         "Q_M_SPIN_MIN": 0.15,
@@ -124,6 +124,8 @@ def _quadplane(curr, volt, out, params=None):
         **(params or {}),
     }
     bat = build_series(0.0, 10.0, Volt=volt, Curr=curr)
+    if second_curr is not None:
+        bat = interleave_instances("Inst", {0: bat, 1: build_series(0.0, 10.0, Volt=volt, Curr=second_curr)})
     rcou = build_series(0.0, 10.0, **{f"C{n}": out for n in range(9, 13)})
     return make_flight_log(
         {"BAT": bat, "RCOU": rcou, "EV": [{"TimeUS": 0, "Id": 10}]}, params=p, vehicle_kind="plane"
@@ -136,6 +138,13 @@ def test_quadplane_vtol_motors_losing_power():
     assert [(f.title, f.severity) for f in findings] == [
         ("Motors lost power while still commanded", Severity.CRITICAL)
     ]
+
+
+def test_the_power_cut_is_judged_on_the_battery_that_feeds_the_motors():
+    # Forum log 31535_1: battery 1 fed the forward motor (0-20 A), battery 2 the four lift motors (75 A).
+    forward = [20.0] * 150 + [0.0] * 150
+    assert EscCheck().run(_quadplane(forward, [16.4] * N, [1850] * N)) != []
+    assert EscCheck().run(_quadplane(forward, [16.4] * N, [1850] * N, second_curr=[60.0] * N)) == []
 
 
 def test_plane_without_vtol_motors_is_not_judged_for_a_power_cut():

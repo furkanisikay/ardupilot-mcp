@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (QuadPlane): **a rate controller output that oscillates on the lift motors**, judged as on copters; when the D term makes the
+  noise the finding names Q_A_RAT_RLL_D or Q_A_RAT_PIT_D (forum log 81822).
 - `thrust_loss`: **the motor that failed is named in more falls**: when the mixer cut the opposite motor to its minimum before
   the dead one reached full output (forum logs 128352, 125755), and when a calm hover fell straight at a motor in under
   0.4 s (42527). A turn that the correction had already slowed is no longer read as a dead motor.
@@ -471,6 +473,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `esc`: with several battery monitors the loss of motor power is judged on the one with the highest current, not on the first, and
+  the climb rate of a QuadPlane before 4.0 is read in cm/s, also by the hover-throttle finding (forum log 31535).
 - `forum_report`: the first finding, a CRITICAL and a finding that another one names as its cause are listed under Findings even
   when they hold for the whole flight; that section no longer says that nothing in it is the cause.
 - `motors`: the advice after a yaw spin no longer suggests FRAME_TYPE 18 without saying that it renumbers the motors.

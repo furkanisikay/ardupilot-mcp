@@ -93,17 +93,17 @@ A check is one module + one test. The registry makes it a drop-in.
 
    THRESHOLD = 60.0  # source: <authoritative URL for this value>
 
+
    @register_check
    class MyCheck(Check):
        id = "my_check"
        title = "My check"
-       category = "vibration"          # grouping
-       requires = {"VIBE"}             # message types needed (auto-skip if absent)
-       vehicles = None                 # or {"copter", "heli"} to gate by vehicle kind
+       category = "vibration"  # grouping
+       requires = {"VIBE"}  # message types needed (auto-skip if absent)
+       vehicles = None  # or {"copter", "heli"} to gate by vehicle kind
        description = "One line for list_checks."
 
-       def run(self, log: FlightLog) -> list[Finding]:
-           ...                         # deterministic; cite numbers in the explanation
+       def run(self, log: FlightLog) -> list[Finding]: ...  # deterministic; cite numbers in the explanation
    ```
 2. Add `"my_check"` to `_CHECK_MODULES` in `ardupilot_mcp/checks/__init__.py`.
 3. (Optional) map it to doc references in `CHECK_TOPICS` in `ardupilot_mcp/ardupilot_docs.py`.

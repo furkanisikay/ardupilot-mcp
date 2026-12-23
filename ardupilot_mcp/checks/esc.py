@@ -130,8 +130,7 @@ class EscCheck(Check):
         src = "BAT" if log.has("BAT") else ("CURR" if log.has("CURR") else None)
         if src is None or not log.has("RCOU"):
             return None
-        insts = log.instances(src)
-        times, (volt, curr) = log.series_many(src, ["Volt", "Curr"], insts[0] if insts else None)
+        times, (volt, curr) = log.series_many(src, ["Volt", "Curr"], _motor_battery(log, src))
         ok = np.isfinite(times) & np.isfinite(volt) & np.isfinite(curr)
         times, volt, curr = times[ok], volt[ok], curr[ok]
         if times.size < 10 or float(np.max(curr)) < MIN_FLIGHT_CURRENT_A:
@@ -375,6 +374,12 @@ class EscCheck(Check):
         ]
 
 
+def _motor_battery(log: FlightLog, src: str) -> int | None:
+    """The battery monitor with the highest current: with several packs, the one that feeds the (lift) motors."""
+    peaks = {i: float(np.max(log.series(src, "Curr", i)[1], initial=0.0)) for i in log.instances(src)}
+    return max(peaks, key=lambda i: peaks[i], default=None)
+
+
 def _lying_still(log: FlightLog, t: float) -> bool:
     """Whether the first IMU measured no rotation in the second after ``t``."""
     imu = log.instances("IMU")
@@ -385,7 +390,7 @@ def _lying_still(log: FlightLog, t: float) -> bool:
 
 def _held_up(log: FlightLog, t: float) -> bool:
     """Whether the vehicle never fell in the FALL_S (HELI_FALL_S) after ``t`` (False when no climb rate is logged)."""
-    tc, climb = log.series("QTUN", "CRt") if log.meta.vehicle_kind == "plane" else log.climb_rate()
+    tc, climb = log.climb_rate()
     window = HELI_FALL_S if log.meta.vehicle_kind == "heli" else FALL_S
     after = climb[(tc >= t) & (tc <= t + window)]
     return after.size > 0 and float(after.min()) > -FALL_MS
@@ -405,7 +410,7 @@ def _tumbled_at(log: FlightLog, t: float) -> float | None:
 def _no_lift(log: FlightLog) -> list[Finding]:
     """Copter: the throttle was opened wide, the craft stayed on the ground and the motors drew almost nothing."""
     src = "BAT" if log.has("BAT") else "CURR"
-    tb, curr = log.series(src, "Curr", min(log.instances(src), default=None))
+    tb, curr = log.series(src, "Curr", _motor_battery(log, src))
     t, (thr, alt) = log.series_many("CTUN", ["ThO", "Alt"])
     if not tb.size or not t.size or not np.nanmax(curr) > 0:
         return []  # no current sensor

@@ -622,10 +622,12 @@ class FlightLog:
         return self.meta.source == "tlog"
 
     def climb_rate(self) -> tuple[np.ndarray, np.ndarray]:
-        """(times, climb rate in m/s) from Copter's CTUN.CRt: cm/s before 4.7, m/s since (ArduCopter/Log.cpp)."""
-        t, climb = self.series("CTUN", "CRt")
+        """(times, climb rate in m/s): Copter's CTUN.CRt is in cm/s before 4.7 (ArduCopter/Log.cpp), a QuadPlane's
+        QTUN.CRt before 4.0 (ArduPlane/quadplane.cpp)."""
+        plane = self.meta.vehicle_kind == "plane"
+        t, climb = self.series("QTUN" if plane else "CTUN", "CRt")
         m = re.search(r"V(\d+)\.(\d+)", self.meta.firmware_version or "")
-        in_ms = m is not None and (int(m[1]), int(m[2])) >= (4, 7)
+        in_ms = plane if m is None else (int(m[1]), int(m[2])) >= ((4, 0) if plane else (4, 7))
         return t, climb if in_ms else climb / 100.0
 
     @property

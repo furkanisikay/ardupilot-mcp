@@ -641,14 +641,16 @@ def _quadplane_hover_finding(log: FlightLog) -> Finding | None:
     if not log.params.get("Q_ENABLE") or not (log.has("QTUN") and log.has("BARO") and log.has("GPS")):
         return None
     out_field = "ThO" if "ThO" in log.fields("QTUN") else "ThrOut"  # ThrOut before 4.0
-    t, (out, climb) = log.series_many("QTUN", [out_field, "CRt"])
+    t, out = log.series("QTUN", out_field)
+    tc, climb = log.climb_rate()
     tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
     tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
     flying = log.flying_mask(t)
-    if not t.size or not tb.size or not tg.size or flying is None:
+    if not t.size or not tc.size or not tb.size or not tg.size or flying is None:
         return None
+    climb = np.interp(t, tc, climb)
     if np.nanmax(out) > 2:
-        return None  # 0-1000 before 4.0, when CRt was not in m/s either
+        return None  # 0-1000 in early 3.x
     hover = (
         flying
         & log.mode_mask(t, PLANE_Q_MODES)
