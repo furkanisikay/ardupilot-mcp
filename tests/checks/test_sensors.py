@@ -171,3 +171,42 @@ def test_copter_rangefinder_not_logged_without_the_ctun_bit():
     # Copter logs RFND under MASK_LOG_CTUN (bit 4; ArduCopter/sensors.cpp).
     log = make_flight_log({}, params={"RNGFND1_TYPE": 8, "LOG_BITMASK": 0b1}, vehicle_kind="copter")
     assert [f for f in SensorsCheck().run(log) if "Rangefinder" in f.title] == []
+
+
+def _gyros(*units, armed=True):
+    """IMU log at 10 Hz for 20 s; each unit is a function time -> X rate in rad/s."""
+    recs = []
+    for inst, rate in enumerate(units):
+        for i in range(200):
+            x = rate(i / 10)
+            recs.append({"TimeUS": i * 100_000, "I": inst, "GyrX": x, "GyrY": x / 2, "GyrZ": 0.0, "GH": 1})
+    recs.sort(key=lambda r: r["TimeUS"])
+    msgs = {"IMU": recs, "EV": [{"TimeUS": 0, "Id": 10}] if armed else [{"TimeUS": 0, "Id": 11}]}
+    return [f for f in SensorsCheck().run(make_flight_log(msgs, vehicle_kind="copter")) if "Gyro" in f.title]
+
+
+def test_a_gyro_that_claims_a_fast_turn_the_other_one_does_not_see():
+    def still(t):
+        return 0.01 * (int(t * 10) % 3)
+
+    def stuck(t):
+        return 4.5 if t >= 10 else still(t)
+
+    (f,) = _gyros(still, stuck)
+    assert (f.title, f.severity) == ("Gyro failed in flight (IMU1)", Severity.CRITICAL)
+    assert f.evidence.time_start_s == 10.0 and "health flag" in f.explanation
+    (f,) = _gyros(still, stuck, armed=False)
+    assert (f.title, f.severity) == ("Gyro failed on the ground (IMU1)", Severity.WARN)
+    assert _gyros(still, lambda t: 4.5 if 10 <= t < 11 else still(t)) == []  # a knock, not a fault
+    assert _gyros(still) == [] and _gyros(stuck, stuck) == []  # no second opinion; both see the turn
+    assert _gyros(still, lambda t: float("nan")) == []
+
+
+def test_the_gyro_that_froze_is_named_while_the_craft_really_spins():
+    def spin(t):
+        return 4.0 + 0.1 * (int(t * 10) % 3) if t >= 10 else 0.01 * (int(t * 10) % 3)
+
+    (f,) = _gyros(spin, lambda t: 0.02)
+    assert "(IMU1)" in f.title
+    (f,) = _gyros(spin, spin, lambda t: 0.01 * (int(t * 10) % 2))  # not frozen, but alone against two
+    assert "(IMU2)" in f.title

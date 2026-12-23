@@ -555,3 +555,12 @@ def test_a_hover_throttle_set_far_above_the_flown_one_is_named():
     assert found(0.49, 0.18) == ["Hover throttle set too high: MOT_THST_HOVER is 0.49, it hovers at 0.18"]
     assert found(0.35, 0.21) == []
     assert found(0.35, 0.08) == []  # the motors check calls that copter overpowered
+
+
+def test_a_hover_throttle_below_the_firmware_minimum_is_a_warning():
+    def found(value, kind="copter"):
+        log = make_flight_log({}, params={"MOT_THST_HOVER": value, "MOT_SPIN_MIN": 0.15}, vehicle_kind=kind)
+        return [f.severity for f in ParamAuditCheck().run(log) if "below the firmware's minimum" in f.title]
+
+    assert found(0.05) == [Severity.WARN]  # forum log 135798_1
+    assert found(0.125) == [] and found(0.3) == [] and found(0) == [] and found(0.05, "heli") == []

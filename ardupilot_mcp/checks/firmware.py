@@ -32,7 +32,7 @@ from ..ardupilot_meta import least_cell_voltage, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .rcin import RECOVERED_TXT, radio_failsafe_recovered
+from .rcin import RECOVERED_TXT, radio_failsafe_on_ground, radio_failsafe_recovered
 from .util import make_finding
 from .vibration import NOT_VIBRATION, trigger_note
 
@@ -186,6 +186,7 @@ VERDICTS: tuple[Verdict, ...] = (
         Severity.WARN,
         "Firmware reported a GPS glitch or compass error",
         "the position estimate jumped against GPS/compass",
+        armed_only=True,
     ),
     Verdict(
         re.compile(r"Dead Reckoning (started|timeout)", re.IGNORECASE),
@@ -359,7 +360,12 @@ class FirmwareVerdictsCheck(Check):
             climbed = (
                 "VTOL Thrust Loss" in v.pattern.pattern and bool(times) and vtol_climbed(log, max(times))
             )
-            if recovered or climbed:
+            stood = (
+                v.title == "Firmware triggered a radio failsafe"
+                and bool(times)
+                and all(radio_failsafe_on_ground(log, t) for t in times)
+            )
+            if recovered or climbed or stood:
                 sev = Severity.WARN
             planned = v.title == ALT_ASSIST_TITLE and bool(times) and all(_asked_low(log, t) for t in times)
             if planned:
@@ -386,6 +392,7 @@ class FirmwareVerdictsCheck(Check):
                     + f": {meaning}. This is the firmware's own on-board conclusion, not an inference."
                     + (LOW_LEVEL_TXT if low_level else "")
                     + (RECOVERED_TXT if recovered else "")
+                    + (" It came on the ground, where the firmware answers with a disarm." if stood else "")
                     + (PLANNED_LOW_TXT if planned else "")
                     + (VTOL_CLIMBED_TXT if climbed else "")
                     + note,

@@ -13,6 +13,16 @@ All notable changes to this project are documented here. The format is based on
   first in 183 of 269 flights (176 before) and in the first three in 202 (195), logs with a false critical 93 (93).
 - `esc`: **a plane that glides down with the throttle open** is a lost forward motor, for logs without a current sensor (121573).
 - `esc`: when **the telemetry of all ESCs stops** before the craft tips over, the power loss is the cause and not the effect (135782).
+- `sensors`: **a gyro that failed**: one unit reads a fast turn or a frozen value for seconds while another contradicts it (CRITICAL in
+  flight). The attitude loss it causes names it (forum log 126100).
+- `calibration` (Copter, heli): **a stick centre set at the end of its travel** (RCn_TRIM at RCn_MIN or RCn_MAX): the released stick
+  demands about half of the full lean. The arming check lets it pass. An attitude loss on that axis names it (forum log 116994).
+- `calibration` (Plane): **level flight takes half or more of the elevator to one side**: the pitch neutral is off (forum log 135787).
+- `motors`: **motors that stand still until far into their output range**: the ESC range was never calibrated (forum log 115162).
+- `rcin` (Copter): **motors at idle in the air**: a switch to Stabilize or Acro with the throttle at zero and on to another mode, which
+  then does not drive the motors until the stick is raised (CRITICAL). The attitude loss that follows names it (forum log 126622).
+- `param_audit`: MOT_THST_HOVER set below the minimum the firmware uses, 0.125 (forum log 135798).
+- `gps`: an RTK receiver that spent half of the flight or more on a float solution is information (forum log 122069).
 - `calibration` (QuadPlane): **the nose rises faster and faster against full down elevator** with the lift motors off (CRITICAL): a
   reversed elevator or a centre of gravity too far back. An attitude loss names it (forum logs 31535, 65883).
 - `motors`: an output imbalance between the two diagonals of a quad is reported as **a yaw torque, not a matter of balance**, and
@@ -513,6 +523,13 @@ All notable changes to this project are documented here. The format is based on
   1000-2000 us, which hid a motor at its maximum (129529).
 - `thrust_loss`, `attitude`: a motor is named from its corner only when the log covers the 3 s of flight before; a log that began just
   before a tip-over skipped that condition.
+
+- `firmware`, `events`: a radio failsafe that only disarmed a copter standing on the ground is a warning, not a critical in front of a
+  later crash (forum log 120347). A "GPS Glitch or Compass error" message while disarmed no longer counts (forum log 135798).
+- `gps`: a fix or satellite loss after which the vehicle flew on for a minute is a warning (forum logs 129644 and 108252).
+- `compass`: motor interference in CompassMot's grey zone is a warning once the EKF rejects the compass, and that rejection names it
+  (forum log 28290).
+- `vibration`: accelerometer clipping that starts only after the attitude was lost is a warning that names the loss (forum log 131743).
 - **Parameters that newer firmware renamed are read again**: `config` reports disabled arming checks from ARMING_SKIPCHK (4.7), `param_audit`
   a disabled acceleration limit from ATC_ACC_R/P/Y_MAX (4.7, in deg/s/s) and unused custom mounting angles from CUST_ROT1_* and
   CUST_ROT2_* (4.2). The check for a copter that was never tuned counts the acceleration limits on 4.7 too.

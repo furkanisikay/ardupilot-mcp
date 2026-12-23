@@ -27,6 +27,7 @@ from .checks.calibration import (
     NOSE_RISES_TITLE,
     RUDDER_REVERSED_TITLE,
     SURFACE_TITLES,
+    TRIM_AT_END_TITLE,
 )
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
@@ -43,6 +44,8 @@ from .checks.param_audit import (
     WEAK_PITCH_TITLE,
 )
 from .checks.power import DROP_TILT_DEG
+from .checks.rcin import IDLE_IN_AIR_TITLE
+from .checks.sensors import GYRO_TITLE
 from .checks.vibration import SECONDARY_NOTE
 from .model import Finding, Severity
 
@@ -62,6 +65,8 @@ SURVIVED_GAP_S, SURVIVED_RUN_S = 10.0, 60.0
 # Design choice: a quad has at most two motors on one side, so three numbers in the thrust-loss messages are not one
 # weak motor, nor one side.
 MOTORS_NAMED_MIN = 3
+# Design choice: a released stick that demands this lean or more on the axis that was lost explains the loss.
+TRIM_LEAN_DEG = 10.0
 # The findings that report the RC link loss itself (rcin, firmware and events checks).
 RC_LOSS_TITLES = {"RC signal loss", "Firmware triggered a radio failsafe", "Error: FAILSAFE_RADIO (ECode 1)"}
 # CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
@@ -117,6 +122,17 @@ TRANSITION_FAILED_TITLE = "QuadPlane transition to forward flight failed"
 # Findings that begin while another is under way (or up to SLACK_S after it) and follow from it:
 # ((check, title part), (cause's check, title part), what the finding says about it). Severity stays.
 RUNNING_CAUSES = (
+    (
+        ("attitude", "Attitude tracking failure"),
+        ("sensors", GYRO_TITLE),
+        "after a gyro failed (see that finding): the attitude estimate turned with it and the controller answered a turn "
+        "that never happened.",
+    ),
+    (
+        ("attitude", "Attitude tracking failure"),
+        ("rcin", IDLE_IN_AIR_TITLE),
+        "after the motors had gone to idle in the air (see that finding): nothing was left to hold the attitude.",
+    ),
     # The rate loops pass the shaking on to the motors, and the mixer serves roll and pitch before yaw: it caps
     # yaw at the room they leave, at least MOT_YAW_HEADROOM (AP_MotorsMatrix::output_armed_stabilizing, yaw_allowed).
     (
@@ -423,12 +439,21 @@ def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
 
 
 def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Finding]:
-    """An EKF compass rejection names motor interference on a compass in use, past CompassMot's limit."""
+    """An EKF compass rejection names motor interference on a compass in use, past CompassMot's limit.
+
+    In CompassMot's grey zone the interference is information, until the EKF rejects that compass (CRITICAL).
+    """
+    rejected = any(
+        f.check_id == "ekf" and "(SM)" in f.title and f.severity == Severity.CRITICAL for f in findings
+    )
     for cause in findings:
-        if not cause.title.startswith(INTERFERENCE_TITLE) or cause.severity == Severity.INFO:
+        if not cause.title.startswith(INTERFERENCE_TITLE) or cause.evidence.samples.get("ekf_unused"):
             continue
-        if cause.evidence.samples.get("ekf_unused"):
-            continue
+        if cause.severity == Severity.INFO:
+            if not rejected:
+                continue
+            cause.severity = Severity.WARN
+            cause.explanation += " In this flight the EKF rejected the compass, so here it is too much."
         for f in findings:
             if f.check_id == "ekf" and "(SM)" in f.title and f.severity != Severity.INFO:
                 f.explained_by.append(cause.title)
@@ -662,8 +687,9 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
-def downgrade_vibration_from_thrust_loss(findings: list[Finding]) -> list[Finding]:
-    """A vibration CRITICAL that starts with a motor's thrust loss is its effect: a WARN naming it."""
+def downgrade_vibration_from_loss(findings: list[Finding]) -> list[Finding]:
+    """A vibration CRITICAL that starts with a motor's thrust loss, or clipping that starts after an attitude loss, is
+    its effect: a WARN naming it."""
     losses = [f for f in findings if f.check_id == "thrust_loss" and f.severity == Severity.CRITICAL]
     for f in findings:
         t = f.evidence.time_start_s
@@ -687,6 +713,21 @@ def downgrade_vibration_from_thrust_loss(findings: list[Finding]) -> list[Findin
                 "tumble after it, shake the airframe. Fix the motor first."
             )
             break
+        if f.severity != Severity.CRITICAL or not f.title.startswith("Accelerometer clipping"):
+            continue
+        # Clipping that was not there before an attitude loss is the tumble's.
+        for lost in findings:
+            t0, t1 = lost.evidence.time_start_s, lost.evidence.time_end_s
+            if lost.check_id != "attitude" or lost.severity != Severity.CRITICAL or t0 is None or t1 is None:
+                continue
+            if t0 < t <= t1 + SLACK_S:
+                f.severity = Severity.WARN
+                f.explained_by.append(lost.title)
+                f.explanation += (
+                    f" The first clip came {t - t0:.1f} s after the attitude was lost at t={t0:.1f}s, so the vibration "
+                    "did not cause the loss: a tumbling airframe overloads its accelerometers."
+                )
+                break
     return findings
 
 
@@ -786,6 +827,8 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
             "pitch"
         ]: "with an elevator that works backwards (see that finding): every correction pitched it further",
         NOSE_RISES_TITLE: "with a nose that rose against full down elevator (see that finding)",
+        TRIM_AT_END_TITLE: "with a stick centre set at the end of its travel (see that finding): the released stick itself "
+        "demanded the lean it could not reach",
         WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
         # Last: the others are faults, this one only a missing step.
         UNTUNED_TITLE: "on firmware-default tuning (see the parameter finding), a starting point that may not hold "
@@ -816,6 +859,9 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
     axis = "YAW" if "(yaw)" in first.title else "RLL" if "(roll)" in first.title else "PIT"
     if wrong[0].title.startswith(DEAD_INTEGRATOR_TITLE) and f"_{axis}_IMAX" not in wrong[0].title:
         return findings
+    demand = wrong[0].evidence.samples.get(f"{first.title.partition('(')[2].rstrip(')')}_demand_deg", 0.0)
+    if wrong[0].title.startswith(TRIM_AT_END_TITLE) and abs(demand) < TRIM_LEAN_DEG:
+        return findings  # the released stick asked for no lean on that axis
     # In front of the speed note's finding: the set-up fault is the more specific explanation.
     first.explained_by.insert(0, wrong[0].title)
     first.explanation += f" This vehicle flew {wrong[1]}, so correct that before looking further."

@@ -547,3 +547,26 @@ def test_a_diagonal_that_works_harder_is_a_yaw_torque_and_takes_in_the_firmware_
     assert run(1502, 1456, 1218, 1210) == [YAW_PAIR_TITLE]  # forum log 98592_0
     # Motors 1 and 4 are the right side of an X quad: a matter of balance, so the message stands alone.
     assert run(1502, 1210, 1218, 1456) == ["Motor output imbalance", "Firmware reported a yaw imbalance"]
+
+
+def test_motors_that_stand_still_until_half_output_have_an_uncalibrated_esc():
+    """Forum log 115162_0: motors commanded from 7 to 50% with the vibration at rest, then all start at once."""
+
+    def found(wake_at, params=None, rest=0.02, n=100):
+        out = [1000.0] * 20 + [1080.0] * 30 + [1080.0 + 100 * (i + 1) for i in range(6)] + [1650.0] * (n - 56)
+        msgs = {
+            "RCOU": build_series(0.0, 10.0, **{f"C{c}": out for c in (1, 2, 3, 4)}),
+            "VIBE": build_series(
+                0.0, 10.0, **{f"Vibe{a}": [2.5 if u >= wake_at else rest for u in out] for a in "XYZ"}
+            ),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        p = {"FRAME_CLASS": 1, "MOT_PWM_MIN": 1000, "MOT_PWM_MAX": 2000, **(params or {})}
+        log = make_flight_log(msgs, params=p, vehicle_kind="copter")
+        return [f.title for f in MotorsCheck().run(log) if "ESC range" in f.title]
+
+    assert found(1550) == ["Motors stand still up to 48% output: ESC range not calibrated"]
+    assert found(1080) == [] and found(1200) == []  # turning at idle; starting a little late
+    assert found(9999) == []  # never starts: a bench run without a flight battery
+    assert found(1550, {"MOT_PWM_TYPE": 6}) == []  # DShot has no range to learn
+    assert found(1550, rest=0.5) == []  # shaken on the ground: nothing to compare with

@@ -568,3 +568,52 @@ def test_a_nose_the_elevator_slows_or_the_lift_motors_move_is_not_a_reversed_ele
     assert _transition(120, elevator=4500) == []  # the elevator asks for it
     assert _transition(120, lift=0.6) == []  # the lift motors run: a failed motor does this (100406_0)
     assert _transition(120, quad=0) == []
+
+
+def test_a_trim_at_the_end_of_the_stick_travel_is_a_warning():
+    def found(kind="copter", stick=1500.0, **params):
+        n = 100
+        p = {f"RC{c}_{k}": v for c in (1, 2, 4) for k, v in (("MIN", 1000), ("TRIM", 1500), ("MAX", 2000))}
+        msgs = {
+            "RCIN": build_series(
+                0.0, 10.0, C1=[1500.0] * n, C2=[stick] * n, C3=[1000.0] * n, C4=[1500.0] * n
+            ),
+            "ATT": build_series(0.0, 10.0, DesRoll=[0.0] * n, DesPitch=[-31.0] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params={**p, **params}, vehicle_kind=kind)
+        return [f for f in CalibrationCheck().run(log) if f.title.startswith("Stick centre")]
+
+    (f,) = found(RC2_TRIM=1000)  # forum log 116994_0
+    assert f.title.endswith("(pitch)") and f.severity == Severity.WARN
+    assert f.evidence.samples["pitch_rest_input"] == 0.5 and "-31 deg of pitch" in f.explanation
+    assert len(found(RC2_TRIM=1990)) == 1
+    assert found() == [] and found(RC2_TRIM=1040) == []
+    assert found(RC2_TRIM=1000, stick=1005.0) == []  # the stick does rest there
+    assert found(kind="plane", RC2_TRIM=1000) == []
+    assert found(RC2_TRIM=1000, RC2_MIN=1000, RC2_MAX=1000) == []  # never calibrated: no range
+
+
+def test_a_steady_elevator_in_level_flight_is_an_offset():
+    def found(elev, pitch=2.0, seconds=60, qtun=None, kind="plane"):
+        n = seconds * 10
+        msgs = {
+            "AETR": build_series(0.0, 10.0, Elev=[elev(i) for i in range(n)]),
+            "ATT": build_series(0.0, 10.0, Roll=[0.0] * n, Pitch=[pitch] * n, DesPitch=[2.0] * n),
+            "GPS": build_series(0.0, 5.0, Spd=[18.0] * (n // 2), Status=[3] * (n // 2)),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 1.0, isFlying=[1] * seconds, Armed=[1] * seconds),
+        }
+        if qtun is not None:
+            msgs["QTUN"] = build_series(0.0, 10.0, ThO=[qtun] * n)
+        log = make_flight_log(msgs, vehicle_kind=kind)
+        return [f.title for f in CalibrationCheck().run(log) if "Elevator held" in f.title]
+
+    assert found(lambda i: 2700.0) == ["Elevator held 60% up in level flight: pitch neutral is off"]
+    assert found(lambda i: -2700.0) == ["Elevator held 60% down in level flight: pitch neutral is off"]
+    assert found(lambda i: 1500.0) == []
+    assert found(lambda i: 2700.0 if i % 2 else 1900.0) == []  # working, not held
+    assert found(lambda i: 2700.0, pitch=9.0) == []  # still off its pitch demand
+    assert found(lambda i: 2700.0, seconds=20) == []
+    assert found(lambda i: 2700.0, qtun=0.4) == []  # the lift motors carry it
+    assert found(lambda i: float("nan")) == []

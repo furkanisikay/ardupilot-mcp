@@ -75,6 +75,10 @@ STICK_REST_MAX_OFFSET_US = 150
 # on the labelled channel (143210_0's roll stick is the lowest), forum log 143010_0 0.53; every
 # other log 0.
 STICK_REST_SHARE = 0.02
+# A trim within the deadzone of RCn_MIN or RCn_MAX leaves the stick travel on one side only (RC_Channel::pwm_to_angle_dz_trim),
+# so a released stick commands about half of the full lean. The arming check only refuses a trim beyond them (AP_Arming.cpp,
+# rc_in_calibration_check). Two of 209 forum copters have it: 116994_0 and 122589_0.
+TRIM_AT_END_TITLE = "Stick centre set at the end of its travel"
 # Plane attitude against GPS motion. In a coordinated turn a plane banks into the turn, so the
 # sign of ATT.Roll matches the sign of the GPS course's rate of change; and its pitch follows the
 # flight path angle atan(-GPS.VZ / GPS.Spd). An attitude estimate that contradicts both, all
@@ -139,6 +143,12 @@ SURFACE_TITLES = {"roll": "Ailerons work backwards", "pitch": "Elevator works ba
 # at all, whatever the gain.
 NOSE_RISES_TITLE = "Nose rises against full down elevator"
 NOSE_OUT, NOSE_MIN_DPS, NOSE_BANK_DEG, NOSE_S, NOSE_GAIN_DPS, NOSE_STEP_S = 0.5, 15.0, 60.0, 0.5, 20.0, 0.05
+# A trimmed plane flies level with its elevator near the middle. Design choice: a wing-borne plane (no lift motor running) within
+# ELEV_LEVEL_DEG of level and of its pitch demand for ELEV_MIN_S needs a median elevator past ELEV_OFFSET of full travel, with
+# half of the samples within ELEV_SPREAD. Of 45 forum planes 135787_0 (V-tail set 8 deg low) holds 0.60; the next steady
+# one 0.39, and 103142_0 0.46 with no steady value at all.
+ELEV_LEVEL_DEG, ELEV_MIN_S, ELEV_OFFSET, ELEV_SPREAD, ELEV_MIN_SPEED_MS = 10.0, 30.0, 0.5, 0.1, 8.0
+ELEV_FULL = 4500.0  # AETR.Elev in centidegrees, held to +/- 4500 (AP_PitchController.cpp)
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
@@ -168,6 +178,7 @@ class CalibrationCheck(Check):
         findings.extend(self._accel_findings(log))
         for extra in (
             _stick_rest_finding(log),
+            _trim_at_end_finding(log),
             _plane_orientation_finding(log),
             _compass_orientation_finding(log),
             _rudder_reversed_finding(log),
@@ -175,6 +186,7 @@ class CalibrationCheck(Check):
             _surface_reversed_finding(log, "pitch"),
             _nose_rises_finding(log),
             _collective_reversed_finding(log),
+            _elevator_offset_finding(log),
         ):
             if extra is not None:
                 findings.append(extra)
@@ -364,6 +376,61 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
         "each stick rests, or centre the transmitter trims.",
         time_start_s=first,
         message_types=["RCIN", "PARM"],
+        samples=samples,
+    )
+
+
+def _trim_at_end_finding(log: FlightLog) -> Finding | None:
+    """A Copter or heli whose roll, pitch or yaw trim is the channel's minimum or maximum, with the stick resting elsewhere."""
+    if log.meta.vehicle_kind not in ("copter", "heli") or not log.has("RCIN"):
+        return None
+    p = log.params
+    bad: list[str] = []
+    samples: dict[str, float] = {}
+    for axis, rcmap, default_ch in _STICKS:
+        ch = int(p.get(rcmap, default_ch))
+        low, high, trim = (p.get(f"RC{ch}_{k}") for k in ("MIN", "MAX", "TRIM"))
+        dz = p.get(f"RC{ch}_DZ", STICK_DZ_DEFAULT[axis])
+        t, v = log.series("RCIN", f"C{ch}")
+        armed = log.armed_mask(t) if t.size else None
+        if low is None or high is None or trim is None or armed is None or not armed.any():
+            continue
+        rest = float(np.median(v[armed]))
+        end = "MIN" if trim - low <= dz else "MAX" if high - trim <= dz else None
+        if end is None or high - low <= 4 * dz or abs(rest - trim) <= STICK_REST_MAX_OFFSET_US:
+            continue
+        share = abs(rest - trim) / (high - low)
+        bad.append(
+            f"RC{ch}_TRIM ({axis}) is {trim:.0f}, RC{ch}_{end} {low if end == 'MIN' else high:.0f}, and the stick rested at {rest:.0f} us"
+        )
+        samples[f"{axis}_trim_us"], samples[f"{axis}_rest_us"] = float(trim), rest
+        samples[f"{axis}_rest_input"] = round(share, 2)
+        if axis != "yaw":
+            ta, des = log.series("ATT", f"Des{axis.capitalize()}")
+            at = log.armed_mask(ta) if ta.size else None
+            if at is not None and at.any():
+                samples[f"{axis}_demand_deg"] = round(float(np.median(des[at])), 1)
+    if not bad:
+        return None
+    axes = [k.split("_")[0] for k in samples if k.endswith("_trim_us")]
+    leans = [
+        f"{samples[k]:.0f} deg of {k.split('_')[0]}"
+        for k in samples
+        if k.endswith("_demand_deg") and abs(samples[k]) >= 5
+    ]
+    return make_finding(
+        "calibration",
+        Severity.WARN,
+        f"{TRIM_AT_END_TITLE} ({', '.join(axes)})",
+        "; ".join(bad)
+        + ". RCn_TRIM is where the firmware takes the stick as released, so with the stick let go it reads "
+        f"{max(v for k, v in samples.items() if k.endswith('_rest_input')) * 100:.0f}% of full travel to one side."
+        + (f" The median demand while armed was {' and '.join(leans)} (ATT)." if leans else "")
+        + " In every mode that takes the sticks the copter leans or turns that way as soon as it has thrust. The arming check "
+        "does not catch it: it refuses only a trim beyond the minimum or maximum.",
+        recommendation="Recalibrate the radio in the ground station and leave all sticks centred (throttle down) when it "
+        "stores the trims. Then check that the roll, pitch and yaw bars sit in the middle with the sticks released.",
+        message_types=["PARM", "RCIN"],
         samples=samples,
     )
 
@@ -751,4 +818,45 @@ def _rudder_reversed_finding(log: FlightLog) -> Finding | None:
         time_end_s=float(t[:-1][use][-1]),
         message_types=["AETR", "IMU", "GPS", "PARM"],
         samples={"rudder_yaw_correlation": round(corr, 2), "rudder_yaw_effect": round(alone, 2)},
+    )
+
+
+def _elevator_offset_finding(log: FlightLog) -> Finding | None:
+    """Plane: level flight takes most of the elevator to one side."""
+    if log.meta.vehicle_kind != "plane" or not (log.has("AETR") and log.has("ATT")):
+        return None
+    t, elev = log.series("AETR", "Elev")
+    ta, (roll, pitch, demand) = log.series_many("ATT", ["Roll", "Pitch", "DesPitch"])
+    ts, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    flying = log.flying_mask(t)
+    if t.size < 2 or ta.size < 2 or ts.size < 2 or flying is None:
+        return None
+    level = flying & ~vtol_motors_on(log, t) & (np.interp(t, ts, speed) > ELEV_MIN_SPEED_MS)
+    level &= np.abs(np.interp(t, ta, roll)) < ELEV_LEVEL_DEG
+    level &= np.abs(np.interp(t, ta, pitch)) < ELEV_LEVEL_DEG
+    level &= np.abs(np.interp(t, ta, pitch - demand)) < ELEV_LEVEL_DEG / 2
+    level &= np.isfinite(elev)
+    seconds = float(level.sum()) * float(np.median(np.diff(t)))
+    if seconds < ELEV_MIN_S:
+        return None
+    share = elev[level] / ELEV_FULL
+    offset, spread = float(np.median(share)), float(np.subtract(*np.percentile(share, [75, 25])))
+    if abs(offset) < ELEV_OFFSET or spread > ELEV_SPREAD:
+        return None
+    side, other = ("up", "down") if offset > 0 else ("down", "up")
+    return make_finding(
+        "calibration",
+        Severity.WARN,
+        f"Elevator held {abs(offset) * 100:.0f}% {side} in level flight: pitch neutral is off",
+        f"In {seconds:.0f} s of level flight on the wing, on its pitch demand, the plane needed a median {abs(offset) * 100:.0f}% of "
+        f"full {side} elevator (AETR.Elev), and half of the samples lie within {spread * 100:.0f}% of travel. A trimmed plane "
+        f"flies level with the surface near the middle. Only {100 - abs(offset) * 100:.0f}% is left to pitch {side}, and "
+        "until the integrator has built this offset up, as after a transition or a mode change, the nose goes "
+        f"{other}.",
+        recommendation=f"Set the neutral of the elevator (or of both V-tail or elevon surfaces) further {side}: adjust the linkage "
+        "or SERVOn_TRIM, or fly with SERVO_AUTO_TRIM on. Check the centre of gravity and the angle of the tail first.",
+        time_start_s=float(t[level][0]),
+        time_end_s=float(t[level][-1]),
+        message_types=["AETR", "ATT"],
+        samples={"elevator_share": round(offset, 2), "spread": round(spread, 2), "level_s": round(seconds)},
     )

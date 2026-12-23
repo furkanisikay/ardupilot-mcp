@@ -292,3 +292,61 @@ def test_the_failsafe_parameter_is_the_vehicles_own():
     (copter,) = RCInputCheck().run(_flag_loss([]))
     assert "THR_FAILSAFE" in plane.recommendation and "FS_THR_ENABLE" not in plane.recommendation
     assert "FS_THR_ENABLE" in copter.recommendation and "RC_FS_TIMEOUT" not in copter.recommendation
+
+
+def test_a_switch_out_of_stabilize_with_the_throttle_down_leaves_the_motors_at_idle():
+    """Forum log 126622_0: Auto, Stabilize for 0.45 s with the stick at its bottom, RTL; the motors never came back."""
+
+    def found(stick=1000.0, out=1085.0, manual=0, stay=0.45, fall=8.0):
+        t1 = 5.0 + stay
+        times = [i / 10 for i in range(100)]
+        pwm = [out if t >= t1 else 1400.0 for t in times]
+        msgs = {
+            "RCIN": build_series(
+                0.0, 10.0, C1=[1500.0] * 100, C2=[1500.0] * 100, C3=[stick] * 100, C4=[1500.0] * 100
+            ),
+            "RCOU": build_series(0.0, 10.0, C1=pwm, C2=pwm, C3=pwm, C4=pwm),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] + [50.0 - fall * max(0.0, t - t1) for t in times[1:]]),
+            "MODE": [
+                {"TimeUS": int(t * 1e6), "Mode": m, "ModeNum": m} for t, m in ((0, 3), (5.0, manual), (t1, 6))
+            ],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        p = {"RC3_MIN": 1000, "RC3_MAX": 2000, "RC3_DZ": 30, "FRAME_CLASS": 1, "MOT_SPIN_ARM": 0.085}
+        p |= {"MOT_PWM_MIN": 1000, "MOT_PWM_MAX": 2000}
+        log = make_flight_log(msgs, params=p, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in RCInputCheck().run(log)]
+
+    assert found() == [
+        ("Motors at idle in the air: throttle at zero in Stabilize, then RTL", Severity.CRITICAL)
+    ]
+    assert found(stick=1300.0) == []  # stick up: the firmware goes on flying
+    assert found(out=1300.0) == [] and found(manual=5) == [] and found(stay=0.2) == []
+    assert found(fall=0.1) == []  # already standing on the ground
+
+
+def test_a_radio_failsafe_that_disarmed_on_the_ground_is_not_critical():
+    """Forum log 120347_0: armed for a moment with no RC link, hours before the flight that counts."""
+
+    def severities(airborne):
+        ev = [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 5_000_000, "Id": 11}]
+        if airborne:
+            ev.insert(1, {"TimeUS": 2_000_000, "Id": 28})
+        else:
+            ev[1:1] = [{"TimeUS": 2_000_000, "Id": 28}, {"TimeUS": 4_000_000, "Id": 18}]
+        msgs = {
+            "EV": ev,
+            "ARM": [
+                {"TimeUS": 1_000_000, "ArmState": 1, "Method": 1},
+                {"TimeUS": 5_000_000, "ArmState": 0, "Method": 16},
+            ],
+            "MSG": [{"TimeUS": 5_000_000, "Message": "Radio Failsafe - Disarming"}],
+            "ERR": [{"TimeUS": 5_000_000, "Subsys": 5, "ECode": 1}],
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 20 + [10.0 if airborne else 0.0] * 60),
+        }
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        found = FirmwareVerdictsCheck().run(log) + EventsCheck().run(log)
+        return {f.severity for f in found if "radio" in f.title.lower() or "FAILSAFE_RADIO" in f.title}
+
+    assert severities(False) == {Severity.WARN}
+    assert Severity.CRITICAL in severities(True)

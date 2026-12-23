@@ -32,7 +32,7 @@ from ..flight_log import FlightLog
 from ..logging_advice import logging_disabled
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import make_finding
+from .util import Interval, intervals_above, make_finding
 
 # Parameters that declare a rangefinder on the first instance. >0 means "a
 # rangefinder of this driver type is configured". Modern firmware uses
@@ -57,6 +57,12 @@ GPS_MESSAGE = "GPS"
 # compass is ~always 1, so only a large unhealthy fraction is a real fault.
 MAG_UNHEALTHY_FRACTION = 0.20
 
+# AP_Arming::ins_gyros_consistent refuses to arm when two gyros differ by more than 5 deg/s (AP_Arming.cpp, Copter-4.6.3).
+# In flight they drift further apart for a moment in every shaken craft. Design choice: medians over GYRO_STEP_S that stay
+# GYRO_APART_DPS apart for GYRO_APART_S. Of the forum logs 126100_0 does this for 48 s, every other one for 0.5 s at most.
+GYRO_STEP_S, GYRO_APART_DPS, GYRO_APART_S = 0.5, 100.0, 3.0
+GYRO_TITLE = "Gyro failed"
+
 
 @register_check
 class SensorsCheck(Check):
@@ -64,7 +70,7 @@ class SensorsCheck(Check):
     title = "Sensor presence & health"
     category = "sensors"
     requires: set[str] = set()  # always runs; each source is guarded inside run()
-    description = "Configured-but-silent sensors and unhealthy sensors from params + RFND/GPS/MAG."
+    description = "Configured-but-silent sensors, unhealthy sensors and a gyro that failed, from params + RFND/GPS/MAG/IMU."
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
@@ -74,7 +80,8 @@ class SensorsCheck(Check):
             findings.extend(self._rangefinder_finding(log))
             findings.extend(self._gps_finding(log))
         findings.extend(self._compass_health_finding(log))
-        return findings
+        gyro = _failed_gyro_finding(log)
+        return findings + ([gyro] if gyro else [])
 
     # -- Rangefinder: configured (TYPE>0) but no RFND/RNGFND data -------------
 
@@ -195,3 +202,93 @@ class SensorsCheck(Check):
             if val is not None and val > 0:
                 return float(val)
         return None
+
+
+def _failed_gyro_finding(log: FlightLog) -> Finding | None:
+    """One gyro reads a fast turn, or a constant value, for seconds while another one contradicts it."""
+    gyros: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for inst in log.instances("IMU"):
+        t, axes = log.series_many("IMU", ["GyrX", "GyrY", "GyrZ"], inst)
+        raw = np.array(axes)
+        ok = np.isfinite(raw).all(axis=0) if t.size else np.zeros(0, dtype=bool)
+        if ok.any():
+            gyros[inst] = (t[ok], np.degrees(raw[:, ok]))
+    if len(gyros) < 2:
+        return None
+    start = min(float(t[0]) for t, _ in gyros.values())
+    edges = np.arange(start, max(float(t[-1]) for t, _ in gyros.values()) + GYRO_STEP_S, GYRO_STEP_S)
+    steps = {i: _step_medians(t, xyz, edges) for i, (t, xyz) in gyros.items()}
+    apart: dict[tuple[int, int], list[Interval]] = {}
+    for a in steps:
+        for b in steps:
+            if a < b:
+                gap = np.nan_to_num(np.linalg.norm(steps[a] - steps[b], axis=0))
+                runs = intervals_above(edges[:-1], gap, GYRO_APART_DPS, GYRO_APART_S)
+                if runs:
+                    apart[a, b] = runs
+    if not apart:
+        return None
+    pair, runs = min(apart.items(), key=lambda kv: kv[1][0].start_s)
+    run = runs[0]
+
+    def reading(inst: int) -> np.ndarray:
+        t, xyz = gyros[inst]
+        window = xyz[:, (t >= run.start_s + GYRO_STEP_S) & (t <= run.end_s)]
+        return window if window.size else np.zeros((3, 1))
+
+    # The odd one out of three; of two, the one that does not move at all, else the one that claims the turn.
+    suspects = [i for i in pair if sum(i in p for p in apart) > 1]
+    frozen = [i for i in pair if float(np.ptp(reading(i), axis=1).max()) == 0.0]
+    if len(suspects) == 1:
+        bad = suspects[0]
+    elif len(frozen) == 1:
+        bad = frozen[0]
+    else:
+        bad = max(pair, key=lambda i: float(np.linalg.norm(np.median(reading(i), axis=1))))
+    good = pair[0] if bad == pair[1] else pair[1]
+    values = np.median(reading(bad), axis=1)
+    # The exact moment: the first sample of the failed gyro that far from the other one.
+    t, xyz = gyros[bad]
+    tg, ref = gyros[good]
+    off = np.linalg.norm(xyz - np.array([np.interp(t, tg, r) for r in ref]), axis=0) > GYRO_APART_DPS
+    first = t[off & (t >= run.start_s - GYRO_STEP_S)]
+    at = float(first[0]) if first.size else run.start_s
+    airborne = log.flying_mask(np.array([at]))
+    in_flight = airborne is not None and bool(airborne[0])
+    health = log.series("IMU", "GH", bad)[1]
+    return make_finding(
+        SensorsCheck.id,
+        Severity.CRITICAL if in_flight else Severity.WARN,
+        f"{GYRO_TITLE} {'in flight' if in_flight else 'on the ground'} (IMU{bad})",
+        f"From t={at:.1f}s the gyro of IMU{bad} read {values[0]:.0f}, {values[1]:.0f} and {values[2]:.0f} deg/s on X, Y and "
+        f"Z for {run.duration_s + GYRO_STEP_S:.0f} s, while IMU{good} read "
+        f"{', '.join(f'{v:.0f}' for v in np.median(reading(good), axis=1))} deg/s. Both are fixed to one airframe, so one of them "
+        "is wrong; the firmware refuses to arm from a difference of 5 deg/s on."
+        + (
+            " Its health flag (IMU.GH) stayed good, so the firmware did not notice."
+            if health.size and health.min() == 1
+            else ""
+        )
+        + " An attitude estimate that uses this gyro turns with it, and the controller rolls the real craft to answer.",
+        recommendation="Do not fly on this autopilot. Watch both gyros on the ground after a restart and with the board warm; if "
+        "the fault comes back, replace the board. Disabling the unit (INS_USE, INS_USE2 or INS_USE3) leaves the craft without its spare.",
+        time_start_s=at,
+        time_end_s=run.end_s + GYRO_STEP_S,
+        message_types=["IMU"],
+        samples={
+            "imu": float(bad),
+            "difference_dps": round(run.peak),
+            "apart_s": round(run.duration_s + GYRO_STEP_S, 1),
+        },
+    )
+
+
+def _step_medians(t: np.ndarray, xyz: np.ndarray, edges: np.ndarray) -> np.ndarray:
+    """Median of each axis between the edges, NaN where there is no sample."""
+    cuts = np.searchsorted(t, edges)
+    return np.array(
+        [
+            np.median(xyz[:, a:b], axis=1) if b > a else np.full(3, np.nan)
+            for a, b in zip(cuts[:-1], cuts[1:], strict=True)
+        ]
+    ).T
