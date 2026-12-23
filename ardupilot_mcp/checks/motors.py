@@ -197,6 +197,7 @@ class MotorsCheck(Check):
             yaw,
             _yaw_bias_finding(log),
             _underpowered_finding(log),
+            _esc_range_finding(log, channels) if configured else None,
             _zero_throttle_climb_finding(log) or _overpowered_finding(log),
         ):
             if extra is not None:
@@ -637,6 +638,14 @@ OVERPOWERED_HOVER, HOVER_MIN_SAMPLES = 0.1, 50
 # pitch for height). Design choice: a climb that goes on for ZERO_CLIMB_S at ZERO_CLIMB_MS or more with the throttle output
 # under ZERO_THROTTLE, and gains ZERO_CLIMB_M more than that by barometer and EKF, is lifted by the motors' minimum.
 ZERO_THROTTLE, ZERO_CLIMB_S, ZERO_CLIMB_MS, ZERO_CLIMB_M = 0.01, 1.0, 0.5, 2.0
+# ESCs that sleep through the lower half of their input. A turning motor shakes the airframe: VIBE leaves its level at rest
+# as soon as one starts, usually at MOT_SPIN_ARM (0.05-0.15). Design choice: before the first takeoff, with every motor
+# commanded for ESC_ASLEEP_S, the vibration is still at rest (within half of its level with the motors off, itself under
+# ESC_REST_VIBE) when all outputs have passed ESC_ASLEEP_OUT of their range, and rises within ESC_WAKE_S after. Only an ESC on
+# an analog signal learns a range (MOT_PWM_TYPE 0 normal, 1 OneShot, 2 OneShot125). 115162_0 slept up to 0.50, twice; no other
+# forum copter on such a signal passes 0.25 before its takeoff.
+ESC_ASLEEP_S, ESC_ASLEEP_OUT, ESC_REST_VIBE, ESC_WAKE_S = 1.0, 0.3, 0.1, 0.5
+ESC_ANALOG_TYPES = {0, 1, 2}
 ZERO_CLIMB_TITLE = "Climbs with the throttle at zero: the minimum motor output lifts the copter"
 # A QuadPlane hovers when it is in a VTOL mode, off the ground and slow. Design choice: faster than this its wing carries
 # part of the weight or its lift motors push it along (137162_0 ran at 0.79 at 13 m/s with a failing battery and 0.37 slow).
@@ -780,6 +789,65 @@ def _quadplane_hover_finding(log: FlightLog) -> Finding | None:
         time_end_s=float(t[hover][-1]),
         message_types=["QTUN", "BARO", "GPS"],
         samples={"hover_throttle": round(level, 2), "threshold": HOVER_UNDERPOWERED},
+    )
+
+
+def _esc_range_finding(log: FlightLog, channels: list[str]) -> Finding | None:
+    """Copter: the motors stood still until far into their output range, so the ESCs never learned it."""
+    from .thrust_loss import pwm_range
+
+    if log.meta.vehicle_kind != "copter" or log.params.get("MOT_PWM_TYPE", 0) not in ESC_ANALOG_TYPES:
+        return None
+    if not set(channels) <= set(log.fields("RCOU")):
+        return None
+    inst = min(log.instances("VIBE"), default=None)
+    t, vibe = log.series_many("VIBE", ["VibeX", "VibeY", "VibeZ"], inst)
+    to, pwm = log.series_many("RCOU", channels)
+    if t.size < 10 or to.size < 10:
+        return None
+    low, high = pwm_range(log)
+    lowest = (np.min(pwm, axis=0) - low) / (high - low)
+    out = np.interp(t, to, lowest)
+    shake = np.max(vibe, axis=0)
+    off = shake[out <= 0.005]
+    if off.size < 5 or not 0 < (rest := float(np.median(off))) < ESC_REST_VIBE:
+        return None
+    asleep_at: list[tuple[float, float, float]] = []
+    for start, end in log.armed_intervals():
+        driven = np.flatnonzero((t >= start) & (t <= end) & (out > 0.02))
+        moving = driven[shake[driven] > 1.5 * rest + 0.01]
+        if not moving.size:
+            continue
+        quiet = driven[driven < moving[0]]
+        # Two samples past the limit, so one late vibration sample does not count.
+        if quiet.size < 2 or t[quiet[-1]] - t[quiet[0]] < ESC_ASLEEP_S or out[quiet[-2]] < ESC_ASLEEP_OUT:
+            continue
+        after = (t > t[quiet[-1]]) & (t <= t[quiet[-1]] + ESC_WAKE_S)
+        if shake[after].size and shake[after].max() > 10 * rest:
+            asleep_at.append((float(t[quiet[0]]), float(t[quiet[-1]]), float(out[quiet[-1]])))
+    if not asleep_at:
+        return None
+    first, last, share = asleep_at[0]
+    often = f" It did so at {len(asleep_at)} takeoffs in this log." if len(asleep_at) > 1 else ""
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        f"Motors stand still up to {share * 100:.0f}% output: ESC range not calibrated",
+        f"From t={first:.1f}s the autopilot drove every motor, and by t={last:.1f}s the lowest output had reached "
+        f"{low + share * (high - low):.0f} us, {share * 100:.0f}% of the range ({low:.0f}-{high:.0f} us). Until then the "
+        f"vibration stayed at its level with the motors off (VIBE {rest:.2f} m/s/s), so not one of them turned; then they "
+        f"all started at once.{often} The ESCs were never taught this output range. The copter jumps off the ground when "
+        "they start, and in flight the controller has only the upper part of the range to work with.",
+        recommendation="Take the propellers off and run the ESC calibration (ESC_CALIBRATION, or the all-at-once method). Then "
+        "find the output at which the motors start with the motor test and set MOT_SPIN_ARM and MOT_SPIN_MIN just above it.",
+        time_start_s=first,
+        time_end_s=last,
+        message_types=["RCOU", "VIBE"],
+        samples={
+            "start_output": round(share, 2),
+            "start_us": round(low + share * (high - low)),
+            "rest_vibe": round(rest, 3),
+        },
     )
 
 

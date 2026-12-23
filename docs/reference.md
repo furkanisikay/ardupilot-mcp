@@ -151,7 +151,7 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 | `health` | integrity | all | `.bin`, `.tlog` | — | The autopilot's own record of a watchdog reset (WDOG / WDG:), a stalled main loop (MON) and internal errors (PM.InE, 'Internal errors 0x..'); motor outputs that froze in flight. |
 | `config` | config | all | `.bin`, `.tlog` | — | Risky safety configuration in parameters (ARMING_CHECK or ARMING_SKIPCHK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm switch on a stick channel or one that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low). |
 | `calibration` | calibration | all | `.bin`, `.tlog` | — | Compass offset magnitudes and accelerometer calibration from parameters; radio stick centres; a plane attitude mirrored against the GPS motion (board orientation) or a rudder that yaws it backwards; compasses that point different ways (compass orientation). |
-| `sensors` | sensors | all | `.bin`, `.tlog` | — | Configured-but-silent sensors and unhealthy sensors from params + RFND/GPS/MAG. |
+| `sensors` | sensors | all | `.bin`, `.tlog` | — | Configured-but-silent sensors, unhealthy sensors and a gyro that failed, from params + RFND/GPS/MAG/IMU. |
 | `baro` | sensors | copter, plane | `.bin`, `.tlog` | `BARO`, `CTUN`, `GPS` | Barometer altitude that rises and falls with the throttle (Copter) or steps with the airspeed (Plane) against the GPS altitude: prop wash, duct airflow or the slipstream on the barometer. |
 | `prearm` | config | all | `.bin`, `.tlog` | — | Notable startup / pre-arm status lines the firmware logged in MSG/STATUSTEXT. |
 | `param_audit` | config | all | `.bin`, `.tlog` | — | Flags self-contradictory, disabled or implausible parameter settings. |

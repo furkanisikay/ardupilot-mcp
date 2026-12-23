@@ -673,3 +673,16 @@ def test_the_rate_advice_names_the_parameter_of_this_receiver_and_firmware():
     text = GpsCheck().run(log)[0].recommendation
     assert "(GPS_GNSS_MODE)" in text and "(GPS_RATE_MS," in text and "GPS1_" not in text
     assert GpsCheck._receiver_param(log, 1, "GNSS_MODE") == "GPS_GNSS_MODE2"
+
+
+def test_an_rtk_receiver_that_stayed_at_float_is_information():
+    def found(status):
+        msgs = {
+            "GPS": build_series(0.0, 5.0, Status=status, NSats=[20] * 100, HDop=[0.6] * 100, Spd=[1.0] * 100),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in GpsCheck().run(log) if "RTK" in f.title]
+
+    assert found([5] * 60 + [6] * 40) == [("GPS RTK stayed at float for 60% of the flight", Severity.INFO)]
+    assert found([5] * 30 + [6] * 70) == [] and found([4] * 100) == [] and found([3] * 100) == []

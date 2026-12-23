@@ -937,3 +937,34 @@ def test_an_attitude_loss_it_recovered_from_comes_before_sensor_warnings():
     assert recovered_loss_first([mag, setting, lost]) == [setting, lost, mag]
     lost.explained_by.append(mag.title)
     assert recovered_loss_first([mag, setting, lost]) == [mag, setting, lost]
+
+
+def test_an_attitude_loss_names_a_stick_centre_that_demanded_the_lean():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
+
+    trim = make_finding(
+        "calibration",
+        Severity.WARN,
+        "Stick centre set at the end of its travel (roll, pitch)",
+        "x.",
+        samples={"pitch_demand_deg": -31.8, "roll_demand_deg": 0.0},
+    )
+    pitch = _crit("attitude", "Attitude tracking failure (pitch)", 127.3, 130.0)  # forum log 116994_0
+    link_attitude_loss_to_control_setup([trim, pitch])
+    assert pitch.explained_by == [trim.title]
+    roll = _crit("attitude", "Attitude tracking failure (roll)", 18.0, 20.0)
+    link_attitude_loss_to_control_setup([trim, roll])
+    assert roll.explained_by == []
+
+
+def test_an_attitude_loss_names_the_gyro_or_the_idle_motors_behind_it():
+    from ardupilot_mcp.consequences import link_to_running_cause
+
+    for check, title in (
+        ("sensors", "Gyro failed in flight (IMU1)"),
+        ("rcin", "Motors at idle in the air: throttle at zero in Stabilize, then RTL"),
+    ):
+        cause = _crit(check, title, 301.37, 349.0)
+        loss, before = _att(301.45, 303.0), _att(290.0, 291.0)
+        link_to_running_cause([before, loss, cause])
+        assert loss.explained_by == [title] and before.explained_by == []

@@ -235,6 +235,34 @@ def _hover_throttle_too_high(log: FlightLog) -> list[Finding]:
     ]
 
 
+def _hover_throttle_below_floor(log: FlightLog) -> list[Finding]:
+    """MOT_THST_HOVER set below the least hover throttle the firmware uses: the copter is stronger than it can be told."""
+    param, hover = _p(log.params, "MOT_THST_HOVER"), measured_hover(log)
+    # The motors check reports the copter that was seen to hover that low.
+    if not param or param >= THST_HOVER_MIN - 0.001 or (hover is not None and hover[0] <= OVERPOWERED_HOVER):
+        return []
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            f"Hover throttle set below the firmware's minimum: MOT_THST_HOVER is {param:.3g}",
+            f"MOT_THST_HOVER is {param:.3g}, but the firmware uses no less than {THST_HOVER_MIN:.3g} whatever is set "
+            "(AP_MotorsMulticopter::get_throttle_hover), and hover learning never stores less. A copter that really hovers "
+            "there gets too much thrust the moment AltHold, Loiter, Auto, RTL or Land takes over and climbs away until the "
+            "integrator has caught up"
+            + (f"; in this log it hovers at {hover[0]:.0%}." if hover is not None else ".")
+            + " The motors never turn slower than MOT_SPIN_MIN in flight"
+            + (f" ({log.params['MOT_SPIN_MIN']:.2f} here)" if "MOT_SPIN_MIN" in log.params else "")
+            + ", so on a very light copter that alone may be enough to lift it.",
+            recommendation="Find the lowest output at which all motors turn reliably with the motor test and set MOT_SPIN_ARM "
+            "just below and MOT_SPIN_MIN just above it. Measure the hover throttle in a short Stabilize hover. If it is "
+            f"still under {THST_HOVER_MIN:.3g}, add weight or fit smaller props or a battery with fewer cells before using AltHold.",
+            message_types=["PARM"],
+            samples={"hover_param": round(param, 3), "firmware_minimum": THST_HOVER_MIN},
+        )
+    ]
+
+
 def _angle_gains(p: dict[str, float]) -> list[Finding]:
     """Roll or pitch angle gain below the range ArduPilot documents for it."""
     low = {
@@ -282,7 +310,7 @@ class ParamAuditCheck(Check):
         if log.meta.vehicle_kind == "copter":
             out.extend(self._untuned(log))
             out.extend(_angle_gains(p))
-            out.extend(_hover_throttle_too_high(log))
+            out.extend(_hover_throttle_too_high(log) or _hover_throttle_below_floor(log))
         if log.meta.vehicle_kind == "plane":
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))

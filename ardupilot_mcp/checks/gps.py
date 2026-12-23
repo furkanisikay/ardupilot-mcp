@@ -256,6 +256,12 @@ def _in_flight(log: FlightLog, times: np.ndarray, *arrays: np.ndarray) -> tuple[
     return (times[mask], *(a[mask] for a in arrays))
 
 
+# AP_GPS::GPS_Status: 5 is an RTK float solution, 6 a fixed one (AP_GPS.h). Design choice: a receiver at float for half of the
+# flight is reported, as information (122069_0 0.55; the two other forum receivers that lost the fixed solution 0.34 and 0.32).
+GPS_RTK_FLOAT, GPS_RTK_FIXED = 5, 6
+RTK_FLOAT_SHARE = 0.5
+
+
 @register_check
 class GpsCheck(Check):
     id = "gps"
@@ -297,6 +303,7 @@ class GpsCheck(Check):
             for extra in (
                 self._rate_finding(log, inst, label),
                 self._accuracy_finding(log, inst, label),
+                self._rtk_float_finding(log, inst, label),
                 self._vz_lag_finding(log, inst, label),
                 self._altitude_runaway_finding(log, inst, label, receivers),
                 self._stopped_with_compass_finding(log, inst, label, receivers),
@@ -503,6 +510,32 @@ class GpsCheck(Check):
                 "late_frames_before_ekf_rejection": len(followed),
                 "ekf_rejections_linked": int(ekf_linked),
             },
+        )
+
+    def _rtk_float_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
+        """An RTK receiver that flew at least RTK_FLOAT_SHARE of the time on a float solution."""
+        t, status = log.series("GPS", "Status", inst if log.instances("GPS") else None)
+        if not t.size:
+            return None
+        t, status = _in_flight(log, t, status)
+        loose = status == GPS_RTK_FLOAT
+        if not t.size or float(loose.mean()) < RTK_FLOAT_SHARE:
+            return None
+        share, fixed = float(loose.mean()), float((status == GPS_RTK_FIXED).mean())
+        return make_finding(
+            self.id,
+            Severity.INFO,
+            f"{label} RTK stayed at float for {share * 100:.0f}% of the flight",
+            f"{label} had a float RTK solution (GPS.Status 5) for {share * 100:.0f}% of the flight and a fixed one (6) for "
+            f"{fixed * 100:.0f}%. Only a fixed solution is good to a few centimetres; a float one can be off by some "
+            "decimetres and drifts, so a landing or a return misses its point by about as much.",
+            recommendation="Wait for RTK Fixed before arming when the landing point matters. If it does not come, check the "
+            "stream of corrections (GPS.HDop, NSats and the ground station's RTK page), the base station's position and sky "
+            "view, and noise near the antenna.",
+            time_start_s=float(t[loose][0]),
+            time_end_s=float(t[loose][-1]),
+            message_types=["GPS"],
+            samples={"float_share": round(share, 2), "fixed_share": round(fixed, 2)},
         )
 
     def _accuracy_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
