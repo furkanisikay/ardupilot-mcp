@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude` (heli): **roll and pitch that follow their targets 0.15 s or more late** are a warning, with the gains and the order in which
+  ArduPilot's helicopter guide tunes them (forum logs 138486, 135104). Helicopter findings link to that guide, not to the multirotor pages.
 - `attitude` (Copter): **a rate output that oscillates on a light copter is found**: the jump also counts from 30% of the hover throttle on,
   not only from 6% of full output (forum logs 130915, 96277, 133017). The finding says so when the rate gains are still the firmware defaults.
 - `integrity`: **a recording that stops while the vehicle still flies as told is critical**: the autopilot lost its supply (or restarted)
@@ -566,6 +568,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `power`: an analog battery voltage whose BATT_VOLT_MULT is 1000 or more is noise: it is reported as such and no longer as an empty pack
+  or a voltage drop (forum log 106024).
 - A helicopter on old firmware without FRAME_CLASS (3.4.6) is judged as one, not as an underpowered multirotor (forum log 17026).
 - Plane and Rover: a flight whose arm event is missing starts at its "Throttle armed" message, so bench time before it no longer counts as
   flight (seven forum logs, 106024, 82633 and 114913 among them).

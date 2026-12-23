@@ -121,6 +121,11 @@ CURRENT_MONITORS = VOLTAGE_MONITORS - {3}
 # Which of these exist depends on the monitor: pins and scales on analog ones, CURR_MULT on DroneCAN, none on
 # SMBus (AP_BattMonitor_Analog.cpp, _DroneCAN.cpp). AMP_PERVLT was AMP_PERVOLT before 3.6.
 VOLT_PARAMS = ("VOLT_PIN", "VOLT_MULT")
+# An analog monitor's voltage is the pin's times VOLT_MULT (AP_BattMonitor_Analog::read). Design choice: from 1000 on a
+# millivolt of noise reads as a volt and the pin has nothing to do with a pack. 106024_0 has 9671 and "rises" from 20 to
+# 35 V whenever the motors run; the other 313 analog monitors of the forum logs have 139 or less.
+ANALOG_MONITORS = {3, 4}
+VOLT_MULT_NOISE = 1000.0
 CURR_PARAMS = ("CURR_PIN", "AMP_PERVLT", "AMP_PERVOLT", "AMP_OFFSET", "CURR_MULT")
 # Design choice: an electric multirotor cannot fly on this little current; on the 48
 # benchmark logs every copter whose monitor works peaked at 6.9 A or more in flight.
@@ -178,7 +183,10 @@ class PowerCheck(Check):
                 _, volts = log.series(src, "Volt", inst)
                 med = float(np.median(volts)) if volts.size else None
                 plausible = med is None or PLAUSIBLE_MIN_V <= med <= PLAUSIBLE_MAX_V
-                if plausible and not any(f.title == NO_VOLTAGE_TITLE for f in found):
+                noise = self._noise_voltage_finding(log, src, inst)
+                if noise is not None:
+                    found.append(noise)
+                elif plausible and not any(f.title == NO_VOLTAGE_TITLE for f in found):
                     found += (
                         self._min_voltage_findings(log, src, inst)
                         + self._sudden_drop_findings(log, src, inst)
@@ -256,6 +264,28 @@ class PowerCheck(Check):
                 )
             ]
         return []
+
+    def _noise_voltage_finding(self, log: FlightLog, src: str, inst: int) -> Finding | None:
+        """An analog monitor scaled up so far that its voltage is noise."""
+        name = ("BATT_" if inst == 0 else f"BATT{inst + 1}_") + "VOLT_MULT"
+        mult = log.params.get(name)
+        if log.params.get(name.replace("VOLT_MULT", "MONITOR")) not in ANALOG_MONITORS:
+            return None
+        if mult is None or abs(mult) < VOLT_MULT_NOISE:
+            return None
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            "Battery voltage is not a measurement: the scale is far too large",
+            f"{name} is {mult:.0f}; a power module needs roughly 10 to 30. One millivolt of noise on the pin then reads as "
+            f"{abs(mult) / 1000:.1f} V, so the logged voltage ({src}.Volt) says nothing about the pack and is not judged here. "
+            "The voltage failsafe and the voltage compensation of the motor output work from the same number.",
+            recommendation=f"Set {name} and {name.replace('MULT', 'PIN')} for your power module, then compare the reading with a "
+            "multimeter on the pack. A very large value usually comes from calibrating while the pin measured nothing.",
+            # A property of the sensor, not an event: no time.
+            message_types=[src, "PARM"],
+            samples={"volt_mult": round(mult, 1)},
+        )
 
     def _idle_current_findings(self, log: FlightLog, src: str, inst: int) -> list[Finding]:
         """A current sensor that reads a load while the vehicle is disarmed."""

@@ -208,6 +208,20 @@ PLANE_PAGES: dict[str, tuple[str, str]] = {
 }
 
 
+# The multirotor tuning pages set gains that do not suit a helicopter; its own guides (each URL checked, HTTP 200).
+HELI_PAGES: dict[str, tuple[str, str]] = {
+    "tuning": (
+        "Traditional Helicopter: Manual Tuning",
+        "https://ardupilot.org/copter/docs/traditional-helicopter-manual-tuning.html",
+    ),
+    "autotune": (
+        "Traditional Helicopter: AutoTune",
+        "https://ardupilot.org/copter/docs/traditional-helicopter-autotune.html",
+    ),
+}
+_VEHICLE_PAGES = {"plane": PLANE_PAGES, "heli": HELI_PAGES}
+
+
 def _vehicle_url(url: str, vehicle_kind: str | None) -> str:
     if not vehicle_kind or not any(page in url for page in _SHARED_PAGES):
         return url
@@ -220,7 +234,7 @@ def _vehicle_url(url: str, vehicle_kind: str | None) -> str:
 def _refs(topics: list[str], vehicle_kind: str | None) -> list[Reference]:
     out: list[Reference] = []
     for key in topics:
-        entry = (PLANE_PAGES.get(key) if vehicle_kind == "plane" else None) or DOC_URLS.get(key)
+        entry = _VEHICLE_PAGES.get(vehicle_kind or "", {}).get(key) or DOC_URLS.get(key)
         if entry:
             title, url = entry
             out.append(Reference(title=title, url=_vehicle_url(url, vehicle_kind)))
