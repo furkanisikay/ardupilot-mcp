@@ -29,8 +29,9 @@ HOLD_MODES = {"copter": {5, 16}, "plane": {19}}  # LOITER, POSHOLD; QLOITER
 # Design choice: the error vector's turning is counted only while the error exceeds this,
 # so position noise around the target (a few tens of cm) adds no rotation.
 ERROR_FLOOR_M = 0.5
-# Design choice: two full turns in one direction is an orbit, not wandering...
-MIN_TURNS = 2.0
+# Design choice: 1.6 turns in one direction is an orbit, not wandering: halfway (geometric) between the 1.3 turns of the
+# nearest forum log below and the 2.0 of 134514_0 (a faulty compass)...
+MIN_TURNS = 1.6
 # ...when at least this share of all the turning went that way.
 MIN_CONSISTENCY = 0.75
 # A hold stretch shorter than this (after the mode change settles) is not judged.

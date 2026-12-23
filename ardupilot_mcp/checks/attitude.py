@@ -381,7 +381,7 @@ VEL_STEP_S = 10.0
 VEL_HP_S = 10.0
 VEL_SWING_MSS = 0.7
 VEL_TRACK_RATIO = 0.55
-VEL_MIN_WINDOWS = 6
+VEL_MIN_WINDOWS = 4  # 7 and 27 on the two logs it names; 2 on the next (133132_0, 88482_0)
 VEL_MIN_FRACTION = 0.5
 # Design choices: a PSCN gap longer than this means the NE controller stopped; a window starts this
 # long after a mode change, past the hand-over transient.

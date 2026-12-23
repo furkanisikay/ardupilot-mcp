@@ -37,6 +37,12 @@ def test_orbiting_the_target_in_loiter_is_toilet_bowling():
     assert "clockwise" in f[0].explanation
 
 
+def test_the_turns_that_count_lie_between_the_forum_logs():
+    # Forum log 134514_0 (a faulty compass) just misses 2 turns; the nearest other log makes 1.3.
+    assert len(CirclingCheck().run(_log(*_orbit(1.9, 0.8)))) == 1
+    assert CirclingCheck().run(_log(*_orbit(1.4, 0.8))) == []
+
+
 def test_position_noise_around_the_target_is_not_circling():
     rng = np.random.default_rng(1)
     n, e = rng.normal(0, 0.3, 600), rng.normal(0, 0.3, 600)

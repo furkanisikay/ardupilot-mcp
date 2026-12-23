@@ -358,7 +358,7 @@ def test_planes_are_not_judged_for_stick_centres():
     assert not [x for x in CalibrationCheck().run(log) if "Stick" in x.title]
 
 
-def _turning_plane(mirrored):
+def _turning_plane(mirrored, right=0):
     # Forum log 33501: a plane whose attitude banked away from every GPS turn and pitched against
     # the flight path (AHRS_ORIENTATION not matching the board).
     import math
@@ -371,7 +371,9 @@ def _turning_plane(mirrored):
     path = [math.degrees(math.atan2(-v, 20.0)) for v in vz]
     sign = -1.0 if mirrored else 1.0
     gps = build_series(0.0, 5.0, Status=[3] * n, Spd=[20.0] * n, GCrs=crs, VZ=vz)
-    att = build_series(0.0, 5.0, Roll=[sign * 30.0] * n, Pitch=[sign * p for p in path])
+    att = build_series(
+        0.0, 5.0, Roll=[30.0] * right + [sign * 30.0] * (n - right), Pitch=[sign * p for p in path]
+    )
     stat = build_series(0.0, 5.0, isFlying=[1] * n)
     log = make_flight_log(
         {"GPS": gps, "ATT": att, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]},
@@ -389,6 +391,9 @@ def test_a_plane_attitude_mirrored_against_gps_turns_is_critical():
     assert f.evidence.samples["pitch_path_correlation"] < -0.9
     assert "AHRS_ORIENTATION 4" in f.explanation
     assert _turning_plane(mirrored=False) == []
+    # Some turns the other way are left (a gust, the roll into a turn): 85% still says mirrored, 70% does not.
+    assert len(_turning_plane(mirrored=True, right=45)) == 1
+    assert _turning_plane(mirrored=True, right=90) == []
 
 
 # -- compass orientation ---------------------------------------------------------
@@ -702,7 +707,8 @@ def test_a_steady_elevator_in_level_flight_is_an_offset():
 
     assert found(lambda i: 2700.0) == ["Elevator held 60% up in level flight: pitch neutral is off"]
     assert found(lambda i: -2700.0) == ["Elevator held 60% down in level flight: pitch neutral is off"]
-    assert found(lambda i: 1500.0) == []
+    assert len(found(lambda i: 2115.0)) == 1  # 47%, a milder case than forum log 135787_0
+    assert found(lambda i: 1900.0) == [] and found(lambda i: 1500.0) == []
     assert found(lambda i: 2700.0 if i % 2 else 1900.0) == []  # working, not held
     assert found(lambda i: 2700.0, pitch=9.0) == []  # still off its pitch demand
     assert found(lambda i: 2700.0, seconds=20) == []

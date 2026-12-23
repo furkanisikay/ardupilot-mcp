@@ -334,7 +334,8 @@ def test_full_throttle_without_lift_off_or_current_is_reported():
     (f,) = run(2.3)
     assert f.severity == Severity.WARN and f.title.startswith("No lift-off at high throttle")
     assert run(35.0) == []  # the motors turn: too heavy, or a weak battery
-    assert run(2.3, climb=3.0) == []
+    assert len(run(2.3, climb=0.8)) == 1  # propeller wash on the barometer
+    assert run(2.3, climb=1.2) == [] and run(2.3, climb=3.0) == []
 
 
 def _fall(*, carried=0.1, out=1700, yaw_rate=2.0, climb=-3.0, curr=None, before=0.0, second_imu=None):

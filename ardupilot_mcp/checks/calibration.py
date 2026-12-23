@@ -100,7 +100,7 @@ ORIENT_MIN_SPEED_MS = 12.0
 ORIENT_MIN_BANK_DEG = 20.0
 ORIENT_MIN_TURN_DPS = 5.0
 ORIENT_MIN_SAMPLES = 100
-ORIENT_WRONG_SHARE = 0.9
+ORIENT_WRONG_SHARE = 0.8  # the geometric middle of 0.64 and 1.0
 # Compass::consistent (AP_Compass.h AP_COMPASS_MAX_XY_ANG_DIFF): the firmware refuses to arm when two
 # compasses in use point more than this apart in the horizontal plane.
 COMPASS_MAX_ANGLE_DEG = 60.0
@@ -162,8 +162,8 @@ NOSE_OUT, NOSE_MIN_DPS, NOSE_BANK_DEG, NOSE_S, NOSE_GAIN_DPS, NOSE_STEP_S = 0.5,
 # A trimmed plane flies level with its elevator near the middle. Design choice: a wing-borne plane (no lift motor running) within
 # ELEV_LEVEL_DEG of level and of its pitch demand for ELEV_MIN_S needs a median elevator past ELEV_OFFSET of full travel, with
 # half of the samples within ELEV_SPREAD. Of 45 forum planes 135787_0 (V-tail set 8 deg low) holds 0.60; the next steady
-# one 0.39, and 103142_0 0.46 with no steady value at all.
-ELEV_LEVEL_DEG, ELEV_MIN_S, ELEV_OFFSET, ELEV_SPREAD, ELEV_MIN_SPEED_MS = 10.0, 30.0, 0.5, 0.1, 8.0
+# one is under 0.35 now that a glide is left out, and the limit is the geometric middle.
+ELEV_LEVEL_DEG, ELEV_MIN_S, ELEV_OFFSET, ELEV_SPREAD, ELEV_MIN_SPEED_MS = 10.0, 30.0, 0.45, 0.1, 8.0
 ELEV_CLIMB_MS = 1.0
 ELEV_FULL = 4500.0  # AETR.Elev in centidegrees, held to +/- 4500 (AP_PitchController.cpp)
 # The airspeed sensor against GPS: with turns to every side the wind drops out as a constant. Design choice: a factor SCALE_OFF or
