@@ -62,8 +62,9 @@ HELI_FALL_S = 5.0
 HELI_RSC = 31  # SRV_Channel::k_heli_rsc, the main rotor's speed output
 # Design choice: throttle held at NO_LIFT_THROTTLE for NO_LIFT_S lifts any craft that can fly (0.2-0.6 is the usual
 # hover range); one that stays within NO_LIFT_CLIMB_M of where it armed and draws under NO_LIFT_CURRENT_A has motors
-# that do not take the load. Of the 227 forum logs 139328_0 (2.3 A) is the only one; 57299_0 drew 35 A.
-NO_LIFT_THROTTLE, NO_LIFT_S, NO_LIFT_CLIMB_M, NO_LIFT_CURRENT_A = 0.6, 0.7, 0.7, 10.0
+# that do not take the load. Of the 452 forum logs 139328_0 (2.3 A) is the only one; 57299_0 drew 35 A.
+# It moved by about 0.5 m on the barometer, the next such log (134167_1) by 1.5 m or more: the limit lies in the middle.
+NO_LIFT_THROTTLE, NO_LIFT_S, NO_LIFT_CLIMB_M, NO_LIFT_CURRENT_A = 0.6, 0.7, 0.9, 10.0
 # An accelerometer reads what the propellers carry, at any tilt: 1 g in a hover, nothing in free fall. Design choice: under
 # FREE_FALL_G for FREE_FALL_S, with the outputs asking for at least as much as in the CARRIED_G flight before, is the loss
 # of all motors. One motor that stops takes its yaw torque with it and the craft spins (139836_0: 0.2 g at 150 deg/s), so

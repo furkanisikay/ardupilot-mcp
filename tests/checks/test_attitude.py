@@ -1018,8 +1018,9 @@ def test_copter_small_velocity_corrections_and_a_steady_wind_lean_are_normal():
 
 
 def test_copter_velocity_loop_needs_enough_windows():
-    # 80 s of flight gives five 30 s windows, under the six the finding needs.
-    assert AttitudeTrackingCheck().run(_velocity_copter(1.4, seconds=80.0)) == []
+    # 60 s of flight gives three 30 s windows, under the four the finding needs; 80 s gives five.
+    assert AttitudeTrackingCheck().run(_velocity_copter(1.4, seconds=60.0)) == []
+    assert len(AttitudeTrackingCheck().run(_velocity_copter(1.4, seconds=80.0))) == 1
 
 
 def _output_log(jump, *, seconds=60, hz=10.0, vehicle="copter", hover=None, parm=()):

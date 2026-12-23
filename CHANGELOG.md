@@ -1129,6 +1129,10 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- Five limits that sat right at the values of the one log they came from now lie midway to the nearest other forum log, so that a milder case
+  of the same fault is found too: toilet bowling from 1.6 turns (was 2; adds forum log 134514, a faulty compass), a mirrored plane attitude
+  from 80% of the turns (90%), an elevator held 45% to one side (50%), no lift-off within 0.9 m of height (0.7 m), and a swinging velocity
+  loop from 4 windows on (6).
 - `ekf`: a rejection that **ended 30 s or more before the flight did** is a warning when the firmware's own EKF check never tripped on it and
   no control was lost in the 30 s after it (forum logs 50724, 109650, 142202). Time on the ground and a second hop do not count as flight,
   only a copter's or helicopter's finding cites the EKF check, and a rover or sub keeps the critical.
