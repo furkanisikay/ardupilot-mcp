@@ -2,6 +2,7 @@ import pytest
 
 from ardupilot_mcp import server
 from ardupilot_mcp.flights import flights
+from ardupilot_mcp.model import Evidence, Finding, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.timeline import END_ARMED_LABEL, END_DIVE_LABEL, HIT_LABEL, build_timeline
 from tests.helpers import build_series, make_flight_log
@@ -115,3 +116,33 @@ def test_the_timeline_tool_folds_what_repeats_within_a_phase(monkeypatch):
         radio = [e for e in server.incident_timeline("x").events if "RADIO" in e.label and e.source == "err"]
         assert [(e.time_s, e.more, e.last_s) for e in radio] == [
             (1.0, 0, None), (2.0, 0, None), (3.0, 0, None), (4.0, 6, 10.0)]  # fmt: skip
+
+
+@pytest.mark.parametrize(("mode", "found"), [(0, False), (5, True)])  # MANUAL, FBWA
+def test_a_plane_without_an_attitude_target_was_not_upset(mode, found):
+    att = build_series(
+        0.0, 10.0, DesRoll=[0.0] * 200, Roll=[0.0] * 100 + [45.0] * 20 + [0.0] * 80, DesPitch=[0.0] * 200, Pitch=[0.0] * 200
+    )  # fmt: skip
+    imu, modes = _imu(12.0, 60.0, 0.0, 1200), [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}]
+    log = _log(UP + [0.0] * 30, [0.5] * 120, [1.0] * 120, kind="plane", IMU=imu, ATT=att, MODE=modes)
+    assert (build_timeline(log, []).impact_basis == HIT_LABEL) is found
+
+
+def test_a_loss_of_control_found_just_after_the_hit_it_led_to_is_no_consequence():
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=[0.0] * 200,
+        Roll=[0.0] * 110 + [60.0] * 90,
+        DesPitch=[0.0] * 200,
+        Pitch=[0.0] * 200,
+    )
+    log = _log(UP + [0.0] * 30, [0.5] * 120, [1.0] * 120, IMU=_imu(12.0, 60.0, 0.0, 1200), ATT=att)
+    found = [
+        Finding(
+            check_id=c, title=c, severity=Severity.CRITICAL, explanation="", evidence=Evidence(time_start_s=t)
+        )
+        for c, t in (("attitude", 12.5), ("ekf", 12.5), ("attitude", 15.0))
+    ]
+    build_timeline(log, found)
+    assert [f.after_impact for f in found] == [False, True, True]

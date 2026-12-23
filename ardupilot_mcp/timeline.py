@@ -28,6 +28,8 @@ import numpy as np
 from .ardupilot_meta import ERR_EKF_PRIMARY, err_subsystem_name, ev_name, mode_name
 from .checks.attitude import (
     NOISE_TITLE,
+    PLANE_NO_TARGET_MODES,
+    PLANE_Q_MODES,
     SLOW_RATE_TITLE,
     SLUGGISH_TITLE,
     TAILSITTER_FRAME_CLASS,
@@ -399,18 +401,29 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         impacts.append((stop, "abrupt stop from flying speed"))
     impacts += [(h, HIT_LABEL) for h in hard_hits(log) if _ended_the_flight(log, h)]
     impacts += [(h, FALL_LABEL) for h in _falls_to_rest(log)]
+    # A recording that stops armed says less than a hit or a crash check before it.
+    if any(what != END_ARMED_LABEL for _, what in impacts):
+        impacts = [i for i in impacts if i[1] != END_ARMED_LABEL]
     # The first impact of the last flight that had one: what a log is sent in for is at its end.
     crashed = max((a for a, _ in armed if a <= max(t for t, _ in impacts)), default=0.0) if impacts else 0.0
     impact = min((i for i in impacts if i[0] >= crashed), default=None)
     impact_s = impact[0] if impact else None
 
+    upset = impact is not None and impact[1] in (HIT_LABEL, FALL_LABEL) and _upset_before(log, impact[0])
     armed_total = sum(b - a for a, b in armed) if armed else (log.meta.duration_s or 0.0)
     conditions: list[str] = []
     for f in findings:
         t = f.evidence.time_start_s
         if t is None or f.severity == Severity.INFO:
             continue
-        if impact_s is not None and t >= impact_s - IMPACT_SLACK_S and f.check_id != "integrity":
+        # A loss of control that shows only just after the hit it led to is no consequence of it.
+        led_to_it = upset and f.check_id == "attitude" and impact_s is not None and t <= impact_s + HIT_CALM_S
+        if (
+            impact_s is not None
+            and t >= impact_s - IMPACT_SLACK_S
+            and f.check_id != "integrity"
+            and not led_to_it
+        ):
             f.after_impact = True
         if f.check_id != "integrity" and _is_condition(f, armed, armed_total):
             conditions.append(f.title)
@@ -602,12 +615,22 @@ def _ended_the_flight(log: FlightLog, hit: float) -> bool:
         return True
     if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
         return False  # it stands on its tail: its lean and error say nothing
+    t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    after = (t >= hit + 1.0) & (t < hit + 6.0)
+    lay = after.any() and float(np.median(np.hypot(roll, pitch)[after])) >= FELL_OVER_DEG
+    return _upset_before(log, hit) or bool(lay)
+
+
+def _upset_before(log: FlightLog, hit: float) -> bool:
+    """Whether roll or pitch was UPSET_DEG off its target in the HIT_CALM_S before ``hit``."""
     t, (want_roll, roll, want_pitch, pitch) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
-    before, after = (t >= hit - HIT_CALM_S) & (t < hit), (t >= hit + 1.0) & (t < hit + 6.0)
-    off = np.maximum(np.abs(wrap_180(roll - want_roll)), np.abs(pitch - want_pitch))
-    lean = np.hypot(roll, pitch)
-    lay = after.any() and float(np.median(lean[after])) >= FELL_OVER_DEG
-    return bool((off[before] >= UPSET_DEG).any() or lay)
+    before = (t >= hit - HIT_CALM_S) & (t < hit)
+    off, tilt = np.abs(wrap_180(roll - want_roll)), np.abs(pitch - want_pitch)
+    if log.meta.vehicle_kind == "plane":
+        # Flying on its wings it need not reach the asked pitch in a flare or a stall, and some modes ask for no attitude.
+        tilt = np.where(log.mode_mask(t, PLANE_Q_MODES), tilt, 0.0)
+        before &= ~log.mode_mask(t, PLANE_NO_TARGET_MODES)
+    return bool((np.maximum(off, tilt)[before] >= UPSET_DEG).any())
 
 
 def _falls_to_rest(log: FlightLog) -> list[float]:
