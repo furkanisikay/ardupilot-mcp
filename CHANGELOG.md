@@ -749,6 +749,8 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- Report order: a warning that a critical finding already explains now comes after the warnings that
+  stand on their own.
 - `bench`: **twelve more labelled flights**, most of them setup errors, scored once before a check was
   changed for them: top finding right on 2 of 12, labelled cause first on 1. `bench/README.md` has the
   unseen scores.

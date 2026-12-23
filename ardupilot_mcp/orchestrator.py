@@ -60,10 +60,12 @@ _GUIDANCE = (
 )
 
 
-def _finding_sort_key(f: Finding) -> tuple[bool, int, float]:
-    # Consequences of a crash last; then most severe first; then earliest evidence first.
+def _finding_sort_key(f: Finding, critical: set[str]) -> tuple[bool, int, bool, float]:
+    # Consequences of a crash last; then most severe first; then a warning that a critical finding already
+    # explains after those that stand on their own; then earliest evidence first.
     t = f.evidence.time_start_s if f.evidence.time_start_s is not None else float("inf")
-    return (f.after_impact, -f.severity.rank, t)
+    explained = f.severity != Severity.CRITICAL and not critical.isdisjoint(f.explained_by)
+    return (f.after_impact, -f.severity.rank, explained, t)
 
 
 def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisReport:
@@ -117,7 +119,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_recording_end_to_loss_of_control(findings)
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
-    findings.sort(key=_finding_sort_key)
+    critical = {f.title for f in findings if f.severity == Severity.CRITICAL}
+    findings.sort(key=lambda f: _finding_sort_key(f, critical))
     # A navigation fault the vehicle had flown through is not the first suspect for a loss of control.
     findings = survived_faults_last(findings)
     # A finding another one names as its explanation is listed before it.

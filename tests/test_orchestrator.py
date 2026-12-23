@@ -5,7 +5,7 @@ from __future__ import annotations
 from ardupilot_mcp.checks.base import Check
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.model import CheckStatus, Severity
-from ardupilot_mcp.orchestrator import diagnose
+from ardupilot_mcp.orchestrator import _finding_sort_key, diagnose
 from tests.helpers import make_flight_log
 
 
@@ -80,3 +80,14 @@ def test_no_findings_clean_summary():
     rep = diagnose(log, checks=[_NeedsVibe()])
     assert rep.findings == []
     assert "No issues detected" in rep.summary_text
+
+
+def test_a_warning_a_critical_finding_explains_comes_after_the_others():
+    cut = make_finding("esc", Severity.CRITICAL, "Motors lost power", "x", time_start_s=90.0)
+    ended = make_finding("integrity", Severity.WARN, "Recording ended while armed", "x", time_start_s=1.0)
+    ended.explained_by.append(cut.title)
+    noise = make_finding("attitude", Severity.WARN, "Output oscillates", "x", time_start_s=5.0)
+    order = sorted([ended, noise, cut], key=lambda f: _finding_sort_key(f, {cut.title}))
+    assert order == [cut, noise, ended]
+    # Explained by a warning, it keeps its place: that warning is listed where its effect showed.
+    assert sorted([noise, ended], key=lambda f: _finding_sort_key(f, set())) == [ended, noise]
