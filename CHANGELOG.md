@@ -637,6 +637,7 @@ All notable changes to this project are documented here. The format is based on
   came before it (forum log 103657). Until now only one that began with the loss did.
 - EKF height rejections in a flight whose lane switches came from the barometer height name that finding: all cores share the barometer
   (forum logs 146571, 145480).
+- `thrust_loss` (QuadPlane): Plane 3.8 and older log the airspeed in ARSP only, so a lost lift motor is named there too (forum log 21768).
 - `power`: a low supply is over once the voltage stayed back above the level for 10 s, so a dip minutes later no longer blames the pack for
   what happened in between. A pack that sagged is low until its last sample under the level (forum log 82633).
 - `sensors`: a flight that ends in a fall no longer makes a sound accelerometer read as faulty.

@@ -300,17 +300,20 @@ def test_motor_output_not_logged_skips_the_pattern():
 
 def test_a_hovering_quadplane_tipped_over_by_a_pinned_motor():
     # Forum logs 140907_0 (motor 4) and 144100_0 (motor 3).
-    def titles(speed, **extra):
+    def titles(speed, airspeed=("CTUN", "As"), **extra):
         copter = _flight(thr_in=0.4, thr_out=0.4, roll=-60.0)
         n = len(copter.get("RCOU"))
         messages = {k: copter.get(k) for k in ("RCOU", "ATT", "EV")}
-        messages["CTUN"] = build_series(0.0, 20.0, As=[speed] * n)
+        messages[airspeed[0]] = build_series(0.0, 20.0, **{airspeed[1]: [speed] * n})
         params = {"Q_ENABLE": 1, "Q_FRAME_CLASS": 1, "Q_FRAME_TYPE": 0, "AIRSPEED_MIN": 14.0, **extra}
         log = make_flight_log(messages, params=params, vehicle_kind="plane")
         return [f.title for f in ThrustLossCheck().run(log)]
 
     assert titles(4.0) == ["Thrust loss on motor 2"]
     assert titles(12.0) == []  # near flying speed the wing can tip it over too
+    # Plane 3.8 has no CTUN.As (21768_0).
+    assert titles(4.0, ("ARSP", "Airspeed")) == ["Thrust loss on motor 2"]
+    assert titles(12.0, ("ARSP", "Airspeed")) == []
     assert titles(4.0, Q_TILT_MASK=3) == []
     assert titles(4.0, Q_ENABLE=0) == []
 
