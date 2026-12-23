@@ -172,3 +172,21 @@ def test_a_later_flight_in_the_same_armed_stretch_is_no_consequence_of_the_impac
     assert late.after_impact is (again is None)
     ended = flights(log, timeline.impact_s, timeline.impact_basis)[0].ended
     assert ("took off again" in ended) is (again is not None)
+
+
+@pytest.mark.parametrize(
+    ("alt", "first", "last", "tail", "ended", "bad"),
+    [
+        (UP + [0.0] * 30, 0.0, 170.0, 0, "came down and lay over (lean 170 deg)", True),
+        (UP + [0.0] * 30, 0.0, 30.0, 0, "landed and disarmed", False),
+        ([0.0] * 120, 0.0, 60.0, 0, "tipped over on the ground (lean 60 deg)", True),
+        ([0.0] * 120, 60.0, 60.0, 0, "armed while it lay over (lean 60 deg)", False),
+        ([0.0] * 120, 60.0, 60.0, 1, "never left the ground", False),
+    ],
+)  # fmt: skip
+def test_a_craft_that_lies_over_did_not_land(alt, first, last, tail, ended, bad):
+    att = build_series(0.0, 10.0, Roll=[first] * 150 + [last] * 90, Pitch=[0.0] * 240)
+    log = _log(alt, [0.5] * 120, [1.0] * 120, ATT=att)
+    log.params["Q_TAILSIT_ENABLE"] = tail
+    flight = flights(log, None, None)[0]
+    assert (flight.ended, flight.ended_badly) == (ended, bad)

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import numpy as np
 
+from .checks.attitude import TAILSITTER_FRAME_CLASS
 from .flight_log import FlightLog
 from .model import Flight
 from .timeline import (
     END_ARMED_LABEL,
     END_DIVE_LABEL,
     END_FALL_LABEL,
+    FELL_OVER_DEG,
     FIX_3D,
     STOP_FROM_MS,
     STOP_SINK_MS,
@@ -30,6 +32,10 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
     gps = log.instances("GPS")
     tg, (speed, sink, fix) = log.series_many("GPS", ["Spd", "VZ", "Status"], gps[0] if gps else None)
     speed, sink = np.where(fix >= FIX_3D, speed, np.nan), np.where(fix >= FIX_3D, sink, np.nan)
+    ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    lean = np.degrees(np.arccos(np.clip(np.cos(np.radians(roll)) * np.cos(np.radians(pitch)), -1.0, 1.0)))
+    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+        lean = np.zeros(ta.size)  # it stands on its tail
     end_of_log = log.meta.duration_s
     again = flew_again(log, impact_s) if impact_s is not None else None
     out = []
@@ -58,6 +64,11 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         )
         cut = end_of_log is not None and end >= end_of_log - 0.5
         hit = impact_s is not None and start <= impact_s <= end + DROP_S
+        # At the disarm and just after; one that was armed lying over is a wreck or a craft on the bench.
+        lay, lay_first = (
+            float(np.median(lean[w])) if w.any() else 0.0
+            for w in ((ta >= end - 0.5) & (ta <= end + 1.0), (ta >= start) & (ta <= start + 1.0))
+        )
         falling = hit and impact_basis in (END_DIVE_LABEL, END_FALL_LABEL)
         bad = True
         if falling:
@@ -66,6 +77,11 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             ended = f"hit the ground at {impact_s:.1f} s"
             if again is not None and again < end:
                 ended += f" and took off again at about {again:.0f} s"
+        elif flew is False and lay_first >= FELL_OVER_DEG:
+            ended, bad = f"armed while it lay over (lean {lay_first:.0f} deg)", False
+        elif lay >= FELL_OVER_DEG and (flew is False or landed is not None or not fell):
+            ended = "tipped over on the ground" if flew is False else "came down and lay over"
+            ended += f" (lean {lay:.0f} deg)"
         elif flew is False:
             ended, bad = "never left the ground", False
         elif cut:

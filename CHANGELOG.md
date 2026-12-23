@@ -7,8 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
-- **How each flight ended**: `analyze_log` lists every armed stretch with its height and end (landed, hit the ground, disarmed in the air, cut
-  off at a height, never left the ground), so a report full of findings no longer reads like a crash when the vehicle landed.
+- **How each flight ended**: `analyze_log` lists every armed stretch with its height and end (landed, hit the ground, lay over, disarmed in
+  the air, cut off at a height, never left the ground), so a report full of findings no longer reads like a crash when the vehicle landed.
 - **The impact is found without a crash check too**: a hard hit after which the craft lay over, or that came fast or out of control, and a
   fall that ends in stillness (forum logs 138573, 40649, 70766). With several flights, the last one that ended in an impact counts. When it took off again
   after the impact, that later flight is no consequence of it.
