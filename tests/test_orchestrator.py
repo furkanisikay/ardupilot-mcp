@@ -60,6 +60,9 @@ def test_a_warning_that_reports_a_symptom_comes_after_the_measured_ones():
     measured = finding("attitude", "Uncommanded roll oscillation", 90.0)
     order = sorted([error, symptom, measured], key=lambda f: _finding_sort_key(f, set()))
     assert order == [measured, error, symptom]
+    # Forum log 145422_0: one that names its explanation brings it forward, so it keeps its place.
+    symptom.explained_by = ["GPS2 vertical velocity lags its altitude by 0.4 s"]
+    assert sorted([measured, symptom], key=lambda f: _finding_sort_key(f, set())) == [symptom, measured]
     # A critical one keeps its place in time.
     symptom.severity = measured.severity = Severity.CRITICAL
     assert sorted([measured, symptom], key=lambda f: _finding_sort_key(f, set())) == [symptom, measured]

@@ -82,16 +82,14 @@ _GUIDANCE = (
 )
 
 
-# Warnings that report how a fault showed, or how the vehicle was set up to watch for one, and not a fault: the EKF or
-# the firmware disagreeing with a sensor, an ERR code, a heading that slipped, a check or a monitor that was off, a
-# recording with gaps. (check, start of the title).
-# Design choice, measured on the 307 labelled forum logs with a named cause: 190 of them carry such a warning and in none
+# Warnings that report how a fault showed, or how the vehicle was set up, and not a fault: the EKF disagreeing with a
+# velocity, an ERR code, a heading that slipped, a check or a monitor that was off, spare power, a recording with gaps.
+# (check, start of the title).
+# Design choice, measured on the 307 labelled forum logs with a named cause: 174 of them carry such a warning and in none
 # was it the cause; behind the other warnings five more logs open with the cause and none loses it.
 _SYMPTOMS: tuple[tuple[str, str], ...] = (
     ("ekf", "EKF velocity variance"),
     ("events", "Error: "),
-    ("firmware", "Firmware reported a GPS glitch"),
-    ("firmware", "Mode changed by"),
     ("attitude", "Heading not held"),
     ("motors", "Overpowered"),
     ("config", "Arming safety checks disabled"),
@@ -101,7 +99,10 @@ _SYMPTOMS: tuple[tuple[str, str], ...] = (
 
 
 def _is_symptom(f: Finding) -> bool:
-    return any(f.check_id == check and f.title.startswith(title) for check, title in _SYMPTOMS)
+    # One that names its explanation keeps its place in time: it brings that finding forward with it.
+    return not f.explained_by and any(
+        f.check_id == check and f.title.startswith(title) for check, title in _SYMPTOMS
+    )
 
 
 def _finding_sort_key(f: Finding, critical: set[str], plane: bool = False) -> tuple[bool, int, bool, float]:

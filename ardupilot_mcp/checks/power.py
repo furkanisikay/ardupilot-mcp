@@ -338,7 +338,7 @@ class PowerCheck(Check):
             )
             if cut_off:
                 healthy = np.flatnonzero(vcc >= VCC_MIN_V)
-                t_min = float(times[healthy[-1] + 1])
+                t_min = min(t_min, float(times[healthy[-1] + 1]))
             return [
                 make_finding(
                     self.id,
@@ -486,11 +486,9 @@ class PowerCheck(Check):
             if cells is None or "Curr" not in log.fields(src):
                 return None
             t, (v, amps) = log.series_many(src, ["Volt", "Curr"], inst)
-            flying = log.flying_mask(t)
+            armed = log.armed_mask(t)
             down = (
-                (v < cells * COLLAPSE_CELL_V)
-                & (amps >= COLLAPSE_A)
-                & (flying if flying is not None else True)
+                (v < cells * COLLAPSE_CELL_V) & (amps >= COLLAPSE_A) & (armed if armed is not None else True)
             )
             for run in intervals_above(t, down.astype(float), 0.5, min_duration_s=COLLAPSE_S):
                 i = int(np.argmin(np.where((t >= run.start_s) & (t <= run.end_s), v, np.inf)))

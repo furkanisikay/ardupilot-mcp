@@ -1040,8 +1040,8 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
-- Report order: warnings that show a fault rather than name one (an EKF velocity rejection, an ERR code, a heading that
-  slipped, a GPS glitch message, a mode change, a check or monitor that was off, gaps in the recording) come after the other
+- Report order: warnings that show a fault rather than name one (an EKF velocity rejection without an explanation, an ERR
+  code, a heading that slipped, spare power, a check or monitor that was off, gaps in the recording) come after the other
   warnings. In 307 labelled forum logs none of them was ever the cause (forum logs 71308, 73403, 126920, 129644, 133017).
 - `vibration`: accelerometer clipping is critical only for clips **in flight**; those of a landing or of a vehicle lying on
   the ground no longer count towards a steady rise (forum log 73868).

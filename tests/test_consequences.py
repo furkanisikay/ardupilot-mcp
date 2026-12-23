@@ -1250,6 +1250,27 @@ def test_what_follows_in_the_same_fall_is_a_consequence_until_the_vehicle_is_lev
     assert late.severity == Severity.CRITICAL
 
 
+def test_an_attitude_loss_in_the_same_fall_names_the_loss_before_it():
+    # Forum logs 137243_0 (4.8 s after the motor's finding ended) and 110938_0 (2.3 s after the first axis).
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
+
+    fallen = _flight({"Roll": [0.0] * 100 + [90.0] * 500})
+    level = _flight({"Roll": [0.0] * 100 + [90.0] * 20 + [0.0] * 480})
+    for log, expected in ((fallen, ["Motors lost power while still commanded"]), (level, []), (None, [])):
+        motors = _crit("esc", "Motors lost power while still commanded", 10.0, 12.0)
+        att = _att(16.8, 18.7)
+        link_attitude_loss_to_running_fault([motors, att], log)
+        assert att.explained_by == expected
+
+
+def test_a_mode_change_by_the_radio_failsafe_in_a_loss_of_control_is_a_warning():
+    # Forum log 49961_0: the copter had been tumbling for 1.8 s.
+    title = "Mode changed by radio failsafe"
+    during, before = _crit("firmware", title, 12.0, 12.0), _crit("firmware", title, 9.0, 9.0)
+    downgrade_rc_loss_after_loss_of_control([_att(10.0, 15.0), during, before])
+    assert (during.severity, before.severity) == (Severity.WARN, Severity.CRITICAL)
+
+
 def test_an_ekf_rejection_in_the_first_seconds_of_a_thrust_loss_is_a_warning():
     # Forum logs 67291_0, 121336_0 and 133605_0: 0.7 to 3.1 s after the motor saturated.
     for t, severity in (
