@@ -698,6 +698,9 @@ All notable changes to this project are documented here. The format is based on
   an empty pack that caused it (forum log 95901).
 - `.tlog`, `attitude`: a tumble is timed from its start also when the link lost the target attitude for up to 3 s, so the navigation errors it
   causes are no longer listed as the cause (forum log 142533).
+- `attitude` (Copter): **a copter that stands on the ground is no longer called out of control.** The firmware reports no landing while the
+  demanded lean is over 15 degrees, so a demand that winds up on the ground looked like a loss of attitude in flight. A craft that holds still,
+  upright or as it was armed, with the throttle near zero is now left out (forum logs 63746, 116067, 116994).
 - `motors`: a yaw spin the craft came back from and flew on for a minute or more is a warning and names no motor (forum log 54786).
 - `vibration`: a log with tens of thousands of messages is read in seconds instead of minutes (forum log 96429).
 - An attitude loss is no longer blamed on a thrust loss that began minutes before it and had stopped in between (forum log 144361).

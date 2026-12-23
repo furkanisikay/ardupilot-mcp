@@ -2091,3 +2091,51 @@ def test_a_slow_plane_off_the_ground_or_leaning_is_judged():
     for case in ({"alt": 20.0}, {"speed": 15.0}, {"roll": -30.0}, {"air": 14.0}):  # 68125_0; a headwind
         found = [f for f in AttitudeTrackingCheck().run(_plane_on_wheels(**case)) if "roll" in f.title]
         assert found and found[0].severity != Severity.INFO, case
+
+
+def _copter_on_the_ground(*, roll=1.0, throttle=0.0, acc_z=-9.8, since=20.0, rock=0.0):
+    """30 s at 10 Hz: level and hovering until ``since``, then ``roll`` while the demand stands at 34 deg the other way."""
+    time = np.arange(0, 30, 0.1)
+    down = time >= since
+    level = [0.0] * time.size
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=np.where(down, -34.0, 0.0).tolist(),
+        Roll=np.where(
+            down, roll + rock * np.where((time > 23) & (time < 26), np.sin(12 * time), 0.0), 0.0
+        ).tolist(),
+        DesPitch=level,
+        Pitch=level,
+        DesYaw=level,
+        Yaw=level,
+    )
+    ctun = build_series(
+        0.0, 10.0, ThO=np.where(down, throttle, 0.25).tolist(), Alt=np.where(down, 0.1, 9.0).tolist()
+    )
+    imu = build_series(0.0, 10.0, AccX=level, AccY=level, AccZ=np.where(down, acc_z, -9.8).tolist())
+    log = make_flight_log(
+        {"ATT": att, "CTUN": ctun, "IMU": imu, "EV": build_series(0.0, 10.0, Id=[10])}, vehicle_kind="copter"
+    )
+    return [f.severity for f in AttitudeTrackingCheck().run(log) if "Attitude tracking failure" in f.title]
+
+
+def test_a_copter_that_stands_on_the_ground_is_not_out_of_control():
+    # The land detector does not report a landing while the demand is over 15 deg, so the log says "flying" (63746_0).
+    assert _copter_on_the_ground() == []
+    # Armed leaning on something and still lying like that (116067_0).
+    assert _copter_on_the_ground(roll=30.0, since=0.0) == []
+    # Rocked on the ground for 3 s between two still stretches (116994_0).
+    assert _copter_on_the_ground(rock=4.0) == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"roll": 40.0},  # it lies on its side after a crash
+        {"throttle": 0.25},  # it hovers and does not follow
+        {"acc_z": -1.0},  # it falls with the motors at idle
+    ],
+)
+def test_a_copter_that_flies_falls_or_lies_on_its_side_is_judged(case):
+    assert _copter_on_the_ground(**case) == [Severity.CRITICAL]
