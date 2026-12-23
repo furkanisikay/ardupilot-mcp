@@ -365,3 +365,19 @@ def test_a_battery_failsafe_error_at_the_low_level_is_a_warning():
         x for x in EventsCheck().run(make_flight_log({"EV": ev, "ERR": err, "MSG": msg})) if "BATT" in x.title
     ]
     assert [x.severity for x in f] == [Severity.WARN]
+
+
+def test_an_ekf_failsafe_before_the_takeoff_is_a_warning():
+    def severity(t):
+        msgs = {
+            "ERR": [{"TimeUS": int(t * 1e6), "Subsys": 16, "ECode": 2}],
+            "EV": [
+                {"TimeUS": 0, "Id": 10},
+                {"TimeUS": 20_000_000, "Id": 28},
+                {"TimeUS": 60_000_000, "Id": 11},
+            ],
+        }
+        found = EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+        return next(f.severity for f in found if f.title.startswith("Error: EKFCHECK"))
+
+    assert severity(10.0) == Severity.WARN and severity(30.0) == Severity.CRITICAL

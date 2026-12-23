@@ -67,8 +67,8 @@ TRI_MOTOR_CHANNELS = ("C1", "C2", "C4")
 # ArduCopter/crash_check.cpp, Copter-4.6.3). Design choice: flagged here when 90% of the flying
 # samples sit beyond YAW_BIAS_OUT on the same side. Benchmark: the two logs labelled with a
 # mechanical yaw bias (128873_2, 141734_0) hold 0.24 and 0.22; on the other 31 Copter logs the
-# same percentile stays within 0.07 of zero.
-YAW_BIAS_OUT = 0.15
+# same percentile stays within 0.07 of zero. 144503_0, motor axes out of vertical, passes 0.12 in 98% of its samples.
+YAW_BIAS_OUT = 0.12
 YAW_BIAS_SHARE = 0.90
 # Reversed yaw: with the props or motors turning the other way from what FRAME_TYPE says (a
 # props-out build on a props-in frame type, swapped motor directions), the yaw controller's
@@ -99,10 +99,10 @@ YAW_SERVO_FRAME_CLASSES = (6, 7, 8, 10, 11, 13)  # helis, tri, single and tailsi
 SPIN_IN_FLIGHT_TITLE = "Yaw spin against the controller in flight"
 # Tip-over at takeoff: with a motor on the wrong output, a prop turning or mounted the wrong way, or the
 # board's orientation set wrong, the roll or pitch correction pushes the craft further over. Design choices:
-# TIP_ERR_DEG off the demanded roll or pitch, turning further away at TIP_RATE_DPS against a rate-controller
+# TIP_ERR_DEG off the demanded roll or pitch, having turned further away at TIP_RATE_DPS against a rate-controller
 # output past TIP_OUT of full, which rose by TIP_OUT_RISE over the last TIP_WINDOW_S while rate and output
 # mirrored each other (correlation under TIP_CORR), in a log that never spent FLOWN_S above FLOWN_M.
-# Forum logs: the four copters wired or oriented wrong that tipped past TIP_ERR_DEG all match, and no
+# Forum logs: the six copters wired or oriented wrong that tipped past TIP_ERR_DEG all match, and no
 # other copter does: the rest had flown before, and 135358_0, an untuned one, stays under TIP_OUT.
 TIP_ERR_DEG, TIP_RATE_DPS, TIP_OUT, TIP_OUT_RISE, TIP_CORR = 25.0, 30.0, 0.4, 0.3, -0.8
 TIP_WINDOW_S, TIP_LAG_S = 1.0, 0.15
@@ -342,13 +342,15 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
         rate, out = side * rates[2 * axis][near], side * rates[2 * axis + 1][near]
         if (
             rate.size >= 4
-            and rate[-1] >= TIP_RATE_DPS
+            and float(np.max(rate)) >= TIP_RATE_DPS
             and out[-1] <= -TIP_OUT
             and out[-1] - out[0] <= -TIP_OUT_RISE
             and float(np.corrcoef(rate, out)[0, 1]) <= TIP_CORR
         ):
             began = t[near][np.flatnonzero(rate < TIP_RATE_DPS / 3)[-1:]]
-            tips.append((float(began[0]) if began.size else at, at, axis, float(rate[-1]), float(-out[-1])))
+            tips.append(
+                (float(began[0]) if began.size else at, at, axis, float(np.max(rate)), float(-out[-1]))
+            )
     if not tips:
         return None
     flying = log.flying_mask(t)

@@ -63,6 +63,9 @@ STICK_THROTTLE_MODES = {0, 1, 2, 5, 11, 13, 16, 22}
 # least THROTTLE_CUT_HEIGHT_M up. Of the forum copters flown on the stick, two (141437_0, 144952_0) do this.
 THROTTLE_CUT_STEP, THROTTLE_CUT_LOW, THROTTLE_CUT_GAP_S = 0.35, 0.1, 0.15
 THROTTLE_CUT_STILL_US, THROTTLE_CUT_HEIGHT_M = 4.0, 1.0
+# Design choice: a receiver glitch puts one value under GLITCH_US, below every calibrated stick range, on two or more
+# stick channels at once; it counts from the second one on. Two forum logs do this, 69107_0 (879 us) and 145881_0 (875).
+GLITCH_US, GLITCH_MIN = 900.0, 2
 THROTTLE_CUT_TITLE = "Throttle input cut off in one step"
 RECOVERED_TXT = (
     f" The link came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after the last loss, "
@@ -207,7 +210,8 @@ class RCInputCheck(Check):
         intervals = [iv for iv in intervals if iv.peak >= 1.0]
         if not intervals:
             cut = _throttle_cut(log, times, stack)
-            return [cut] if cut is not None else []
+            glitch = _glitches(times, stack, armed)
+            return [f for f in (cut, glitch) if f is not None]
 
         worst = max(intervals, key=lambda iv: iv.duration_s)
         # Did the link stay lost to the end of the log? (most damning)
@@ -377,3 +381,31 @@ def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Findi
             samples={"height_m": round(height, 1), "throttle_us": float(stack[ch - 1][i + 1])},
         )
     return None
+
+
+def _glitches(times: np.ndarray, stack: np.ndarray, armed: np.ndarray | None) -> Finding | None:
+    """Several stick channels that fall to the same impossible value for a moment, more than once."""
+    low = np.where(stack < GLITCH_US, stack, np.nan)
+    count = np.sum(np.isfinite(low), axis=0)
+    bad = (count >= 2) & (np.nanmax(np.nan_to_num(low, nan=0.0), axis=0) == np.min(stack, axis=0))
+    if armed is not None:
+        bad &= armed
+    windows = intervals_above(times, bad.astype(float), 0.5)
+    if len(windows) < GLITCH_MIN:
+        return None
+    value = float(np.min(stack[:, bad]))
+    return make_finding(
+        RCInputCheck.id,
+        Severity.WARN,
+        "RC glitches: several sticks fell to one value",
+        f"{len(windows)} times in flight, first at t={windows[0].start_s:.1f}s, two or more of roll, pitch, throttle and "
+        f"yaw fell together to {value:.0f} us, below any stick position, and came back. The receiver or its wiring "
+        "produced that value and the autopilot took it as full stick deflection; in a mission a yaw stick that moves "
+        "takes the heading over from the autopilot.",
+        recommendation="Check the receiver, its supply and its signal wire, and keep it away from video and telemetry "
+        "transmitters. Turn the radio failsafe on (FS_THR_ENABLE) with FS_THR_VALUE above this value.",
+        time_start_s=windows[0].start_s,
+        time_end_s=windows[-1].end_s,
+        message_types=["RCIN"],
+        samples={"glitches": len(windows), "glitch_us": value},
+    )

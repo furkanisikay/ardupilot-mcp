@@ -137,6 +137,10 @@ class EKFCheck(Check):
                 f = self._field_finding(mtype, field, sensor, times, vals, primary)
                 if f is None:
                     continue
+                onset = f.evidence.time_start_s or 0.0
+                high = times[(cols["SM"] > WARN_RATIO) & (times <= onset)]
+                if field != "SM" and high.size:
+                    f.evidence.samples["compass_high_s_before"] = round(onset - float(high[-1]), 1)
                 if field == "SM" and f.severity == Severity.CRITICAL:
                     _compass_alone(log, f, times, cols, primary)
                 if field == "SV" and f.severity == Severity.CRITICAL:

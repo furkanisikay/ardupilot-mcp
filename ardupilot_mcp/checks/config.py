@@ -83,6 +83,7 @@ LOW_RETURN_M = 10.0
 PLANE_RTL_MODES = {11, 21}  # RTL, QRTL
 RALLY_FRAME_ABOVE_HOME = 1
 M_PER_DEG = 111319.5
+STICK_ARM_TITLE = "Arm/disarm switch on a stick channel"
 RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
 
 
@@ -352,7 +353,7 @@ class ConfigSafetyCheck(Check):
             make_finding(
                 self.id,
                 Severity.WARN,
-                "Arm/disarm switch on a stick channel",
+                STICK_ARM_TITLE,
                 f"RC{ch}_OPTION is {func}, and RC{ch} is the {stick} stick (RCMAP_{stick.upper()}). A stick "
                 "movement past the switch threshold then arms or disarms the vehicle, in flight included.",
                 recommendation=(

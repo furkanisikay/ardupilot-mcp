@@ -264,3 +264,19 @@ def test_a_throttle_that_falls_alone_and_at_once_was_not_the_pilot():
     assert cut(yaw=1520.0) == []  # a thumb
     assert cut(mode=6) == []  # RTL does not fly the stick
     assert cut(back=True) == []
+
+
+def test_sticks_that_fall_to_one_impossible_value_are_a_receiver_glitch():
+    # Forum log 69107_0: 879 us on all sticks but pitch for 0.7 s, then on all four for one record.
+    def glitches(spots, value=879.0):
+        n = 200
+        roll, pitch, yaw = [1494.0] * n, [1494.0] * n, [1494.0] * n
+        for a, b in spots:
+            roll[a:b] = yaw[a:b] = [value] * (b - a)
+        msgs = {"RCIN": build_series(0.0, 10.0, C1=roll, C2=pitch, C3=[1500.0] * n, C4=yaw)}
+        found = RCInputCheck().run(make_flight_log(msgs))
+        return [f.severity for f in found if f.title.startswith("RC glitches")]
+
+    assert glitches([(50, 57), (120, 121)]) == [Severity.WARN]
+    assert glitches([(50, 57)]) == []
+    assert glitches([(50, 57), (120, 121)], value=1000.0) == []  # full stick

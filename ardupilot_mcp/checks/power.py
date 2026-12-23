@@ -42,6 +42,12 @@ DROP_CRIT_V = 4.0  # an even larger fast collapse -> CRITICAL
 # Without a current sensor, a drop as the throttle rises by this share of its range within a second is load
 # (design choice: 107723_3, a QuadPlane's VTOL takeoff, 0 to 0.59 with a 2.65 V step on 8 cells).
 DROP_THROTTLE_RISE = 0.3
+# A lost contact or cell cuts the current; a load raises it. Design choice: the current at least doubles, to
+# HIGH_CURRENT_A or more, within DROP_SURGE_S of the step (90510_0: 54 to 43 V as it went from 13 to 73 A).
+DROP_SURGE, DROP_SURGE_S = 2.0, 0.6
+# A pack that comes loose from a tumbling or landed-on-its-side vehicle did not start the upset. Design choice: roll or
+# pitch passed DROP_TILT_DEG within DROP_TILT_S before the step.
+DROP_TILT_DEG, DROP_TILT_S = 60.0, 5.0
 DROP_MAX_DT_S = 0.5  # only consider deltas across gaps shorter than this (s)
 # BATT_LOW_TIMER default (AP_BattMonitor_Params.cpp), used when the log sets 0 or none.
 BATT_LOW_TIMER_DEFAULT_S = 10.0
@@ -50,6 +56,10 @@ FS_VOLTSRC_RESTING = 1
 # Design choice: a run below a threshold at the end of an armed period counts only when it
 # lasts at least this long, so the last sample or two of a crash's current spike does not.
 END_RUN_MIN_S = 1.0
+# A pack that gives way outright takes the vehicle down before the failsafe's timer runs out. Design choice: below
+# COLLAPSE_CELL_V per cell for COLLAPSE_S while it still delivers COLLAPSE_A, so not an unplugged or misread pack
+# (57299_0: 1.6 V per cell; no other forum log but 140954_0, whose pack gave out too).
+COLLAPSE_CELL_V, COLLAPSE_S, COLLAPSE_A = 2.5, 1.5, 15.0
 
 # Current (A) at or above which we treat the voltage span as sag "under load".
 HIGH_CURRENT_A = 20.0
@@ -404,7 +414,22 @@ class PowerCheck(Check):
                         return run.start_s, float(t[i]), float(v[i])
             return None
 
-        crt_run = held_run(float(crt)) if crt is not None else None
+        def collapsed_run() -> tuple[float, float, float] | None:
+            """The first run in which the pack collapsed under load, however short of the failsafe's timer."""
+            cells = meta.estimate_cells(safe_max(all_volts), log.params)
+            if cells is None or "Curr" not in log.fields(src):
+                return None
+            t, (v, amps) = log.series_many(src, ["Volt", "Curr"], inst)
+            armed = log.armed_mask(t)
+            down = (
+                (v < cells * COLLAPSE_CELL_V) & (amps >= COLLAPSE_A) & (armed if armed is not None else True)
+            )
+            for run in intervals_above(t, down.astype(float), 0.5, min_duration_s=COLLAPSE_S):
+                i = int(np.argmin(np.where((t >= run.start_s) & (t <= run.end_s), v, np.inf)))
+                return run.start_s, float(t[i]), float(v[i])
+            return None
+
+        crt_run = (held_run(float(crt)) or collapsed_run()) if crt is not None else None
         low_run = held_run(float(low)) if low is not None and crt_run is None else None
         held = crt_run or low_run
         if held is None:
@@ -546,7 +571,8 @@ class PowerCheck(Check):
         worst_t1 = float(times[worst_i])
         worst_dt = float(dts[worst_i - 1])
 
-        sev = Severity.CRITICAL if worst_drop > DROP_CRIT_V else Severity.WARN
+        benign = _drop_not_the_cause(log, src, inst, worst_t0, worst_t1)
+        sev = Severity.CRITICAL if worst_drop > DROP_CRIT_V and not benign else Severity.WARN
         dt_txt = f"{worst_dt * 1000:.0f} ms"
         return [
             make_finding(
@@ -560,8 +586,11 @@ class PowerCheck(Check):
                     if rest is not None
                     else ""
                 )
-                + ". A collapse this fast is not normal discharge sag; it points to a loose battery "
-                "connector, a failing cell, or a momentary brown-out of the power system.",
+                + (
+                    benign
+                    or ". A collapse this fast is not normal discharge sag; it points to a loose battery "
+                    "connector, a failing cell, or a momentary brown-out of the power system."
+                ),
                 recommendation="Inspect the battery connector/leads and pack health; a brown-out can reset peripherals or the flight controller.",
                 time_start_s=worst_t0,
                 time_end_s=worst_t1,
@@ -650,3 +679,24 @@ def _ended_tumbling(log: FlightLog) -> bool:
     last = t > (t[-1] - TUMBLE_S if t.size else 0.0)
     lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)[last]
     return bool((lean_err > TUMBLE_LEAN_DEG).any())
+
+
+def _drop_not_the_cause(log: FlightLog, src: str, inst: int, before: float, after: float) -> str:
+    """Why a voltage step was load or came after the upset, or "" when neither holds."""
+    if "Curr" in log.fields(src):
+        t, amps = log.series(src, "Curr", inst)
+        was, now = amps[(t > before - 1.0) & (t <= before)], amps[(t >= after) & (t < after + DROP_SURGE_S)]
+        if was.size and now.size and now.max() >= max(DROP_SURGE * float(np.median(was)), HIGH_CURRENT_A):
+            return (
+                f". The current rose from {np.median(was):.0f} to {now.max():.0f} A with it, so this is sag under a sudden "
+                "load, not a lost contact. A pack that gives way this much is too small, worn or cold for that current."
+            )
+    if log.has("ATT"):
+        t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+        near = (t > before - DROP_TILT_S) & (t <= before)
+        if near.any() and max(np.abs(roll[near]).max(), np.abs(pitch[near]).max()) > DROP_TILT_DEG:
+            return (
+                f". The vehicle had already rolled or pitched past {DROP_TILT_DEG:.0f} degrees, so the pack or its "
+                "connector came loose in the upset or the impact and did not start it."
+            )
+    return ""

@@ -52,6 +52,7 @@ from .vibration import trigger_note
 # LogErrorSubsystem::FAILSAFE_VIBE (AP_Logger.h): the vibration compensation switching on.
 ERR_FAILSAFE_VIBE = 29
 ERR_FAILSAFE_RADIO = 5
+ERR_EKF = (16, 17)  # EKFCHECK, FAILSAFE_EKFINAV
 ERR_FAILSAFE_BATT = 6
 ERR_FAILSAFE_FENCE = 9
 ERR_THRUST_LOSS = 25
@@ -302,6 +303,10 @@ class EventsCheck(Check):
                 sev = Severity.WARN
             elif subsys == ERR_THRUST_LOSS and ts is not None and vtol_climbed(log, ts):
                 sev = Severity.WARN
+            elif subsys in ERR_EKF and ts is not None and log.flight_state_logged:
+                flying = log.flying_mask(np.array([ts]))
+                if flying is not None and not flying[0]:
+                    sev = Severity.WARN  # armed and still on the ground: nothing flew on that estimate yet
             kind = "failsafe/critical fault" if critical else "subsystem error"
             detail = (
                 f" The vehicle could not switch to {mode_name(ecode, log.meta.vehicle_kind)}."

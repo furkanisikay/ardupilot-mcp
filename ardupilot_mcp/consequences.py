@@ -24,7 +24,7 @@ from __future__ import annotations
 from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE, STALL_TITLE
 from .checks.calibration import COLLECTIVE_REVERSED_TITLE, RUDDER_REVERSED_TITLE, SURFACE_TITLES
 from .checks.compass import INTERFERENCE_TITLE
-from .checks.config import RC_RETURN_DISARM_TITLE
+from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
 from .checks.ekf import EXTNAV_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
@@ -426,6 +426,11 @@ def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+# Design choice: the compass variance was last high at most this long before the rejection. In 140808_0 it had been calm
+# for 29 s when the satellites went; in 144128_0, a compass fault, it was high at that moment.
+COMPASS_RECENT_S = 10.0
+
+
 def link_rejections_to_earlier_compass(findings: list[Finding]) -> list[Finding]:
     """An EKF velocity/position rejection inside an earlier compass rejection (same core) names it.
 
@@ -446,6 +451,7 @@ def link_rejections_to_earlier_compass(findings: list[Finding]) -> list[Finding]
                 and m0 is not None
                 and m1 is not None
                 and m0 < t <= m1
+                and f.evidence.samples.get("compass_high_s_before", 0.0) <= COMPASS_RECENT_S
                 and m.title not in f.explained_by
             ):
                 f.explained_by.append(m.title)
@@ -734,6 +740,62 @@ def note_oscillation_on_power_loss(findings: list[Finding]) -> list[Finding]:
                 " The rate controller's output had oscillated through the flight (see that finding), which overheats "
                 "ESCs: quiet it before flying with new ones."
             )
+    return findings
+
+
+def link_disarm_to_stick_switch(findings: list[Finding]) -> list[Finding]:
+    """A flight stick that disarmed the vehicle in the air: the switch on its channel is the cause, and CRITICAL."""
+    setup = next((f for f in findings if f.check_id == "config" and f.title == STICK_ARM_TITLE), None)
+    for f in findings:
+        if setup is None or f.severity != Severity.CRITICAL or f.title != f"{DISARMED_TITLE} (RC switch)":
+            continue
+        t = f.evidence.time_start_s
+        if t is None or STICK_ARM_TITLE in f.explained_by:
+            continue
+        if setup.severity != Severity.CRITICAL:
+            setup.severity = Severity.CRITICAL
+            setup.explanation += f" In this flight it did: the vehicle was disarmed in the air at t={t:.1f}s."
+            setup.evidence.time_start_s = setup.evidence.time_end_s = t
+        f.explained_by.append(STICK_ARM_TITLE)
+    return findings
+
+
+# Design choice: the velocity the EKF rejects goes bad up to this long before the receiver reports the lost fix
+# (140808_0: 1.0 s).
+GPS_LEAD_S = 2.0
+
+
+def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Finding]:
+    """EKF velocity/position CRITICALs that begin as the GPS fix is lost, in controlled flight, name the loss."""
+    upsets = [a for a, _, _, _ in _loss_of_control(findings)]
+    for gps in findings:
+        lost = gps.evidence.time_start_s
+        if (
+            gps.check_id != "gps"
+            or "lost 3D fix" not in gps.title
+            or gps.severity != Severity.CRITICAL
+            or lost is None
+        ):
+            continue
+        if any(a <= lost for a in upsets):
+            continue  # an antenna that no longer sees the sky loses the fix too
+        for f in findings:
+            t = f.evidence.time_start_s
+            if (
+                f.check_id != "ekf"
+                or f.severity != Severity.CRITICAL
+                or t is None
+                or gps.title in f.explained_by
+            ):
+                continue
+            if ("(SV)" in f.title or "(SP)" in f.title) and lost - GPS_LEAD_S <= t <= (
+                gps.evidence.time_end_s or lost
+            ):
+                f.explained_by.append(gps.title)
+                f.explanation += (
+                    f" The receiver lost its fix at t={lost:.1f}s, around the same moment: the velocities and positions it "
+                    "gives as it loses the satellites are wrong, so look at the GPS first."
+                )
     return findings
 
 
