@@ -82,13 +82,15 @@ from .checks.rcin import (
     PROTOCOL_TITLE,
     THROTTLE_CUT_TITLE,
 )
-from .checks.sensors import GYRO_TITLE
+from .checks.sensors import BARO_JUMP_TITLE, GYRO_TITLE
 from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG, DROPPED_CORNER_TITLE, corner_geometry
 from .checks.util import flown_after, wrap_180
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .flight_log import FlightLog
 from .model import Finding, Severity
 
+# Design choice: the EKF answers a barometer jump within this long.
+BARO_JUMP_ACTS_S = 1.0
 # Design choice: an EKF rejection up to this long after a loss of control ends still
 # belongs to it (the test ratios are filtered and lag the motion).
 SLACK_S = 2.0
@@ -763,8 +765,9 @@ def link_rejections_to_shifted_accelerometer(findings: list[Finding]) -> list[Fi
 
 
 def is_shifted_accelerometer(f: Finding) -> bool:
-    """The finding on an accelerometer average that is off in flight, for an IMU the EKF flew on."""
-    return "mean_vertical_ms2" in f.evidence.samples and "ekf_core" in f.evidence.samples
+    """The finding on an accelerometer that averages wrong or fails in flight, for an IMU an EKF core runs on."""
+    s = f.evidence.samples
+    return "ekf_core" in s and ("mean_vertical_ms2" in s or "difference_ms2" in s)
 
 
 def link_rejections_to_turned_external_nav(findings: list[Finding]) -> list[Finding]:
@@ -1819,6 +1822,29 @@ def link_height_rejections_to_barometer(findings: list[Finding]) -> list[Finding
                 " The lane switches of this flight came from the same height error, in all cores at once: they share the "
                 "barometer, so look at its reading first (see that finding)."
             )
+    return findings
+
+
+def link_to_barometer_jump(findings: list[Finding]) -> list[Finding]:
+    """Lane switches and height rejections that begin with a barometer jump the flight answered name it."""
+    jump = next((f for f in findings if f.check_id == "sensors" and f.title == BARO_JUMP_TITLE), None)
+    if (
+        jump is None
+        or jump.severity == Severity.INFO
+        or jump.evidence.time_start_s is None
+        or jump.evidence.time_end_s is None
+    ):
+        return findings
+    for f in findings:
+        t = f.evidence.time_start_s
+        if (
+            f.check_id == "ekf"
+            and ("(SH)" in f.title or "lane switch" in f.title)
+            and t is not None
+            and jump.evidence.time_start_s <= t <= jump.evidence.time_end_s + BARO_JUMP_ACTS_S
+        ):
+            f.explained_by.append(jump.title)
+            f.explanation += " The barometer height jumped at that moment (see that finding), so the EKF was given a false height."
     return findings
 
 

@@ -30,6 +30,12 @@ All notable changes to this project are documented here. The format is based on
   names it (forum log 70766).
 - `prearm`: what the firmware gives up or takes over in flight (SmartRTL, parachute, precision landing, landing sequence, engine, QuickTune) is
   told, and a long list of startup messages leaves room for the messages in flight.
+- `sensors`: **readings no craft can produce**, with what they did to the flight. A warning when the autopilot answered them, otherwise a note:
+  - **a barometer height that jumps** while the GPS stays, with the EKF core change or the throttle change behind it (forum logs 51345, 126100, 20157).
+    The lane switches and height rejections it set off name it as their cause.
+  - **a rangefinder that reads 0 m in the air and calls it good**, which a minimum distance of 0 allows (forum log 86311).
+  - **an airspeed that jumps again and again** on the wing while the GPS speed stays (forum logs 32941, 143068).
+  - **an accelerometer that contradicts another one** of the board for seconds in flight (forum logs 26675, 53229).
 - **`event_snapshot`**, a new tool: the seconds around one moment in a table of 20 rows, with the mode, altitude, asked and actual attitude,
   sticks, every motor and control surface by name, battery and shake, and the events of the same seconds. Without a time it takes the
   impact, else a disarm in the air, else the first critical finding, else the onset.

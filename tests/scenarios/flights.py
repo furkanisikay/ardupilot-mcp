@@ -154,6 +154,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                 AEKF=3,
             )
             for inst in range(3):
+                off = inject.get("accel_off", {}).get(inst, 0.0) if t >= 50.0 else 0.0
                 w.write(
                     "IMU",
                     TimeUS=_us(t),
@@ -161,7 +162,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                     GyrX=rng.gauss(0, 0.02),
                     GyrY=rng.gauss(0, 0.02),
                     GyrZ=rng.gauss(0, 0.01),
-                    AccX=rng.gauss(0, 0.3),
+                    AccX=rng.gauss(0, 0.3) + off,
                     AccY=rng.gauss(0, 0.3),
                     AccZ=-9.81 + rng.gauss(0, 0.5),
                     T=45 + inst,
@@ -276,6 +277,9 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
             Alt=alt + rng.gauss(0, 0.1),
             BAlt=alt + rng.gauss(0, 0.2),
         )
+        if "baro_spike" in inject:
+            wrong = inject["baro_spike"] if 60.0 <= t < 60.1 else 0.0
+            w.write("BARO", TimeUS=_us(t), I=0, Alt=alt + rng.gauss(0, 0.2) + wrong, Press=1e5, Health=1)
         w.write("POS", TimeUS=_us(t), Lat=LAT0, Lng=LNG0, Alt=AMSL0 + alt, RelHomeAlt=alt, RelOriginAlt=alt)
 
         if i % 20 == 0:  # 5 Hz GPS x2
@@ -370,6 +374,24 @@ SCENARIOS: tuple[Scenario, ...] = (
         {"ekf": {"core": 0, "t0": 55, "t1": 58, "ratio": 1.6}},
         (Expect("ekf", "critical", "velocity"),),
     ),
+    # Forum log 26675_0: one accelerometer of the board goes wrong in flight. On the third unit, which no core runs on, a note.
+    Scenario(
+        "fault_accelerometer_fails",
+        {"accel_off": {1: 20.0}, "params": {"EK3_IMU_MASK": 3}},
+        (Expect("sensors", "warn", "Accelerometer of IMU1"),),
+    ),
+    Scenario(
+        "spare_accelerometer_fails",
+        {"accel_off": {2: 20.0}, "params": {"EK3_IMU_MASK": 3}},
+        (Expect("sensors", "info", "Accelerometer of IMU2", max_severity="info"),),
+    ),
+    # One wrong barometer value the flight did not answer, and a gust on the barometer.
+    Scenario(
+        "barometer_spike_without_effect",
+        {"baro_spike": -2200.0},
+        (Expect("sensors", "info", "Barometer height jumped", max_severity="info"),),
+    ),
+    Scenario("clean_barometer_gust", {"baro_spike": 4.0}),
     # Same rejection on the standby core: informational only.
     Scenario(
         "standby_ekf_core_strains",
