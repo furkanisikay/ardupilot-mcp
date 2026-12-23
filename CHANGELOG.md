@@ -445,6 +445,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `power`: with no failsafe voltage configured, a pack that sagged below the estimated critical level and then held a healthy voltage
+  for the rest of the flight is a warning about its discharge rating, no longer a CRITICAL "reached critical voltage".
 - RATE of old firmware (ArduPlane before 3.7, Copter before 3.4) is in centidegrees per second and is now read as such; a slow
   turn of 8 deg/s used to look like a spin of 800.
 - The firmware's thrust-loss message while the pilot's emergency stop holds the motors is no longer a thrust loss.

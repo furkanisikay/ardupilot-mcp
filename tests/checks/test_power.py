@@ -538,3 +538,23 @@ def test_a_pack_that_gives_way_under_load_does_not_wait_for_the_failsafe_timer()
 
     assert [f.severity for f in crit(3.0)] == [Severity.CRITICAL]
     assert crit(1.0) == [] and crit(3.0, amps=0.0) == []  # a glitch; an unplugged pack
+
+
+def _sagged(after_v: float, *, params=None):
+    """3S: 20 s at 12.3 V, a 12 s climb at 9.4 V and 25 A, then 40 s of cruise at ``after_v``."""
+    volt = [12.3] * 200 + [9.4] * 120 + [after_v] * 400
+    findings = PowerCheck().run(
+        _flown(volt, [5.0] * 200 + [25.0] * 120 + [6.0] * 400, kind="plane", params=params)
+    )
+    return [(f.severity, f.title) for f in findings if "critical voltage" in f.title]
+
+
+def test_a_sag_the_pack_recovers_from_is_a_warning_when_the_level_is_estimated():
+    # 82633_0: 9.3 V for 13 s in the climb, then 3.75 V per cell to the end of the flight 138 s later.
+    assert _sagged(11.4) == [(Severity.WARN, "Battery sagged below the critical voltage under load")]
+
+
+def test_a_pack_that_stays_low_or_a_configured_level_is_still_critical():
+    critical = [(Severity.CRITICAL, "Battery reached critical voltage")]
+    assert _sagged(10.2) == critical  # 3.4 V per cell: never back above the low level
+    assert _sagged(11.4, params={"BATT_LOW_VOLT": 10.5, "BATT_CRT_VOLT": 9.9}) == critical

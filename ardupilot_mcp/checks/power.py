@@ -56,6 +56,11 @@ FS_VOLTSRC_RESTING = 1
 # Design choice: a run below a threshold at the end of an armed period counts only when it
 # lasts at least this long, so the last sample or two of a crash's current spike does not.
 END_RUN_MIN_S = 1.0
+# Design choice: where no failsafe voltage is configured and the critical level is only estimated from the cell count,
+# a pack that later in the same flight stays above the low level for this long was sagging under load, not empty: a
+# warning. The forum logs with an estimated critical: 82633_0 (35 s), 101251_0 (33 s) and 82633_1 (11 s) flew on for
+# 138-399 s; 25581_0, 145846_0 and 30619_0 never came back.
+RECOVERED_S = 10.0
 # A pack that gives way outright takes the vehicle down before the failsafe's timer runs out. Design choice: below
 # COLLAPSE_CELL_V per cell for COLLAPSE_S while it still delivers COLLAPSE_A, so not an unplugged or misread pack
 # (57299_0: 1.6 V per cell; no other forum log but 140954_0, whose pack gave out too).
@@ -441,6 +446,34 @@ class PowerCheck(Check):
             )
             per_cell = meta.least_cell_voltage(deepest, safe_max(all_volts), log.params)
             healthy = per_cell is not None and per_cell > PER_CELL_LOW_V
+            recovered = 0.0
+            if not healthy and source.startswith("derived") and low is not None and held_run(float(crt)):
+                for a, b in segments:
+                    later = (times >= max(a, t_at_min)) & (times <= b)
+                    runs = intervals_above(times[later], volts[later], float(low), min_duration_s=RECOVERED_S)
+                    recovered = max([recovered, *(r.duration_s for r in runs)])
+            if recovered:
+                return [
+                    make_finding(
+                        self.id,
+                        Severity.WARN,
+                        "Battery sagged below the critical voltage under load",
+                        f"{what} fell to {vmin:.2f} V under load, below the critical-voltage level ({crt:.2f} V, {source}), then "
+                        f"came back above {low:.2f} V and stayed there for {recovered:.0f} s of the same flight. The pack was "
+                        "not empty: it cannot hold its voltage at that current.",
+                        recommendation="Use a pack with a higher discharge rating or more capacity, warm it before the flight, and "
+                        "check the resistance of its cells and connectors. Set BATT_LOW_VOLT and BATT_CRT_VOLT for this pack; "
+                        "BATT_FS_VOLTSRC 1 makes the failsafe judge the sag-compensated voltage.",
+                        time_start_s=t_start,
+                        time_end_s=t_at_min,
+                        message_types=[src],
+                        samples={
+                            "min_volt": round(vmin, 2),
+                            "crit_volt": round(float(crt), 2),
+                            "recovered_s": round(recovered, 1),
+                        },
+                    )
+                ]
             return [
                 make_finding(
                     self.id,
