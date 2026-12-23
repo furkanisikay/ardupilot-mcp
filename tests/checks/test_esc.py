@@ -201,6 +201,24 @@ def test_a_forward_motor_that_drew_its_current_again_had_not_failed():
         assert f.severity == Severity.CRITICAL and "drew its current again" not in f.explanation
 
 
+def test_a_motor_that_came_back_once_and_then_stopped_for_good_is_critical():
+    curr = [50.0] * 600 + [5.0] * 100 + [45.0] * 200 + [5.0] * 400
+    n = len(curr)
+    alt = [200.0] * 600 + [200.0 - 0.3 * k for k in range(100)] + [170.0] * 200
+    alt += [170.0 - 0.4 * k for k in range(400)]
+    msgs = {
+        "MODE": [{"TimeUS": 0, "ModeNum": 10}],
+        "BAT": build_series(0.0, 10.0, Volt=[15.0] * n, Curr=curr),
+        "CTUN": build_series(0.0, 10.0, ThO=[90.0] * n),
+        "BARO": build_series(0.0, 10.0, Alt=alt),
+        "GPS": build_series(0.0, 10.0, Spd=[18.0] * n),
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    (f,) = EscCheck().run(make_flight_log(msgs, vehicle_type="ArduPlane", vehicle_kind="plane"))
+    assert f.severity == Severity.CRITICAL and f.evidence.time_start_s == 90.0
+
+
 def test_a_low_current_that_is_not_a_stopped_forward_motor():
     assert not EscCheck().run(_forward_log(throttle=10.0))  # the throttle was cut
     assert not EscCheck().run(_forward_log(cut_a=25.0))  # half the current: a dive or a lighter load

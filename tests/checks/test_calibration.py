@@ -647,7 +647,10 @@ def _circles(factor=1.0, *, wind=(4.0, -3.0), seconds=240, turning=True, density
 def test_an_airspeed_sensor_off_by_a_constant_factor_is_a_warning():
     [f] = _circles(0.85)  # 120562_0
     assert f.severity == Severity.WARN and f.title == "Airspeed sensor 1 reads about 15% too low"
-    assert "asks for about 2.77" in (f.recommendation or "") and "did not use this sensor" in f.explanation
+    assert (
+        "asks for about 2.77" in (f.recommendation or "")
+        and "not the airspeed the autopilot flew by" in f.explanation
+    )
     [f] = _circles(1.25, ARSPD_USE=1.0)  # 139620_0
     assert f.title.endswith("25% too high") and "flew by this reading" in f.explanation
 
@@ -774,7 +777,7 @@ def test_a_roll_that_grows_with_the_ailerons_held_against_it_is_critical():
 
 def test_small_ailerons_at_speed_are_all_the_autopilot_may_give():
     [f] = _runaway(110, aileron=1500, speed=35.0, scaler=0.36)  # 122950_0: 30% of the travel at 37 m/s
-    assert "of what the speed scaler, AETR.SS 0.36, leaves them" in f.explanation
+    assert "2.8 times SCALING_SPEED by AETR.SS, the same travel gives 8 times the force" in f.explanation
     assert _runaway(110, aileron=1500, scaler=1.0) == []
     assert _runaway(110, aileron=1500) == []  # no scaler logged
     # 122289_0, 123223_0: at a scaler of 0.1 the first tenth is all they may give, before the roll has grown.
@@ -842,3 +845,113 @@ def test_a_helicopter_that_hovers_off_its_target_angle():
     assert not found(speed=8.0)  # forward flight
     assert not found(height=0.2) and not found(seconds=15)
     assert not found(kind="copter")
+
+
+# -- faults these rules must not make up ----------------------------------------------
+
+
+def test_a_nose_lifted_by_hand_on_the_ground_is_no_reversed_elevator():
+    def found(alt, mode=5):
+        q = np.concatenate([np.zeros(500), np.linspace(20, 60, 45), np.linspace(60, 0, 55)])
+        n, zero = q.size, np.zeros(q.size)
+        elev = np.where((q > 0) & (np.arange(n) < 548), -4500, 0)
+        msgs = {
+            "AETR": build_series(0.0, 50.0, Ail=zero, Elev=elev, Rudd=zero),
+            "IMU": build_series(0.0, 50.0, GyrX=zero, GyrY=np.radians(q), GyrZ=zero),
+            "ATT": build_series(0.0, 50.0, Roll=zero, DesRoll=zero, Pitch=np.cumsum(q) / 50, DesPitch=zero),
+            "BARO": build_series(
+                0.0, 10.0, Alt=[0.0] * 10 + [alt + 0.1 * (i % 2) for i in range(n // 5 - 10)]
+            ),
+            "GPS": build_series(0.0, 5.0, Spd=[0.1 if alt < 1 else 15.0] * (n // 10)),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        }
+        log = make_flight_log(msgs, vehicle_kind="plane")
+        return [f for f in CalibrationCheck().run(log) if f.title == NOSE_RISES_TITLE]
+
+    assert found(0.0) == []  # the ground test the finding itself asks for
+    (f,) = found(50.0, mode=0)
+    assert "autopilot held" not in f.explanation  # in MANUAL the pilot holds it
+
+
+def test_an_airspeed_tube_that_reads_fast_does_not_turn_a_stall_into_an_elevator_fault():
+    def found(ground, wind=-1.0):
+        q = np.concatenate([np.zeros(500), np.full(75, -20.0), np.zeros(25)])
+        n, zero = q.size, np.zeros(q.size)
+        msgs = {
+            "AETR": build_series(0.0, 50.0, Ail=zero, Elev=np.where(q != 0, 4500, 0), Rudd=zero),
+            "IMU": build_series(0.0, 50.0, GyrX=zero, GyrY=np.radians(q), GyrZ=zero),
+            "ATT": build_series(
+                0.0, 50.0, Roll=zero, DesRoll=zero, Pitch=np.cumsum(q) / 50, DesPitch=zero + 10
+            ),
+            "GPS": build_series(0.0, 5.0, Spd=[ground] * (n // 10), GCrs=[0.0] * (n // 10)),
+            "ARSP": build_series(0.0, 10.0, Airspeed=[30.0] * (n // 5)),
+            "XKF2": build_series(0.0, 10.0, VWN=[wind] * (n // 5), VWE=[0.0] * (n // 5)),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "MODE": [{"TimeUS": 0, "ModeNum": 5}],
+        }
+        params = {"AIRSPEED_MIN": 12.0, "ARSPD_TYPE": 1, "ARSPD_USE": 1}
+        log = make_flight_log(msgs, params=params, vehicle_kind="plane")
+        return [f.severity for f in CalibrationCheck().run(log) if f.title == NOSE_FALLS_TITLE]
+
+    assert found(9.0) == []  # 10 m/s through the air: a stall
+    assert found(29.0) == [Severity.CRITICAL]
+    assert found(29.0, wind=0.0) == []  # no wind estimate: nothing backs the sensor
+
+
+def _airspeed_log(factor, *, baro=None, second=None, **params):
+    """Circles at 18 m/s without CTUN.E2T (before Plane 4.1); ``second`` is the factor of a second sensor."""
+    n = 240 * 5
+    yaw = np.arange(n) * 0.06
+    north, east = 18 * np.cos(yaw) + 4, 18 * np.sin(yaw) - 3
+    zero = np.zeros(n)
+    arsp = build_series(0.0, 5.0, Airspeed=np.full(n, 18.0 * factor))
+    if second is not None:
+        other = build_series(0.0, 5.0, Airspeed=np.full(n, 18.0 * second))
+        pairs = zip(arsp, other, strict=True)
+        arsp = [{**r, "I": i, "Pri": params.get("ARSPD_PRIMARY", 0)} for p in pairs for i, r in enumerate(p)]
+    msgs = {
+        "ARSP": arsp,
+        "GPS": build_series(
+            0.0, 5.0, Spd=np.hypot(north, east), GCrs=np.degrees(np.arctan2(east, north)) % 360
+        ),
+        "ATT": build_series(0.0, 5.0, Roll=zero, DesRoll=zero, Pitch=zero, Yaw=np.degrees(yaw) % 360),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "STAT": build_series(0.0, 1.0, isFlying=[1] * 240, Armed=[1] * 240),
+    }
+    if baro:
+        press, temp = baro
+        msgs["BARO"] = build_series(0.0, 5.0, Alt=zero, Press=zero + press, GndTemp=zero + temp)
+    log = make_flight_log(msgs, params={"ARSPD_RATIO": 2.0, **params}, vehicle_kind="plane")
+    return [f for f in CalibrationCheck().run(log) if f.title.startswith("Airspeed sensor")]
+
+
+def test_thin_air_is_taken_from_the_barometer_when_the_log_has_no_density_ratio():
+    # 75000 Pa and 25 deg C: true airspeed is 1.183 times the indicated one.
+    assert _airspeed_log(1 / 1.183, baro=(75000.0, 25.0)) == []
+    assert _airspeed_log(1 / 1.183) == []  # neither ratio nor barometer: nothing to judge by
+    (f,) = _airspeed_log(0.8, baro=(101325.0, 15.0))
+    assert f.title == "Airspeed sensor 1 reads about 20% too low"
+
+
+def test_only_the_primary_airspeed_sensor_in_use_was_flown_by():
+    sea = (101325.0, 15.0)
+    both = {"ARSPD_USE": 1, "ARSPD2_USE": 1}
+    (f,) = _airspeed_log(1.0, second=0.8, baro=sea, **both)
+    assert f.title.startswith("Airspeed sensor 2") and "flew by this reading" not in f.explanation
+    (f,) = _airspeed_log(1.0, second=0.8, baro=sea, ARSPD_PRIMARY=1, **both)
+    assert "flew by this reading" in f.explanation
+    (f,) = _airspeed_log(0.8, baro=sea, ARSPD_USE=2)  # only used at zero throttle
+    assert "flew by this reading" not in f.explanation
+
+
+def test_a_helicopter_without_a_speed_is_not_known_to_hover():
+    n = 600
+    zero = np.zeros(n)
+    msgs = {
+        "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero, DesPitch=zero - 15, Pitch=zero - 10),
+        "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [10.0] * (n - 10)),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    log = make_flight_log(msgs, vehicle_kind="heli")
+    assert not [f for f in CalibrationCheck().run(log) if f.title.startswith("Constant ")]

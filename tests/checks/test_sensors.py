@@ -291,4 +291,31 @@ def test_an_accelerometer_that_does_not_average_one_g_in_flight():
     assert not found(EK3_ACC_BIAS_LIM=2.8)
     assert not found(height=0.3)  # it stands on the ground
     assert not found(seconds=25)  # too short to judge
-    assert not found(roll=40.0)
+
+
+def test_an_acrobatic_flight_averages_one_g_only_over_all_its_attitudes():
+    az, roll = [], []
+    for i in range(60 * 25):  # 4 s: 2.5 g upwards level, 0.5 g on its back, then a hover
+        phase = i / 25 % 4
+        az.append(-9.80665 * (2.5 if phase < 1 else 0.5 if phase < 2 else 1.0))
+        roll.append(180.0 if 1 <= phase < 2 else 0.0)
+    n = len(az)
+    msgs = {
+        "IMU": build_series(0.0, 25.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=az),
+        "ATT": build_series(0.0, 25.0, Roll=roll, Pitch=[0.0] * n),
+        "BARO": build_series(0.0, 25.0, Alt=[0.0] + [30.0] * (n - 1)),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    found = SensorsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+    assert not [f for f in found if f.title.startswith("Accelerometer")]
+
+
+def test_a_log_that_never_armed_with_one_imu_still_gets_its_sensor_findings():
+    n = 200
+    msgs = {
+        "IMU": build_series(0.0, 10.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=[-9.8] * n),
+        "ATT": build_series(0.0, 10.0, Roll=[0.0] * n, Pitch=[0.0] * n),
+        "BARO": build_series(0.0, 10.0, Alt=[0.1 * (i % 2) for i in range(n)]),
+    }
+    log = make_flight_log(msgs, params={"RNGFND1_TYPE": 10}, vehicle_kind="copter")
+    assert [f.title for f in SensorsCheck().run(log)] == ["Rangefinder configured but no data logged"]

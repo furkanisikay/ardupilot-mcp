@@ -719,7 +719,7 @@ def test_a_fix_that_came_back_a_minute_before_the_end_did_not_end_the_flight():
     assert found(100, reason=6) == {Severity.CRITICAL}  # the EKF failsafe landed it
 
 
-def _lost_fix(mode, *, err_s=None, back=False, kind="copter"):
+def _lost_fix(mode, *, err_s=None, back=False, kind="copter", params=None):
     """60 s in the air; the fix and the satellites are gone from 20 s on (forum log 144835_1)."""
     msgs = {
         "EV": [{"TimeUS": 0, "Id": 10}],
@@ -732,7 +732,7 @@ def _lost_fix(mode, *, err_s=None, back=False, kind="copter"):
         msgs["MODE"] = [{"TimeUS": 0, "ModeNum": mode}, {"TimeUS": 40_000_000, "ModeNum": 5}]
     if err_s is not None:
         msgs["ERR"] = [{"TimeUS": int(err_s * 1e6), "Subsys": 17, "ECode": 1}]
-    log = make_flight_log(msgs, vehicle_kind=kind)
+    log = make_flight_log(msgs, vehicle_kind=kind, params=params)
     return {
         f.severity for f in GpsCheck().run(log) if "lost 3D fix" in f.title or "satellite count" in f.title
     }
@@ -745,6 +745,9 @@ def test_a_lost_fix_in_modes_that_use_no_position_is_a_warning():
 
 def test_a_lost_fix_the_flight_depended_on_stays_critical():
     assert _lost_fix(5) == {Severity.CRITICAL}  # LOITER
+    assert _lost_fix(2, params={"EK3_SRC1_POSZ": 3}) == {Severity.CRITICAL}  # AltHold on the GPS height
+    assert _lost_fix(2, params={"EK2_ALT_SOURCE": 2}) == {Severity.CRITICAL}
+    assert _lost_fix(2, params={"EK3_SRC1_POSZ": 1}) == {Severity.WARN}
     assert _lost_fix(9) == {Severity.CRITICAL}  # LAND holds its place when it has one
     assert _lost_fix(2, back=True) == {Severity.CRITICAL}  # part of the loss was flown in LOITER
     assert _lost_fix(2, err_s=22.0) == {Severity.CRITICAL}  # 113381_0: the EKF failsafe acted

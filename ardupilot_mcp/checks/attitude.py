@@ -629,6 +629,8 @@ class AttitudeTrackingCheck(Check):
         """
         slowest = log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN")
         tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+        # A headwind takes nothing from the air over the surfaces.
+        speed = np.fmax(speed, _plane_speed(log, tg)[0])
         tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
         t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
         if not slowest or not tg.size or not tb.size:
@@ -2609,13 +2611,15 @@ def vtol_motors_on(log: FlightLog, times: np.ndarray) -> np.ndarray:
     return on
 
 
-def _plane_speed(log: FlightLog, times: np.ndarray) -> tuple[np.ndarray, str, list[str]]:
+def _plane_speed(
+    log: FlightLog, times: np.ndarray, *, use_sensor: bool = True
+) -> tuple[np.ndarray, str, list[str]]:
     """(airspeed at ``times``, what it is, message types): the sensor when it is in use, else GPS less wind.
 
     CTUN.As is not used: without a sensor it is an estimate that one forum log holds at 0 in flight (146120_0).
     """
     sensor = log.params.get("ARSPD_TYPE", 0) > 0 and log.params.get("ARSPD_USE", 0) == 1
-    if sensor and log.has("ARSP"):
+    if use_sensor and sensor and log.has("ARSP"):
         measured = _held(log, "ARSP", "Airspeed", times, min(log.instances("ARSP"), default=None))
         if np.isfinite(measured).any():
             return measured, "the airspeed sensor's (ARSP.Airspeed)", ["ARSP"]
