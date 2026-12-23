@@ -29,6 +29,7 @@ from .ardupilot_meta import ERR_EKF_PRIMARY, err_subsystem_name, ev_name, mode_n
 from .checks.attitude import NOISE_TITLE, SLOW_RATE_TITLE, SLUGGISH_TITLE, flew_on_level
 from .checks.firmware import FAILSAFE_REASONS, verdict_for
 from .checks.gps import FIX_3D
+from .checks.power import VCC_UNSTABLE_TITLE
 from .flight_log import FlightLog
 from .model import Finding, IncidentTimeline, Severity, TimelineEvent
 
@@ -135,6 +136,7 @@ _CONDITION_TITLES = (
     NOISE_TITLE,
     SLUGGISH_TITLE,
     SLOW_RATE_TITLE,
+    VCC_UNSTABLE_TITLE,
     "Overpowered: hovers at",
     "Underpowered: hovers at",
 )

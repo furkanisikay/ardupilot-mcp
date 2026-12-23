@@ -180,6 +180,17 @@ def test_compass_rejected_alone_is_a_warning():
     assert "never acts on the compass alone" in f[0].explanation
 
 
+def test_a_compass_ratio_under_the_rejection_line_is_a_note():
+    # Forum log 107807_4 peaks at 0.82: the EKF used every reading. Velocity at 0.9 counts for the firmware's EKF check.
+    n = 50
+    near = [0.2] * 10 + [0.9] * 30 + [0.2] * 10
+    recs = build_series(0.0, 10.0, SV=near, SP=[0.2] * n, SH=[0.1] * n, SM=near)
+    found = {f.title: f for f in EKFCheck().run(_xkf4(recs))}
+    assert found["EKF magnetometer variance (SM)"].severity == Severity.INFO
+    assert "used every compass reading" in found["EKF magnetometer variance (SM)"].explanation
+    assert found["EKF velocity variance (SV)"].severity == Severity.WARN
+
+
 def test_compass_rejected_with_velocity_stays_critical():
     n = 50
     sm = [0.2] * 10 + [1.6] * 30 + [0.2] * 10

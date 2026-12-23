@@ -42,6 +42,7 @@ import re
 
 import numpy as np
 
+from ..ardupilot_meta import COPTER_MODES
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -782,14 +783,29 @@ class GpsCheck(Check):
         achieved = np.flatnonzero(status >= FIX_3D)
         if achieved.size == 0:
             # Never reached a 3D fix at all.
+            from .sensors import GPS_MODES  # local: the import order is the order of the checks
+
             worst = safe_max(status) or 0.0
+            # A copter flight in none of the modes that need a position does not use the GPS.
+            needs_gps = {num for num, name in COPTER_MODES.items() if name in GPS_MODES}
+            unused = (
+                log.meta.vehicle_kind in ("copter", "heli")
+                and bool(log.get("MODE"))
+                and not log.mode_mask(times, needs_gps).any()
+            )
             return make_finding(
                 self.id,
-                Severity.WARN,
+                Severity.INFO if unused else Severity.WARN,
                 f"{label} never achieved a 3D fix",
                 f"{label} Status never reached {FIX_3D} (3D fix) in the flight ({status.size} samples); "
                 f"the best fix type seen was {int(worst)}. Without a 3D fix the GPS cannot "
-                "supply usable position to the EKF.",
+                "supply usable position to the EKF."
+                + (
+                    " No mode of this flight uses a position, so the flight itself did not depend on it; Loiter, RTL and "
+                    "Auto are refused until there is a fix."
+                    if unused
+                    else ""
+                ),
                 recommendation="Check antenna placement and interference; allow more time/clear sky to acquire a fix before flying.",
                 time_start_s=float(times[0]) if times.size else None,
                 time_end_s=float(times[-1]) if times.size else None,

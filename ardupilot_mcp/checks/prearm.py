@@ -73,6 +73,16 @@ ROUTINE_TOKENS: tuple[str, ...] = (
     "gps 2:",
 )
 
+# Refusals that report what the operator set on the ground: the safety button, the stop and disarm switches, the
+# transmitter or ground station switched off, a mode the vehicle cannot arm in. AP_Arming runs its checks only while
+# disarmed, so one that first comes after the last flight tells how the vehicle was put away and nothing about that flight.
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Arming/AP_Arming.cpp
+_PUT_AWAY = re.compile(
+    r"arm: *(hardware safety switch|motors? emergency stopped|disarm switch on|(radio|gcs) failsafe on|"
+    r"throttle below failsafe|.*mode not armable)",
+    re.IGNORECASE,
+)
+
 # Maximum number of findings emitted; if more distinct notable lines exist we
 # emit this many and note the overflow on the last finding.
 MAX_FINDINGS = 6
@@ -147,7 +157,14 @@ class StartupMessagesCheck(Check):
         for idx, (text, ts, sev) in enumerate(capped):
             label = self._label(text)
             cleared = _cleared_by(text, ts, arms, log)
-            if cleared is not None:
+            put_away = (
+                cleared is None
+                and ts is not None
+                and bool(arms)
+                and max(arms) < ts
+                and bool(_PUT_AWAY.search(text))
+            )
+            if cleared is not None or put_away:
                 sev = Severity.INFO
             kind = "warning" if sev is Severity.WARN else "note"
             airborne = log.flying_mask(np.array([ts])) if ts is not None else None
@@ -162,6 +179,9 @@ class StartupMessagesCheck(Check):
                 ", and the firmware arms only once every check it runs "
                 "passes, so the condition had cleared; it says nothing about the flight that followed."
                 if cleared is not None
+                else "It first came after the last flight in this log and reports a switch, a link or a mode as the vehicle "
+                "stood on the ground; it says nothing about the flight before it."
+                if put_away
                 else "It came in flight: look at what the vehicle did then."
                 if in_flight
                 else "This is a status note the autopilot emitted; usually informational "

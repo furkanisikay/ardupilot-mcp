@@ -1189,6 +1189,17 @@ All notable changes to this project are documented here. The format is based on
   listed before the spin, also when it was recognised seconds later (forum logs 98067, 88144).
 - Report order: a sustained yaw tracking error (over 15 degrees) comes after the other warnings, as a heading that slipped already did. The
   motor mixer gives the heading up first, and in 106 labelled forum logs with either warning neither was the cause (forum logs 103076, 47306).
+- **Fewer warnings about things the flight did not feel**:
+  - `calibration`: compass offsets are a warning above the limit the firmware arms with (COMPASS_OFFS_MAX, 1800 mGauss since 4.0, or 600 where
+    the parameter does not exist) and a note between 600 and that limit (forum logs 116994, 133248).
+  - `ekf`: a compass test ratio that peaks between 0.8 and 1.0 is a note, as the EKF used every reading. Velocity, position and height stay
+    warnings in that band (forum log 107807).
+  - `gps` (Copter, heli): "never achieved a 3D fix" is a note when no mode of the flight uses a position (forum log 79441).
+  - `prearm`: an arming refusal that first comes after the last flight and names the safety switch, an emergency stop or disarm switch, a lost
+    radio or ground station, or a mode that cannot arm is a note. Refusals about a sensor or the battery stay warnings (forum log 126100).
+- A warning that repeats (the same ERR record, another logging gap) is one finding with the time of each repeat (forum log 65365).
+- `power`: an unstable board supply is dated at its lowest point instead of at arming, so it no longer opens a report about something that
+  came before it (forum log 110081).
 - Five limits that sat right at the values of the one log they came from now lie midway to the nearest other forum log, so that a milder case
   of the same fault is found too: toilet bowling from 1.6 turns (was 2; adds forum log 134514, a faulty compass), a mirrored plane attitude
   from 80% of the turns (90%), an elevator held 45% to one side (50%), no lift-off within 0.9 m of height (0.7 m), and a swinging velocity

@@ -67,6 +67,21 @@ def test_large_primary_offset_warns():
     assert f.evidence.samples["compass1_offset_mag"] > LARGE_OFFSET_MGAUSS
 
 
+def test_offsets_the_firmware_arms_with_are_a_note():
+    # Forum log 116994_0: 682 mGauss under COMPASS_OFFS_MAX 1800. Forum log 133248_0: 2923 mGauss is over it.
+    def severity(ofs, limit):
+        (f,) = _run(
+            {"COMPASS_OFS_X": ofs, "COMPASS_OFS_Y": 0.0, "COMPASS_OFS_Z": 0.0, "COMPASS_OFFS_MAX": limit}
+        )
+        assert "offsets are large" in f.title
+        return f.severity
+
+    assert severity(682.0, 1800.0) == Severity.INFO
+    assert severity(2923.0, 1800.0) == Severity.WARN
+    assert severity(1092.0, 850.0) == Severity.WARN  # 88482_0
+    assert severity(2500.0, 3000.0) == Severity.WARN  # a limit raised by hand
+
+
 def test_very_large_offset_stays_warn():
     # magnitude > 900 -> still WARN (no separate critical band).
     findings = _run(

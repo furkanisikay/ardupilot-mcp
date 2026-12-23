@@ -21,6 +21,9 @@ This pass merges echoes into the finding that measured the event:
   fall within ``MERGE_SLACK_S`` of it (one failsafe, logged as ERR + MODE): the firmware's own
   message if there is one, as it names more than the ERR record, else the first.
 
+* Once the findings are linked, a warning that repeats with the same title, the same explanation by
+  another finding and the same side of the impact joins its first occurrence (``join_repeats``).
+
 Nothing is dropped: every absorbed finding is named in ``related`` with its time.
 """
 
@@ -244,3 +247,29 @@ def merge_duplicates(findings: list[Finding], params: dict[str, float] | None = 
         if _window(e) is not None:
             echo_hosts.setdefault(t, []).append(e)
     return [f for f in findings if id(f) not in absorbed]
+
+
+def join_repeats(findings: list[Finding]) -> list[Finding]:
+    """Findings with each repeated warning (the same ERR record again, another logging gap) joined to its first one."""
+    seen: dict[tuple, list[Finding]] = {}
+    out: list[Finding] = []
+    for f in findings:
+        if f.severity == Severity.WARN and f.evidence.time_start_s is not None:
+            same = seen.setdefault((f.check_id, f.title, f.after_impact, tuple(f.explained_by)), [])
+            same.append(f)
+            if len(same) > 1:
+                continue
+        out.append(f)
+    for host, *repeats in seen.values():
+        if not repeats:
+            continue
+        repeats.sort(key=lambda f: f.evidence.time_start_s or 0.0)
+        for f in repeats:
+            host.related.append(f"{f.check_id}: {f.title} at t={f.evidence.time_start_s:.1f}s")
+            host.related.extend(f.related)
+        last = repeats[-1].evidence
+        host.evidence.time_end_s = last.time_end_s or last.time_start_s
+        host.explanation += (
+            f" It came {len(repeats) + 1} times in all, the last at t={last.time_start_s:.1f}s."
+        )
+    return out

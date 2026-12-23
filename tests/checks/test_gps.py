@@ -475,6 +475,22 @@ def test_a_fix_loss_outside_the_switch_window_stays_critical():
     assert "GPS Disable switch" in fix[0].explanation
 
 
+def test_no_fix_matters_only_to_a_mode_that_uses_a_position():
+    # Forum log 79441_0 flew in Stabilize with no fix; 145616_0 flew in Loiter.
+    recs = build_series(0.0, 5.0, Status=[1] * 50, NSats=[0] * 50, HDop=[99.99] * 50)
+    for kind, mode, severity in (
+        ("copter", 0, Severity.INFO),
+        ("copter", 5, Severity.WARN),
+        ("plane", 0, Severity.WARN),
+    ):
+        msgs = {
+            "GPS": recs,
+            "MODE": [{"TimeUS": 0, "Mode": 0, "ModeNum": 0}, {"TimeUS": 5_000_000, "ModeNum": mode}],
+        }
+        (f,) = GpsCheck().run(make_flight_log(msgs, vehicle_kind=kind))
+        assert f.title == "GPS never achieved a 3D fix" and f.severity == severity
+
+
 def test_no_fix_on_a_vehicle_navigating_on_optical_flow_is_info():
     # Indoors on optical flow: the EKF said it fused flow, so the absent GPS fix was not the
     # position source the flight relied on.
