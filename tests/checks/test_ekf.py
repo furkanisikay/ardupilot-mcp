@@ -188,6 +188,16 @@ def test_compass_rejected_with_velocity_stays_critical():
     assert [x.severity for x in f] == [Severity.CRITICAL]
 
 
+def test_compass_rejection_with_a_velocity_blip_is_a_warning():
+    # Forum log 143268: 95 s of compass rejection; velocity joined it only for 0.6 s, as the motors cut out.
+    n = 50
+    for joint, severity in ((6, Severity.WARN), (12, Severity.CRITICAL)):
+        sv = [0.1] * (40 - joint) + [1.4] * joint + [0.1] * 10
+        recs = build_series(0.0, 10.0, SV=sv, SP=[0.1] * n, SH=[0.1] * n, SM=[0.2] * 5 + [9.0] * 45)
+        f = [x for x in EKFCheck().run(_xkf4(recs)) if "SM" in x.title]
+        assert [x.severity for x in f] == [severity]
+
+
 def _spin_up(shift, climb, velz=0.0, idle_s=5.0):
     """Disarmed-still, motors on at 10 s, takeoff idle_s later; the EKF climbs on the ground."""
     n, lift = 300, 10.0 + idle_s

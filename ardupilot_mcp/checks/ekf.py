@@ -18,8 +18,8 @@ estimator on the bench or after a crash is not navigating anything):
   > 1.0 for 1 s or more -> CRITICAL (sensor was being rejected, as long as the
                                      firmware's own EKF failsafe waits)
   > 1.0 briefly, > 0.8  -> WARN     (variance high, approaching or touching rejection)
-A compass (SM) rejection while velocity and position stay under FS_EKF_THRESH is a WARN:
-the firmware's EKF check never acts on the compass alone (ekf_over_threshold).
+A compass (SM) rejection is a WARN unless velocity or position are bad with it for long enough
+to trip the firmware's EKF check, which never acts on the compass alone (ekf_over_threshold).
 We prefer XKF4 and fall back to NKF4; if neither is present the check is a no-op.
 
 Cores: EKF3 runs one core ("lane") per IMU and logs them all under XKF4, told
@@ -306,18 +306,23 @@ FS_EKF_THRESH_DEFAULT = 0.8
 
 
 def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, primary: np.ndarray) -> None:
-    """CRITICAL -> WARN when the compass was rejected while velocity and position stayed trusted."""
+    """CRITICAL -> WARN when the firmware's own EKF check would not have acted on the rejection."""
     thresh = float(log.params.get("FS_EKF_THRESH", FS_EKF_THRESH_DEFAULT) or FS_EKF_THRESH_DEFAULT)
-    sm, sv, sp = cols["SM"], cols.get("SV"), cols.get("SP")
-    rejecting = primary & np.isfinite(sm) & (sm > CRIT_RATIO)
-    if sv is None or sp is None or not rejecting.any():
+    if not (np.isfinite(cols["SV"]).any() and np.isfinite(cols["SP"]).any()):
         return
-    others = (np.nan_to_num(sv[rejecting]) >= thresh) | (np.nan_to_num(sp[rejecting]) >= thresh)
-    if others.any():
+    sm, sv, sp = (np.nan_to_num(cols[k][primary]) for k in ("SM", "SV", "SP"))
+    over = (sm >= thresh) & ((sv >= thresh) | (sp >= thresh))  # the compass counts as one of the two
+    held = longest_run_above(times[primary], over.astype(float), 0.5)
+    if held >= CRIT_MIN_DURATION_S:
         return
     f.severity = Severity.WARN
+    stayed = (
+        f"passed FS_EKF_THRESH {thresh:.2f} with it for only {held:.1f} s"
+        if over.any()
+        else f"never passed FS_EKF_THRESH {thresh:.2f} with it"
+    )
     f.explanation += (
-        f" Velocity and position stayed trusted throughout (SV and SP under FS_EKF_THRESH {thresh:.2f}), and the "
-        "firmware's EKF check never acts on the compass alone, so navigation carried on from GPS and the "
-        "IMU: a compass problem to fix, not an estimator failure."
+        f" Velocity and position {stayed}, and the firmware's EKF check never acts on the compass alone nor in under "
+        f"{CRIT_MIN_DURATION_S:.0f} s, so navigation carried on from GPS and the IMU: a compass problem to fix, not an "
+        "estimator failure."
     )

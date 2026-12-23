@@ -39,7 +39,8 @@ MIN_SAMPLES = 10
 
 # The compass the EKF fuses: EKF3 announces it as "EKF3 IMU%u MAG%u initial/in-flight yaw alignment
 # complete" and "EKF3 IMU%u switching to compass %u" (magSelectIndex, the compass instance; Copter-4.6.3
-# libraries/AP_NavEKF3/AP_NavEKF3_MagFusion.cpp, AP_NavEKF3_Measurements.cpp).
+# libraries/AP_NavEKF3/AP_NavEKF3_MagFusion.cpp, AP_NavEKF3_Measurements.cpp). XKFS.MI logs the same index
+# all flight ("compass selection index", AP_NavEKF3/LogStructure.h), so it counts when no message was sent.
 EKF_MAG_RE = re.compile(r"EKF3 IMU\d+ (?:MAG(\d+) \S+ yaw alignment complete|switching to compass (\d+))")
 # CompassMot interference bands (% field change at full throttle): <30 acceptable,
 # 30-60 grey zone, >60 unacceptable.
@@ -91,7 +92,7 @@ class CompassCheck(Check):
                     f.severity = Severity.WARN
                     in_use = ", ".join(str(i + 1) for i in sorted(used))
                     f.explanation += (
-                        f" The EKF never used this compass in this log: its messages name only compass {in_use}. "
+                        f" The EKF never used this compass in this log: it selected only compass {in_use} (XKFS.MI, MSG). "
                         "It is a backup that would corrupt the heading if the EKF switched to it."
                     )
                 findings.append(f)
@@ -274,8 +275,10 @@ def _turn_back(v: np.ndarray, angle: np.ndarray) -> np.ndarray:
 
 
 def _ekf_compasses(log: FlightLog) -> set[int]:
-    """Compass instances (0-based) the EKF announced it fused; empty when it announced none."""
-    used: set[int] = set()
+    """Compass instances (0-based) the EKF selected in flight or announced it fused; empty when unknown."""
+    times, selected = log.series("XKFS", "MI")
+    flying = log.flying_mask(times)
+    used = {int(i) for i in np.unique(selected if flying is None else selected[flying])}
     for rec in log.get("MSG"):
         text = rec.get("Message")
         m = EKF_MAG_RE.search(text) if isinstance(text, str) else None
