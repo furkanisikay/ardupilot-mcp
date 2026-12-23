@@ -277,11 +277,11 @@ class PowerCheck(Check):
             self.id,
             Severity.WARN,
             "Battery voltage is not a measurement: the scale is far too large",
-            f"{name} is {mult:.0f}; a power module needs roughly 10 to 30. One millivolt of noise on the pin then reads as "
+            f"{name} is {mult:.0f}; ArduPilot's documentation gives 10.1 and 12.02 for common power modules. One millivolt of noise on the pin then reads as "
             f"{abs(mult) / 1000:.1f} V, so the logged voltage ({src}.Volt) says nothing about the pack and is not judged here. "
             "The voltage failsafe and the voltage compensation of the motor output work from the same number.",
             recommendation=f"Set {name} and {name.replace('MULT', 'PIN')} for your power module, then compare the reading with a "
-            "multimeter on the pack. A very large value usually comes from calibrating while the pin measured nothing.",
+            "multimeter on the pack.",
             # A property of the sensor, not an event: no time.
             message_types=[src, "PARM"],
             samples={"volt_mult": round(mult, 1)},

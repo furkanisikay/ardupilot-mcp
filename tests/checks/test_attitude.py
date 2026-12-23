@@ -1098,10 +1098,13 @@ def test_a_helicopter_that_follows_its_targets_late_is_sluggish():
     (f,) = _late_heli(0.25, 0.20, **gains)
     assert f.severity is Severity.WARN
     assert f.evidence.samples["roll_lag_s"] == 0.25 and f.evidence.samples["pitch_lag_s"] == 0.2
-    assert "about 0.22 s" in f.explanation and "ATC_RAT_RLL_FF: still the value" in f.explanation
+    assert "about 0.22 s" in f.explanation and "RLL_FF 0.15 (the firmware default), " in f.explanation
+    assert "PIT_FF 0.2, " in f.explanation and f.explanation.count("default") == 1
     assert "First ATC_RAT_RLL_FF and ATC_RAT_PIT_FF" in f.recommendation
-    (f,) = _late_heli(0.25, 0.25, ATC_RAT_RLL_VFF=0.06, ATC_RAT_PIT_VFF=0.06)  # Copter 3.4.6
-    assert "ATC_RAT_RLL_VFF 0.06" in f.explanation
+    (f,) = _late_heli(
+        0.25, 0.25, ATC_RAT_RLL_VFF=0.06, ATC_RAT_PIT_VFF=0.06, ATC_RAT_RLL_P=0.024
+    )  # Copter 3.4.6
+    assert "ATC_RAT_RLL_VFF 0.06" in f.explanation and "default" not in f.explanation
 
 
 def test_a_helicopter_that_tracks_well_or_shows_too_little_is_not_sluggish():

@@ -340,7 +340,8 @@ CORNER_SLOWED = 0.5
 LAG_WARN_S, LAG_HEALTHY_S, LAG_STEP_S, LAG_SCAN_S = 0.15, 0.10, 0.05, 1.0
 LAG_MIN_CORR, LAG_MIN_SD_DEG, LAG_MIN_S, LAG_GAP_S = 0.6, 2.0, 60.0, 0.5
 SLUGGISH_TITLE = "Sluggish roll and pitch: the helicopter follows its targets late"
-HELI_FF_START = 0.15  # AC_ATC_HELI_RATE_RP_FF, where the tuning guide starts too
+# AC_ATC_HELI_RATE_RP_*, the same from Copter 4.3 to 4.7. PARM.Default is no help: up to 4.6 it logs these as 0.
+HELI_RATE_DEFAULTS = {"FF": 0.15, "D": 0.001, "P": 0.024}
 # A copter whose lean target swings because its horizontal velocity loop does, while the attitude
 # follows that target. AC_PosControl builds the acceleration target as the velocity PID output plus
 # the path's feed-forward acceleration (update_xy_controller in Copter-4.6.3, NE_update_controller in
@@ -1721,11 +1722,11 @@ def _tracking_lag(log: FlightLog, axis: str, before: float) -> tuple[float, floa
     """(lag s, start, end) at which the attitude matches its target best in flight before a time, None if it cannot be told."""
     t, (want, got) = log.series_many("ATT", [f"Des{axis}", axis])
     flying = log.flying_mask(t)
-    if flying is None or not (flying := flying & (t < before)).any():
+    if flying is None or (flying := flying & (t < before)).sum() < 2:
         return None
     t, want, got = t[flying], want[flying], got[flying]
     grid = np.arange(t[0], t[-1], LAG_STEP_S)
-    ok = np.diff(t)[np.searchsorted(t, grid, side="right") - 1] <= LAG_GAP_S if t.size > 1 else grid > np.inf
+    ok = np.diff(t)[np.searchsorted(t[:-1], grid, side="right") - 1] <= LAG_GAP_S
     if ok.sum() * LAG_STEP_S < LAG_MIN_S:
         return None
     x, y = np.interp(grid, t, want), np.interp(grid, t, got)
@@ -1748,8 +1749,12 @@ def _sluggish_finding(log: FlightLog, check_id: str, lost: float | None) -> Find
         return None
     ff = [log.param_name(f"ATC_RAT_{a}_FF", f"ATC_RAT_{a}_VFF") for a in ("RLL", "PIT")]  # VFF in 3.4.6
     names = [*ff, *(f"ATC_RAT_{a}_{g}" for g in ("D", "P") for a in ("RLL", "PIT"))]
-    gains = [f"{n} {log.params[n]:.3g}" for n in names if n in log.params]
-    start = [n for n in ff if math.isclose(log.params.get(n, 0.0), HELI_FF_START, rel_tol=1e-5)]
+    known = HELI_RATE_DEFAULTS if ff[0] == "ATC_RAT_RLL_FF" else {}
+    gains = [
+        f"{n} {v:.3g}{' (the firmware default)' if math.isclose(v, known.get(n[12:], -1.0), rel_tol=1e-5) else ''}"
+        for n in names
+        if (v := log.params.get(n)) is not None
+    ]
     angle_p = log.params.get("ATC_ANG_RLL_P")
     return make_finding(
         check_id,
@@ -1758,13 +1763,11 @@ def _sluggish_finding(log: FlightLog, check_id: str, lost: float | None) -> Find
         f"In flight the roll follows its target {roll[0]:.2f} s late and the pitch {pitch[0]:.2f} s (ATT.DesRoll and Roll, DesPitch "
         f"and Pitch); helicopters that track well stay at {LAG_HEALTHY_S:.2f} s or less."
         + (
-            f" The angle loop alone would need about {1 / angle_p:.2f} s (1 / ATC_ANG_RLL_P), so the rate loop's feed-forward does "
-            "little of its work."
+            f" For comparison, the angle loop without any feed-forward would need about {1 / angle_p:.2f} s (1 / ATC_ANG_RLL_P)."
             if angle_p
             else ""
         )
-        + (f" The gains are {', '.join(gains)}." if gains else "")
-        + (f" {' and '.join(start)}: still the value the tuning starts from." if start else ""),
+        + (f" The gains are {', '.join(gains)}." if gains else ""),
         recommendation=f"Tune the rate loop in the order of ArduPilot's helicopter guide. First {ff[0]} and {ff[1]}: make "
         "sharp stick inputs in a Stabilize hover, compare RATE.RDes with RATE.R and RATE.PDes with RATE.P, and raise the gain "
         "while the actual rate is the smaller one. Then ATC_RAT_xxx_D and _P, and set ATC_RAT_xxx_I to the FF value. Before that, "
