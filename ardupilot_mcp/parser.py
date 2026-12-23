@@ -13,7 +13,10 @@ import contextlib
 import functools
 import io
 import math
+import mmap
 import os
+import threading
+from collections.abc import Iterator
 
 import numpy as np
 
@@ -37,12 +40,12 @@ def parse_bin(path: str) -> FlightLog:
     integrity_detail: str | None = None
     columns: dict[str, dict[str, np.ndarray]] | None = None
     messages: dict[str, list[dict]] | None = None
+    off_clock = 0
 
     # DFReader writes corruption warnings to stderr (it does not raise) during both
     # the initial index pass and message reads. Capture them so we can flag a
     # truncated/corrupt log instead of leaking noise to the console.
-    capture = io.StringIO()
-    with contextlib.redirect_stderr(capture):
+    with _captured_output() as capture:
         try:
             with _quiet_native_stderr():
                 reader = _open_reader(DFReader, path)
@@ -59,7 +62,7 @@ def parse_bin(path: str) -> FlightLog:
             # A partially written final record is dropped silently: it is what any
             # log looks like when the battery is unplugged after landing, so on its
             # own it says nothing (the integrity check judges "ended while armed").
-            columns, _cut = _decode_columns(reader)
+            columns, _cut, off_clock = _decode_columns(reader)
         except Exception:  # noqa: BLE001 - unusual layout: fall back to pymavlink's own decoding
             columns = None
             reader.rewind()
@@ -70,6 +73,13 @@ def parse_bin(path: str) -> FlightLog:
     integrity, integrity_detail = _assess_gaps(
         gap_bytes, gap_runs, tail_bytes, os.path.getsize(path), integrity, integrity_detail
     )
+    if off_clock:
+        note = (
+            f"{off_clock} record(s) carry a time that does not fit the records around them (corrupt data, or "
+            "blocks out of order or from another log); they were left out."
+        )
+        integrity_detail = f"{integrity_detail} Also: {note}" if integrity_detail else note
+        integrity = LogIntegrity.PARTIAL if integrity == LogIntegrity.OK else integrity
 
     log = FlightLog(
         messages=messages,
@@ -96,6 +106,19 @@ def parse_bin(path: str) -> FlightLog:
         # the notch advice pays, instead of every tool holding the raw batches in memory.
         log._batch_loader = functools.partial(_load_batches, path)
     return log
+
+
+# sys.stdout, sys.stderr and descriptor 2 belong to the whole process: two logs parsed at once would put back each
+# other's redirection, which leaves the server without stderr and books one log's corruption on the other.
+_OUTPUT_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _captured_output() -> Iterator[io.StringIO]:
+    """What pymavlink writes to stderr; what it prints (a line per record it cannot unpack) is dropped."""
+    capture = io.StringIO()
+    with _OUTPUT_LOCK, contextlib.redirect_stderr(capture), contextlib.redirect_stdout(io.StringIO()):
+        yield capture
 
 
 @contextlib.contextmanager
@@ -127,7 +150,7 @@ def _load_batches(path: str, log: FlightLog) -> list[ImuBatch]:
     """Re-open ``path`` and decode its batch-sampler captures for ``log``."""
     from pymavlink import DFReader
 
-    with contextlib.redirect_stderr(io.StringIO()):
+    with _captured_output():
         with _quiet_native_stderr():
             reader = _open_reader(DFReader, path)
         try:
@@ -150,8 +173,29 @@ def _close(reader) -> None:
         pass
 
 
+_FILL_BLOCK = 4096
+
+
+def _without_fill(data) -> tuple[np.ndarray, np.ndarray] | None:
+    """(``data`` without its long runs of one byte, number of each block kept), None when it has none.
+
+    A block goes only when the block before it is the same fill: no record is that long, so the indexer is
+    already stepping byte by byte there and finds the same records.
+    """
+    buf = np.frombuffer(data, dtype=np.uint8)
+    full = buf.size // _FILL_BLOCK
+    blocks = buf[: full * _FILL_BLOCK].reshape(full, _FILL_BLOCK)
+    fill = np.array([bool((b[:8] == b[0]).all() and (b == b[0]).all()) for b in blocks], dtype=bool)
+    same = np.zeros(full, dtype=bool)
+    same[1:] = fill[1:] & fill[:-1] & (blocks[1:, 0] == blocks[:-1, 0])
+    if not same.any():
+        return None
+    kept = np.flatnonzero(~same)
+    return np.concatenate([blocks[kept].reshape(-1), buf[full * _FILL_BLOCK :]]), np.append(kept, full)
+
+
 def _open_reader(DFReader, path: str):
-    """``DFReader_binary`` without its log-clock discovery.
+    """``DFReader_binary`` without its log-clock discovery, and quick over a file full of zeros.
 
     pymavlink looks for a GPS message to build a wall-clock time base; in a log with
     no GPS (indoor or optical-flow craft) that search decodes every message one by
@@ -160,8 +204,29 @@ def _open_reader(DFReader, path: str):
     """
 
     class _Reader(DFReader.DFReader_binary):
+        data_map: mmap.mmap | bytes
+        data_len: int
+
         def init_clock(self) -> None:
             self.clock = DFReader.DFReaderClock_usec()
+
+        def init_arrays_fast(self, progress_callback=None) -> None:
+            # The compiled indexer prints a line for every byte that is no record: 27 s for one forum log whose
+            # card was mostly zeros.
+            packed = _without_fill(self.data_map)
+            if packed is None:
+                super().init_arrays_fast(progress_callback)
+                return
+            whole, size = self.data_map, self.data_len
+            self.data_map, kept = packed[0].tobytes(), packed[1]
+            self.data_len = len(self.data_map)
+            try:
+                super().init_arrays_fast(progress_callback)
+            finally:
+                self.data_map, self.data_len = whole, size
+            for tid, found in enumerate(self.offsets):
+                offs = np.asarray(found, dtype=np.int64)
+                self.offsets[tid] = (kept[offs // _FILL_BLOCK] * _FILL_BLOCK + offs % _FILL_BLOCK).tolist()
 
     return _Reader(path)
 
@@ -191,19 +256,17 @@ _OLD_POSITION = {
 }
 # FMTU MultIds (log_Multipliers, AP_Logger/LogStructure.h and DataFlash/LogStructure.h of the tags above).
 _MULTIPLIERS = {"0": 1.0, "B": 0.01}
-# Bound the temporary (rows x bytes) gather index to ~32 MB per chunk.
-_GATHER_BYTES = 4_000_000
 
 
 def _gather(buf: np.ndarray, offs: np.ndarray, length: int, dtype: np.dtype) -> np.ndarray:
     """The records of ``length`` bytes at ``offs`` (header skipped), viewed as ``dtype``."""
-    body = np.arange(3, length, dtype=np.int64)
-    step = max(1, _GATHER_BYTES // max(1, body.size))
-    parts = [buf[offs[i : i + step, None] + body] for i in range(0, offs.size, step)]
-    return np.ascontiguousarray(np.concatenate(parts)).view(dtype).reshape(-1)
+    size = length - 3
+    # A view with one raw record at every byte of the file, so that numpy copies whole records.
+    at_byte = np.ndarray((buf.size - size + 1,), dtype=f"V{size}", buffer=buf, strides=(1,))
+    return at_byte[offs + 3].view(dtype)
 
 
-def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int]:
+def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int, int]:
     """Decode every message type into numpy columns using pymavlink's own index.
 
     pymavlink's indexer (``reader.offsets``, built by its C ``dfindexer`` when
@@ -211,7 +274,8 @@ def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int]:
     and views them through a structured dtype built from the type's FMT, instead of
     creating one Python object per record. ~10x faster and ~15x less memory on
     large logs, and field-for-field identical to ``recv_match().to_dict()`` (checked
-    by tests/test_parser.py). Returns (columns, records cut off at end-of-file).
+    by tests/test_parser.py). Returns (columns, records cut off at end-of-file, records left
+    out by :func:`_drop_off_clock`).
     """
     buf = np.frombuffer(reader.data_map, dtype=np.uint8)
     out: dict[str, dict[str, np.ndarray]] = {}
@@ -252,10 +316,73 @@ def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int]:
                 v = v.copy()  # detach from the gather buffer
             cols[col] = v
         out[fmt.name] = cols
-    _split_old_position(reader, out)
     _gps_boot_clock(out)
+    off_clock = _drop_off_clock(out, positions)
+    _split_old_position(reader, out)
     _stamp_untimed(out, positions)
-    return out, cut
+    return out, cut, off_clock
+
+
+# Records are written in the order of their time. Design choice: a step back of more than CLOCK_BACK_S, or one ahead
+# of more than CLOCK_AHEAD_S, is damage. In 522 forum logs the largest step back is 0.089 s and the longest pause
+# 3377 s; the two others with a larger step have a corrupt card.
+CLOCK_BACK_S, CLOCK_AHEAD_S = 0.5, 86400.0
+
+
+def _drop_off_clock(columns: dict[str, dict[str, np.ndarray]], positions: dict[str, np.ndarray]) -> int:
+    """Leave out the records whose time does not fit the rest of the file; returns how many.
+
+    One corrupt timestamp put a sample years ahead, and a check that steps through the flight then ran for minutes or
+    asked for terabytes; blocks out of order looked like faults. The file is cut at every step of the clock, and of all
+    the ways to chain the pieces forward in time the one with the most records is kept. Parameters have no use for a time.
+    """
+    clocks: dict[str, np.ndarray] = {}
+    for name, cols in columns.items():
+        # Without a boot clock a GPS record's TimeMS is GPS time of week (see _gps_boot_clock).
+        field = "TimeUS" if "TimeUS" in cols or name.startswith("GPS") else "TimeMS"
+        col = cols.get(field)
+        if name == "PARM" or col is None or col.dtype == object or not 0 < col.size == positions[name].size:
+            continue
+        clocks[name] = col.astype(np.float64) / (1e6 if field == "TimeUS" else 1e3)
+    if not clocks:
+        return 0
+    span = max(t.max() for t in clocks.values()) - min(t.min() for t in clocks.values())
+    if span <= CLOCK_AHEAD_S and all(np.diff(t).min(initial=0.0) >= -CLOCK_BACK_S for t in clocks.values()):
+        return 0
+    order = np.argsort(np.concatenate([positions[n] for n in clocks]), kind="stable")
+    t = np.concatenate(list(clocks.values()))[order]
+    # Cut at the steps ahead too: a zeroed time is followed by a step back to the right one.
+    cuts = np.flatnonzero(np.abs(np.diff(t)) > CLOCK_BACK_S) + 1
+    first, last = np.r_[0, cuts], np.r_[cuts, t.size] - 1
+    # Heaviest chain of pieces. One that begins before the end of the piece it follows (a block written twice) joins from
+    # there on, at a small cost: another log's piece, as long as this one, must not be spliced into it.
+    splice = t.size // 100
+    best = last - first + 1
+    begin, before = first.copy(), np.full(first.size, -1)
+    for i in range(1, first.size):
+        ends = t[last[:i]]
+        after = np.searchsorted(t[first[i] : last[i] + 1], ends, side="right")
+        skip = np.where(t[first[i]] >= ends - CLOCK_BACK_S, 0, after)
+        gain = best[i] - skip - np.where(skip > 0, splice, 0)
+        near = t[np.minimum(first[i] + skip, last[i])] - ends <= CLOCK_AHEAD_S
+        total = np.where((skip <= last[i] - first[i]) & near, best[:i] + gain, 0)
+        j = int(np.argmax(total))
+        if total[j] > best[i]:
+            best[i], begin[i], before[i] = total[j], first[i] + skip[j], j
+    kept = np.zeros(t.size, dtype=bool)
+    i = int(np.argmax(best))
+    while i >= 0:
+        kept[begin[i] : last[i] + 1] = True
+        i = int(before[i])
+    keep = np.empty(t.size, dtype=bool)
+    keep[order] = kept
+    for name, ok in zip(
+        clocks, np.split(keep, np.cumsum([c.size for c in clocks.values()])[:-1]), strict=True
+    ):
+        if not ok.all():
+            columns[name] = {k: v[ok] for k, v in columns[name].items()}
+            positions[name] = positions[name][ok]
+    return int(t.size - np.count_nonzero(kept))
 
 
 def _gps_boot_clock(columns: dict[str, dict[str, np.ndarray]]) -> None:

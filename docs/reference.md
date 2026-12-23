@@ -76,7 +76,7 @@ Decoded ERR/MODE/EV/MSG timeline. ``kinds`` filters families (ERR, MODE, EV, MSG
 
 Numeric time series for a message type and fields, for drilling into a finding.
 
-Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BAT per battery, XKF* per EKF core) are returned one instance at a time: pass ``instance`` (default: the first one; see ``available_instances``). Values are aligned with ``times_s`` by index. Downsamples (decimates) to at most ``max_points`` points.
+Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BAT per battery, XKF* per EKF core) are returned one instance at a time: pass ``instance`` (default: the first one; see ``available_instances``). Values are aligned with ``times_s`` by index. Downsamples (decimates) to at most ``max_points`` points; one answer never holds more than 5000 numbers, so narrow ``start_s``/``end_s`` to see every sample.
 
 | Argument | Type | Default |
 |---|---|---|

@@ -341,8 +341,8 @@ class FlightLog:
         order = np.argsort(imu.t[known], kind="stable")
         measured, gyro = [], []
         for r, g in pairs:
-            col = imu.cols[g][known][order].astype(float)
-            measured.append(np.abs(rate.cols[r].astype(float)))
+            col = self._numeric(imu.cols[g])[known][order]
+            measured.append(np.abs(self._numeric(rate.cols[r])))
             gyro.append(np.abs(np.degrees(np.interp(rate.t, imu.t[known][order], col))))
         both = np.isfinite(measured) & np.isfinite(gyro)
         if not both.any():
@@ -372,9 +372,11 @@ class FlightLog:
             for k in ("Volt", "Curr"):
                 curr.scale(k, 1.0 / 100.0)
         if rate is not None and set(OLD_RATE_FULL) <= set(rate.cols):
-            peak = max(float(np.nanmax(np.abs(rate.cols[k]), initial=0.0)) for k in ("ROut", "POut", "YOut"))
+            # A damaged FMT record can turn a number column into text: _numeric reads that as NaN.
+            outs = {k: self._numeric(rate.cols[k]) for k in OLD_RATE_FULL}
+            peak = max(float(np.nanmax(np.abs(outs[k]), initial=0.0)) for k in ("ROut", "POut", "YOut"))
             # One damaged record does not make a log an old one.
-            if peak > OLD_RATE_MIN and np.count_nonzero(rate.cols["AOut"] > OLD_RATE_MIN) >= OLD_RATE_RECORDS:
+            if peak > OLD_RATE_MIN and np.count_nonzero(outs["AOut"] > OLD_RATE_MIN) >= OLD_RATE_RECORDS:
                 for k, full in OLD_RATE_FULL.items():
                     rate.scale(k, 1.0 / full)
 
@@ -385,7 +387,8 @@ class FlightLog:
         if ctun is not None and {"NavRoll", "ThrOut"} <= set(ctun.cols):
             ctun.rename(OLD_PLANE_CTUN)
         # Early QuadPlane firmware wrote 0-1000: left under its old name, which no reader takes for a share.
-        if qtun is not None and "ThrOut" in qtun.cols and np.nanmax(qtun.cols["ThrOut"], initial=0.0) <= 2.0:
+        thr = self._numeric(qtun.cols["ThrOut"]) if qtun is not None and "ThrOut" in qtun.cols else None
+        if qtun is not None and thr is not None and np.nanmax(thr, initial=0.0) <= 2.0:
             qtun.rename(OLD_PLANE_QTUN)
 
     #: High-rate flight-controller messages that reliably carry the boot clock.
@@ -583,7 +586,8 @@ class FlightLog:
         """Name of the field that carries the instance for ``mtype``, if it has one in this log."""
         name = self._instance_fields.get(mtype)
         tb = self._tables.get(mtype)
-        if name is None or tb is None or name not in tb.cols:
+        # Text or a fraction there is a damaged FMT record: the stream then counts as one instance.
+        if name is None or tb is None or name not in tb.cols or name not in tb.int_cols:
             return None
         return name
 

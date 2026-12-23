@@ -389,3 +389,107 @@ def test_copter_ntun_becomes_pscn_and_psce_but_planes_does_not(tmp_path, monkeyp
         assert log.has("PSCN") is has
         if has:
             assert log.series("PSCN", "TPN")[1][0] == log.series("PSCE", "VE")[1][0] == pytest.approx(2.5)
+
+
+# ---- corrupt clocks, long runs of fill, and what pymavlink prints ----
+
+
+def _stamped(times_us) -> list:
+    return [("ATT", {"TimeUS": t, "Roll": i}) for i, t in enumerate(times_us)]
+
+
+@pytest.mark.parametrize(
+    ("damage", "dropped"),
+    [
+        ({50: 2**62}, 1),  # one corrupt time put a sample 146 000 years ahead
+        ({50: 0}, 1),  # a zeroed one, followed by the step back to the right time
+        ({i: (i - 60) * 100_000 for i in range(60, 100)}, 40),  # the end of another log
+    ],
+)
+def test_records_off_the_clock_are_left_out(tmp_path, damage, dropped):
+    times = [5_000_000 + i * 100_000 for i in range(100)]
+    for i, t in damage.items():
+        times[i] = t
+    p = build_bin(str(tmp_path / "t.bin"), _stamped(times), firmware=None)
+    log = parse_bin(p)
+    rolls = log.field("ATT", "Roll")
+    assert rolls.tolist() == [i for i in range(100) if i not in damage] and rolls.size == 100 - dropped
+    assert log.meta.duration_s == pytest.approx(9.9 if dropped == 1 else 5.9)
+    assert log.meta.integrity == LogIntegrity.PARTIAL
+    assert f"{dropped} record(s) carry a time" in (log.meta.integrity_detail or "")
+
+
+def test_a_block_written_twice_loses_no_record(tmp_path):
+    times = [i * 100_000 for i in range(100)]
+    p = build_bin(str(tmp_path / "t.bin"), _stamped(times[:60] + times[30:]), firmware=None)
+    log = parse_bin(p)
+    t = log.times("ATT")
+    assert t.tolist() == pytest.approx([i / 10 for i in range(100)])
+    assert log.meta.integrity == LogIntegrity.PARTIAL
+
+
+def test_a_pause_in_the_recording_is_no_damage(tmp_path):
+    p = build_bin(
+        str(tmp_path / "t.bin"),
+        _stamped([*range(0, 10**7, 10**5), *range(3 * 10**9, 3 * 10**9 + 10**7, 10**5)]),
+    )
+    log = parse_bin(p)
+    assert log.count("ATT") == 200 and log.meta.integrity == LogIntegrity.OK
+
+
+@pytest.mark.parametrize("fill", [0x00, 0xFF, 0xA3])
+def test_long_runs_of_fill_are_skipped_without_changing_the_index(tmp_path, fill):
+    from pymavlink import DFReader
+
+    from ardupilot_mcp import parser
+
+    p = tmp_path / "t.bin"
+    build_bin(str(p), _stamped(range(0, 4 * 10**7, 10**5)))
+    data = p.read_bytes()
+    cut = data.rindex(b"\xa3\x95", 0, len(data) // 2) + 7  # inside a record
+    p.write_bytes(data[:cut] + bytes([fill]) * 30_000 + data[cut:] + bytes([fill]) * 21_000)
+    with parser._captured_output():
+        ours, plain = parser._open_reader(DFReader, str(p)), DFReader.DFReader_binary(str(p))
+    assert parser._without_fill(p.read_bytes()) is not None
+    assert [list(o) for o in ours.offsets] == [list(o) for o in plain.offsets]
+    assert ours.data_len == p.stat().st_size
+
+
+def test_logs_parsed_at_once_leave_stderr_in_place(tmp_path, monkeypatch):
+    # Two parses put back each other's redirection: the server lost its stderr for good.
+    import sys
+    import threading
+
+    from ardupilot_mcp import parser
+
+    paths = [build_bin(str(tmp_path / f"{i}.bin"), _basic_messages()) for i in range(2)]
+    second_opens = threading.Event()
+    opened = parser._open_reader
+
+    def slow_open(reader, path):
+        if path == paths[0]:
+            second_opens.wait(0.3)  # leaves while the second one is still inside
+        else:
+            second_opens.set()
+            threads[0].join(0.3)
+        return opened(reader, path)
+
+    monkeypatch.setattr(parser, "_open_reader", slow_open)
+    before, fd = sys.stderr, os.fstat(2)
+    threads = [threading.Thread(target=parse_bin, args=(p,)) for p in paths]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sys.stderr is before and os.path.samestat(os.fstat(2), fd)
+
+
+def test_records_that_cannot_be_unpacked_are_not_printed(tmp_path, capfd):
+    # pymavlink prints a line per such record: a wrong length in one FMT record filled the client's server log.
+    p = tmp_path / "t.bin"
+    build_bin(str(p), _stamped(range(0, 10**7, 10**5)))
+    data = bytearray(p.read_bytes())
+    data[data.index(b"ATT\0") - 1] += 1
+    p.write_bytes(data)
+    parse_bin(str(p))
+    assert capfd.readouterr() == ("", "")

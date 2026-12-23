@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from ardupilot_mcp.model import (
     CheckCatalog,
@@ -19,6 +20,7 @@ from ardupilot_mcp.server import (
     get_params,
     list_checks,
     list_events,
+    load_param_file,
     log_summary,
     query_timeseries,
 )
@@ -127,9 +129,56 @@ def test_list_checks_includes_vibration():
     assert cat.total >= 1
 
 
-def test_missing_file_raises():
-    with pytest.raises(FileNotFoundError):
-        analyze_log("nope_does_not_exist.bin")
+def test_a_path_that_is_no_log_says_what_is_wrong(tmp_path):
+    # The SDK hides the text of any other exception, so the client only read "Error executing tool analyze_log".
+    empty, text = tmp_path / "empty.bin", tmp_path / "text.bin"
+    empty.touch()
+    text.write_text("hello world\n" * 50)
+    for path, said in [
+        ("nope_does_not_exist.bin", "log file not found: .*nope_does_not_exist.bin"),
+        ("", "no path given"),
+        (str(tmp_path), "is a folder"),
+        (os.devnull, "not a regular file|not found"),
+        (str(empty), "is empty"),
+        (str(text), "contains no DataFlash records"),
+    ]:
+        with pytest.raises(ToolError, match=said):
+            analyze_log(path)
+    with pytest.raises(ToolError, match="parameter file not found"):
+        load_param_file("nope.param")
+
+
+def test_a_file_the_server_may_not_read_says_so(sample_log, monkeypatch):
+    from ardupilot_mcp import server
+
+    def refuse(path):
+        raise PermissionError(13, "Permission denied", path)
+
+    monkeypatch.setattr(server, "_CACHE", server.OrderedDict())
+    monkeypatch.setattr(server, "parse_bin", refuse)
+    monkeypatch.setattr(server, "parse_param_file", refuse)
+    for tool in (analyze_log, load_param_file):
+        with pytest.raises(ToolError, match="Permission denied"):
+            tool(sample_log)
+
+
+def test_query_timeseries_never_answers_with_more_than_a_client_can_take(sample_log, monkeypatch):
+    from ardupilot_mcp import server
+
+    monkeypatch.setattr(server, "_MAX_VALUES", 20)
+    for asked in (0, 1000):
+        ts = query_timeseries(sample_log, "VIBE", ["VibeZ"], max_points=asked)
+        assert len(ts.times_s) == 10 and ts.downsampled and ts.sample_count == 40
+        assert "narrow start_s/end_s" in (ts.note or "")
+
+
+def test_query_timeseries_writes_a_sample_as_it_was_logged():
+    import numpy as np
+
+    from ardupilot_mcp.server import _json_numbers
+
+    values = np.array([float(np.float32(0.02)), 0.1 + 0.2, float("nan"), 1e300, 1500.0])
+    assert _json_numbers(values) == [0.02, 0.1 + 0.2, None, 1e300, 1500.0]
 
 
 # ---- query_timeseries: instances and alignment (in-memory logs) ----
@@ -187,7 +236,7 @@ def test_incident_timeline_reuses_the_cached_diagnosis(monkeypatch, tmp_path):
     from tests.helpers import build_series, make_flight_log
 
     path = tmp_path / "x.bin"
-    path.write_bytes(b"")
+    path.write_bytes(b"x")
     log = make_flight_log({"ATT": build_series(0.0, 5.0, Roll=[0.0] * 10)})
     calls = []
     monkeypatch.setattr(server, "parse_bin", lambda _p: log)
@@ -253,7 +302,7 @@ def test_a_log_that_fails_to_parse_evicts_no_cached_log(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_CACHE", server.OrderedDict())
     server._entry(str(paths["a"]))
     server._entry(str(paths["b"]))
-    with pytest.raises(ValueError):
+    with pytest.raises(ToolError, match="corrupt log"):
         server._entry(str(paths["c"]))
     assert [os.path.basename(k) for k in server._CACHE] == ["a.bin", "b.bin"]
 

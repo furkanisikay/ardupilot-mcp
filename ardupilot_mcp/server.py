@@ -5,7 +5,7 @@ Every tool is read-only (``read_only_hint=True``): the server parses offline
 ``.bin`` DataFlash logs and ``.tlog`` telemetry logs and never connects to a vehicle,
 arms, or writes anything. That is the whole safety story: it cannot move a drone.
 
-Parsed logs are cached by (absolute path, mtime, size) so a conversation that calls
+Parsed logs are cached by (absolute path, mtime, ctime, size) so a conversation that calls
 several tools on the same log parses it once. The SDK runs these synchronous tools on
 worker threads, so the cache is guarded by a lock.
 """
@@ -20,7 +20,9 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from typing import TypeGuard
 
+import numpy as np
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from . import __version__
@@ -60,6 +62,9 @@ _LOW_PARAM_COUNT = 150
 # Design choice: documented metadata is attached when a call returns at most this many
 # parameters (a full dump of ~1000 would bury the values; a name_glob narrows it).
 _DOC_LIMIT = 200
+# Design choice: the most numbers (times and values) one query_timeseries answer holds, about 60 KB of JSON: the default
+# 1000 points of four fields. Without it max_points=0 on a 270 MB log answered with every sample.
+_MAX_VALUES = 5_000
 
 _INSTRUCTIONS = """\
 Diagnoses ArduPilot flight logs (.bin DataFlash logs and .tlog telemetry logs) from local files.
@@ -82,9 +87,13 @@ mcp = MCPServer(
 _READONLY = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
 
 
+# (mtime, ctime, size) of a file when it was parsed: a copy that keeps the old mtime still changes the ctime.
+_Key = tuple[int, int, int]
+
+
 @dataclass
 class _Entry:
-    key: tuple[float, int]  # (mtime, size) of the file when it was parsed
+    key: _Key
     log: FlightLog
     report: DiagnosisReport | None = None
     timeline: IncidentTimeline | None = None
@@ -99,12 +108,12 @@ _CACHE: OrderedDict[str, _Entry] = OrderedDict()
 _CACHE_MAX = 2
 # The SDK runs tools on worker threads. _CACHE_LOCK guards the dict and is never held
 # while a log is parsed; a per-file lock makes concurrent calls on one log share a single
-# parse while other logs parse in parallel.
+# parse while the other tools go on answering from the cache.
 _CACHE_LOCK = threading.Lock()
 _PARSE_LOCKS: dict[str, threading.Lock] = {}
 
 
-def _cached(apath: str, key: tuple[float, int]) -> _Entry | None:
+def _cached(apath: str, key: _Key) -> _Entry | None:
     cached = _CACHE.get(apath)
     if cached is not None and cached.key == key:
         _CACHE.move_to_end(apath)
@@ -112,12 +121,30 @@ def _cached(apath: str, key: tuple[float, int]) -> _Entry | None:
     return None
 
 
-def _entry(path: str) -> _Entry:
+def _local_file(path: str, what: str) -> str:
+    """The absolute path of a file a tool may open.
+
+    What is wrong with it is raised as a ToolError: the SDK replaces the text of any other exception with
+    "Error executing tool", so the user would never learn that the path was wrong.
+    """
+    if not path.strip():
+        raise ToolError(f"no path given: pass the full path of the {what}")
     apath = os.path.abspath(os.path.expanduser(path))
+    if os.path.isdir(apath):
+        raise ToolError(f"{apath} is a folder: pass the full path of one {what}")
     if not os.path.exists(apath):
-        raise FileNotFoundError(f"log file not found: {path}")
+        raise ToolError(f"{what} not found: {apath} (the path must be on the computer this server runs on)")
+    if not os.path.isfile(apath):  # opening a pipe or a device could block for ever
+        raise ToolError(f"{apath} is not a regular file")
+    if not os.path.getsize(apath):
+        raise ToolError(f"{apath} is empty (0 bytes): copy or download the {what} again")
+    return apath
+
+
+def _entry(path: str) -> _Entry:
+    apath = _local_file(path, "log file")
     st = os.stat(apath)
-    key = (st.st_mtime, st.st_size)
+    key = (st.st_mtime_ns, st.st_ctime_ns, st.st_size)
     with _CACHE_LOCK:
         hit = _cached(apath, key)
         if hit is not None:
@@ -129,7 +156,10 @@ def _entry(path: str) -> _Entry:
             if hit is not None:
                 return hit
         # Parse before evicting anything, so a log that fails to parse costs no cached log.
-        entry = _Entry(key, parse_tlog(apath) if is_tlog(apath) else parse_bin(apath))
+        try:
+            entry = _Entry(key, parse_tlog(apath) if is_tlog(apath) else parse_bin(apath))
+        except (OSError, ValueError) as exc:  # unreadable, or not a log: the parsers say which
+            raise ToolError(str(exc)) from exc
         with _CACHE_LOCK:
             _CACHE.pop(apath, None)
             while len(_CACHE) >= _CACHE_MAX:
@@ -320,7 +350,8 @@ def query_timeseries(
     Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BAT per
     battery, XKF* per EKF core) are returned one instance at a time: pass ``instance``
     (default: the first one; see ``available_instances``). Values are aligned with
-    ``times_s`` by index. Downsamples (decimates) to at most ``max_points`` points.
+    ``times_s`` by index. Downsamples (decimates) to at most ``max_points`` points; one answer never
+    holds more than 5000 numbers, so narrow ``start_s``/``end_s`` to see every sample.
     """
     log = _load(path)
     if not log.has(message_type):
@@ -367,20 +398,23 @@ def query_timeseries(
     hi = end_s if end_s is not None else math.inf
     win = (times >= lo) & (times <= hi)
     n = int(win.sum())
-    # max_points <= 0 means "no decimation".
-    cap = max_points if max_points > 0 else n
+    # max_points <= 0 means "no decimation", as far as one answer can hold.
+    most = max(1, _MAX_VALUES // (len(fields) + 1))
+    cap = min(max_points, most) if max_points > 0 else most
     stride = math.ceil(n / cap) if n > cap else 1
     sel_t = times[win][::stride]
-    series = {f: [_num_or_none(v) for v in cols[f][win][::stride]] for f in fields}
+    series = {f: _json_numbers(cols[f][win][::stride]) for f in fields}
     if stride > 1:
-        notes.append(f"decimated by {stride}x ({n} -> {sel_t.size} points)")
+        notes.append(
+            f"decimated by {stride}x ({n} -> {sel_t.size} points); narrow start_s/end_s for every sample"
+        )
     return TimeseriesResult(
         path=path,
         message_type=message_type,
         fields=fields,
         instance=instance if multi else None,
         available_instances=insts if multi else [],
-        times_s=sel_t.tolist(),
+        times_s=sel_t.round(6).tolist(),  # the log's clock counts microseconds
         series=series,
         sample_count=n,
         downsampled=stride > 1,
@@ -388,10 +422,14 @@ def query_timeseries(
     )
 
 
-def _num_or_none(v: object) -> float | None:
-    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
-        return float(v)
-    return None
+def _json_numbers(values: np.ndarray) -> list[float | None]:
+    """The samples as JSON can hold them: no NaN, and a 32-bit one as it was logged (0.02, not 0.019999999552965164)."""
+    with np.errstate(over="ignore"):
+        single = values.astype(np.float32)
+    return [
+        None if not math.isfinite(v) else float(str(s)) if float(s) == v else v
+        for v, s in zip(values.tolist(), single, strict=True)
+    ]
 
 
 @mcp.tool(annotations=_READONLY)
@@ -469,10 +507,11 @@ def load_param_file(path: str, name_glob: str | None = None, firmware: str | Non
     ``firmware`` (e.g. 'ArduCopter V4.6.3', from the log's log_summary) attaches the documented metadata and
     lists names that release does not document (typos, script or other-firmware params).
     """
-    apath = os.path.abspath(os.path.expanduser(path))
-    if not os.path.exists(apath):
-        raise FileNotFoundError(f"parameter file not found: {path}")
-    all_params = parse_param_file(apath)
+    apath = _local_file(path, "parameter file")
+    try:
+        all_params = parse_param_file(apath)
+    except OSError as exc:
+        raise ToolError(f"could not read the parameter file: {exc}") from exc
     total = len(all_params)
     params = all_params
     if name_glob:
