@@ -21,6 +21,8 @@ oscillation crosses zero every swing).
 
 from __future__ import annotations
 
+import numpy as np
+
 from .checks.attitude import (
     LEAN_CRIT_DEG,
     LEVEL_AGAIN_S,
@@ -57,6 +59,8 @@ from .checks.param_audit import (
 from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE
 from .checks.rcin import DROP_TITLE, IDLE_IN_AIR_TITLE, PLANE_FAILSAFE_TITLE, THROTTLE_CUT_TITLE
 from .checks.sensors import GYRO_TITLE
+from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG
+from .checks.util import wrap_180
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .flight_log import FlightLog
 from .model import Finding, Severity
@@ -273,6 +277,13 @@ LOSS_OF_CONTROL_CHECKS = {
 FALL_S = 10.0
 
 
+def _leaned(log: FlightLog, start: float, end: float) -> bool:
+    """Whether the vehicle was more than the crash check's angle off its roll or pitch target in that time."""
+    t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    off = np.maximum(np.abs(wrap_180(r - dr)), np.abs(p - dp))[(t >= start) & (t <= end)]
+    return not off.size or float(off.max()) > CRASH_CHECK_ANGLE_DEVIATION_DEG
+
+
 def _until_level(log: FlightLog | None, end: float) -> float:
     """When the vehicle was back on its attitude targets after ``end``, or FALL_S later (or the disarm) if it was not."""
     if log is None:
@@ -363,7 +374,14 @@ def downgrade_rc_loss_after_loss_of_control(
         (a, b, what) for a, b, what, f in _loss_of_control(findings, log) if f.severity == Severity.CRITICAL
     ]
     windows += [
-        (f.evidence.time_start_s, f.evidence.time_end_s, "the thrust loss")
+        (
+            f.evidence.time_start_s,
+            min(
+                f.evidence.time_end_s,
+                f.evidence.samples.get("message_s", f.evidence.time_start_s) + THRUST_LOSS_ATTITUDE_S,
+            ),
+            "the thrust loss",
+        )
         for f in findings
         if f.check_id == "thrust_loss"
         and f.severity == Severity.CRITICAL
@@ -381,7 +399,12 @@ def downgrade_rc_loss_after_loss_of_control(
             or f.evidence.samples.get("loss_windows", 1.0) > 1.0
         ):
             continue  # the link was lost at other times too
-        hit = [(a, what) for a, b, what in windows if a + RC_REPORT_S < t <= b + SLACK_S]
+        hit = [
+            (a, what)
+            for a, b, what in windows
+            if a + RC_REPORT_S < t <= b + SLACK_S
+            and not (t > b and log is not None and flew_on_level(log, b))
+        ]
         if hit:
             onset, what = min(hit)
             f.severity = Severity.WARN
@@ -886,6 +909,8 @@ def downgrade_vibration_from_loss(findings: list[Finding], log: FlightLog | None
             last = f.evidence.time_end_s or t
             if log is not None and last > t1 + LEVEL_AGAIN_S and flew_on_level(log, t1):
                 continue  # it flew on level and went on shaking: no tumble
+            if log is not None and lost.check_id == "motors" and not _leaned(log, t0, t1 + SLACK_S):
+                continue  # it spun upright, which overloads nothing
             if t0 < t <= t1 + SLACK_S:
                 f.severity = Severity.WARN
                 f.explained_by.append(lost.title)
@@ -970,7 +995,7 @@ BATTERY_COLLAPSED = 0.9
 THROTTLE_CUT_LEAN_DEG = (
     10.0  # design choice: off target by more than this before the cut, control was going already
 )
-CELL_EMPTY_V = 3.0
+CELL_EMPTY_V = 2.8
 
 
 def _battery_held(f: Finding) -> bool:
@@ -1090,6 +1115,7 @@ def downgrade_manual_throttle_drop_after_failure(findings: list[Finding]) -> lis
             and m.severity == Severity.CRITICAL
             and m.evidence.time_start_s is not None
             and t - DROP_AFTER_FAILURE_S <= m.evidence.time_start_s < t
+            and t <= (m.evidence.time_end_s or m.evidence.time_start_s) + SLACK_S  # else it had recovered
             and not (m.check_id == "power" and _battery_held(m))
         ]
         if earlier:

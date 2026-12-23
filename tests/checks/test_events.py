@@ -220,7 +220,10 @@ def test_without_an_arm_message_a_disarm_that_dropped_the_vehicle_is_still_found
     assert found() == [("Disarmed in flight (unknown)", Severity.CRITICAL)]
     assert found(falls=False) == found(lean_err=40.0) == found(height=5.0) == []
     assert found(crash=True) == []  # the crash check disarmed it
-    assert found(chute=True) == []  # the parachute did
+    assert found(chute=True, lean_err=40.0) == []  # the crash check's parachute
+    assert found(chute=True) == [
+        ("Disarmed in flight (parachute)", Severity.CRITICAL)
+    ]  # nothing had called for it
 
 
 def test_switch_disarm_that_dropped_a_controlled_vehicle_is_critical():

@@ -152,6 +152,7 @@ def test_a_launch_that_never_reached_the_minimum_airspeed_is_critical():
 def test_launches_that_flew_or_were_none_are_not_slow():
     assert _slow(top=11.0) == []
     assert _slow(push=6.0) == []  # a take-off roll
+    assert len(_slow(push=20.0)) == 1  # a gentle throw
     assert _slow(held=False) == []  # 122289_0 wobbled as it left the hand and flew away
     assert _slow(mode=0) == []  # MANUAL has no demanded attitude
     assert _slow(fix=1) == []  # no speed without a fix

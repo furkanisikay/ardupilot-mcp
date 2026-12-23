@@ -92,7 +92,7 @@ THROTTLE_CUT_TITLE = "Throttle input cut off in one step"
 # DROP_GROUND_M of the takeoff height. Of 223 forum copters 104106_0 (7.7 m up, down at 8 m/s), 141295_0 (fell 20 m) and
 # 145881_0 do this, the last one through its RC loss, which is reported instead.
 DROP_STICK, DROP_HEIGHT_M, DROP_WITHIN_S, DROP_GROUND_M = 0.05, 3.0, 4.0, 2.0
-DROP_HELD_S = 0.5  # shorter than this the stick was on its way up
+DROP_HELD_S, DROP_RAISED = 0.5, 0.3  # past DROP_RAISED sooner than this the stick was on its way up
 STICK_TO_MOTOR_MODES = {0, 1}
 DROP_TITLE = "Switched to a manual throttle mode with the throttle stick at zero"
 RECOVERED_TXT = (
@@ -551,12 +551,13 @@ def _switched_with_throttle_down(log: FlightLog) -> Finding | None:
             continue
         # A descent that was under way before the switch goes on: only what it does not explain is the fall.
         before = float(np.interp(t0 - 1.0, tb, alt)) - ground
-        t_low = float(tb[after][int(np.argmin(alt[after]))])
+        t_low = float(tb[after][int(np.argmax(alt[after] <= alt[after].min() + 0.5))])
         if height - lowest - max(before - height, 0.0) * (t_low - t0) < height / 2:
             continue
         back = np.flatnonzero((t > t0) & (stick > DROP_STICK))
         held = float(t[back[0]]) - t0 if back.size else float(t[-1]) - t0
-        if held < DROP_HELD_S:
+        raised = np.flatnonzero((t > t0) & (stick > DROP_RAISED))
+        if raised.size and float(t[raised[0]]) - t0 < DROP_HELD_S:
             continue
         return make_finding(
             RCInputCheck.id,

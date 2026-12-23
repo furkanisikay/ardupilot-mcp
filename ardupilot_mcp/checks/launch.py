@@ -48,7 +48,7 @@ BACK_DOWN_S = 10.0
 # A slow launch. Design choice: the aircraft leaves the hand when the GPS speed first passes STILL_SPEED_MS with a
 # forward push of PUSH_ACC_MS2 within PUSH_S of it (a take-off roll stays under 10), and it is more than CRIT_DEG off
 # its demanded roll or pitch for LOST_FOR_S within LOST_WITHIN_S, at no time having reached AIRSPEED_MIN.
-PUSH_ACC_MS2 = 25.0
+PUSH_ACC_MS2 = 18.0
 PUSH_S = 1.0
 LOST_WITHIN_S = 3.0
 LOST_FOR_S = 0.4

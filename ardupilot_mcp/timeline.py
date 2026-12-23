@@ -217,7 +217,8 @@ def stopped_under_control(log: FlightLog) -> bool:
             now = float(np.median(out[tm > end - UNDER_CONTROL_S]))
             if now < IDLE_SHARE * float(np.median(carried)):
                 return False  # the motors idle: it stands somewhere
-    if any(h > end - HIT_BEFORE_END_S for h in hard_hits(log)):
+    left = max((float(r["timestamp"]) for r in log.get("EV") if r.get("Id") == EV_NOT_LANDED), default=0.0)
+    if any(h > max(end - HIT_BEFORE_END_S, left) for h in hard_hits(log)):
         return False
     baro = log.instances("BARO")
     tb, alt = log.series("BARO", "Alt", baro[0] if baro else None)

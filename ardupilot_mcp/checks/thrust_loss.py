@@ -360,13 +360,17 @@ def not_that_motor(log: FlightLog, start: float, channel: str) -> bool:
     # Six and more motors hold a craft level without one of them, which the mixer then drives harder than the rest.
     outputs = [c for c in MotorsCheck._motor_channels(log)[0] if c in log.fields("RCOU")]
     if len(outputs) >= 6 and pwm.size:
-        shares = {}
-        for c in {*outputs, channel}:
-            tc, v = log.series("RCOU", c)
-            lo, hi = pwm_range(log, c)
-            shares[c] = float(np.median((v[(tc >= a) & (tc <= b)] - lo) / (hi - lo)))
-        rest = float(np.median([v for c, v in shares.items() if c != channel]))
-        if shares[channel] > CARRIED_SHARE * rest:
+
+        def lead(since: float, until: float) -> float:
+            shares = {}
+            for c in {*outputs, channel}:
+                tc, v = log.series("RCOU", c)
+                lo, hi = pwm_range(log, c)
+                shares[c] = float(np.median((v[(tc >= since) & (tc <= until)] - lo) / (hi - lo)))
+            return shares[channel] / float(np.median([v for c, v in shares.items() if c != channel]))
+
+        # A load off the centre has it work harder all the time.
+        if lead(a, b) > CARRIED_SHARE * max(1.0, lead(start - LANDING_S, start - 0.5)):
             return False
     low, high = pwm_range(log, channel)
     spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))

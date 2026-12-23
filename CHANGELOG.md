@@ -29,7 +29,7 @@ All notable changes to this project are documented here. The format is based on
   in the air, no crash cut the log (forum logs 146149, 133132, 142836 and eleven more). The finding is now dated at the end of the log.
   An incomplete copy of the file ends the same way, which the advice names first.
 - `power`: **a battery feed that was cut** is told apart from an empty pack: voltage and current fall together, while an empty pack recovers
-  when its load goes (forum log 97012, a burnt switch). A vehicle that flew on lost only its monitor or one of its packs (WARN).
+  when its load goes (forum log 97012, a burnt switch). A vehicle that flew on lost only its monitor or a pack it could spare (WARN).
   The attitude or thrust that went after the cut names it.
 - `power`: a pack held **below MOT_BAT_VOLT_MIN** is critical although the battery failsafe is set lower: the firmware no longer makes up
   for the falling voltage, by the resting voltage the mixer uses. A thrust loss that begins then names it (forum log 103338).

@@ -1219,15 +1219,16 @@ def test_a_switch_to_stabilize_while_already_falling_did_not_start_the_fall():
 
     assert run(60.3) == (Severity.WARN, ["Attitude tracking failure (roll)"], [])
     assert run(62.0) == (Severity.CRITICAL, [], [DROP_TITLE])
+    assert run(54.0) == (Severity.CRITICAL, [], [])  # over five seconds before the switch
 
 
-def test_a_pack_at_three_volts_a_cell_is_empty_whatever_the_level_is_set_to():
+def test_a_pack_that_is_empty_by_its_cells_is_empty_whatever_the_level_is_set_to():
     from ardupilot_mcp.consequences import _battery_held
 
     def held(**samples):
         return _battery_held(_critical("power", "Battery reached critical voltage", 1.0, **samples))
 
-    assert held(min_volt=11.9, crit_volt=12.0) and not held(min_volt=11.9, crit_volt=12.0, min_cell_volt=2.98)
+    assert held(min_volt=11.9, crit_volt=12.0) and not held(min_volt=11.9, crit_volt=12.0, min_cell_volt=2.7)
 
 
 def _flight(att: dict[str, list[float]] | None = None, n: int = 600, **kwargs):
@@ -1239,6 +1240,32 @@ def _flight(att: dict[str, list[float]] | None = None, n: int = 600, **kwargs):
         },
         **kwargs,
     )
+
+
+def test_a_link_lost_long_after_the_first_thrust_warning_or_in_level_flight_again_is_its_own_fault():
+    def severity(*earlier, log=None):
+        rc = _crit("rcin", "RC signal loss", 63.4, 99.0)
+        downgrade_rc_loss_after_loss_of_control([*earlier, rc], log)
+        return rc.severity
+
+    assert severity(_crit("thrust_loss", "Thrust loss on motor 3", 61.0, 90.0)) == Severity.WARN
+    assert severity(_crit("thrust_loss", "Thrust loss on motor 3", 20.0, 90.0)) == Severity.CRITICAL
+    level = _flight({"Roll": [0.0] * 600 + [90.0] * 20 + [0.0] * 380}, n=1000)
+    assert severity(_att(60.0, 62.0)) == Severity.WARN
+    assert severity(_att(60.0, 62.0), log=level) == Severity.CRITICAL
+
+
+def test_vibration_on_a_copter_that_spins_upright_is_no_tumble():
+    from ardupilot_mcp.consequences import downgrade_vibration_from_loss
+
+    def severity(roll):
+        shake = _crit("vibration", "Elevated VibeZ vibration", 20.5, 40.0)
+        spin = _crit("motors", "Yaw spin against the controller in flight", 20.0, 50.0)
+        log = _flight({"Roll": [0.0] * 200 + [roll] * 400})
+        downgrade_vibration_from_loss([spin, shake], log)
+        return shake.severity
+
+    assert severity(0.0) == Severity.CRITICAL and severity(90.0) == Severity.WARN
 
 
 def test_what_follows_in_the_same_fall_is_a_consequence_until_the_vehicle_is_level_again():
@@ -1318,7 +1345,7 @@ def test_a_critical_pack_that_carried_the_flight_home_is_a_warning():
     assert severity() == home
     assert severity(_crit("thrust_loss", "Thrust loss on motor 1", 70.0, 72.0)) == kept
     assert severity(_att(20.0, 22.0)) == kept  # the same flight had lost control already
-    assert severity(cell=2.9) == kept
+    assert severity(cell=2.7) == kept
     assert severity(volts=9.0) == kept
     assert severity(impact=80.0) == kept
     stopped = _crit("integrity", "Recording ended while armed", 65.0, 65.0)

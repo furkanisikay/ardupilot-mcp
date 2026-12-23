@@ -515,6 +515,12 @@ class PowerCheck(Check):
                 flown = flown & ~((tj >= cut) & (tj < back))
             under = tj[(vj <= floor) & flown]
             crt_run, still_under = run, float(under[-1]) if under.size else run[1]
+            if judged[0] is t_rest:
+                what = "The resting voltage (BAT.VoltR)"
+            t_c, amps = log.series(src, "Curr", inst)
+            if t_c.size and flown.any():  # a pack rests with the motors stopped, as in a wreck
+                amps = np.interp(tj, t_c, amps)
+                flown = flown & (amps >= 0.5 * float(np.median(amps[flown])))
             last = vj[flown & (tj > (tj[flown][-1] if flown.any() else 0.0) - RECOVERED_S)]
             came_back = last.size > 0 and float(np.median(last)) > floor
             crt, source = (
@@ -535,9 +541,12 @@ class PowerCheck(Check):
             assert crt is not None
             # The deepest voltage from there on, whichever run it is in.
             deepest = min(
-                float(volts[m].min())
-                for a, b in segments
-                if (m := (times >= max(a, t_start)) & (times <= b)).any()
+                (
+                    float(volts[m].min())
+                    for a, b in segments
+                    if (m := (times >= max(a, t_start)) & (times <= b)).any()
+                ),
+                default=vmin,
             )
             per_cell = meta.least_cell_voltage(deepest, safe_max(all_volts), log.params)
             cells = meta.estimate_cells(safe_max(all_volts), log.params)
@@ -871,20 +880,24 @@ def _feed_cuts(log: FlightLog, src: str, inst: int) -> list[tuple[float, float]]
 
 def _carried_on(log: FlightLog, src: str, inst: int, cut: float) -> bool:
     """Whether a copter was still up CARRIED_ON_S after its pack read as cut off, or another pack took the load."""
-    for other in log.instances(src):
-        t, amps = log.series(src, "Curr", other)
-        later = (t >= cut + 1.0) & (t <= cut + CARRIED_ON_S)
-        if other != inst and later.any() and float(np.median(amps[later])) >= COLLAPSE_A:
-            return True
-    if log.meta.vehicle_kind not in ("copter", "heli"):
-        return False
     t, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
     flying = log.flying_mask(np.array([cut + CARRIED_ON_S]))
     if not t.size or t[-1] < cut + CARRIED_ON_S or flying is None or not flying[0]:
         return False
     armed_at = max((a for a, _ in log.armed_intervals() if a <= cut), default=float(t[0]))
     was, now, ground = np.interp([cut, cut + CARRIED_ON_S, armed_at], t, alt)
-    return bool(now - ground > CARRIED_ON_M and now > was - 0.5 * CARRIED_ON_S * CARRIED_ON_MS)
+    if now - ground <= CARRIED_ON_M or now <= was - 0.5 * CARRIED_ON_S * CARRIED_ON_MS:
+        return False
+    if log.meta.vehicle_kind in ("copter", "heli"):
+        return True
+    for other in log.instances(src):
+        to, amps = log.series(src, "Curr", other)
+        later = (to >= cut + 1.0) & (to <= cut + CARRIED_ON_S)
+        if other != inst and later.any() and float(np.median(amps[later])) >= COLLAPSE_A:
+            return True
+    up = log.flying_mask(t)
+    after = alt[(t > cut + CARRIED_ON_S) & (True if up is None else up)]
+    return bool(after.size and after.max() > was + 10.0)  # a plane without power only comes down
 
 
 def _compensation_floor(log: FlightLog, peak: float | None, inst: int) -> float | None:
@@ -896,9 +909,13 @@ def _compensation_floor(log: FlightLog, peak: float | None, inst: int) -> float 
     """
     floor = log.param("MOT_BAT_VOLT_MIN", "Q_M_BAT_VOLT_MIN") or 0.0
     cells = meta.estimate_cells(peak, log.params)
-    on = (log.param("MOT_BAT_VOLT_MAX", "Q_M_BAT_VOLT_MAX") or 0.0) > floor
-    # The cell count must not come from the same parameter: it may be left from another pack.
-    if meta.estimate_cells(peak) != cells:
+    top = log.param("MOT_BAT_VOLT_MAX", "Q_M_BAT_VOLT_MAX") or 0.0
+    on = top > floor
+    # The cell count must not come from the same parameter alone: it may be left from another pack. A full-charge and an empty
+    # level that state the same count, on a pack that started above its storage charge with it, are a second witness.
+    if meta.estimate_cells(peak) != cells and not (
+        cells and peak and peak / cells >= 3.7 and 4.1 <= top / cells <= 4.4 and floor / cells >= 3.0
+    ):
         return None
     if not on or inst != int(log.param("MOT_BAT_IDX", "Q_M_BAT_IDX") or 0) or not cells:
         return None

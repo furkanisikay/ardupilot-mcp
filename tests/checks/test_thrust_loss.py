@@ -8,8 +8,16 @@ at ~1557 us, sinking at full throttle output, about 10 degrees of requested lean
 
 from __future__ import annotations
 
+import numpy as np
+
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
-from ardupilot_mcp.checks.thrust_loss import ThrustLossCheck, frame_geometry, opposite_side, pwm_range
+from ardupilot_mcp.checks.thrust_loss import (
+    ThrustLossCheck,
+    frame_geometry,
+    not_that_motor,
+    opposite_side,
+    pwm_range,
+)
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.motor_geometry import FRAME_GEOMETRY
 from tests.helpers import build_series, make_flight_log
@@ -606,9 +614,35 @@ def test_a_craft_that_touched_down_or_flew_on_level_has_all_its_motors():
             msgs | {"RCOU": back(gust.get("RCOU"), C2=full)}, params=gust.params, vehicle_kind="copter"
         )
         assert [f.title for f in ThrustLossCheck().run(log)] == title
+    # An octocopter with its load at the front drives the front motors harder all the time.
+    for before, title in ((1400.0, ["Thrust loss on motor 1"]), (1560.0, [])):
+        assert _octo_gust(before) == title
     # A stick thrown over to that side.
     thrown = [r | {"DesRoll": 45.0 if r["TimeUS"] < 7_500_000 else 0.0} for r in gust.get("ATT")]
     assert names(ATT=[r | {"Roll": r["DesRoll"] + r["Roll"]} for r in thrown]) == []
+
+
+def _octo_gust(front: float) -> list[str]:
+    """An octocopter tipped forward by a gust that flies on: motor 1 pinned in it, at 1560 us after it, at ``front`` before."""
+    n = 300
+    t = np.arange(n) / 10
+    tipped = (t >= 10) & (t < 13)
+    out = {f"C{k}": np.full(n, 1400.0) for k in range(1, 9)}
+    out["C1"] = np.where(tipped, 1950.0, np.where(t < 10, front, 1560.0))
+    out["C2"] = np.where(tipped, 1100.0, 1400.0)
+    zero = np.zeros(n)
+    att = {"DesRoll": zero, "Roll": zero, "DesPitch": zero, "Pitch": np.where(tipped, -50.0, 0.0)}
+    log = make_flight_log(
+        {
+            "ATT": build_series(0.0, 10.0, **att, DesYaw=zero, Yaw=zero),
+            "RCOU": build_series(0.0, 10.0, **out),
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}],
+        },
+        params={"FRAME_CLASS": 3.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+        | {f"SERVO{k}_FUNCTION": 32.0 + k for k in range(1, 9)},
+        vehicle_kind="copter",
+    )
+    return [] if not_that_motor(log, 10.0, "C1") else ["Thrust loss on motor 1"]
 
 
 def test_a_coaxial_arm_names_both_of_its_motors():

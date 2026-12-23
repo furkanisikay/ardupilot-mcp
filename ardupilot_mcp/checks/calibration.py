@@ -49,7 +49,7 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
-from .attitude import TAILSITTER_FRAME_CLASS, _plane_speed, vtol_motors_on
+from .attitude import PLANE_NO_TARGET_MODES, TAILSITTER_FRAME_CLASS, _plane_speed, vtol_motors_on
 from .base import Check, register_check
 from .util import intervals_above, make_finding, wrap_180
 
@@ -827,7 +827,12 @@ def _rolls_against_finding(log: FlightLog) -> Finding | None:
         if abs(bank[1]) < ROLL_BANK_DEG or bank[1] * rate[full] < 0:
             continue
         want = np.interp(tt, *log.series("ATT", "DesRoll"))
-        off = np.abs(wrap_180(roll - want)) > ROLL_BACK_DEG
+        # MANUAL and ACRO write the roll itself as the target, and lift motors level a plane without its ailerons.
+        off = (
+            (np.abs(wrap_180(roll - want)) > ROLL_BACK_DEG)
+            | log.mode_mask(tt, PLANE_NO_TARGET_MODES)
+            | vtol_motors_on(log, tt)
+        )
         back = [
             s
             for s in tt[(tt > t[full]) & (tt <= t[full] + ROLL_BACK_S) & ~off]

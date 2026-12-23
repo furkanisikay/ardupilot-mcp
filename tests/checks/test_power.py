@@ -685,12 +685,24 @@ def test_a_pack_below_the_compensation_floor_is_critical_although_the_failsafe_i
     assert not critical(MOT_BAT_VOLT_MAX=0.0)  # the compensation is off
     assert not critical(volt=11.0, MOT_BAT_VOLT_MIN=13.2)  # left from a 4S pack
     assert not critical(MOT_BAT_IDX=1)  # the mixer reads another battery
+    full = {"MOT_BAT_VOLT_MIN": 39.6, "MOT_BAT_VOLT_MAX": 50.4, "BATT_CRT_VOLT": 36.0, "BATT_LOW_VOLT": 36.0}
+    volts = [46.5] * 100 + [37.8] * 200  # a 12S pack that was not full: 46.5 V is also 11S at 4.2 V
+    found = PowerCheck().run(_flown(volts, [20.0] * 300, params=full))
+    assert "Battery reached critical voltage" in [f.title for f in found]
     two_cells = critical(volt=9.6, MOT_BAT_VOLT_MIN=13.2, MOT_BAT_VOLT_MAX=16.8)
     assert not two_cells  # 12.4 V at rest is a 3S pack, the setting is for a 4S one
     volts = [12.4] * 100 + [9.6] * 200 + [11.5] * 100
     p = {"MOT_BAT_VOLT_MIN": 9.9, "MOT_BAT_VOLT_MAX": 12.6, "BATT_CRT_VOLT": 9.5, "BATT_LOW_VOLT": 9.5}
     back = [f for f in PowerCheck().run(_flown(volts, [20.0] * 400, params=p)) if "critical" in f.title]
     assert [f.severity for f in back] == [Severity.WARN]  # the climb is over and the pack recovered
+    blind = PowerCheck().run(
+        _flown(volts[:300], [float("nan")] * 300, params=p)
+    )  # 103338_0: no current sensor
+    assert [f.severity for f in blind if "critical" in f.title] == [Severity.CRITICAL]
+    wreck = PowerCheck().run(_flown(volts, [20.0] * 300 + [0.0] * 100, params=p))
+    assert [f.severity for f in wreck if "critical" in f.title] == [
+        Severity.CRITICAL
+    ]  # it rests with the motors stopped
 
 
 def test_the_compensation_floor_is_judged_on_the_resting_voltage_the_mixer_uses():
@@ -711,8 +723,14 @@ def test_the_compensation_floor_is_judged_on_the_resting_voltage_the_mixer_uses(
 def test_a_cut_feed_the_vehicle_flew_on_with_is_a_warning_and_judging_goes_on():
     title = "Sudden voltage drop: the battery feed was cut"
 
-    def found(volt, curr, alt=None, **extra):
+    def found(volt, curr, alt=None, kind="copter", other=None, **extra):
         n = len(volt)
+        if other is not None:
+            packs = {
+                0: build_series(0.0, 10.0, Volt=volt, Curr=curr),
+                1: build_series(0.0, 10.0, Volt=[16.0] * n, Curr=[other] * n),
+            }
+            extra["BAT"] = interleave_instances("Inst", packs)
         msgs = {
             "BAT": build_series(0.0, 10.0, Volt=volt, Curr=curr),
             "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}],
@@ -720,8 +738,8 @@ def test_a_cut_feed_the_vehicle_flew_on_with_is_a_warning_and_judging_goes_on():
             **extra,
         }
         p = {"BATT_MONITOR": 4, "BATT_LOW_VOLT": 14.0, "BATT_CRT_VOLT": 13.0}
-        found = PowerCheck().run(make_flight_log(msgs, params=p, vehicle_kind="copter"))
-        return {f.title: f for f in found if f.severity != Severity.INFO}
+        found = PowerCheck().run(make_flight_log(msgs, params=p, vehicle_kind=kind))
+        return {f.title.removesuffix(" (battery 1)"): f for f in found if f.severity != Severity.INFO}
 
     gone = [16.0] * 200 + [0.0] * 200, [25.0] * 200 + [0.0] * 200
     f = found(*gone)[title]
@@ -729,6 +747,14 @@ def test_a_cut_feed_the_vehicle_flew_on_with_is_a_warning_and_judging_goes_on():
     fell = [0.0] * 10 + [30.0] * 190 + [max(30.0 - 0.5 * k, 0.0) for k in range(200)]
     f = found(*gone, alt=fell)[title]
     assert f.severity == Severity.CRITICAL and f.evidence.time_end_s > 39
+    # The other pack still feeds its motors, but the craft came down without this one.
+    assert found(*gone, alt=fell, other=30.0)[title].severity == Severity.CRITICAL
+    # A plane glides for a while without power; one that climbs again has it.
+    climbs = [0.0] * 10 + [30.0] * 240 + [30.0 + 0.2 * k for k in range(150)]
+    assert found(*gone, kind="plane")[title].severity == Severity.CRITICAL
+    assert found(*gone, alt=climbs, kind="plane")[title].severity == Severity.WARN
+    # A contact that still lets a third of the current through: the voltage collapsed inside the cut.
+    assert title in found([22.0] * 200 + [8.0] * 200, [100.0] * 200 + [20.0] * 200, alt=fell)
     # The plug came back; the pack ran empty minutes later.
     volt = [16.0] * 100 + [0.0] * 50 + [15.8] * 50 + [12.0] * 200
     later = found(volt, [25.0] * 100 + [0.0] * 50 + [25.0] * 250)

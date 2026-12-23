@@ -385,7 +385,7 @@ def test_a_switch_to_stabilize_with_the_throttle_down_that_drops_the_copter():
 def test_the_manual_throttle_drop_is_not_a_descent_or_an_rc_loss_that_was_over():
     title = "Switched to a manual throttle mode with the throttle stick at zero"
 
-    def found(*, sink=0.0, back_at=None, lost=None, step=False):
+    def found(*, sink=0.0, back_at=None, lost=None, step=False, creeps=False, noise=0.0):
         t = [k / 10 for k in range(400)]
         stick = [1500.0 if x < (19.95 if step else 19.0) else 1000.0 for x in t]
         if back_at:
@@ -393,7 +393,11 @@ def test_the_manual_throttle_drop_is_not_a_descent_or_an_rc_loss_that_was_over()
         alt = [30.0 if x < 20 else max(30.0 - 8 * (x - 20), 0.0) for x in t]
         if sink:
             alt = [6.0 - sink * max(x - 18.0, 0.0) if x < 18 + 6.0 / sink else 0.0 for x in t]
-        alt = [0.0] * 10 + alt[10:]
+        alt = [0.0] * 10 + [a - noise * (k % 7) for k, a in enumerate(alt)][10:]
+        if creeps:  # the stick leaves the floor at once and reaches the hover throttle too late
+            stick = [
+                1000.0 + 250 * min(x - 20.0, 2.0) if x >= 20 else s for x, s in zip(t, stick, strict=True)
+            ]
         sticks = {f"C{n}": [1500.0] * 400 for n in (1, 2, 4)} | {"C3": stick}
         if lost:
             for v in sticks.values():
@@ -413,6 +417,8 @@ def test_the_manual_throttle_drop_is_not_a_descent_or_an_rc_loss_that_was_over()
     assert found()[title] == Severity.CRITICAL
     assert title not in found(sink=1.3)  # an ordinary descent that went on
     assert title not in found(back_at=20.3)  # the stick was on its way up
+    assert found(creeps=True)[title] == Severity.CRITICAL
+    assert found(sink=0.0, noise=0.02)[title] == Severity.CRITICAL
     assert found(lost=(16.5, 17.5))[title] == Severity.CRITICAL  # the link was back
     assert title in found(step=True)
 

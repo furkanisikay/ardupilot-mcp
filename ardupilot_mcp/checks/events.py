@@ -59,6 +59,7 @@ ERR_THRUST_LOSS = 25
 ERR_CRASH_CHECK = 12
 EV_DISARMED = 11
 EV_PARACHUTE_RELEASED = 51
+CRASH_LEAN_DEG = 30.0  # PARACHUTE_CHECK_ANGLE_DEVIATION_DEG (ArduCopter/crash_check.cpp)
 ARM_METHOD_UNKNOWN = 100  # AP_Arming::Method::UNKNOWN (AP_Arming.h)
 
 # EV names that mark the key lifecycle of a flight (decoded via ev_name).
@@ -274,7 +275,13 @@ class EventsCheck(Check):
             )
             dropped = _dropped_from_control(log, t)
             by = f"by {name} (ARM.Method {method})"
-            if not log.has("ARM"):
+            chute = not log.has("ARM") and any(
+                r.get("Id") == EV_PARACHUTE_RELEASED and abs(float(r["timestamp"]) - t) <= 1.0
+                for r in log.get("EV")
+            )
+            if chute:
+                name, by = "parachute", "as it released the parachute (EV 51, EV 11)"
+            elif not log.has("ARM"):
                 by = "(EV 11; this firmware does not log who did it)"
             msg = (
                 f"The vehicle was disarmed {by} at t={t:.1f}s while it was still "
@@ -291,6 +298,13 @@ class EventsCheck(Check):
                     " The command came from the mission: a DO_AUX_FUNCTION item that disarms (AUXF.source MISSION) "
                     "ran as soon as the item before it was done, and it does not wait for a landing. Remove it; the "
                     "vehicle disarms itself after LAND or RTL has landed."
+                )
+            elif chute and dropped is not None:
+                msg += (
+                    f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
+                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so no loss of attitude control had called for the parachute. Find out what "
+                    "released it: the parachute switch (RCx_OPTION) and what the receiver outputs on that channel when the link "
+                    "drops, a mission item, the ground station, or the sink-rate check (CHUTE_CRT_SINK)."
                 )
             elif commanded and dropped is not None:
                 msg += (
@@ -621,10 +635,18 @@ def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:
     Firmware without the ARM message (Copter up to 4.0) says only when it disarmed, not who did it: such a disarm counts
     when it dropped a vehicle flying under control.
     """
+    from .power import lean_error_before
+
     if not log.has("ARM"):
         crashed = [float(r["timestamp"]) for r in log.get("ERR") if r.get("Subsys") == ERR_CRASH_CHECK]
         # Copter disarms as it releases the parachute (ArduCopter/crash_check.cpp, parachute_release).
-        crashed += [float(r["timestamp"]) for r in log.get("EV") if r.get("Id") == EV_PARACHUTE_RELEASED]
+        crashed += [
+            t
+            for r in log.get("EV")
+            if r.get("Id") == EV_PARACHUTE_RELEASED
+            and lean_error_before(log, t := float(r["timestamp"]))
+            > CRASH_LEAN_DEG  # else it opened in good flight
+        ]
         ends = [float(r["timestamp"]) for r in log.get("EV") if r.get("Id") == EV_DISARMED]
         return [
             (t, ARM_METHOD_UNKNOWN)
