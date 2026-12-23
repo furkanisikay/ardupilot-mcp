@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.motors import SPIN_IN_FLIGHT_TITLE, TIP_OVER_TITLE, MotorsCheck
+from ardupilot_mcp.checks.motors import SPIN_IN_FLIGHT_TITLE, TIP_OVER_TITLE, ZERO_CLIMB_TITLE, MotorsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -454,3 +454,23 @@ def test_one_lift_motor_held_at_its_maximum_is_reported():
     assert not _lift_motors(2.7)  # a correction (103274_1)
     assert not _lift_motors(12.0, others=1850.0)  # all of them near the top: no margin, not one corner
     assert not _lift_motors(12.0, mode=5)
+
+
+def test_a_climb_that_a_closed_throttle_does_not_stop_is_lifted_by_the_minimum_output():
+    def found(climb, out=0.0, height=9.0):
+        n, k = 300, 200  # 10 Hz; the throttle closes at 20 s
+        rise = [5.0 + height * min(1.0, max(0.0, (i - k) / 50)) for i in range(n)]
+        msgs = {
+            "CTUN": build_series(
+                0.0, 10.0, ThO=[0.2] * k + [out] * 50 + [0.2] * 50, CRt=[0.0] * k + climb * 50 + [0.0] * 50
+            ),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + rise[10:]),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params={"MOT_SPIN_MIN": 0.1}, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in MotorsCheck().run(log)]
+
+    assert found([180.0]) == [(ZERO_CLIMB_TITLE, Severity.CRITICAL)]
+    assert found([180.0], out=0.05) == []  # still asked for thrust
+    assert found([600.0], height=3.0) == []  # 6 m/s coasts 1.8 m without any thrust
+    assert found([-100.0], height=-4.0) == []

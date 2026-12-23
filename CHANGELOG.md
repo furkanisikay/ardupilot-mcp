@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `esc`: **all motors lost their power, seen by the accelerometer** (Copter): free fall without a yaw spin while the outputs ask
+  for thrust, for logs without a usable current reading (forum logs 137243, 144337). The thrust loss of
+  the one motor the craft tips toward afterwards is listed after it, as its effect.
+- `motors`: **a climb with the throttle at zero** (Copter, CRITICAL): the minimum motor output lifts the copter. The height
+  fence breach and the in-flight disarm that follow name it (forum log 139902).
 - `thrust_loss`: **the motor that failed is named in more falls**: when the mixer cut the opposite motor to its minimum before
   the dead one reached full output (forum logs 128352, 125755), and when a calm hover fell straight at a motor in under
   0.4 s (42527). A turn that the correction had already slowed is no longer read as a dead motor.

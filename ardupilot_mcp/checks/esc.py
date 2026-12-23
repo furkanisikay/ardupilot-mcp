@@ -64,6 +64,11 @@ HELI_RSC = 31  # SRV_Channel::k_heli_rsc, the main rotor's speed output
 # hover range); one that stays within NO_LIFT_CLIMB_M of where it armed and draws under NO_LIFT_CURRENT_A has motors
 # that do not take the load. Of the 227 forum logs 139328_0 (2.3 A) is the only one; 57299_0 drew 35 A.
 NO_LIFT_THROTTLE, NO_LIFT_S, NO_LIFT_CLIMB_M, NO_LIFT_CURRENT_A = 0.6, 0.7, 0.7, 10.0
+# An accelerometer reads what the propellers carry, at any tilt: 1 g in a hover, nothing in free fall. Design choice: under
+# FREE_FALL_G for FREE_FALL_S, with the outputs asking for at least as much as in the CARRIED_G flight before, is the loss
+# of all motors. One motor that stops takes its yaw torque with it and the craft spins (139836_0: 0.2 g at 150 deg/s), so
+# only a fall that turns slower than FREE_FALL_YAW_DPS counts (the eight others: 5 deg/s at most when it began).
+G_MS2, FREE_FALL_G, FREE_FALL_S, CARRIED_G, FREE_FALL_YAW_DPS = 9.80665, 0.3, 0.3, 0.7, 60.0
 # Past this tilt error the craft had tipped over before the current went: broken or stopped props, a pack thrown out
 # of its plug or an ESC giving up in the tumble. On 11 of the 14 logs the cut came first, or without a tumble.
 TUMBLED_DEG, TUMBLED_LOOKBACK_S = 50.0, 5.0
@@ -127,6 +132,10 @@ class EscCheck(Check):
     # -- the motors lost power while commanded ---------------------------------
 
     def power_cut(self, log: FlightLog) -> Finding | None:
+        """The motors' power went: seen in the battery current, else in the accelerometer."""
+        return self._current_cut(log) or _free_fall(log)
+
+    def _current_cut(self, log: FlightLog) -> Finding | None:
         src = "BAT" if log.has("BAT") else ("CURR" if log.has("CURR") else None)
         if src is None or not log.has("RCOU"):
             return None
@@ -389,6 +398,69 @@ def _held_up(log: FlightLog, t: float) -> bool:
     window = HELI_FALL_S if log.meta.vehicle_kind == "heli" else FALL_S
     after = climb[(tc >= t) & (tc <= t + window)]
     return after.size > 0 and float(after.min()) > -FALL_MS
+
+
+def _free_fall(log: FlightLog) -> Finding | None:
+    """Copter: the accelerometer shows free fall, without a yaw spin, while the outputs ask for thrust."""
+    setup = (
+        _motor_setup(log)
+        if log.meta.vehicle_kind == "copter" and log.has_all("IMU", "RCOU", "RATE")
+        else None
+    )
+    if setup is None:
+        return None
+    channels, pmin, pmax, spin_min = setup
+    tr, pwm = log.series_many("RCOU", [c for c in channels if c in log.fields("RCOU")])
+    t, acc = log.series_many("IMU", ["AccX", "AccY", "AccZ"], min(log.instances("IMU"), default=None))
+    flying = log.flying_mask(t)
+    if not len(pwm) or tr.size < 2 or t.size < 2 or flying is None:
+        return None
+    lift = np.sqrt(np.sum(np.square(acc), axis=0)) / G_MS2
+    out = np.interp(t, tr, np.mean(pwm, axis=0))
+    commanded_pwm = pmin + (spin_min + COMMAND_MARGIN) * (pmax - pmin)
+    ty, yaw_rate = log.series("RATE", "Y")
+    for run in intervals_above(t, (flying & (lift < FREE_FALL_G)).astype(float), 0.5, FREE_FALL_S):
+        a, b = float(run.start_s), float(run.end_s)
+        before = (t >= a - BASELINE_WINDOW_S) & (t < a - FREE_FALL_S)
+        during = (t >= a) & (t <= b)
+        if (
+            not before.any()
+            or not flying[before].all()
+            or _held_up(log, a)
+            or _tumbled_at(log, a) is not None
+        ):
+            continue
+        turning = np.abs(yaw_rate[(ty >= a - FREE_FALL_S) & (ty <= a + FREE_FALL_S)])
+        if not turning.size or float(turning.max()) >= FREE_FALL_YAW_DPS:
+            continue
+        carried, asked, now = float(np.median(lift[before])), float(np.median(out[before])), out[during]
+        if carried < CARRIED_G or asked < commanded_pwm or float(now.min()) < asked:
+            continue
+        return make_finding(
+            "esc",
+            Severity.CRITICAL,
+            POWER_LOSS_TITLE,
+            f"From t={a:.1f}s the accelerometer read {float(np.median(lift[during])):.2f} g for {b - a:.1f} s, against "
+            f"{carried:.2f} g before: free fall, while the motor outputs asked for more than in the hover before (mean "
+            f"{float(np.mean(now)):.0f} us against {asked:.0f} us). An accelerometer reads what the propellers carry, so they "
+            "carried almost nothing, and the craft did not start to spin as it does when a single motor stops: all motors "
+            "had stopped lifting together. "
+            "The log kept running, so the flight controller had power: the ESCs stopped driving the motors (thermal or "
+            "another protection), or their common power feed or ground opened. A tilt toward one motor came after it and "
+            "does not single that motor out.",
+            recommendation="Check the ESC temperature and protection settings (a 4-in-1 ESC shuts all motors down at once), "
+            "its cooling, and the battery and ESC power leads.",
+            time_start_s=a,
+            time_end_s=b,
+            message_types=["IMU", "RCOU"],
+            samples={
+                "lift_g": round(float(np.median(lift[during])), 2),
+                "lift_before_g": round(carried, 2),
+                "mean_motor_output_pwm": round(float(np.mean(now))),
+                "output_before_pwm": round(asked),
+            },
+        )
+    return None
 
 
 def _tumbled_at(log: FlightLog, t: float) -> float | None:

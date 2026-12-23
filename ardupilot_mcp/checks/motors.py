@@ -183,7 +183,7 @@ class MotorsCheck(Check):
             yaw,
             _yaw_bias_finding(log),
             _underpowered_finding(log),
-            _overpowered_finding(log),
+            _zero_throttle_climb_finding(log) or _overpowered_finding(log),
         ):
             if extra is not None:
                 findings.append(extra)
@@ -533,6 +533,10 @@ THST_HOVER_MIN = 0.125
 # Design choice: a median hover throttle (at least 1.5 m up, climb rate within 0.5 m/s) a fifth below that floor, over
 # HOVER_MIN_SAMPLES samples.
 OVERPOWERED_HOVER, HOVER_MIN_SAMPLES = 0.1, 50
+# Without thrust a climb at v ends after v^2/2g. Design choice: one that goes on for ZERO_CLIMB_S at ZERO_CLIMB_MS or more
+# with the throttle output under ZERO_THROTTLE, and gains ZERO_CLIMB_M more than that, is lifted by the motors' minimum.
+ZERO_THROTTLE, ZERO_CLIMB_S, ZERO_CLIMB_MS, ZERO_CLIMB_M = 0.01, 1.0, 0.5, 2.0
+ZERO_CLIMB_TITLE = "Climbs with the throttle at zero: the minimum motor output lifts the copter"
 # A QuadPlane hovers when it is in a VTOL mode, off the ground and slow. Design choice: faster than this its wing carries
 # part of the weight or its lift motors push it along (137162_0 ran at 0.79 at 13 m/s with a failing battery and 0.37 slow).
 # Q_M_THST_HOVER is not used: it is often a leftover (0.50 on 136346_0, which hovers at 0.85; 0.66 on 142017_0, at 0.26).
@@ -676,6 +680,49 @@ def _quadplane_hover_finding(log: FlightLog) -> Finding | None:
         message_types=["QTUN", "BARO", "GPS"],
         samples={"hover_throttle": round(level, 2), "threshold": HOVER_UNDERPOWERED},
     )
+
+
+def _zero_throttle_climb_finding(log: FlightLog) -> Finding | None:
+    """Copter: the autopilot had closed the throttle and the copter went on climbing."""
+    if log.meta.vehicle_kind != "copter" or not (log.has("CTUN") and log.has("BARO")):
+        return None
+    t, out = log.series("CTUN", "ThO")
+    tb, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
+    tc, climb = log.climb_rate()
+    flying = log.flying_mask(t)
+    if not t.size or not tb.size or not tc.size or flying is None:
+        return None
+    climb = np.interp(t, tc, climb)
+    closed = flying & (out < ZERO_THROTTLE) & (climb > ZERO_CLIMB_MS)
+    for run in intervals_above(t, closed.astype(float), 0.5, ZERO_CLIMB_S):
+        a, b = float(run.start_s), float(run.end_s)
+        speed = float(np.interp(a, t, climb))
+        gained = float(np.interp(b, tb, alt) - np.interp(a, tb, alt))
+        coast = speed**2 / (2 * 9.80665)
+        if gained < coast + ZERO_CLIMB_M:
+            continue
+        still = t[(t < a) & (climb <= 0)]
+        began = float(still[-1]) if still.size else a
+        spin_min = log.params.get("MOT_SPIN_MIN")
+        return make_finding(
+            "motors",
+            Severity.CRITICAL,
+            ZERO_CLIMB_TITLE,
+            f"From t={a:.1f}s the throttle output was at zero (CTUN.ThO) for {b - a:.1f} s and the copter still climbed "
+            f"{gained:.0f} m (BARO.Alt), starting at {speed:.1f} m/s. Without thrust it would have stopped after {coast:.1f} m. "
+            "The motors never go below MOT_SPIN_MIN in flight"
+            + (f" ({spin_min:.2f} here)" if spin_min is not None else "")
+            + ", and roll and pitch corrections add to it: together they carry more than this copter weighs, so no "
+            "altitude-holding mode, landing or closed throttle stick can bring it down.",
+            recommendation="Lower MOT_SPIN_MIN as far as the motors still turn reliably, and lower the roll and pitch rate "
+            "gains if their output oscillates. If that is not enough, add weight or fit smaller props or a battery with fewer "
+            "cells.",
+            time_start_s=began,
+            time_end_s=b,
+            message_types=["CTUN", "BARO"],
+            samples={"closed_s": round(b - a, 1), "climbed_m": round(gained, 1), "coast_m": round(coast, 1)},
+        )
+    return None
 
 
 def _overpowered_finding(log: FlightLog) -> Finding | None:
