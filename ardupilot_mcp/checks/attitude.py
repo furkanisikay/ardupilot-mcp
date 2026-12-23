@@ -356,6 +356,17 @@ CORNER_SLOWED = 0.5
 LAG_WARN_S, LAG_HEALTHY_S, LAG_STEP_S, LAG_SCAN_S = 0.15, 0.10, 0.05, 1.0
 LAG_MIN_CORR, LAG_MIN_SD_DEG, LAG_MIN_S, LAG_GAP_S = 0.6, 2.0, 60.0, 0.5
 SLUGGISH_TITLE = "Sluggish roll and pitch: the helicopter follows its targets late"
+# A multicopter whose turn rate follows its target late has a rate loop too weak for the airframe. The angle loop around it
+# acts within 1 / ATC_ANG_xxx_P, 0.22 s at the default of 4.5; a rate loop as slow as that cannot damp it. Design choice:
+# RATE_LAG_WARN_S on both roll and pitch, over LAG_MIN_S of flight before the first loss of attitude, with both rate P gains under
+# the firmware's default (of the four craft as late with more gain one is labelled with its tune, 145571_0; 51962_1 was too heavy,
+# 133248_0 weighs over 400 kg and flies well, 140808_0 lost its GPS). Of 56 forum multicopters with gains under the default that can be
+# judged, half are at 0.10 s or less and five have it: 98528_0, 107280_2, 113718_0 and 69999_0, all labelled with rate gains too
+# low, and 125755_0 (heavy, on 0.085; its label is a motor lost after 45 min). At 0.20 s 102980_0 and 110081_0 join, with other
+# labels. The logging rate does not matter: thinned to 10 Hz, 68 axes logged at 50 Hz or more move
+# by 0.02 s at most in nine of ten.
+RATE_LAG_WARN_S, RATE_LAG_STEP_S, RATE_LAG_MIN_CORR = 0.22, 0.02, 0.5
+SLOW_RATE_TITLE = "Roll and pitch rate gains too low: the copter follows its targets late"
 # AC_ATC_HELI_RATE_RP_*, the same from Copter 4.3 to 4.7. PARM.Default is no help: up to 4.6 it logs these as 0.
 HELI_RATE_DEFAULTS = {"FF": 0.15, "D": 0.001, "P": 0.024}
 # A copter whose lean target swings because its horizontal velocity loop does, while the attitude
@@ -1215,7 +1226,12 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
     tones = [_tone_finding(log, check_id, a, lost) for a in quiet]
     if tones[-1] is None:
         tones[-1] = _yaw_swing_finding(log, check_id, lost)
-    more = (*tones, _lean_target_finding(log, check_id, lost), _sluggish_finding(log, check_id, lost))
+    more = (
+        *tones,
+        _lean_target_finding(log, check_id, lost),
+        _sluggish_finding(log, check_id, lost),
+        _slow_rate_finding(log, check_id, lost),
+    )
     return out + [f for f in more if f is not None]
 
 
@@ -1812,33 +1828,77 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
     )
 
 
-def _tracking_lag(log: FlightLog, axis: str, before: float) -> tuple[float, float, float] | None:
-    """(lag s, start, end) at which the attitude matches its target best in flight before a time, None if it cannot be told."""
-    t, (want, got) = log.series_many("ATT", [f"Des{axis}", axis])
+def _tracking_lag(
+    log: FlightLog,
+    fields: tuple[str, str, str],
+    before: float,
+    step: float = LAG_STEP_S,
+    min_corr: float = LAG_MIN_CORR,
+) -> tuple[float, float, float] | None:
+    """(lag s, start, end) at which a signal matches its target best in flight before a time, None if it cannot be told.
+
+    ``fields``: (message, target, actual)."""
+    t, (want, got) = log.series_many(fields[0], list(fields[1:]))
     flying = log.flying_mask(t)
     if flying is None or (flying := flying & (t < before)).sum() < 2:
         return None
     t, want, got = t[flying], want[flying], got[flying]
-    grid = np.arange(t[0], t[-1], LAG_STEP_S)
+    grid = np.arange(t[0], t[-1], step)
     ok = np.diff(t)[np.searchsorted(t[:-1], grid, side="right") - 1] <= LAG_GAP_S
-    if ok.sum() * LAG_STEP_S < LAG_MIN_S:
+    if ok.sum() * step < LAG_MIN_S:
         return None
     x, y = np.interp(grid, t, want), np.interp(grid, t, got)
     if x[ok].std() < LAG_MIN_SD_DEG or y[ok].std() == 0:
         return None
     corr = []
-    for k in range(round(LAG_SCAN_S / LAG_STEP_S) + 1):
+    for k in range(round(LAG_SCAN_S / step) + 1):
         both = ok[: grid.size - k] & ok[k:]
         corr.append(float(np.corrcoef(x[: grid.size - k][both], y[k:][both])[0, 1]))
     best = int(np.argmax(corr))
-    return (best * LAG_STEP_S, float(t[0]), float(t[-1])) if corr[best] >= LAG_MIN_CORR else None
+    return (best * step, float(t[0]), float(t[-1])) if corr[best] >= min_corr else None
+
+
+def _slow_rate_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
+    """Multicopter: the turn rate comes as late as the angle loop acts, on rate gains below the firmware's default."""
+    gains = [log.params.get(f"ATC_RAT_{a}_P") for a in ("RLL", "PIT")]
+    # A parameter is a float32: the default 0.135 reads 0.1350000054.
+    if log.meta.vehicle_kind != "copter" or any(
+        g is None or not 0 < round(g, 6) < RATE_P_DEFAULT for g in gains
+    ):
+        return None
+    before = lost if lost is not None else np.inf
+    roll, pitch = (
+        _tracking_lag(log, ("RATE", f"{a}Des", a), before, RATE_LAG_STEP_S, RATE_LAG_MIN_CORR) for a in "RP"
+    )
+    if roll is None or pitch is None or min(roll[0], pitch[0]) < RATE_LAG_WARN_S - RATE_LAG_STEP_S / 2:
+        return None
+    angle_p = log.params.get("ATC_ANG_RLL_P") or ANGLE_P_DEFAULT
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        SLOW_RATE_TITLE,
+        f"In flight the roll rate follows its target {roll[0]:.2f} s late and the pitch rate {pitch[0]:.2f} s (RATE.RDes and R, PDes "
+        f"and P). The angle loop around them acts within about {1 / angle_p:.2f} s (1 / ATC_ANG_RLL_P), and the rate loop has to be "
+        "clearly faster than that to damp it. One this slow lets the copter overshoot and swing, and it falls behind its target in "
+        f"wind and when it brakes. Both rate gains are under the firmware's default of {RATE_P_DEFAULT:g}: "
+        f"ATC_RAT_RLL_P {gains[0]:.3g}, ATC_RAT_PIT_P {gains[1]:.3g}.",
+        recommendation="Check first that INS_GYRO_FILTER, ATC_RAT_xxx_FLTD and _FLTT are not below the values ArduPilot's tuning "
+        "set-up gives for the propeller size: a lower filter delays the controller. Then raise ATC_RAT_RLL_P and ATC_RAT_PIT_P, with "
+        "I and D in proportion, in small steps in a low hover while the outputs stay quiet, or run AutoTune once it hovers "
+        "steadily. If the delay stays, the motors and propellers are too slow for the airframe: lower ATC_ANG_RLL_P and "
+        "ATC_ANG_PIT_P instead.",
+        time_start_s=roll[1],
+        time_end_s=roll[2],
+        message_types=["RATE", "PARM"],
+        samples={"roll_rate_lag_s": round(roll[0], 2), "pitch_rate_lag_s": round(pitch[0], 2)},
+    )
 
 
 def _sluggish_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
     if log.meta.vehicle_kind != "heli" or log.params.get("ATC_RATE_FF_ENAB") == 0:
         return None  # without the feed-forward of the target's own rate the angle loop lags by design
     before = lost if lost is not None else np.inf
-    roll, pitch = (_tracking_lag(log, axis, before) for axis in ("Roll", "Pitch"))
+    roll, pitch = (_tracking_lag(log, ("ATT", f"Des{axis}", axis), before) for axis in ("Roll", "Pitch"))
     if roll is None or pitch is None or min(roll[0], pitch[0]) < LAG_WARN_S - LAG_STEP_S / 2:
         return None
     ff = [log.param_name(f"ATC_RAT_{a}_FF", f"ATC_RAT_{a}_VFF") for a in ("RLL", "PIT")]  # VFF in 3.4.6
