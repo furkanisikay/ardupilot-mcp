@@ -760,7 +760,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
-- `events`: a disarm is not "in flight" when the accelerometer felt the vehicle's full weight as the motors stopped, the barometer and the GPS
+- `events`: a disarm, a motor stop or a motor interlock switched off is not "in flight" when the accelerometer felt the vehicle's full weight as the motors stopped, the barometer and the GPS
   saw no movement and the vehicle was near its arming height: the land detector lags the landing (forum logs 144054, 109568, 141495).
 - `esc`: no **loss of motor power** is reported for a craft that is still in the air half a minute later: a current that reads zero for a
   moment at low throttle, or a monitor that does not see the lift motors (forum logs 91678, 20763).

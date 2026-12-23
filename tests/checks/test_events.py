@@ -674,15 +674,17 @@ def test_flight_commands_name_the_switch_and_the_mavlink_command():
 
 
 def test_flight_commands_before_auxf_come_from_the_switch_channel():
-    def said(option, high=(20.0, 25.0), **params):
+    def said(option, high=(20.0, 25.0), rtl_at=20.1, **params):
         t = np.arange(0.0, 60.0, 0.1)
         rcin = build_series(0.0, 10.0, C7=np.where((t >= high[0]) & (t < high[1]), 1900, 1100))
         params = {"RC7_OPTION": float(option), **params}
-        return _commands(_flight(version="ArduCopter V4.0.7", params=params, RCIN=rcin))
+        modes = [(1, 5, 1), (rtl_at, 6, 1)]
+        return _commands(_flight(modes, version="ArduCopter V4.0.7", params=params, RCIN=rcin))
 
     assert "RTL HIGH by RC switch at t=20.0; RTL LOW by RC switch at t=25.0" in said(4)
-    assert "RTL LOW by RC switch at t=20.0" in said(4, RC7_REVERSED=1.0, RC_OPTIONS=128.0)
+    assert "RTL LOW by RC switch at t=20.0" in said(4, rtl_at=25.1, RC7_REVERSED=1.0, RC_OPTIONS=128.0)
     assert said(9) == ""  # camera trigger
+    assert said(4, rtl_at=40.0) == ""  # 58366_0: a fork that uses the number for something else
     assert said(4, high=(20.0, 20.1)) == ""  # shorter than the firmware's debounce
 
 

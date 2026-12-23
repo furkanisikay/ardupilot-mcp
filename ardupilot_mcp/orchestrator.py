@@ -122,6 +122,10 @@ _REPORTS: tuple[tuple[str, str], ...] = (
 )
 
 
+# Notes of what was commanded: they close the list, whenever the first command came.
+_NOTES = ("Flight commands given in the air", "Armed by force")
+
+
 def _is_symptom(f: Finding, kinds: tuple[tuple[str, str], ...] = _SYMPTOMS) -> bool:
     # One that names its explanation keeps its place in time: it brings that finding forward with it.
     return not f.explained_by and any(
@@ -141,6 +145,8 @@ def _finding_sort_key(
     # eight forum logs with one the label names the vibration, the accelerometer or its calibration.
     if is_shifted_accelerometer(f):
         t = float("-inf")
+    if f.title.startswith(_NOTES):
+        t = float("inf")
     later = f.check_id == "prearm" or _is_symptom(f) or not critical.isdisjoint(f.explained_by)
     later = later or f.title in flown or (plane and f.title.startswith(NOISE_TITLE))
     later = later and (f.severity != Severity.CRITICAL or _is_symptom(f, _REPORTS))

@@ -39,6 +39,7 @@ from ..ardupilot_meta import (
     AUXF_SOURCE_MISSION,
     AUXF_SOURCES,
     CMD_ARM_DISARM,
+    COPTER_MODES,
     CRITICAL_ERR_SUBSYSTEMS,
     DISARMING_AUX,
     ERR_EKF_PRIMARY,
@@ -50,9 +51,11 @@ from ..ardupilot_meta import (
     MODE_REASON_GCS,
     MODE_REASON_PILOT,
     MODE_REASONS,
+    PLANE_MODES,
     RC_OPTIONS_ALLOW_SWITCH_REV,
     RC_PWM_INVALID_HIGH,
     RC_PWM_INVALID_LOW_BEFORE_4_3,
+    ROVER_MODES,
     err_subsystem_name,
     ev_name,
     mav_command_name,
@@ -108,8 +111,8 @@ STOOD_BEFORE_S, STOOD_AFTER_S, STOOD_ALT_M = 3.0, 3.0, 0.7
 # An accelerometer reads 9.8 m/s/s on the ground and next to nothing in a fall, so a vehicle whose motors stopped in the air reads
 # little for a moment, from half a metre up for 0.3 s. Design choice: FELL_ACC as the mean over FELL_MEAN_S within FELL_WITHIN_S.
 # Of 138 disarms in 108 of 783 forum logs that the land detector had not cleared, the 9 that dropped a hovering vehicle read 0.3
-# to 2.7.
-# The barometer (STOOD_DROP_M) and the GPS speed (STOOD_SPEED_MS) must not say that it moved either.
+# to 2.7. Not every fall shows there: three planes on their wings read 4.7 to 9.0 and 75604_0, 6 m up, 10.1. So
+# the barometer (STOOD_DROP_M) and the GPS speed (STOOD_SPEED_MS) must not say that it moved either.
 FELL_ACC, FELL_MEAN_S, FELL_WITHIN_S, FELL_MIN_SAMPLES = 7.0, 0.12, 1.0, 10
 STOOD_DROP_M, STOOD_SPEED_MS = 2.0, 2.0
 # Design choice: a helicopter whose sink stays under this over every second after its interlock went off autorotated.
@@ -140,6 +143,10 @@ REZERO_S = 0.5
 # nearest is 69983_0 (5.6 and 4.4 s), then 111627_2, a normal flight (20 and 7.1 s).
 CONTEST_S = 5.0
 COMMAND_LINES, COMMAND_TIMES = 12, 3  # design choice: how much of a long list the finding quotes
+MODE_NAMES = {
+    m.replace("_", "") for modes in (COPTER_MODES, PLANE_MODES, ROVER_MODES) for m in modes.values()
+}
+MODE_ANSWER_S = 1.0  # Design choice: a mode switch is answered at once; the RCIN log runs at 10 Hz.
 SWITCH_DEBOUNCE_S = 0.2  # RC_Channel.cpp SWITCH_DEBOUNCE_TIME_MS
 OUTSIDE_REASONS = (MODE_REASON_GCS, 32, 52)  # ground station, script, DDS
 CONTEST_TITLE = "against the pilot's switch"
@@ -1001,7 +1008,25 @@ def _switch_moves(log: FlightLog) -> list[tuple[float, int, int, int]]:
             if now is not None:
                 out.append((float(t[i]), function, int(at[i]), 1))
             now = int(at[i])
+        # A build may use an option number for something else (58366_0, a sprayer fork): when no HIGH of a mode switch
+        # brought the mode or a refusal, the channel does not work as its option says.
+        name = FLIGHT_AUX_FUNCTIONS.get(function, "").upper().replace(" ", "").replace("_", "")
+        highs = [m[0] for m in out if m[1] == function and m[2] == 2]
+        if highs and name in MODE_NAMES and not any(_mode_answered(log, name, high) for high in highs):
+            out = [m for m in out if m[1] != function]
     return out
+
+
+def _mode_answered(log: FlightLog, name: str, t: float) -> bool:
+    """The vehicle was in mode ``name``, took it or was refused a mode within MODE_ANSWER_S of ``t``."""
+    if any(
+        r.get("Subsys") == ERR_FLIGHT_MODE and abs(float(r.get("timestamp", math.inf)) - t) <= MODE_ANSWER_S
+        for r in log.get("ERR")
+    ):
+        return True
+    changes = [(ts, mode.replace("_", "")) for ts, mode, _ in _mode_changes(log) if ts is not None]
+    before = [mode for ts, mode in changes if ts <= t - MODE_ANSWER_S][-1:]
+    return name in before + [mode for ts, mode in changes if abs(ts - t) <= MODE_ANSWER_S]
 
 
 def _refusal(log: FlightLog, t: float, mode: int) -> str | None:
