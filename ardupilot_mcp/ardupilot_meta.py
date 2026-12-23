@@ -446,6 +446,19 @@ def estimate_cells(max_voltage: float | None, params: dict[str, float] | None = 
     return min(candidates, key=lambda n: abs(max_voltage / n - CELL_V_TYPICAL))
 
 
+def least_cell_voltage(volt: float, peak: float | None, params: dict[str, float]) -> float | None:
+    """``volt`` per cell on the most cells that fit the pack's peak voltage, None when none fits.
+
+    The true count can only be lower, so a pack that looks healthy here is healthy. A MOT_BAT_VOLT_MAX
+    above that count's full charge says the pack was not full at its peak, and leaves the count unknown.
+    """
+    if peak is None or peak < 4.0 or peak > 70.0:
+        return None
+    cells = int(peak / CELL_V_MIN)
+    full = params.get("MOT_BAT_VOLT_MAX", params.get("Q_M_BAT_VOLT_MAX", 0.0)) or 0.0
+    return volt / cells if full <= cells * CELL_V_MAX else None
+
+
 def vehicle_kind(vehicle_type: str | None, frame_class: float | int | None = None) -> str:
     """Coarse vehicle category that drives which checks apply.
 

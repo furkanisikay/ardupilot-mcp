@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ..ardupilot_meta import mode_name
+from ..ardupilot_meta import least_cell_voltage, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -422,7 +422,7 @@ class FirmwareVerdictsCheck(Check):
 
 # AP_BattMonitor::check_failsafes: "Battery %d is %s %.2fV used %.0f mAh", %s "low" or "critical",
 # sent just before the vehicle announces the failsafe and logs ERR FAILSAFE_BATT.
-_BATTERY_STATUS = re.compile(r"Battery \d+ is (low|critical)")
+_BATTERY_STATUS = re.compile(r"Battery (\d+) is (low|critical)(?: ([\d.]+)V)?")
 BATTERY_STATUS_LOOKBACK_S = 1.0
 
 
@@ -431,6 +431,8 @@ def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
 
     The low level's failsafe is the planned end of a pack (land or return), not an emergency. With
     no status line, or no time, the level is unknown and the failsafe is not taken as the low one.
+    A critical level reached by voltage while every cell was still above PER_CELL_LOW_V counts as low:
+    the threshold is set too high, the pack is not empty.
     """
     status: list[tuple[float, str]] = []
     for r in log.get("MSG"):
@@ -440,7 +442,7 @@ def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
             and isinstance(ts, (int, float))
             and (m := _BATTERY_STATUS.match(text.strip()))
         ):
-            status.append((float(ts), m.group(1)))
+            status.append((float(ts), "low" if _healthy_pack(log, int(m[1]), m[3]) else m[2]))
     if not times:
         return False
     for t in times:
@@ -448,6 +450,18 @@ def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:
         if near != {"low"}:
             return False
     return True
+
+
+def _healthy_pack(log: FlightLog, battery: int, volts: str | None) -> bool:
+    """Whether a "Battery N is critical" voltage was above PER_CELL_LOW_V per cell and no used-mAh level is set."""
+    from .power import PER_CELL_LOW_V  # here: the checks list order follows the module imports
+
+    prefix = "BATT_" if battery == 1 else f"BATT{battery}_"
+    if volts is None or log.params.get(prefix + "CRT_MAH"):
+        return False
+    _, v = log.series("BAT", "Volt", battery - 1 if log.instances("BAT") else None)
+    per_cell = least_cell_voltage(float(volts), float(v.max()) if v.size else None, log.params)
+    return per_cell is not None and per_cell > PER_CELL_LOW_V
 
 
 def vtol_climbed(log: FlightLog, ts: float) -> bool:

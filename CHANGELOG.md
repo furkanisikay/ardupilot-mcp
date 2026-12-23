@@ -406,6 +406,22 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- **Critical findings that no other finding explained** in ten forum flights, looked at one by one. On the
+  benchmark false criticals go 53 to 48, 36 of them explained (was 32), and logs with one 35 to 31; the top finding
+  is right on 90 of 103 (was 89), the labelled cause first on 82 (was 81), and top-3 stays at 95.
+  - `compass`: an unstable compass that the EKF never selected (XKFS.MI) is a warning, also when no
+    message names the one in use (142017_0).
+  - `ekf`: a compass rejection stays critical only when velocity or position joined it for the 1 s the firmware's EKF
+    check needs; a blip as the motors cut out no longer counts (143268_0, 137589_1, 128317).
+  - `ekf`: **a velocity rejection that starts at a change of EKF source set** names that switch in a new
+    warning: the two sources disagreed about the speed (144361_0).
+  - `param_audit`: a compass-less yaw reset in Stabilize, Acro or AltHold that upset neither roll nor pitch is a
+    warning (102748_0, 144150_0). One that did, or one in a mode that flies to a position, stays critical.
+  - `power`, `firmware`: a critical battery level reached while every cell was still above 3.5 V is a
+    warning that the level is set too high (144295_0: 3.8 V per cell on a 4S pack).
+  - A yaw spin that begins inside critical vibration names the vibration (129116_0), a QuadPlane
+    transition that failed at full throttle names the missing airspeed (140907_0), and an in-flight disarm while the
+    EKF was rejecting the barometer names that (115319_0). They stay critical.
 - `compass`: **motor interference is measured as a vector**, with the craft's own rotation taken out by
   the gyro, against the battery current or, without a sensor, the throttle. It now works on planes and
   sees a sideways field that leaves the magnitude unchanged; a field that only varied while the craft
