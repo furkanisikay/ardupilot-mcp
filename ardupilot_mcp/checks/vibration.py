@@ -52,6 +52,9 @@ CLIP_EPISODE_GAP_S = 5.0
 # is detected after 2 s of lost attitude control, crash_check.cpp).
 CLIP_STEADY_EPISODES = 3
 CLIP_STEADY_SPAN_S = 8.0
+# Design choice: only clips in flight can be that rise. One while the vehicle stands or lies on the ground, or within this
+# long of its landing, is the "hard landing" the wiki allows for.
+CLIP_LANDING_S = 1.0
 
 # A helicopter that holds its height with a collective running from one end of its travel to the other and back. Design
 # choice: the 10th to 90th percentile of CTUN.ThO spans COLLECTIVE_SWING of the travel over COLLECTIVE_WINDOW_S while it
@@ -274,9 +277,14 @@ class VibrationCheck(Check):
             first = int(np.flatnonzero(steps > 0)[0]) + 1
             onset = float(times[first]) if first < times.size else None
             clip_times = times[1:][steps > 0]
+            flown = steps[steps > 0]
+            flying = log.flying_mask(np.concatenate([clip_times, clip_times + CLIP_LANDING_S]))
+            if flying is not None:
+                aloft = flying[: clip_times.size] & flying[clip_times.size :]
+                clip_times, flown = clip_times[aloft], flown[aloft]
             breaks = np.flatnonzero(np.diff(clip_times) > CLIP_EPISODE_GAP_S)
-            episodes = 1 + int(breaks.size)
-            bounds = np.concatenate(([0], breaks + 1, [clip_times.size]))
+            episodes = 1 + int(breaks.size) if clip_times.size else 0
+            bounds = np.concatenate(([0], breaks + 1, [clip_times.size])) if episodes else np.zeros(1, int)
             longest_span = max(
                 (
                     float(clip_times[b - 1] - clip_times[a])
@@ -292,7 +300,9 @@ class VibrationCheck(Check):
                     f"Fewer than {CLIP_CRIT_COUNT} clips is usually fine (a hard landing or touchdown "
                     "produces a few); watch whether the count grows from flight to flight."
                 )
-            elif episodes >= CLIP_STEADY_EPISODES or longest_span >= CLIP_STEADY_SPAN_S:
+            elif float(flown.sum()) >= CLIP_CRIT_COUNT and (
+                episodes >= CLIP_STEADY_EPISODES or longest_span >= CLIP_STEADY_SPAN_S
+            ):
                 sev = Severity.CRITICAL
                 meaning = (
                     f"The count kept rising ({episodes} episode(s), the longest {longest_span:.1f} s). Clipping "
@@ -302,8 +312,13 @@ class VibrationCheck(Check):
             else:
                 sev = Severity.WARN
                 meaning = (
-                    f"They came in {episodes} short burst(s) (the longest {longest_span:.1f} s), not as a steady "
-                    "rise: the IMU railed during a violent event, which is usually the loss of control, a hard "
+                    (
+                        f"{int(flown.sum())} of them came in flight, in {episodes} burst(s) (the longest "
+                        f"{longest_span:.1f} s), not as a steady rise: the IMU"
+                        if episodes
+                        else "They came with the landing or on the ground, not in flight: the IMU"
+                    )
+                    + " railed during a violent event, which is usually the loss of control, a hard "
                     "landing or the impact itself rather than its cause. Check what happened just before."
                 )
             out.append(

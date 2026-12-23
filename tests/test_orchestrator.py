@@ -50,6 +50,24 @@ def test_a_quadplane_noisy_output_comes_after_other_warnings():
     assert sorted([noise, rally], key=lambda f: _finding_sort_key(f, set())) == [noise, rally]
 
 
+def test_a_warning_that_reports_a_symptom_comes_after_the_measured_ones():
+    # Forum logs 71308_0 and 73403_0: the EKF's rejection came first in time, the fault behind it was measured later.
+    def finding(check: str, title: str, t: float, severity: Severity = Severity.WARN):
+        return make_finding(check, severity, title, "x", time_start_s=t)
+
+    symptom = finding("ekf", "EKF velocity variance (SV) (core 0)", 5.0)
+    error = finding("events", "Error: FLIGHT_MODE (ECode 0)", 1.0)
+    measured = finding("attitude", "Uncommanded roll oscillation", 90.0)
+    order = sorted([error, symptom, measured], key=lambda f: _finding_sort_key(f, set()))
+    assert order == [measured, error, symptom]
+    # Forum log 145422_0: one that names its explanation brings it forward, so it keeps its place.
+    symptom.explained_by = ["GPS2 vertical velocity lags its altitude by 0.4 s"]
+    assert sorted([measured, symptom], key=lambda f: _finding_sort_key(f, set())) == [symptom, measured]
+    # A critical one keeps its place in time.
+    symptom.severity = measured.severity = Severity.CRITICAL
+    assert sorted([measured, symptom], key=lambda f: _finding_sort_key(f, set())) == [symptom, measured]
+
+
 def test_severity_and_time_sorting():
     log = make_flight_log({})
     rep = diagnose(log, checks=[_Emit()])

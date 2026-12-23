@@ -735,3 +735,53 @@ def test_a_cut_feed_the_vehicle_flew_on_with_is_a_warning_and_judging_goes_on():
     assert later[title].severity == Severity.WARN and "Battery reached critical voltage" in later
     # A pack that still delivers half of its current a second later collapsed.
     assert title not in found([16.0] * 200 + [6.0] * 200, [60.0] * 200 + [22.0] * 200, alt=fell)
+
+
+def test_a_rail_that_falls_as_the_recording_ends_in_the_air_is_a_lost_supply():
+    # Forum log 112596_0: a plane, no arming records, 4.78 V until the last 0.4 s.
+    def vcc_finding(tail: list[float], flying: float = 1.0, roll: float = 0.0):
+        vcc = [4.78] * (300 - len(tail)) + tail
+        att = {"DesRoll": [0.0] * 300, "Roll": [roll] * 300, "DesPitch": [0.0] * 300, "Pitch": [0.0] * 300}
+        log = make_flight_log(
+            {
+                "POWR": build_series(0.0, 10.0, Vcc=vcc),
+                "STAT": build_series(0.0, 10.0, isFlying=[flying] * 300),
+                "ATT": build_series(0.0, 10.0, **att),
+            },
+            params={"LOG_DISARMED": 0},
+            vehicle_type="ArduPlane",
+            vehicle_kind="plane",
+        )
+        log.meta.duration_s = 29.92
+        (f,) = [f for f in PowerCheck().run(log) if "Vcc" in f.title]
+        return f
+
+    fall = [4.72, 4.37, 3.85, 3.63, 3.43]
+    lost = vcc_finding(fall)
+    assert lost.severity == Severity.CRITICAL
+    assert lost.title == "Flight-controller board voltage (Vcc) low, then the log stopped in flight"
+    assert round(lost.evidence.time_start_s or 0.0, 1) == 29.6
+    assert vcc_finding([*fall, 4.78]).severity == Severity.WARN  # the rail came back
+    assert vcc_finding(fall, flying=0.0).severity == Severity.WARN  # unplugged on the ground
+    assert vcc_finding(fall, roll=80.0).severity == Severity.WARN  # it had tumbled: the impact cut it
+
+
+def test_a_pack_that_read_low_only_on_the_ground_is_no_critical_battery():
+    # Forum log 70227_0: the pack fell under its critical level after the crash.
+    def titles(landed_s: float) -> list[str]:
+        log = make_flight_log(
+            {
+                "BAT": build_series(0.0, 10.0, Volt=[16.0] * 300 + [12.0] * 200, Curr=[8.0] * 500),
+                "EV": [
+                    {"timestamp": 0.0, "Id": 10},
+                    {"timestamp": 1.0, "Id": 28},
+                    {"timestamp": landed_s, "Id": 18},
+                    {"timestamp": 49.0, "Id": 11},
+                ],
+            },
+            params={"BATT_LOW_VOLT": 14.0, "BATT_CRT_VOLT": 13.0},
+        )
+        return [f.title for f in PowerCheck().run(log)]
+
+    assert "Battery reached critical voltage" in titles(45.0)
+    assert "Battery reached critical voltage" not in titles(29.0)

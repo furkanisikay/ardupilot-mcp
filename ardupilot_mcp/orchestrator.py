@@ -14,6 +14,8 @@ from . import ardupilot_docs as docs
 from .checks.attitude import NOISE_TITLE, AttitudeTrackingCheck, advise_on_named_setting
 from .checks.base import Check, get_checks
 from .consequences import (
+    downgrade_after_impact,
+    downgrade_critical_battery_flown_out,
     downgrade_losses_after_hit,
     downgrade_manual_throttle_drop_after_failure,
     downgrade_rc_loss_after_loss_of_control,
@@ -80,12 +82,35 @@ _GUIDANCE = (
 )
 
 
+# Warnings that report how a fault showed, or how the vehicle was set up, and not a fault: the EKF disagreeing with a
+# velocity, an ERR code, a heading that slipped, a check or a monitor that was off, spare power, a recording with gaps.
+# (check, start of the title).
+# Design choice, measured on the 307 labelled forum logs with a named cause: 174 of them carry such a warning and in none
+# was it the cause; behind the other warnings five more logs open with the cause and none loses it.
+_SYMPTOMS: tuple[tuple[str, str], ...] = (
+    ("ekf", "EKF velocity variance"),
+    ("events", "Error: "),
+    ("attitude", "Heading not held"),
+    ("motors", "Overpowered"),
+    ("config", "Arming safety checks disabled"),
+    ("power", "Battery monitor reads"),
+    ("timing", ""),
+)
+
+
+def _is_symptom(f: Finding) -> bool:
+    # One that names its explanation keeps its place in time: it brings that finding forward with it.
+    return not f.explained_by and any(
+        f.check_id == check and f.title.startswith(title) for check, title in _SYMPTOMS
+    )
+
+
 def _finding_sort_key(f: Finding, critical: set[str], plane: bool = False) -> tuple[bool, int, bool, float]:
     # Consequences of a crash last; then most severe first; then a warning that a critical finding already
-    # explains, messages the vehicle took off with anyway, and a QuadPlane's noisy lift-motor output (labelled as the
+    # explains, a symptom, messages the vehicle took off with anyway, and a QuadPlane's noisy lift-motor output (labelled as the
     # cause on two of the 8 forum logs that have it, against six of 11 copters), after those that stand on their own; then earliest evidence first.
     t = f.evidence.time_start_s if f.evidence.time_start_s is not None else float("inf")
-    later = f.check_id == "prearm" or not critical.isdisjoint(f.explained_by)
+    later = f.check_id == "prearm" or _is_symptom(f) or not critical.isdisjoint(f.explained_by)
     later = later or (plane and f.title.startswith(NOISE_TITLE))
     return (f.after_impact, -f.severity.rank, later and f.severity != Severity.CRITICAL, t)
 
@@ -106,7 +131,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # One event, one finding: ERR/MODE/firmware echoes join the finding that measured it.
     findings = merge_duplicates(findings, log.params)
     # An EKF rejection that began during a loss of control is its consequence, not a cause.
-    findings = downgrade_rejections_after_loss_of_control(findings)
+    findings = downgrade_rejections_after_loss_of_control(findings, log)
     # So does a pack that sags while the motors fight for the attitude.
     findings = downgrade_voltage_drop_after_loss_of_control(findings)
     # A GPS and a compass that stopped at one moment explain what the EKF and the firmware did next.
@@ -147,7 +172,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # Vibration that starts with a motor's thrust loss is its effect.
     findings = downgrade_vibration_from_loss(findings, log)
     # An attitude loss inside a running battery, RC, yaw-spin or attitude fault is its consequence.
-    findings = link_attitude_loss_to_running_fault(findings)
+    findings = link_attitude_loss_to_running_fault(findings, log)
     # An attitude loss on a vehicle with a dead rate integrator or a reversed rudder names that.
     findings = link_attitude_loss_to_control_setup(findings)
     # One on a craft whose controller was oscillating until then names the oscillation.
@@ -169,7 +194,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # A recording that ended armed at the end of a loss of control names it.
     findings = link_recording_end_to_loss_of_control(findings)
     # An RC link that failed during a loss of control did not start it.
-    findings = downgrade_rc_loss_after_loss_of_control(findings)
+    findings = downgrade_rc_loss_after_loss_of_control(findings, log)
     # A supply, GPS or RC link lost with a hard hit was knocked out by it.
     hits = hard_hits(log)
     findings = downgrade_losses_after_hit(findings, hits)
@@ -177,6 +202,9 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_transition_flown_home(findings, log.armed_intervals(), hits)
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
+    findings = downgrade_after_impact(findings, log.armed_intervals(), timeline.impact_s)
+    # A pack that reached its critical level and still carried the vehicle to the end of the flight.
+    findings = downgrade_critical_battery_flown_out(findings, log.armed_intervals(), timeline.impact_s)
     # An attitude loss the vehicle recovered from and landed after did not bring it down.
     if timeline.impact_s is None and any(
         f.check_id == "attitude" and f.severity == Severity.CRITICAL for f in findings

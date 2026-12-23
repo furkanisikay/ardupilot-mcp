@@ -6,7 +6,7 @@ import numpy as np
 
 from ardupilot_mcp.checks.sensors import SensorsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
-from tests.helpers import build_series, make_flight_log
+from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
 def _run(messages=None, *, params=None):
@@ -225,3 +225,17 @@ def test_the_gyro_that_froze_is_named_while_the_craft_really_spins():
     assert "(IMU1)" in f.title
     (f,) = _gyros(spin, spin, lambda t: 0.01 * (int(t * 10) % 2))  # not frozen, but alone against two
     assert "(IMU2)" in f.title
+
+
+def test_an_unhealthy_compass_the_autopilot_does_not_use_is_information():
+    # Forum log 103922_0: compass 3 is absent and COMPASS_USE3 is 0.
+    mag = interleave_instances(
+        "I",
+        {
+            0: build_series(0.0, 10.0, Health=[1] * 50, MagX=[100.0] * 50),
+            1: build_series(0.0, 10.0, Health=[0] * 50, MagX=[0.0] * 50),
+        },
+    )
+    for use, severity in ((0.0, Severity.INFO), (1.0, Severity.WARN)):
+        (f,) = [f for f in _run({"MAG": mag}, params={"COMPASS_USE2": use}) if "Compass" in f.title]
+        assert (f.title, f.severity) == ("Compass reported unhealthy (compass 2)", severity)

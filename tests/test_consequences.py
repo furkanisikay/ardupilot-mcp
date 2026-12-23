@@ -6,7 +6,10 @@ from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
     TRANSITION_FAILED_TITLE,
+    downgrade_after_impact,
+    downgrade_critical_battery_flown_out,
     downgrade_losses_after_hit,
+    downgrade_rc_loss_after_loss_of_control,
     downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
     downgrade_transition_flown_home,
@@ -1220,3 +1223,99 @@ def test_a_pack_at_three_volts_a_cell_is_empty_whatever_the_level_is_set_to():
         return _battery_held(_critical("power", "Battery reached critical voltage", 1.0, **samples))
 
     assert held(min_volt=11.9, crit_volt=12.0) and not held(min_volt=11.9, crit_volt=12.0, min_cell_volt=2.98)
+
+
+def _flight(att: dict[str, list[float]] | None = None, n: int = 600, **kwargs):
+    base = {k: [0.0] * n for k in ("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw")}
+    return make_flight_log(
+        {
+            "ATT": build_series(0.0, 10.0, **{**base, **(att or {})}),
+            "EV": [{"timestamp": 0.0, "Id": 10}, {"timestamp": n / 10.0, "Id": 11}],
+        },
+        **kwargs,
+    )
+
+
+def test_what_follows_in_the_same_fall_is_a_consequence_until_the_vehicle_is_level_again():
+    # Forum log 78702_0: the EKF and the radio went after the attitude finding had ended, in the same fall.
+    fallen = _flight({"Roll": [0.0] * 100 + [90.0] * 500})
+    level = _flight({"Roll": [0.0] * 100 + [90.0] * 50 + [0.0] * 450})
+    for log, severity in ((fallen, Severity.WARN), (level, Severity.CRITICAL), (None, Severity.CRITICAL)):
+        ekf, rc = _ekf(20.0), _crit("firmware", "Firmware triggered a radio failsafe", 20.0, 21.0)
+        downgrade_rejections_after_loss_of_control([_att(10.0, 15.0), ekf], log)
+        downgrade_rc_loss_after_loss_of_control([_att(10.0, 15.0), rc], log)
+        assert (ekf.severity, rc.severity) == (severity, severity)
+    late = _ekf(30.0)  # past FALL_S
+    downgrade_rejections_after_loss_of_control([_att(10.0, 15.0), late], fallen)
+    assert late.severity == Severity.CRITICAL
+
+
+def test_an_attitude_loss_in_the_same_fall_names_the_loss_before_it():
+    # Forum logs 137243_0 (4.8 s after the motor's finding ended) and 110938_0 (2.3 s after the first axis).
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
+
+    fallen = _flight({"Roll": [0.0] * 100 + [90.0] * 500})
+    level = _flight({"Roll": [0.0] * 100 + [90.0] * 20 + [0.0] * 480})
+    for log, expected in ((fallen, ["Motors lost power while still commanded"]), (level, []), (None, [])):
+        motors = _crit("esc", "Motors lost power while still commanded", 10.0, 12.0)
+        att = _att(16.8, 18.7)
+        link_attitude_loss_to_running_fault([motors, att], log)
+        assert att.explained_by == expected
+
+
+def test_a_mode_change_by_the_radio_failsafe_in_a_loss_of_control_is_a_warning():
+    # Forum log 49961_0: the copter had been tumbling for 1.8 s.
+    title = "Mode changed by radio failsafe"
+    during, before = _crit("firmware", title, 12.0, 12.0), _crit("firmware", title, 9.0, 9.0)
+    downgrade_rc_loss_after_loss_of_control([_att(10.0, 15.0), during, before])
+    assert (during.severity, before.severity) == (Severity.WARN, Severity.CRITICAL)
+
+
+def test_an_ekf_rejection_in_the_first_seconds_of_a_thrust_loss_is_a_warning():
+    # Forum logs 67291_0, 121336_0 and 133605_0: 0.7 to 3.1 s after the motor saturated.
+    for t, severity in (
+        (13.1, Severity.WARN),
+        (30.0, Severity.CRITICAL),  # it flew on with the weak motor
+        (8.0, Severity.CRITICAL),  # before it
+    ):
+        ekf = _ekf(t)
+        downgrade_rejections_after_loss_of_control(
+            [_crit("thrust_loss", "Thrust loss on motor 3", 10.0, 60.0), ekf]
+        )
+        assert ekf.severity == severity
+
+
+def test_what_began_after_the_impact_is_a_warning_until_the_next_arming():
+    def severity(t: float, title: str = "Attitude tracking failure (roll)", after: bool = True) -> Severity:
+        f = _crit("attitude", title, t, t + 1.0)
+        f.after_impact = after
+        downgrade_after_impact([f], [(0.0, 40.0), (60.0, 90.0)], 30.0)
+        return f.severity
+
+    assert severity(31.0) == Severity.WARN
+    assert severity(70.0) == Severity.CRITICAL  # the next flight
+    assert severity(31.0, title="Firmware detected a crash and disarmed") == Severity.CRITICAL
+    assert severity(20.0, after=False) == Severity.CRITICAL
+
+
+def test_a_critical_pack_that_carried_the_flight_home_is_a_warning():
+    # Forum logs 108977_0 and 144548_0, against 103338_0 (thrust lost) and 25581_0 (the pack collapsed).
+    def severity(
+        *others, cell: float = 3.28, volts: float = 13.0, impact: float | None = None
+    ) -> list[Severity]:
+        pack = _crit("power", "Battery reached critical voltage", 50.0, 60.0)
+        pack.evidence.samples.update({"min_volt": volts, "crit_volt": 13.2, "min_cell_volt": cell})
+        failsafe = _crit("firmware", "Firmware triggered a battery failsafe", 48.0, 48.0)
+        downgrade_critical_battery_flown_out([pack, failsafe, *others], [(0.0, 90.0)], impact)
+        return [pack.severity, failsafe.severity]
+
+    home, kept = [Severity.WARN] * 2, [Severity.CRITICAL] * 2
+    assert severity() == home
+    assert severity(_crit("thrust_loss", "Thrust loss on motor 1", 70.0, 72.0)) == kept
+    assert severity(_att(20.0, 22.0)) == kept  # the same flight had lost control already
+    assert severity(cell=2.9) == kept
+    assert severity(volts=9.0) == kept
+    assert severity(impact=80.0) == kept
+    stopped = _crit("integrity", "Recording ended while armed", 65.0, 65.0)
+    stopped.severity = Severity.WARN
+    assert severity(stopped) == kept
