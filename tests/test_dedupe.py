@@ -146,6 +146,7 @@ def test_an_echo_that_came_first_moves_the_start_earlier():
 
 def test_lane_switch_records_join_the_ekf_lane_switch_finding():
     lane = _f("ekf", Severity.INFO, "EKF primary core changed (lane switch)", 100.0, 120.0)
+    baro = _f("ekf", Severity.WARN, "EKF lane switches driven by the barometer height", 100.0, 120.0)
     err = make_finding(
         "events",
         Severity.INFO,
@@ -155,6 +156,7 @@ def test_lane_switch_records_join_the_ekf_lane_switch_finding():
         samples={"Subsys": 24, "core": 1},
     )
     assert merge_duplicates([lane, err]) == [lane] and lane.related
+    assert merge_duplicates([baro, err]) == [baro] and baro.related
 
 
 def test_in_flight_status_line_joins_the_event():

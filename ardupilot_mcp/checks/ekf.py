@@ -301,9 +301,9 @@ class EKFCheck(Check):
         ]
         errors = [_lane_errors(log, int(pi[i - 1]), int(pi[i]), float(times[i])) for i in airborne]
         height = [h for h, other in errors if h >= max(LANE_HEIGHT_MIN, LANE_HEIGHT_RATIO * other)]
-        by_baro = (
-            len(height) == len(errors) >= LANE_SWITCHES and log.params.get("EK3_SRC1_POSZ", 1.0) == SRC_BARO
-        )
+        # EK3_ALT_SOURCE (before 4.1): 0 is the barometer.
+        source = log.params.get("EK3_SRC1_POSZ", log.params.get("EK3_ALT_SOURCE", 0.0) + SRC_BARO)
+        by_baro = len(height) == len(errors) >= LANE_SWITCHES and source == SRC_BARO
         return [
             make_finding(
                 self.id,

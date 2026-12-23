@@ -367,6 +367,8 @@ def test_lane_switches_after_a_height_error_name_the_barometer():
     assert _lanes(0.55, armed=(80, 100)) == other  # on the ground
     assert _lanes(0.55, lean=50.0) == other  # 116493_0: a stalled plane upsets every sensor
     assert _lanes(0.55, EK3_SRC1_POSZ=2.0) == other  # a rangefinder is the height source
+    assert _lanes(0.55, EK3_ALT_SOURCE=0.0) == baro
+    assert _lanes(0.55, EK3_ALT_SOURCE=2.0) == other  # GPS height, before 4.1
     assert _lanes(float("nan")) == other
 
 
