@@ -54,6 +54,10 @@ THST_EXPO_DEFAULT = 0.65
 # configured speed range. On the benchmark planes the share was 0.33-0.86 where the thread
 # found the airspeed parameters wrong and at most 0.04 elsewhere.
 AIRSPEED_OVER_MAX_FRACTION = 0.20
+# Gusts and the height controller take any plane a few percent over. Design choice: the median speed while over is at least this
+# many times AIRSPEED_MAX. Of 23 forum planes over it for a fifth of the flight five stay at 1.03 to 1.08, none labelled with its
+# airspeed parameters; the lowest that is has 1.104 (142491_1).
+AIRSPEED_FAR_OVER = 1.1
 # At twice SCALING_SPEED the speed scaler is at 0.5, the firmware's own lower limit unless AIRSPEED_MAX is above SCALING_SPEED
 # (Plane::calc_speed_scaler, Plane-4.6.2). Median airspeed at or above AIRSPEED_MIN over SCALING_SPEED in 376 forum
 # logs: 2.4 to 3.3 on the three planes whose thread blames it, at most 1.98 on the others.
@@ -1131,7 +1135,7 @@ def _flown_below_airspeed_min(log: FlightLog) -> list[Finding]:
 
 
 def flew_above_airspeed_max(log: FlightLog) -> tuple[str, float, float, np.ndarray, np.ndarray] | None:
-    """A plane that spent AIRSPEED_OVER_MAX_FRACTION of its flight above AIRSPEED_MAX.
+    """A plane that spent AIRSPEED_OVER_MAX_FRACTION of its flight AIRSPEED_FAR_OVER or more above AIRSPEED_MAX.
 
     Returns (parameter name, AIRSPEED_MAX, share of flight above it, in-flight CTUN times,
     in-flight CTUN.As), or None.
@@ -1145,7 +1149,7 @@ def flew_above_airspeed_max(log: FlightLog) -> tuple[str, float, float, np.ndarr
     if aspd.size < 20:
         return None
     frac = float(np.mean(aspd > vmax))
-    if frac < AIRSPEED_OVER_MAX_FRACTION:
+    if frac < AIRSPEED_OVER_MAX_FRACTION or np.median(aspd[aspd > vmax]) < AIRSPEED_FAR_OVER * vmax:
         return None
     return max_name, vmax, frac, times, aspd
 

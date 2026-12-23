@@ -216,6 +216,10 @@ def test_plane_inside_its_airspeed_range_is_fine():
     params = {"AIRSPEED_MAX": 32.0, "AIRSPEED_MIN": 12.0, "SCALING_SPEED": 24.0}
     log = _plane_log([24.0] * 290 + [33.0] * 10, params)
     assert not [x for x in ParamAuditCheck().run(log) if x.title.startswith("Flew far above")]
+    log = _plane_log(
+        [24.0] * 200 + [33.5] * 100, params
+    )  # 73058_0: a few percent over for a fifth of the flight
+    assert not [x for x in ParamAuditCheck().run(log) if x.title.startswith("Flew far above")]
 
 
 def test_plane_airspeed_max_below_min():
