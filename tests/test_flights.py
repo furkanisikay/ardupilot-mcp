@@ -1,5 +1,6 @@
 import pytest
 
+from ardupilot_mcp import server
 from ardupilot_mcp.flights import flights
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.timeline import END_ARMED_LABEL, END_DIVE_LABEL, HIT_LABEL, build_timeline
@@ -102,3 +103,15 @@ def test_an_onset_the_vehicle_flew_on_from_is_said_so():
     tl = build_timeline(make_flight_log({"EV": [{"TimeUS": 0, "Id": 10}], "ERR": err}), [])
     assert tl.onset_s == 2.0
     assert any("flew on for 58 s after the onset" in c and "@ 58s" in c for c in tl.caveats)
+
+
+def test_the_timeline_tool_folds_what_repeats_within_a_phase(monkeypatch):
+    err = [{"TimeUS": t * 1_000_000, "Subsys": 5, "ECode": 1} for t in range(1, 11)]
+    err.append({"TimeUS": 12_000_000, "Subsys": 12, "ECode": 1})
+    log = make_flight_log({"EV": [{"TimeUS": 0, "Id": 10}], "ERR": err})
+    entry = server._Entry((0, 0, 0), log)
+    monkeypatch.setattr(server, "_entry", lambda _p: entry)
+    for _ in range(2):  # the stored timeline keeps every event
+        radio = [e for e in server.incident_timeline("x").events if "RADIO" in e.label and e.source == "err"]
+        assert [(e.time_s, e.more, e.last_s) for e in radio] == [
+            (1.0, 0, None), (2.0, 0, None), (3.0, 0, None), (4.0, 6, 10.0)]  # fmt: skip

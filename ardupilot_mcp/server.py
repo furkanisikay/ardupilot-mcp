@@ -17,9 +17,10 @@ import os
 import re
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
-from typing import TypeGuard
+from typing import TypeGuard, TypeVar
 
 import numpy as np
 from mcp.server.mcpserver import MCPServer
@@ -47,6 +48,7 @@ from .model import (
     MomentTable,
     ParamResult,
     Severity,
+    TimelineEvent,
     TimeseriesResult,
     TuningArea,
     TuningReport,
@@ -78,10 +80,11 @@ Diagnoses ArduPilot flight logs (.bin DataFlash logs and .tlog telemetry logs) f
 Start with analyze_log: its findings come from deterministic checks and carry official ArduPilot
 doc links, so ground every claim in them. Its flights say how each one ended. For a crash,
 incident_timeline puts every event in order around the impact. vehicle_profile gives the airframe's
-power margin. query_timeseries, list_events and get_params drill into a finding; recommend_tuning is advice only and is never applied. The findings do not name every cause. When none explains what the user saw,
-read the seconds before it (event_snapshot for attitude, altitude, sticks, motor outputs and battery in
-one table, list_events for commands, switches and messages) and say plainly that the conclusion is
-your own reading, with the records it rests on; never present it as a finding."""
+power margin. query_timeseries, list_events and get_params drill into a finding; recommend_tuning is
+advice only and is never applied. The findings do not name every cause. When none explains what the
+user saw, read the seconds before it (event_snapshot for attitude, altitude, sticks, motor outputs and
+battery in one table, list_events for commands, switches and messages) and say plainly that the
+conclusion is your own reading, with the records it rests on; never present it as a finding."""
 
 mcp = MCPServer(
     "ardupilot-mcp",
@@ -241,7 +244,9 @@ def incident_timeline(path: str) -> IncidentTimeline:
     with entry.lock:
         if entry.timeline is None:
             entry.timeline = build_timeline(entry.log, _report(entry).findings)
-        return entry.timeline
+        timeline = entry.timeline
+    shown = _fold_repeats([e.model_copy() for e in timeline.events], lambda e: (e.source, e.label, e.phase))
+    return timeline.model_copy(update={"events": shown})
 
 
 @mcp.tool(annotations=_READONLY)
@@ -350,16 +355,26 @@ def list_events(
     text = (contains or "").lower()
     events = [e for e in events if _in_window(e.time_s, start_s, end_s) and text in e.name.lower()]
     events.sort(key=lambda e: e.time_s if e.time_s is not None else math.inf)
-    return EventTimeline(path=path, events=_fold_repeats(events), total=len(events))
+    return EventTimeline(path=path, events=_fold_repeats(events, _event_key), total=len(events))
 
 
-def _fold_repeats(events: list[EventRecord]) -> list[EventRecord]:
+def _event_key(e: EventRecord) -> tuple | None:
+    """What makes two log records say the same; None for a mode change, which is always shown."""
+    if e.kind == "MODE":
+        return None
+    return e.kind, re.sub(r"\d+", "#", e.name) if e.kind == "MSG" else e.name
+
+
+_E = TypeVar("_E", EventRecord, TimelineEvent)
+
+
+def _fold_repeats(events: list[_E], key: Callable[[_E], tuple | None]) -> list[_E]:
     """The events without those that repeat an earlier one for the _SAME_EVENTS + 1st time or more: the last shown counts them."""
-    seen: dict[tuple[str, str], list[EventRecord]] = {}
+    seen: dict[tuple | None, list[_E]] = {}
     shown = []
     for e in events:
-        same = seen.setdefault((e.kind, re.sub(r"\d+", "#", e.name) if e.kind == "MSG" else e.name), [])
-        if e.kind != "MODE" and len(same) >= _SAME_EVENTS:
+        same = seen.setdefault(key(e), [])
+        if key(e) is not None and len(same) >= _SAME_EVENTS:
             same[-1].more += 1
             same[-1].last_s = e.time_s
             continue
@@ -377,8 +392,8 @@ def event_snapshot(
     with the events logged in the same seconds. The first call to make when the findings do not explain an event:
     it shows whether the craft followed what it was told, and which output was at its limit before it stopped to.
 
-    Without ``time_s`` it takes the impact, else a disarm in the air, else the first critical finding, else the onset. Widen ``before_s`` for a
-    slow change; ``query_timeseries`` gives every sample of one message.
+    Without ``time_s`` it takes the impact, else a disarm in the air, else the first critical finding, else the onset.
+    Widen ``before_s`` for a slow change; ``query_timeseries`` gives every sample of one message.
     """
     entry = _entry(path)
     basis = "asked for"

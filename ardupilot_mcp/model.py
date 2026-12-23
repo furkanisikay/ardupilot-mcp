@@ -158,6 +158,10 @@ class TimelineEvent(BaseModel):
     label: str
     severity: Severity | None = None
     phase: str = Field(description="before_onset | onset | after_onset | impact | after_impact")
+    more: int = Field(
+        default=0, description="How many later ones of the same phase say the same and were left out."
+    )
+    last_s: float | None = Field(default=None, description="When the last of those left out was logged.")
 
 
 class IncidentTimeline(BaseModel):
