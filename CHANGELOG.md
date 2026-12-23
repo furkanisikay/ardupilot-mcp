@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format is based on
 - `param_audit` (Plane): **one half of a servo pair without an output** (tilt servos, elevons, V-tail, twin throttles): a note, and a warning when the
   other half moved (forum log 70796).
 - `param_audit`: one note names up to three **flight settings far outside their documented range**, most often a slip of the unit or the decimal point.
+- `events` (Copter): **a yaw stick disarm in the air with the throttle stick down in Stabilize or Acro** is critical also while the copter
+  falls: with the stick down the motors only idle, so the fall is no loss of control. The finding says why these two modes accept that
+  disarm in flight (forum log 142840).
 - `param_audit` (heli): **a lowest collective above the one the helicopter hovers on** (H_COL_LAND_MIN, in 4.0 and 4.1 H_COL_MID, up to 3.6
   H_LAND_COL_MIN), measured in flight. In Loiter and the other modes that hold the height such a helicopter cannot come down and takes
   itself for landed (forum logs 68137, 75270).
@@ -1282,6 +1285,10 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `attitude` (QuadPlane): the search for **a hard shake in roll or pitch that lasts only seconds** also covers the flight on the lift
+  motors, and names the Q_A_RAT_ gains (forum log 48108).
+- `rcin` (Plane): **a radio failsafe shorter than FS_LONG_TIMEOUT** is reported when the flight or its record ended soon after it (forum
+  log 107467).
 - A loss of roll or pitch that nothing else explains **names the control that was too weak to follow**: a rate gain far under the default, a
   helicopter that follows its targets late, or an axis without an integrator. That finding is listed first (forum logs 69913, 90253, 135104,
   81252).

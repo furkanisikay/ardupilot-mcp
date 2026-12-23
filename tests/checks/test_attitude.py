@@ -1835,6 +1835,14 @@ def test_a_hard_shake_the_rate_log_folds_away_is_read_from_the_gyro():
     assert found(kind="plane") == []
     assert found(SIDD=build_series(0.0, 10.0, Targ=[0.0] * 400)) == []
 
+    # 48108_0: a QuadPlane in QStabilize with the throttle stick at zero now and then; on its wing it is not judged.
+    def lifts(mode):
+        return found(kind="plane", MODE=[{"TimeUS": 0, "ModeNum": mode, "Rsn": 1}])
+
+    (f,) = lifts(17)
+    assert f.title == "Uncommanded roll oscillation" and "Q_A_RAT_RLL_P" in f.recommendation
+    assert lifts(5) == []
+
 
 def test_a_collective_that_swings_while_the_height_is_held_names_the_vertical_gain_or_the_rotor_head():
     def found(size=0.12, hz=3.7, on=(20.0, 28.0), mode=2, kind="heli", **params):
