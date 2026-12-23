@@ -2,7 +2,7 @@
 
 # Reference
 
-ardupilot-mcp 1.0.0: 12 MCP tools and 24 checks. Every tool is read-only.
+ardupilot-mcp 1.0.0: 13 MCP tools and 24 checks. Every tool is read-only.
 
 ## Tools
 
@@ -12,7 +12,7 @@ Run the full deterministic diagnostic suite over an ArduPilot .bin log (or a gro
 
 A .tlog is the telemetry the ground station received: a few Hz, the primary sensor and EKF core only, and gaps where the radio link dropped. Checks that would read a link dropout as a vehicle fault (log integrity, timing) are skipped on it; prefer the onboard .bin when the user has it.
 
-Returns severity-ranked findings (each with concrete evidence AND official ArduPilot doc links), per-check results, a plain-language summary, and `guidance`. Read the cited references for the log's firmware version, call `vehicle_profile` for the airframe's physical configuration, and fold in any real-world details the user gives — then explain and cite sources. Every finding is grounded in the log; do not invent causes beyond them.
+Returns severity-ranked findings (each with concrete evidence AND official ArduPilot doc links), per-check results, a plain-language summary, and `guidance`. Read the cited references for the log's firmware version, call `vehicle_profile` for the airframe's physical configuration, and fold in any real-world details the user gives — then explain and cite sources. Every finding is grounded in the log, but they do not name every cause: when none explains what the user saw, read the seconds before it with `list_events` and `query_timeseries` and call the result your own reading, with the records it rests on.
 
 | Argument | Type | Default |
 |---|---|---|
@@ -61,11 +61,9 @@ Frame class & type, motor count, battery cells/capacity, and — the key physica
 |---|---|---|
 | `path` | `str` | required |
 
-### `list_events(path, kinds?, start_s?, end_s?)`
+### `list_events(path, kinds?, start_s?, end_s?, contains?)`
 
-Decoded timeline of errors, modes, events, messages and the commands that changed the flight, with who gave them.
-
-``kinds`` filters families (ERR, MODE, EV, MSG, ARM, MAVC, AUXF); times are seconds.
+Decoded timeline of errors, modes, events, messages and the commands that changed the flight, with who gave them. ``kinds`` filters families (ERR, MODE, EV, MSG, ARM, MAVC, AUXF); times are seconds; ``contains`` keeps the events whose text has it (any case). Of the records that say the same, the third carries how many more there are (``more``) and when the last came (``last_s``): narrow ``start_s``/``end_s`` to see each one. Mode changes, arming and MAVLink commands are always all listed.
 
 | Argument | Type | Default |
 |---|---|---|
@@ -73,6 +71,20 @@ Decoded timeline of errors, modes, events, messages and the commands that change
 | `kinds` | `list[str]` | `null` |
 | `start_s` | `float` | `null` |
 | `end_s` | `float` | `null` |
+| `contains` | `str` | `null` |
+
+### `event_snapshot(path, time_s?, before_s?, after_s?)`
+
+The seconds around one moment in a single table of 20 rows: mode, altitude (barometer, EKF, asked), sink and speed, asked and actual roll/pitch/yaw, sticks, every motor and control surface by name, battery and shake, with the events logged in the same seconds. The first call to make when the findings do not explain an event: it shows whether the craft followed what it was told, and which output was at its limit before it stopped to.
+
+Without ``time_s`` it takes the impact, else the first critical finding, else the onset. Widen ``before_s`` for a slow change; ``query_timeseries`` gives every sample of one message.
+
+| Argument | Type | Default |
+|---|---|---|
+| `path` | `str` | required |
+| `time_s` | `float` | `null` |
+| `before_s` | `float` | `6.0` |
+| `after_s` | `float` | `2.0` |
 
 ### `query_timeseries(path, message_type, fields, start_s?, end_s?, max_points?, instance?)`
 

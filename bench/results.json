@@ -2,33 +2,32 @@
  "summary": {
   "logs": 621,
   "scored": 527,
-  "top1_hits": 341,
-  "top3_hits": 404,
-  "logs_with_false_critical": 163,
-  "false_criticals_total": 242,
+  "top1_hits": 342,
+  "top3_hits": 405,
+  "logs_with_false_critical": 153,
+  "false_criticals_total": 229,
   "false_criticals_by_check": {
    "attitude": 121,
-   "ekf": 41,
+   "ekf": 37,
    "vibration": 16,
-   "events": 11,
-   "motors": 10,
-   "firmware": 9,
-   "power": 9,
+   "events": 10,
+   "motors": 8,
    "thrust_loss": 8,
+   "firmware": 7,
    "gps": 7,
+   "power": 7,
    "integrity": 4,
    "rcin": 3,
-   "esc": 2,
    "compass": 1
   },
-  "false_criticals_before_impact": 239,
-  "false_criticals_explained": 145,
+  "false_criticals_before_impact": 226,
+  "false_criticals_explained": 140,
   "cause_scored": 542,
-  "cause_top1": 355,
-  "cause_top3": 405,
+  "cause_top1": 357,
+  "cause_top3": 408,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "d921705"
+   "revision": "841bddb"
   },
   "unavailable": [
    "144203_1",
@@ -5252,10 +5251,9 @@
    "top3": true,
    "onset_check": "ekf",
    "false_criticals": [
-    "vibration",
-    "events"
+    "vibration"
    ],
-   "false_criticals_before_impact": 2,
+   "false_criticals_before_impact": 1,
    "false_criticals_explained": 0,
    "cause_top1": false,
    "cause_top3": true
@@ -5680,11 +5678,9 @@
    "hit": true,
    "top3": true,
    "onset_check": "attitude",
-   "false_criticals": [
-    "firmware"
-   ],
-   "false_criticals_before_impact": 1,
-   "false_criticals_explained": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -6875,12 +6871,9 @@
    "hit": true,
    "top3": true,
    "onset_check": "motors",
-   "false_criticals": [
-    "motors",
-    "power"
-   ],
-   "false_criticals_before_impact": 2,
-   "false_criticals_explained": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -8024,11 +8017,9 @@
    "hit": null,
    "top3": null,
    "onset_check": "motors",
-   "false_criticals": [
-    "motors"
-   ],
-   "false_criticals_before_impact": 1,
-   "false_criticals_explained": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
   },
@@ -8326,10 +8317,8 @@
    "hit": null,
    "top3": null,
    "onset_check": "power",
-   "false_criticals": [
-    "power"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
@@ -8572,17 +8561,15 @@
     "attitude",
     "motors"
    ],
-   "top_check": "esc",
-   "hit": false,
+   "top_check": "attitude",
+   "hit": true,
    "top3": true,
    "onset_check": "power",
-   "false_criticals": [
-    "esc"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "93970_0",
@@ -9857,15 +9844,15 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "config",
+   "top_check": "param_audit",
    "hit": true,
    "top3": true,
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "89891_0",
@@ -9920,13 +9907,13 @@
    ],
    "top_check": "ekf",
    "hit": false,
-   "top3": false,
+   "top3": true,
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "141495_1",
@@ -10560,11 +10547,9 @@
    "hit": true,
    "top3": true,
    "onset_check": "ekf",
-   "false_criticals": [
-    "ekf"
-   ],
-   "false_criticals_before_impact": 1,
-   "false_criticals_explained": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -10599,12 +10584,10 @@
    "hit": false,
    "top3": false,
    "onset_check": "ekf",
-   "false_criticals": [
-    "ekf"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -10664,16 +10647,15 @@
    "id": "35048_2",
    "category": "not_a_fault",
    "expected": [],
-   "top_check": "ekf",
+   "top_check": "gps",
    "hit": null,
    "top3": null,
    "onset_check": "ekf",
    "false_criticals": [
     "ekf",
-    "ekf",
     "integrity"
    ],
-   "false_criticals_before_impact": 3,
+   "false_criticals_before_impact": 2,
    "false_criticals_explained": 1,
    "cause_top1": null,
    "cause_top3": null
@@ -10802,14 +10784,12 @@
    "id": "91678_1",
    "category": "not_a_fault",
    "expected": [],
-   "top_check": "esc",
+   "top_check": "vibration",
    "hit": null,
    "top3": null,
-   "onset_check": "esc",
-   "false_criticals": [
-    "esc"
-   ],
-   "false_criticals_before_impact": 1,
+   "onset_check": "timing",
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
@@ -10907,7 +10887,7 @@
    "top_check": "thrust_loss",
    "hit": false,
    "top3": false,
-   "onset_check": "attitude",
+   "onset_check": "ekf",
    "false_criticals": [
     "thrust_loss",
     "attitude",
@@ -11026,11 +11006,9 @@
    "hit": true,
    "top3": true,
    "onset_check": "ekf",
-   "false_criticals": [
-    "firmware"
-   ],
-   "false_criticals_before_impact": 1,
-   "false_criticals_explained": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -11120,10 +11098,8 @@
    "hit": null,
    "top3": null,
    "onset_check": "ekf",
-   "false_criticals": [
-    "ekf"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null

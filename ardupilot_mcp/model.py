@@ -249,12 +249,37 @@ class EventRecord(BaseModel):
     kind: str = Field(description="Event family: ERR, MODE, EV, MSG, FAILSAFE.")
     name: str = Field(description="Decoded human-readable event, e.g. 'GPS glitch cleared'.")
     raw: dict[str, float | int | str] = Field(default_factory=dict)
+    more: int = Field(
+        default=0,
+        description="How many later records say the same (numbers in the text aside) and were left out.",
+    )
+    last_s: float | None = Field(default=None, description="When the last of those left out was logged.")
 
 
 class EventTimeline(BaseModel):
     path: str
     events: list[EventRecord] = Field(default_factory=list)
-    total: int = 0
+    total: int = Field(default=0, description="Records that matched, those left out included.")
+
+
+class MomentTable(BaseModel):
+    """The seconds around one moment, every signal on the same rows."""
+
+    path: str
+    time_s: float = Field(description="The moment the table was built around.")
+    basis: str = Field(default="", description="Why this moment: asked for, or what the log shows there.")
+    columns: list[str] = Field(default_factory=list)
+    rows: list[list[float | str | None]] = Field(
+        default_factory=list,
+        description="A value per column (the median from t_s to the next row); null where nothing was logged.",
+    )
+    sources: dict[str, str] = Field(
+        default_factory=dict,
+        description="Message, field and unit of each column. A signal without a column was not logged.",
+    )
+    events: list[EventRecord] = Field(
+        default_factory=list, description="Errors, mode changes, events and messages in the same seconds."
+    )
 
 
 class TimeseriesResult(BaseModel):
@@ -410,6 +435,10 @@ class VehicleProfile(BaseModel):
     frame_type: int | None = None
     frame_type_name: str | None = None
     motor_count: int | None = Field(default=None, description="Number of lift motors implied by the frame.")
+    outputs: dict[str, str] = Field(
+        default_factory=dict,
+        description="What each servo/motor output drives, with the place of a lift motor: the RCOU field that logs it.",
+    )
     battery_cells: int | None = Field(default=None, description="Estimated LiPo cell count (S).")
     battery_capacity_mah: float | None = None
     nominal_voltage_v: float | None = None

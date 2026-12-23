@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -43,7 +44,9 @@ from .model import (
     LogComparison,
     LogIntegrity,
     LogSummary,
+    MomentTable,
     ParamResult,
+    Severity,
     TimeseriesResult,
     TuningArea,
     TuningReport,
@@ -54,6 +57,7 @@ from .param_file import parse_param_file
 from .param_meta import catalog_for
 from .parser import parse_bin
 from .profile import build_profile
+from .snapshot import moment
 from .timeline import build_timeline
 from .tlog import is_tlog, parse_tlog
 
@@ -65,6 +69,9 @@ _DOC_LIMIT = 200
 # Design choice: the most numbers (times and values) one query_timeseries answer holds, about 60 KB of JSON: the default
 # 1000 points of four fields. Without it max_points=0 on a 270 MB log answered with every sample.
 _MAX_VALUES = 5_000
+# Design choice: list_events shows this many records that say the same and counts the rest. AutoTune, a flapping failsafe or a
+# script logs hundreds, up to 277 KB of JSON in one forum log (56883_0).
+_SAME_EVENTS = 3
 
 _INSTRUCTIONS = """\
 Diagnoses ArduPilot flight logs (.bin DataFlash logs and .tlog telemetry logs) from local files.
@@ -72,7 +79,10 @@ Start with analyze_log: its findings come from deterministic checks and carry of
 doc links, so ground every claim in them. For a crash, incident_timeline tells what failed first
 and which findings came after the impact. vehicle_profile gives the airframe's power margin.
 query_timeseries, list_events and get_params drill into a finding; recommend_tuning is advice
-only and is never applied. Do not assert a cause the tools did not report."""
+only and is never applied. The findings do not name every cause. When none explains what the user saw,
+read the seconds before it (list_events for commands, switches and messages, then query_timeseries for
+the demanded and actual attitude, altitude, motor outputs, sticks, battery) and say plainly that the
+conclusion is your own reading, with the records it rests on; never present it as a finding."""
 
 mcp = MCPServer(
     "ardupilot-mcp",
@@ -214,7 +224,9 @@ def analyze_log(path: str) -> DiagnosisReport:
     `guidance`. Read the cited references for the log's firmware version, call
     `vehicle_profile` for the airframe's physical configuration, and fold in any
     real-world details the user gives — then explain and cite sources. Every
-    finding is grounded in the log; do not invent causes beyond them.
+    finding is grounded in the log, but they do not name every cause: when none explains
+    what the user saw, read the seconds before it with `list_events` and `query_timeseries`
+    and call the result your own reading, with the records it rests on.
     """
     return _report(_entry(path))
 
@@ -281,10 +293,13 @@ def list_events(
     kinds: list[str] | None = None,
     start_s: float | None = None,
     end_s: float | None = None,
+    contains: str | None = None,
 ) -> EventTimeline:
     """Decoded timeline of errors, modes, events, messages and the commands that changed the flight, with who gave them.
-
-    ``kinds`` filters families (ERR, MODE, EV, MSG, ARM, MAVC, AUXF); times are seconds.
+    ``kinds`` filters families (ERR, MODE, EV, MSG, ARM, MAVC, AUXF); times are seconds; ``contains`` keeps the
+    events whose text has it (any case). Of the records that say the same, the third carries how many more there
+    are (``more``) and when the last came (``last_s``): narrow ``start_s``/``end_s`` to see each one. Mode changes,
+    arming and MAVLink commands are always all listed.
     """
     log = _load(path)
     wanted = {k.upper() for k in kinds} if kinds else None
@@ -302,7 +317,8 @@ def list_events(
             elif ecode == 0:
                 label = f"{name} cleared"
             else:
-                label = f"{name} error (ECode {ecode})"
+                said = meta.err_code_name(subsys, ecode)
+                label = f"{name} error (ECode {ecode}{f': {said}' if said else ''})"
             events.append(
                 EventRecord(
                     time_s=_rec_time(r), kind="ERR", name=label, raw={"Subsys": subsys, "ECode": ecode}
@@ -369,9 +385,67 @@ def list_events(
             if isinstance(text, str):
                 events.append(EventRecord(time_s=_rec_time(r), kind="MSG", name=text.strip()))
 
-    events = [e for e in events if _in_window(e.time_s, start_s, end_s)]
+    text = (contains or "").lower()
+    events = [e for e in events if _in_window(e.time_s, start_s, end_s) and text in e.name.lower()]
     events.sort(key=lambda e: e.time_s if e.time_s is not None else math.inf)
-    return EventTimeline(path=path, events=events, total=len(events))
+    return EventTimeline(path=path, events=_fold_repeats(events), total=len(events))
+
+
+def _fold_repeats(events: list[EventRecord]) -> list[EventRecord]:
+    """The events without those that repeat an earlier one for the _SAME_EVENTS + 1st time or more: the last shown counts them."""
+    seen: dict[tuple[str, str], list[EventRecord]] = {}
+    shown = []
+    for e in events:
+        same = seen.setdefault((e.kind, re.sub(r"\d+", "#", e.name) if e.kind == "MSG" else e.name), [])
+        if e.kind not in ("MODE", "ARM", "MAVC") and len(same) >= _SAME_EVENTS:
+            same[-1].more += 1
+            same[-1].last_s = e.time_s
+            continue
+        same.append(e)
+        shown.append(e)
+    return shown
+
+
+@mcp.tool(annotations=_READONLY)
+def event_snapshot(
+    path: str, time_s: float | None = None, before_s: float = 6.0, after_s: float = 2.0
+) -> MomentTable:
+    """The seconds around one moment in a single table of 20 rows: mode, altitude (barometer, EKF, asked), sink and
+    speed, asked and actual roll/pitch/yaw, sticks, every motor and control surface by name, battery and shake,
+    with the events logged in the same seconds. The first call to make when the findings do not explain an event:
+    it shows whether the craft followed what it was told, and which output was at its limit before it stopped to.
+
+    Without ``time_s`` it takes the impact, else the first critical finding, else the onset. Widen ``before_s`` for a
+    slow change; ``query_timeseries`` gives every sample of one message.
+    """
+    entry = _entry(path)
+    basis = "asked for"
+    if time_s is None:
+        time_s, basis = _key_moment(entry)
+        if time_s is None:
+            raise ToolError("the log shows no impact, critical finding or onset: pass time_s")
+    if not (_finite_number(before_s) and _finite_number(after_s) and before_s >= 0 and after_s >= 0):
+        raise ToolError("before_s and after_s must be 0 or more seconds")
+    if not before_s + after_s:
+        raise ToolError("before_s and after_s are both 0: there is nothing to show")
+    table = moment(entry.log, time_s, before_s, after_s)
+    table.path, table.basis = path, basis
+    table.events = list_events(path, start_s=time_s - before_s, end_s=time_s + after_s).events
+    return table
+
+
+def _key_moment(entry: _Entry) -> tuple[float | None, str]:
+    """When the thing to explain happened, and what says so."""
+    report = _report(entry)
+    incident = report.incident
+    if incident is not None and incident.impact_s is not None:
+        return incident.impact_s, f"impact: {incident.impact_basis}"
+    for f in report.findings:
+        if f.severity == Severity.CRITICAL and f.evidence.time_start_s is not None:
+            return f.evidence.time_start_s, f"finding: {f.title}"
+    if incident is not None and incident.onset_s is not None:
+        return incident.onset_s, f"onset: {incident.onset_basis}"
+    return None, ""
 
 
 @mcp.tool(annotations=_READONLY)

@@ -315,6 +315,39 @@ def test_list_events_says_who_gave_a_command(monkeypatch):
     ]
     assert [e.kind for e in list_events("x.bin", kinds=["auxf"]).events] == ["AUXF"]
 
+    # Each arming and MAVLink command stands for itself; a switch that flutters is folded.
+    msgs = {
+        "ARM": [rec(t, ArmState=t % 2, Method=2, Forced=0) for t in range(1, 11)],
+        "MAVC": [rec(t, Cmd=176, P1=1.0, P2=4.0, Res=0) for t in range(20, 25)],
+        "AUXF": [rec(t, function=65, pos=2, source=1, result=1) for t in range(30, 35)],
+    }
+    log = make_flight_log(msgs, vehicle_kind="copter")
+    kinds = [e.kind for e in list_events("x.bin").events]
+    assert (kinds.count("ARM"), kinds.count("MAVC"), kinds.count("AUXF")) == (10, 5, 3)
+
+
+def test_list_events_folds_what_repeats_and_says_what_a_code_means(monkeypatch):
+    from ardupilot_mcp import server
+    from tests.helpers import make_flight_log
+
+    second = 1_000_000
+    log = make_flight_log(
+        {
+            "ERR": [{"TimeUS": i * second, "Subsys": 9, "ECode": 3 * (i % 2)} for i in range(1, 11)],
+            "MSG": [{"TimeUS": (20 + i) * second, "Message": f"AutoTune: P {i}.5"} for i in range(6)],
+            "MODE": [{"TimeUS": (30 + i) * second, "Mode": 5, "ModeNum": 5} for i in range(5)],
+        }
+    )
+    monkeypatch.setattr(server, "_load", lambda _p: log)
+    found = list_events("x.bin")
+    assert found.total == 21 and [e.kind for e in found.events].count("MODE") == 5
+    breach = [e for e in found.events if e.name.startswith("FAILSAFE_FENCE error")]
+    assert breach[0].name == "FAILSAFE_FENCE error (ECode 3: maximum altitude and circle breached)"
+    assert (len(breach), breach[-1].more, breach[-1].last_s) == (3, 2, 8.0)
+    tuned = list_events("x.bin", contains="autotune")
+    assert (len(tuned.events), tuned.events[-1].more, tuned.total) == (3, 3, 6)
+    assert [e.more for e in list_events("x.bin", ["MSG"], 22, 24).events] == [0, 0, 0]
+
 
 def test_recommend_tuning_accepts_an_area_with_spaces(mem_log):
     from ardupilot_mcp.server import recommend_tuning

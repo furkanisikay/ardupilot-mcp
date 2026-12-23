@@ -586,6 +586,40 @@ def err_subsystem_name(subsys: int) -> str:
     return ERR_SUBSYSTEMS.get(int(subsys), f"SUBSYS_{int(subsys)}")
 
 
+# What a non-zero ERR ECode means, by subsystem. LogErrorCode, AP_Logger.h (Copter-4.6.3).
+_ERR_CODES: dict[tuple[int, int], str] = {
+    (2, 2): "late frame from the receiver",
+    (3, 1): "failed to initialise",
+    (3, 4): "unhealthy",
+    (11, 2): "glitch",
+    (12, 1): "crash",
+    (12, 2): "loss of control",
+    (13, 2): "abandoned",
+    (15, 2): "too low to deploy",
+    (15, 3): "landed, not deployed",
+    (16, 2): "bad variance",
+    (18, 2): "glitch",
+    (18, 3): "bad depth",
+    (19, 1): "main loop stopped",
+    (21, 2): "terrain data missing",
+    (22, 2): "destination refused",
+    (22, 3): "RTL restarted",
+    (22, 4): "circle not started",
+    (22, 5): "destination outside the fence",
+    (22, 6): "RTL needs a rangefinder it does not have",
+}
+# ERR FAILSAFE_FENCE carries the breached fences as bits (AC_FENCE_TYPE_*, AC_Fence.h, Copter-4.7.1; 4.6.3 is the same).
+ERR_FAILSAFE_FENCE = 9
+_FENCE_BITS = {1: "maximum altitude", 2: "circle", 4: "polygon", 8: "minimum altitude"}
+
+
+def err_code_name(subsys: int, ecode: int) -> str | None:
+    """What a non-zero ERR ECode of ``subsys`` says, or None when the number is all there is."""
+    if subsys == ERR_FAILSAFE_FENCE:
+        return " and ".join(name for bit, name in _FENCE_BITS.items() if ecode & bit) + " breached"
+    return _ERR_CODES.get((subsys, ecode))
+
+
 def ev_name(ev_id: int) -> str:
     return EV_IDS.get(int(ev_id), f"EV_{int(ev_id)}")
 
