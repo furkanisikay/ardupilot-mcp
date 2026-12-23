@@ -422,7 +422,18 @@ def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, pr
     sm, sv, sp = (np.nan_to_num(cols[k][primary]) for k in ("SM", "SV", "SP"))
     over = (sm >= thresh) & ((sv >= thresh) | (sp >= thresh))  # the compass counts as one of the two
     held = longest_run_above(times[primary], over.astype(float), 0.5)
-    if held >= CRIT_MIN_DURATION_S:
+    # ekf_check.cpp counts up on a bad pass and down on a good one, at 10 Hz, and acts at 10.
+    count = 0.0
+    for bad, dt in zip(over[1:], np.diff(times[primary]), strict=True):
+        count = max(count + (min(dt, 1.0) if bad else -dt), 0.0)
+        if count >= CRIT_MIN_DURATION_S:
+            return
+    if held >= CRIT_MIN_DURATION_S or any(
+        r.get("Subsys") in (16, 17)
+        and r.get("ECode")
+        and float(r.get("timestamp", -1.0)) >= (f.evidence.time_start_s or 0.0)
+        for r in log.get("ERR")
+    ):
         return
     f.severity = Severity.WARN
     stayed = (

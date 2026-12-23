@@ -24,6 +24,8 @@ output and would dilute a real imbalance.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .. import ardupilot_meta as meta
@@ -276,6 +278,8 @@ class MotorsCheck(Check):
 def _yaw_bias_finding(log: FlightLog) -> Finding | None:
     """A yaw controller output held to one side for most of the flight."""
     if not log.has("RATE"):
+        return None
+    if not yaws_by_torque(log):
         return None
     t, out = log.series("RATE", "YOut")
     flying = log.flying_mask(t)
@@ -570,7 +574,9 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
     flying, armed = log.flying_mask(t), log.armed_intervals()
     if t.size == 0 or tb.size == 0 or flying is None or not armed:
         return None
-    climb = climb / (100.0 if np.nanmax(np.abs(climb)) > 60 else 1.0)  # cm/s before 4.0
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    in_ms = (int(m[1]), int(m[2])) >= (4, 7) if m else np.nanmax(np.abs(climb)) <= 20
+    climb = climb if in_ms else climb / 100.0  # CTUN.CRt is in cm/s before 4.7
     up = np.interp(t, tb, alt) - np.interp(armed[0][0], tb, alt) > 1.5
     hover = flying & up & (np.abs(climb) < 0.5) & (out > 0.02)
     if (

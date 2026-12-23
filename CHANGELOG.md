@@ -441,6 +441,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `gps`: a fix that never comes back counts to the end of the flight; a gap in the log itself is no silent receiver.
+- `ekf`: the compass-only downgrade counts like the firmware's own EKF check and does not apply once that check acted.
 - A later flight in a log whose arm was not recorded (LOG_DISARMED 0) counts as armed, so its checks run.
 - The firmware's thrust-loss message while the pilot's emergency stop holds the motors is no longer a thrust loss.
 - A sudden voltage drop that comes while the motors fight a loss of control, in a log without a current reading, is a WARN.
@@ -834,7 +836,7 @@ All notable changes to this project are documented here. The format is based on
 - An EKF rejection that begins as the GPS fix is lost names the GPS. An arm/disarm switch on a flight stick that did
   disarm the vehicle in the air is CRITICAL and comes before the disarm.
 - `ekf`: a compass variance names a velocity or position rejection only when it was high in the 10 s before it.
-- `power`: a sudden voltage drop with a current surge, or after the vehicle had already tipped past 60 degrees, is a WARN.
+- `power`: a sudden voltage drop after a loss of control that had already tipped the vehicle over is a WARN.
   `events`: so is an EKF failsafe before the takeoff. `motors`: the tip-over test takes the peak rate, and a yaw imbalance
   counts from 12% of the yaw authority.
 - Report order: a warning that a critical finding already explains, and messages the vehicle took off

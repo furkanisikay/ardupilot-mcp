@@ -30,6 +30,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .thrust_loss import motor_channel
 from .util import make_finding
 
 # AP_InternalError::error_t bit -> name (AP_InternalError.h, Copter-4.6.3).
@@ -93,6 +94,7 @@ MAIN_LOOP_STUCK_MS = 500.0
 # flying multirotor never repeats all four outputs for FROZEN_S: the forum copter logs hold them for 0.4 s at most
 # (four equal outputs, an ESC calibration or test, aside), 143216_0 for 10.5 s after the reset that brought it down.
 FROZEN_S = 1.0
+FROZEN_RECORDS = 5  # design choice: one repeated record at a low logging rate is no standstill
 IOMCU_BITS = (1 << 12) | (1 << 13)
 FROZEN_TITLE = "Motor outputs froze in flight"
 
@@ -293,9 +295,10 @@ class HealthCheck(Check):
 
 def _outputs_frozen(log: FlightLog, mask: int) -> Finding | None:
     """Copter: all four first outputs held one unequal set of values in flight, which no control loop does."""
-    if log.meta.vehicle_kind != "copter" or not log.has("RCOU"):
+    motors = [motor_channel(log, m) for m in (1, 2, 3, 4)]
+    if log.meta.vehicle_kind != "copter" or not set(motors) <= set(log.fields("RCOU")):
         return None
-    t, outputs = log.series_many("RCOU", ["C1", "C2", "C3", "C4"])
+    t, outputs = log.series_many("RCOU", motors)
     flying = log.flying_mask(t)
     if t.size < 2 or flying is None:
         return None
@@ -307,14 +310,18 @@ def _outputs_frozen(log: FlightLog, mask: int) -> Finding | None:
     edges = np.flatnonzero(np.diff(np.concatenate(([0], same.astype(int), [0]))))
     runs = [(float(t[a]), float(t[b]), a) for a, b in zip(edges[::2], edges[1::2], strict=True)]
     t0, t1, at = max(runs, key=lambda r: r[1] - r[0], default=(0.0, 0.0, 0))
-    if t1 - t0 < FROZEN_S:
-        return None
     names = [INTERNAL_ERRORS[b] for b in (12, 13) if mask >> b & 1]
+    if t1 - t0 < FROZEN_S or np.count_nonzero((t >= t0) & (t <= t1)) < FROZEN_RECORDS:
+        return None
+    # Full correction pins the outputs at the ends of their range, and they stand still for that reason.
+    pinned = (pwm[:, at] >= pwm[:, held].max() - 5) | (pwm[:, at] <= pwm[:, held].min() + 5)
+    if pinned.any() and not names:
+        return None
     return make_finding(
         HealthCheck.id,
         Severity.CRITICAL,
         FROZEN_TITLE,
-        f"From t={t0:.1f}s outputs 1-4 stood still at {', '.join(f'{v:.0f}' for v in pwm[:, at])} us for {t1 - t0:.1f} s "
+        f"From t={t0:.1f}s the outputs of motors 1-4 stood still at {', '.join(f'{v:.0f}' for v in pwm[:, at])} us for {t1 - t0:.1f} s "
         "(RCOU) while the copter was flying. The rate loops change them many times a second, so the motors no longer "
         "followed the flight controller. "
         + (

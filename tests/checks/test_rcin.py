@@ -242,7 +242,7 @@ def test_a_flight_the_failsafe_mode_carried_to_its_end_still_ended_on_the_loss()
 
 def test_a_throttle_that_falls_alone_and_at_once_was_not_the_pilot():
     # Forum log 141437_0: 1590 to 1155 us in 0.1 s in Loiter, the other sticks untouched, FS_THR_ENABLE 0.
-    def cut(yaw=1500.0, mode=5, back=False):
+    def cut(yaw=1500.0, mode=5, back=False, failsafe=0):
         n = 200
         thr = [1590.0] * 100 + [1155.0] * 100
         if back:
@@ -255,7 +255,7 @@ def test_a_throttle_that_falls_alone_and_at_once_was_not_the_pilot():
             "MODE": [{"TimeUS": 0, "Mode": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
-        params = {"RC3_MIN": 1105, "RC3_MAX": 1925, "FS_THR_ENABLE": 0}
+        params = {"RC3_MIN": 1105, "RC3_MAX": 1925, "FS_THR_ENABLE": failsafe, "FS_THR_VALUE": 1160}
         log = make_flight_log(msgs, params=params, vehicle_kind="copter")
         return [f for f in RCInputCheck().run(log) if f.title == "Throttle input cut off in one step"]
 
@@ -264,6 +264,7 @@ def test_a_throttle_that_falls_alone_and_at_once_was_not_the_pilot():
     assert cut(yaw=1520.0) == []  # a thumb
     assert cut(mode=6) == []  # RTL does not fly the stick
     assert cut(back=True) == []
+    assert cut(failsafe=1) == []  # below FS_THR_VALUE the radio failsafe takes it, and it is not flown
 
 
 def test_sticks_that_fall_to_one_impossible_value_are_a_receiver_glitch():
@@ -280,3 +281,7 @@ def test_sticks_that_fall_to_one_impossible_value_are_a_receiver_glitch():
     assert glitches([(50, 57), (120, 121)]) == [Severity.WARN]
     assert glitches([(50, 57)]) == []
     assert glitches([(50, 57), (120, 121)], value=1000.0) == []  # full stick
+    dead = [0.0] * 200  # a channel nothing is connected to
+    msgs = {"RCIN": build_series(0.0, 10.0, C1=[1494.0] * 200, C2=dead, C3=[1500.0] * 200, C4=dead)}
+    found = RCInputCheck().run(make_flight_log(msgs, vehicle_kind="rover"))
+    assert not [f for f in found if f.title.startswith("RC glitches")]

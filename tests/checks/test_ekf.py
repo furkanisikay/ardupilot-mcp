@@ -314,3 +314,17 @@ def test_an_external_position_turned_against_the_heading_leads_the_rejections():
 def test_an_aligned_or_unused_external_position_is_not_reported():
     for findings in (_external_nav(10.0), _external_nav(-90.0, posxy=3.0)):
         assert not [f for f in findings if f.title == EXTNAV_TITLE]
+
+
+def test_a_compass_rejection_the_firmware_acted_on_stays_critical():
+    # Velocity joins for 0.8 s of every second: ekf_check.cpp counts down only one pass per good sample.
+    def severity(good, err=()):
+        sv = [0.1 if i % 10 < good else 1.5 for i in range(200)]
+        recs = build_series(0.0, 10.0, SV=sv, SP=[0.1] * 200, SH=[0.1] * 200, SM=[1.6] * 200)
+        errors = [{"TimeUS": 5_000_000, "Subsys": s, "ECode": e} for s, e in err]
+        log = make_flight_log({"XKF4": recs, "ERR": errors})
+        return next(f.severity for f in EKFCheck().run(log) if "SM" in f.title)
+
+    assert severity(good=2) == Severity.CRITICAL
+    assert severity(good=6) == Severity.WARN
+    assert severity(good=6, err=[(16, 2)]) == Severity.CRITICAL

@@ -42,11 +42,8 @@ DROP_CRIT_V = 4.0  # an even larger fast collapse -> CRITICAL
 # Without a current sensor, a drop as the throttle rises by this share of its range within a second is load
 # (design choice: 107723_3, a QuadPlane's VTOL takeoff, 0 to 0.59 with a 2.65 V step on 8 cells).
 DROP_THROTTLE_RISE = 0.3
-# A lost contact or cell cuts the current; a load raises it. Design choice: the current at least doubles, to
-# HIGH_CURRENT_A or more, within DROP_SURGE_S of the step (90510_0: 54 to 43 V as it went from 13 to 73 A).
-DROP_SURGE, DROP_SURGE_S = 2.0, 0.6
-# A pack that comes loose from a tumbling or landed-on-its-side vehicle did not start the upset. Design choice: roll or
-# pitch passed DROP_TILT_DEG within DROP_TILT_S before the step.
+# A pack that gives way on a tumbling vehicle did not start the upset. Design choice: roll or pitch was more than
+# DROP_TILT_DEG off its target within DROP_TILT_S before the step (consequences.py also asks for the loss of control).
 DROP_TILT_DEG, DROP_TILT_S = 60.0, 5.0
 DROP_MAX_DT_S = 0.5  # only consider deltas across gaps shorter than this (s)
 # BATT_LOW_TIMER default (AP_BattMonitor_Params.cpp), used when the log sets 0 or none.
@@ -565,8 +562,7 @@ class PowerCheck(Check):
         worst_t1 = float(times[worst_i])
         worst_dt = float(dts[worst_i - 1])
 
-        benign = _drop_not_the_cause(log, src, inst, worst_t0, worst_t1)
-        sev = Severity.CRITICAL if worst_drop > DROP_CRIT_V and not benign else Severity.WARN
+        sev = Severity.CRITICAL if worst_drop > DROP_CRIT_V else Severity.WARN
         dt_txt = f"{worst_dt * 1000:.0f} ms"
         return [
             make_finding(
@@ -580,17 +576,15 @@ class PowerCheck(Check):
                     if rest is not None
                     else ""
                 )
-                + (
-                    benign
-                    or ". A collapse this fast is not normal discharge sag; it points to a loose battery "
-                    "connector, a failing cell, or a momentary brown-out of the power system."
-                ),
+                + ". A collapse this fast is not normal discharge sag; it points to a loose battery "
+                "connector, a failing cell, or a momentary brown-out of the power system.",
                 recommendation="Inspect the battery connector/leads and pack health; a brown-out can reset peripherals or the flight controller.",
                 time_start_s=worst_t0,
                 time_end_s=worst_t1,
                 message_types=[src],
                 samples={
                     "drop_volt": round(worst_drop, 2),
+                    "lean_error_before_deg": round(_lean_error_before(log, worst_t0)),
                     "drop_dt_s": round(worst_dt, 4),
                     "drop_threshold_volt": DROP_WARN_V,
                     "load_compensated": 1.0 if rest is not None else 0.0,
@@ -675,22 +669,13 @@ def _ended_tumbling(log: FlightLog) -> bool:
     return bool((lean_err > TUMBLE_LEAN_DEG).any())
 
 
-def _drop_not_the_cause(log: FlightLog, src: str, inst: int, before: float, after: float) -> str:
-    """Why a voltage step was load or came after the upset, or "" when neither holds."""
-    if "Curr" in log.fields(src):
-        t, amps = log.series(src, "Curr", inst)
-        was, now = amps[(t > before - 1.0) & (t <= before)], amps[(t >= after) & (t < after + DROP_SURGE_S)]
-        if was.size and now.size and now.max() >= max(DROP_SURGE * float(np.median(was)), HIGH_CURRENT_A):
-            return (
-                f". The current rose from {np.median(was):.0f} to {now.max():.0f} A with it, so this is sag under a sudden "
-                "load, not a lost contact. A pack that gives way this much is too small, worn or cold for that current."
-            )
-    if log.has("ATT"):
-        t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
-        near = (t > before - DROP_TILT_S) & (t <= before)
-        if near.any() and max(np.abs(roll[near]).max(), np.abs(pitch[near]).max()) > DROP_TILT_DEG:
-            return (
-                f". The vehicle had already rolled or pitched past {DROP_TILT_DEG:.0f} degrees, so the pack or its "
-                "connector came loose in the upset or the impact and did not start it."
-            )
-    return ""
+def _lean_error_before(log: FlightLog, t0: float) -> float:
+    """The largest roll or pitch error (deg) in the DROP_TILT_S before ``t0``; 0 when not logged."""
+    if not log.has("ATT"):
+        return 0.0
+    t, cols = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    near = (t > t0 - DROP_TILT_S) & (t <= t0)
+    if not near.any():
+        return 0.0
+    roll, des_roll, pitch, des_pitch = (c[near] for c in cols)
+    return float(max(np.abs((roll - des_roll + 180) % 360 - 180).max(), np.abs(pitch - des_pitch).max()))

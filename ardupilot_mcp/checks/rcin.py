@@ -146,7 +146,7 @@ class RCInputCheck(Check):
             tail += RECOVERED_TXT
         if flown_on:
             tail += (
-                ' The firmware announced "Radio Failsafe - Continuing Auto": FS_OPTIONS told it to fly the '
+                f" {flown_on} to fly the "
                 "mission on without the pilot, and the link came back, so the loss did not change the flight."
             )
         return [
@@ -243,7 +243,7 @@ class RCInputCheck(Check):
             tail += RECOVERED_TXT
         if flown_on:
             tail += (
-                ' The firmware announced "Radio Failsafe - Continuing Auto": FS_OPTIONS told it to fly the '
+                f" {flown_on} to fly the "
                 "mission on without the pilot, and the link came back, so the loss did not change the flight."
             )
         modes = [
@@ -314,20 +314,22 @@ def flew_on_after(log: FlightLog, end: float) -> bool:
     return not (modes and modes[-1].get("Rsn") == MODE_REASON_RADIO_FAILSAFE)
 
 
-def continued_auto(log: FlightLog, start_s: float, end_s: float) -> bool:
-    """Copter announced it flew the mission on through this loss (FS_OPTIONS bit 0, events.cpp), or was set to."""
+def continued_auto(log: FlightLog, start_s: float, end_s: float) -> str:
+    """What shows that Copter flew the mission on through this loss (events.cpp), or "" when nothing does."""
     if log.meta.vehicle_kind not in ("copter", "heli"):
-        return False
+        return ""
     for rec in log.get("MSG"):
         text, ts = rec.get("Message"), rec.get("timestamp")
         if isinstance(text, str) and ts is not None and text.strip() == CONTINUE_AUTO_MSG:
             if start_s - CONTINUE_AUTO_SLACK_S <= float(ts) <= end_s + CONTINUE_AUTO_SLACK_S:
-                return True
+                return f'The firmware announced "{CONTINUE_AUTO_MSG}": FS_OPTIONS told it'
     # Before 4.0, which brought FS_OPTIONS, FS_THR_ENABLE 2 did the same without a message.
     if log.params.get("FS_THR_ENABLE") != 2 or "FS_OPTIONS" in log.params:
-        return False
+        return ""
     modes = [r.get("Mode") for r in log.get("MODE") if float(r.get("timestamp", np.inf)) <= start_s]
-    return bool(modes) and modes[-1] == COPTER_AUTO
+    if not modes or modes[-1] != COPTER_AUTO:
+        return ""
+    return "The copter was in AUTO and FS_THR_ENABLE 2 told the firmware"
 
 
 def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Finding | None:
@@ -344,7 +346,7 @@ def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Findi
     ):
         return None
     stick = (stack[ch - 1] - low) / (high - low)
-    if log.params.get(f"RC{ch}_REVERSED"):
+    if log.params.get(f"RC{ch}_REVERSED") or log.params.get(f"RC{ch}_REV") == -1:  # REV before 3.5
         stick = 1 - stick
     others = np.delete(stack, ch - 1, axis=0)
     flying = log.flying_mask(times)
@@ -361,6 +363,8 @@ def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Findi
         still = np.ptp(others[:, max(i - 2, 0) : i + 4], axis=1).max() <= THROTTLE_CUT_STILL_US
         if not still or height < THROTTLE_CUT_HEIGHT_M or stick[rest].max() >= THROTTLE_CUT_LOW:
             continue
+        if log.params.get("FS_THR_ENABLE") and stack[ch - 1][i + 1] < log.params.get("FS_THR_VALUE", 975.0):
+            continue  # the radio failsafe takes this value and does not fly it (ArduCopter/radio.cpp)
         fs_off = log.params.get("FS_THR_ENABLE") == 0
         return make_finding(
             RCInputCheck.id,
@@ -385,6 +389,9 @@ def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Findi
 
 def _glitches(times: np.ndarray, stack: np.ndarray, armed: np.ndarray | None) -> Finding | None:
     """Several stick channels that fall to the same impossible value for a moment, more than once."""
+    stack = stack[stack.max(axis=1) > GLITCH_US]  # a channel that never carried a signal has no glitches
+    if stack.shape[0] < 2:
+        return None
     low = np.where(stack < GLITCH_US, stack, np.nan)
     count = np.sum(np.isfinite(low), axis=0)
     bad = (count >= 2) & (np.nanmax(np.nan_to_num(low, nan=0.0), axis=0) == np.min(stack, axis=0))

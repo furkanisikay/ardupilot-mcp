@@ -166,6 +166,7 @@ SPEED_ACC_BAD = 1.0
 # update_instance), so a record that late, without a fix, means silence rather than a poor signal. A compass
 # is unhealthy (MAG.Health 0) once it is 500 ms without a reading (AP_Compass::read). Copter-4.6.3.
 GPS_TIMEOUT_S = 4.0
+GPS_TYPE_MAV = 14  # AP_GPS::GPS_Type
 COMPASS_TIMEOUT_S = 0.5
 # Design choice: GPS and compass stopped together when their last readings are this close. On the forum logs
 # the four such pairs are 0.0-0.5 s apart.
@@ -310,6 +311,9 @@ class GpsCheck(Check):
         t, (week, tow, status) = log.series_many("GPS", ["GWk", "GMS", "Status"], inst)
         t, week, tow, status = _in_flight(log, t, week, tow, status)
         fixed = status >= FIX_3D
+        kind = log.params.get(f"GPS{inst + 1}_TYPE", log.params.get("GPS_TYPE" if inst == 0 else "GPS_TYPE2"))
+        if kind == GPS_TYPE_MAV:
+            return None  # HIL_GPS carries no week (AP_GPS_MAV.cpp)
         if not fixed.any() or np.any(week[fixed] != 0) or not np.all(tow[fixed] > 0):
             return None
         return make_finding(
@@ -745,16 +749,31 @@ class GpsCheck(Check):
         silence = ""
         period = float(np.median(np.diff(post_times)))
         good = np.flatnonzero(post_status >= FIX_3D)
-        for a, b in zip(good[:-1], good[1:], strict=True):
-            start, end = float(post_times[a]), float(post_times[b])
+        spans = [(int(a), int(b), float(post_times[b])) for a, b in zip(good[:-1], good[1:], strict=True)]
+        if good[-1] < post_times.size - 1:  # the fix never came back: to the end of that flight
+            last = float(post_times[good[-1]])
+            stop = next((e for s, e in log.armed_intervals() if s <= last <= e), float(post_times[-1]))
+            spans.append((int(good[-1]), post_times.size - 1, max(stop, float(post_times[-1]))))
+        t_att = log.times("ATT")
+        for a, b, end in spans if not log.is_telemetry else []:
+            start = float(post_times[a])
             flew = log.flying_mask(np.array([(start + end) / 2]))
-            if b - a < 2 or end - start - period <= longest or (flew is not None and not flew[0]):
+            if (
+                (b - a < 2 and post_status[b] >= FIX_3D)
+                or end - start - period <= longest
+                or (flew is not None and not flew[0])
+            ):
                 continue
+            seen = np.concatenate(([start], t_att[(t_att > start) & (t_att < end)], [end]))
+            if t_att.size and np.diff(seen).max() > GPS_TIMEOUT_S - 0.1:
+                continue  # the log itself has a gap there
+            gaps = np.diff([*post_times[a : b + 1], end])
             longest, t0, t1 = end - start - period, min(t0, start), max(t1, end)
             silence = (
                 f"The receiver sent nothing at all from t={start:.1f}s to t={end:.1f}s, which points to its cable, "
                 "connector or supply rather than to the sky view. "
-                if post_times[a + 1] - start > GPS_TIMEOUT_S - 0.1
+                if gaps[0] > GPS_TIMEOUT_S - 0.1
+                and gaps[gaps > GPS_TIMEOUT_S - 0.1].sum() >= (end - start) / 2
                 else ""
             )
         lasting = longest >= LOSS_MIN_DURATION_S

@@ -510,21 +510,26 @@ def test_a_current_sensor_that_reads_a_load_before_arming():
     assert run(50.0, monitor=3) == []  # a voltage-only monitor
 
 
-def test_a_drop_under_a_surge_or_after_an_upset_is_a_warning():
-    # 90510_0: 54 to 43 V as the current went from 13 to 73 A; 143642_0: the pack left a tumbling copter.
-    def drop(amps, roll=0.0):
+def test_a_sudden_drop_carries_the_lean_error_before_it():
+    # 143642_0: the pack gave way on a tumbling copter; a commanded 70 deg lean is no upset, and a current surge no excuse.
+    def drop(amps, roll=0.0, demanded=0.0):
         msgs = {
             "BAT": build_series(0.0, 10.0, Volt=[50.0] * 25 + [40.0] * 25, Curr=[13.0] * 25 + [amps] * 25),
-            "ATT": build_series(0.0, 10.0, Roll=[0.0] * 15 + [roll] * 35, Pitch=[0.0] * 50),
+            "ATT": build_series(
+                0.0,
+                10.0,
+                Roll=[0.0] * 15 + [roll] * 35,
+                DesRoll=[0.0] * 15 + [demanded] * 35,
+                Pitch=[0.0] * 50,
+                DesPitch=[0.0] * 50,
+            ),
         }
         log = make_flight_log(msgs, params={"BATT_LOW_VOLT": 8.0, "BATT_CRT_VOLT": 7.0})
         (f,) = [f for f in PowerCheck().run(log) if f.title == "Sudden voltage drop"]
-        return f
+        assert f.severity == Severity.CRITICAL
+        return f.evidence.samples["lean_error_before_deg"]
 
-    assert drop(13.0).severity == drop(2.0).severity == Severity.CRITICAL
-    surge, late = drop(73.0), drop(2.0, roll=110.0)
-    assert surge.severity == late.severity == Severity.WARN
-    assert "from 13 to 73 A" in surge.explanation and "did not start it" in late.explanation
+    assert drop(2.0, roll=110.0) == 110 and drop(2.0, roll=70.0, demanded=70.0) == 0 and drop(73.0) == 0
 
 
 def test_a_pack_that_gives_way_under_load_does_not_wait_for_the_failsafe_timer():

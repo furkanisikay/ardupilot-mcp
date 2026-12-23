@@ -342,7 +342,7 @@ def vibration_triggers(log: FlightLog) -> list[tuple[float, float, int]]:
     if not imus or "Clip" not in log.fields("VIBE"):
         return out
     for rec in log.get("MSG"):
-        t = float(rec["timestamp"])
+        t = float(rec.get("timestamp", np.nan))
         end = next((b for a, b in log.armed_intervals() if a <= t <= b - TRIGGER_FLEW_ON_S), None)
         if end is None or not str(rec.get("Message", "")).startswith("Vibration compensation ON"):
             continue

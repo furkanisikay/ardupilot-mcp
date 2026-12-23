@@ -139,3 +139,20 @@ def test_outputs_that_stand_still_in_flight_are_a_dead_io_processor():
         and "iomcu_reset" in f.explanation
     )
     assert found(5) == [] and found(40, equal=True) == [] and found(40, kind="plane") == []
+
+
+def test_outputs_pinned_by_full_correction_or_not_on_a_motor_are_not_frozen():
+    def found(still, **params):
+        n = 200
+        out = {f"C{c}": [1450.0 + c * 10 + 60 * (i % 3 - 1) for i in range(n)] for c in range(1, 13)}
+        for c, v in still.items():
+            out[c][100:140] = [v] * 40
+        msgs = {"RCOU": build_series(0.0, 10.0, **out), "EV": [{"TimeUS": 0, "Id": 10}]}
+        findings = HealthCheck().run(make_flight_log(msgs, params=params, vehicle_kind="copter"))
+        return [f for f in findings if f.title == "Motor outputs froze in flight"]
+
+    assert found({"C1": 1950.0, "C2": 1100.0, "C3": 1500.0, "C4": 1500.0}) == []
+    mid = {"C1": 1462.0, "C2": 1472.0, "C3": 1481.0, "C4": 1491.0}
+    assert len(found(mid)) == 1
+    on_aux = {f"SERVO{n}_FUNCTION": 24.0 + n for n in range(9, 13)}  # motors 1-4 on outputs 9-12
+    assert found(mid, **on_aux) == []

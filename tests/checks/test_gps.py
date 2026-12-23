@@ -636,3 +636,29 @@ def test_a_receiver_that_never_gives_the_week_has_no_date():
 
     assert [f.severity for f in dated(0)] == [Severity.WARN]
     assert dated(2400) == [] and dated(0, tow=0) == []  # no time of week either: not a satellite receiver
+
+
+def test_an_outage_that_never_ends_and_a_gap_in_the_log():
+    def fix(times, bad, att=None):
+        recs = [
+            {
+                "TimeUS": int(t * 1e6),
+                "Status": 0 if t in bad else 4,
+                "NSats": 0 if t in bad else 18,
+                "HDop": 0.6,
+            }
+            for t in times
+        ]
+        msgs = {"GPS": recs, "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 69_000_000, "Id": 11}]}
+        if att is not None:
+            msgs["ATT"] = [{"TimeUS": int(t * 1e6), "Roll": 0.0} for t in att]
+        return next(f for f in GpsCheck().run(make_flight_log(msgs)) if "3D fix" in f.title)
+
+    good = [i * 0.2 for i in range(301)]
+    f = fix([*good, 64.0, 68.0], {64.0, 68.0})
+    assert f.severity == Severity.CRITICAL and "longest 8.8 s" in f.explanation
+    gap = [t for t in good if t < 40 or t > 55]
+    f = fix(sorted([*gap, 55.1]), {55.1}, att=[t for t in good if t < 40 or t > 55])
+    assert (
+        f.severity == Severity.WARN and "sent nothing" not in f.explanation
+    )  # nothing at all was logged then

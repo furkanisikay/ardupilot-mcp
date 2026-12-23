@@ -726,3 +726,41 @@ def test_a_flight_stick_that_disarmed_the_vehicle_puts_its_switch_first():
 
     assert run(Severity.CRITICAL) == (Severity.CRITICAL, 176.0, [STICK_ARM_TITLE])
     assert run(Severity.INFO) == (Severity.WARN, None, [])
+
+
+def test_a_voltage_drop_on_a_vehicle_that_had_tipped_over_is_a_warning():
+    from ardupilot_mcp.consequences import downgrade_voltage_drop_after_loss_of_control
+
+    def severity(lean, *others):
+        samples = {"load_compensated": 1.0, "lean_error_before_deg": lean}
+        title = "Sudden voltage drop"
+        drop = make_finding("power", Severity.CRITICAL, title, "x.", time_start_s=50.0, samples=samples)
+        downgrade_voltage_drop_after_loss_of_control([drop, *others])
+        return drop.severity
+
+    motor = make_finding("thrust_loss", Severity.CRITICAL, "Thrust loss on motor 2", "x.", time_start_s=48.0)
+    assert severity(110.0, motor) == Severity.WARN
+    assert severity(20.0, motor) == Severity.CRITICAL  # still upright: the pack may be the cause
+    assert severity(110.0) == Severity.CRITICAL  # nothing else explains the upset
+
+
+def test_vibration_that_starts_with_the_yaw_spin_is_not_its_cause():
+    # A propeller that breaks starts both at once.
+    from ardupilot_mcp.consequences import link_to_running_cause
+
+    def explained(t):
+        shake = make_finding(
+            "vibration",
+            Severity.CRITICAL,
+            "Elevated VibeZ vibration (IMU0)",
+            "x.",
+            time_start_s=10.0,
+            time_end_s=60.0,
+        )
+        spin = make_finding(
+            "motors", Severity.CRITICAL, "Yaw spin against the controller in flight", "x.", time_start_s=t
+        )
+        link_to_running_cause([spin, shake])
+        return bool(spin.explained_by)
+
+    assert explained(20.0) and not explained(10.3)

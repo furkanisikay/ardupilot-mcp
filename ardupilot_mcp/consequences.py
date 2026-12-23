@@ -37,6 +37,7 @@ from .checks.param_audit import (
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
 )
+from .checks.power import DROP_TILT_DEG
 from .checks.vibration import SECONDARY_NOTE
 from .model import Finding, Severity
 
@@ -217,10 +218,28 @@ def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[
 def downgrade_voltage_drop_after_loss_of_control(findings: list[Finding]) -> list[Finding]:
     """A sudden voltage drop during a loss of control, with no current reading to clear the load, is a WARN.
 
-    The mixer throws the motors to full output to win the attitude back, which sags any pack.
+    The mixer throws the motors to full output to win the attitude back, which sags any pack. So is one on a vehicle
+    that had already tipped over, with or without a current reading, when a CRITICAL finding says what tipped it.
     """
+    upsets = [
+        (u.evidence.time_start_s, u)
+        for u in findings
+        if u.check_id in ("attitude", "motors", "thrust_loss", "esc", "health")
+        and u.severity == Severity.CRITICAL
+        and u.evidence.time_start_s is not None
+    ]
     for f in findings:
         t = f.evidence.time_start_s
+        if f.check_id == "power" and f.severity == Severity.CRITICAL and t is not None:
+            first = min(((a, u) for a, u in upsets if a < t), key=lambda h: h[0], default=None)
+            if first and f.evidence.samples.get("lean_error_before_deg", 0.0) > DROP_TILT_DEG:
+                f.severity = Severity.WARN
+                f.explanation += (
+                    f" It came {t - first[0]:.1f} s after the control was lost ({first[1].title.lower()}, t={first[0]:.1f}s), "
+                    f"when the vehicle was already more than {DROP_TILT_DEG:.0f} degrees off its target, so it did not "
+                    "start the upset."
+                )
+                continue
         if (
             f.check_id != "power"
             or f.severity != Severity.CRITICAL
@@ -600,6 +619,11 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
     return findings
 
 
+# Design choice: vibration explains a yaw spin only when it ran for this long before; a propeller or a motor that breaks
+# starts both within a fraction of a second.
+SHAKEN_LEAD_S = 1.0
+
+
 def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
     """A CRITICAL that begins while one of its RUNNING_CAUSES is under way names it."""
     for (check, title), (cause_check, cause_title), why in RUNNING_CAUSES:
@@ -613,9 +637,11 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
                     continue
                 if c.severity != Severity.CRITICAL and cause_check != "param_audit":
                     continue
-                if c0 < t <= c1 + SLACK_S and c.title not in f.explained_by:
+                lead = SHAKEN_LEAD_S if cause_check == "vibration" else 0.0
+                if c0 + lead < t <= c1 + SLACK_S and c.title not in f.explained_by:
                     f.explained_by.append(c.title)
                     f.explanation += f" It came {t - c0:.1f} s {why}"
+                    break
     return findings
 
 
