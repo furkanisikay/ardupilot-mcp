@@ -22,7 +22,8 @@ This pass merges echoes into the finding that measured the event:
   message if there is one, as it names more than the ERR record, else the first.
 
 * Once the findings are linked, a warning that repeats with the same title, the same explanation by
-  another finding and the same side of the impact joins its first occurrence (``join_repeats``).
+  another finding and the same side of the impact joins its first occurrence (``join_repeats``). So does a
+  critical ERR record the firmware wrote again.
 
 Nothing is dropped: every absorbed finding is named in ``related`` with its time.
 """
@@ -253,13 +254,21 @@ MAX_REPEATS_LISTED = 10  # design choice: the forum report prints every line
 
 
 def join_repeats(findings: list[Finding]) -> list[Finding]:
-    """Findings with each repeated warning (the same ERR record again, another logging gap) joined to its first one."""
+    """Findings with each repeated warning (the same ERR record again, another logging gap) joined to its first one.
+
+    Of the critical ones only the firmware's ERR records: a second measured failure is an event of its own.
+    """
     seen: dict[tuple, list[Finding]] = {}
     joined: set[int] = set()
     # Checks may list their findings by size, not by time.
     for f in sorted(findings, key=lambda f: f.evidence.time_start_s or 0.0):
-        if f.severity == Severity.WARN and f.evidence.time_start_s is not None:
-            seen.setdefault((f.check_id, f.title, f.after_impact, tuple(f.explained_by)), []).append(f)
+        again = f.severity == Severity.WARN or (
+            f.severity == Severity.CRITICAL and f.check_id == "events" and "Subsys" in f.evidence.samples
+        )
+        if again and f.evidence.time_start_s is not None:
+            seen.setdefault(
+                (f.severity, f.check_id, f.title, f.after_impact, tuple(f.explained_by)), []
+            ).append(f)
     for host, *repeats in seen.values():
         if not repeats:
             continue

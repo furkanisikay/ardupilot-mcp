@@ -143,6 +143,45 @@ def test_saturated_throttle_output_counts_like_the_firmware_upper_limit():
     assert f.severity == Severity.WARN
 
 
+def test_a_level_craft_that_comes_down_with_one_motor_at_its_maximum_names_it():
+    # Forum log 29701_0: 0.89 to 0.93 of throttle, so the firmware's 0.9 never held for a second; 4.5 m/s down.
+    def found(sink, **more):
+        alt = [20.0] * 200 + [20.0 - sink * i / 20 for i in range(60)]
+        flight = _flight(
+            **{"thr_in": 0.6, "thr_out": 0.8, "extra": {"BARO": build_series(0.0, 20.0, Alt=alt)}, **more}
+        )
+        return ThrustLossCheck().run(flight)
+
+    (f,) = found(4.5)
+    assert (f.title, f.severity) == ("Thrust-loss pattern on motor 2", Severity.WARN)
+    assert "came down at 4.5 m/s" in f.explanation and f.evidence.time_start_s == 10.0
+    assert found(1.0) == []  # an ordinary descent
+    assert found(4.5, outputs=HOVER) == [] and found(4.5, seconds=0.6) == []
+
+
+def test_a_motor_on_an_output_past_14_is_read_from_rco2():
+    # Forum logs 142148_0, 145577_0, 146567_3: motors on SERVO13 to 16; RCOU ends at C14.
+    base = _flight(roll=-35.0)
+    t, cols = base.aligned("RCOU", ["C1", "C2", "C3", "C4"])
+    us = [int(x * 1e6) for x in t]
+    rcou = [{"TimeUS": u, "C13": a, "C14": b} for u, a, b in zip(us, cols["C1"], cols["C4"], strict=True)]
+    rco2 = [{"TimeUS": u + 5, "C15": a, "C16": b} for u, a, b in zip(us, cols["C2"], cols["C3"], strict=True)]
+    functions = {
+        "SERVO13_FUNCTION": 33,
+        "SERVO14_FUNCTION": 36,
+        "SERVO15_FUNCTION": 34,
+        "SERVO16_FUNCTION": 35,
+    }
+    (f,) = ThrustLossCheck().run(_flight(roll=-35.0, extra={"RCOU": rcou, "RCO2": rco2}, params=functions))
+    assert f.title == "Thrust loss on motor 2" and "(C15)" in f.explanation
+    late = [
+        {**r, "TimeUS": r["TimeUS"] + 45_000} for r in rco2[::4]
+    ]  # records of another moment are not used
+    assert (
+        ThrustLossCheck().run(_flight(roll=-35.0, extra={"RCOU": rcou, "RCO2": late}, params=functions)) == []
+    )
+
+
 def test_large_requested_lean_is_not_the_firmware_pattern():
     # Outside the firmware's 15 deg lean gate; the motor pattern still ends in a 30 deg error.
     (f,) = ThrustLossCheck().run(_flight(des_roll=25.0))

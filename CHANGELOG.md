@@ -26,6 +26,14 @@ All notable changes to this project are documented here. The format is based on
   A note: Q_ASSIST_SPEED above AIRSPEED_MIN (forum logs 103296, 94698, 135525, 29581, 79479, 18167,
   28875, 56689, 104226, 141417, 138468).
 - `calibration`: **a stick centre stored at the end of its travel** is found on planes too (forum log 119353).
+- `thrust_loss` (Copter): **a motor at its maximum on a level copter that comes down is named**: its opposite is the lowest and the copter sinks at
+  1.5 m/s or more, at a throttle under the 90% the firmware's own check waits for. A warning (forum log 29701).
+- `integrity`: **a log without any arming record that stops in the middle of the flight** is reported like one that ended armed (forum log 112596).
+- `health`: **a watchdog reset is found on firmware from before the WDOG record**, from the "Restored watchdog" and "for watchdog" texts (forum
+  log 47335).
+- Motors on outputs 15 to 18 (RCO2) are read by the checks that read the motor outputs (forum logs 142148, 145577, 146567).
+- An ERR record that the firmware writes several times is one finding when it is critical too, so it no longer pushes the cause out of the first
+  three (forum logs 82913, 25518, 23691).
 - `baro` (Copter): **a barometer altitude that jumps as the propellers spin up**: at take-off it moves 6 m or more while the GPS altitude
   stays. A warning when the height the autopilot flies on follows, else a note (forum logs 133891, 133889, 142695).
 - `config`: **settings the firmware's own arming checks refuse, found on a craft that flew with them**, as notes: one switch function on two

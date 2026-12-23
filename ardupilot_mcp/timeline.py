@@ -211,7 +211,9 @@ def stopped_under_control(log: FlightLog, shaking: bool = False) -> bool:
     end, armed = log.meta.duration_s, log.armed_intervals()
     if end is None or log.is_telemetry or log.meta.vehicle_kind not in ("copter", "heli", "plane"):
         return False
-    if not log_ended_armed(log, armed) or ended_after_landing(log):
+    # Without any arming record (LOG_DISARMED 0) the armed time is the whole log; the last second below says how it ended.
+    unrecorded = bool(armed) and not log.has("EV") and not log.has("ARM")
+    if not (unrecorded or log_ended_armed(log, armed)) or ended_after_landing(log):
         return False
     t, cols = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
     last = t > end - UNDER_CONTROL_S
