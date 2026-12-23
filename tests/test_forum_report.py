@@ -150,6 +150,12 @@ def test_flight_long_conditions_appear_once_in_their_own_section():
     cond = make_finding("config", Severity.WARN, "Arming safety checks disabled", "x")
     event = make_finding("rcin", Severity.WARN, "RC signal loss", "x", time_start_s=10.0)
     tl = IncidentTimeline(path="x", onset_s=10.0, onset_basis="RC signal loss", conditions=[cond.title])
-    md = build_forum_report(log, rep.model_copy(update={"findings": [cond, event]}), tl)
+    md = build_forum_report(log, rep.model_copy(update={"findings": [event, cond]}), tl)
     assert md.count("Arming safety checks disabled") == 1
     assert "1. **WARN: RC signal loss**" in md
+    # The first finding, a CRITICAL and a named cause are findings even when they hold for the whole flight.
+    lead = build_forum_report(log, rep.model_copy(update={"findings": [cond, event]}), tl)
+    assert "1. **WARN: Arming safety checks disabled**" in lead and lead.count(cond.title) == 1
+    event.explained_by.append(cond.title)
+    named = build_forum_report(log, rep.model_copy(update={"findings": [event, cond]}), tl)
+    assert "2. **WARN: Arming safety checks disabled**" in named and "not the cause" not in named

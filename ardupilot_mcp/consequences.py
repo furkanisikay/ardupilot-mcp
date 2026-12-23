@@ -335,6 +335,8 @@ def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Find
         for f in findings:
             if f.check_id == "ekf" and "(SM)" in f.title and f.severity != Severity.INFO:
                 f.explained_by.append(cause.title)
+                if "motor current moves this vehicle's compass" in f.explanation:
+                    continue  # a second compass
                 f.explanation += (
                     f" The motor current moves this vehicle's compass by {cause.evidence.samples['interference_pct']:.0f}% "
                     "of its field (see that finding), which is what the EKF then rejects."
@@ -753,6 +755,24 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
             or f.evidence.samples.keys() & {"peak_err_deg", "peak_yaw_rate_dps"}
             or under[0].title in f.explained_by
         ):
+            continue
+        t = f.evidence.time_start_s
+        pack = next(
+            (
+                p
+                for p in findings
+                if p.check_id == "power"
+                and p.severity == Severity.CRITICAL
+                and t is not None
+                and p.evidence.time_start_s is not None
+                and p.evidence.time_start_s <= t + SLACK_S
+                and t <= (p.evidence.time_end_s or p.evidence.time_start_s) + SLACK_S
+            ),
+            None,
+        )
+        if pack is not None:
+            f.explained_by.append(pack.title)
+            f.explanation += " The battery voltage had collapsed at that moment (see that finding), which takes the thrust away."
             continue
         f.explained_by.append(under[0].title)
         f.explanation += (

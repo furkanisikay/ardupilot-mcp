@@ -465,6 +465,14 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `forum_report`: the first finding, a CRITICAL and a finding that another one names as its cause are listed under Findings even
+  when they hold for the whole flight; that section no longer says that nothing in it is the cause.
+- `motors`: the advice after a yaw spin no longer suggests FRAME_TYPE 18 without saying that it renumbers the motors.
+- `events`: a disarm or motor stop during which the height did not change was on the ground, not in flight.
+- `power`: a pack that dipped below the low level under load and came back is no pack near depletion.
+- `firmware`: QuadPlane altitude assistance on an approach planned below Q_ASSIST_ALT is an INFO note.
+- `prearm`: messages that came in flight are titled so. `ekf`: a single sample over the warning line is an INFO note.
+- A thrust loss while the pack had collapsed names the pack, not the weight. EV 56 and 57 (motor interlock) have their names.
 - `gps`: a fix that never comes back counts to the end of the flight; a gap in the log itself is no silent receiver.
 - `ekf`: the compass-only downgrade counts like the firmware's own EKF check.
 - A log that ends armed long after a landing (isFlying off, no jolt) was unplugged, not cut in flight: the end is no impact, low

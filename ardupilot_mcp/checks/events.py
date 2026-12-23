@@ -75,6 +75,9 @@ INFLIGHT_LOOKBACK_S = 0.3
 # A land event (EV LAND_COMPLETE_MAYBE / LAND_COMPLETE) this long before a disarm puts the
 # disarm on the ground (design choice; the land detector settles within about a second).
 LAND_EVENT_WINDOW_S = 5.0
+# Design choice: a vehicle whose barometric height moved by less than STOOD_ALT_M from STOOD_BEFORE_S before its motors
+# stopped to STOOD_AFTER_S after, under DISARM_MIN_HEIGHT_M, stood on the ground, whatever the land detector says; a fall covers 4 m in the first second.
+STOOD_BEFORE_S, STOOD_AFTER_S, STOOD_ALT_M = 3.0, 3.0, 0.7
 # Design choice: a commanded disarm brought the vehicle down when it was this high above the place it armed at,
 # its lean error had stayed under ArduCopter's 15 deg "controlled" limit (THRUST_LOSS_CHECK_ANGLE_DEVIATION_CD)
 # for CONTROLLED_S, and it then fell DISARM_FALL_M (or the log ends before DISARM_FALL_S is over).
@@ -573,7 +576,16 @@ def _airborne_at(log: FlightLog, t: float) -> bool:
         for r in log.get("EV")
         if r.get("Id") in (17, 18) and _is_number(r.get("timestamp"))
     ]
-    return not any(t - LAND_EVENT_WINDOW_S <= lt < t - SAME_INSTANT_S for lt in land_events)
+    if any(t - LAND_EVENT_WINDOW_S <= lt < t - SAME_INSTANT_S for lt in land_events):
+        return False
+    # A vehicle whose motors stop in the air falls. One near its arming height that kept it stood on the ground.
+    tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    near = (tb >= t - STOOD_BEFORE_S) & (tb <= t + STOOD_AFTER_S)
+    armed = [a for a, _ in log.armed_intervals() if a < t]
+    if not armed or not near.any() or tb[near][-1] < t + STOOD_AFTER_S - 1.0:
+        return True
+    height = float(np.max(alt[near])) - float(np.interp(armed[-1], tb, alt))
+    return not (np.ptp(alt[near]) < STOOD_ALT_M and height < DISARM_MIN_HEIGHT_M)
 
 
 def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:

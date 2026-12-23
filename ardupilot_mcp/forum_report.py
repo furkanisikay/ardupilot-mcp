@@ -227,9 +227,14 @@ def build_forum_report(
 
     ranked = [f for f in report.findings if f.severity != Severity.INFO and not f.after_impact]
     if timeline is not None:
-        # Flight-long conditions are listed once, in their own context section below: they
-        # are not events, and as numbered findings they would take the slots of events.
-        flight_long = set(timeline.conditions)
+        # Flight-long conditions are listed once, in their own section below: as numbered findings they would take the
+        # slots of events. The first finding, a CRITICAL and what another finding names as its cause stay here.
+        causes = {title for f in report.findings for title in f.explained_by}
+        flight_long = {
+            f.title
+            for f in ranked[1:]
+            if f.title in timeline.conditions and f.severity != Severity.CRITICAL and f.title not in causes
+        }
         ranked = [f for f in ranked if f.title not in flight_long]
     after = [f for f in report.findings if f.after_impact and f.severity != Severity.INFO]
     errored = [r for r in report.results if r.status == CheckStatus.ERROR]
@@ -256,10 +261,14 @@ def build_forum_report(
             f"_After the impact ({len(after)}, most likely consequences of the crash):_ "
             + ", ".join(dict.fromkeys(f.title for f in after))
         )
-    if timeline is not None and timeline.conditions:
+    listed = {f.title for f in ranked + after}
+    conditions = [c for c in timeline.conditions if c not in listed] if timeline is not None else []
+    if conditions:
         out.append("")
-        out.append("#### Present for the whole flight (context, not the cause)")
-        out.extend(f"- {c}" for c in timeline.conditions)
+        out.append(
+            "#### Settings and whole-flight conditions (no moment of their own; one can still be the cause)"
+        )
+        out.extend(f"- {c}" for c in conditions)
 
     # Every skip but a vehicle-kind one is data the log lacks (each check words its own reason).
     missing = [s for s in report.checks_skipped if not s.reason.startswith("not applicable")]

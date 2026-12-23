@@ -409,3 +409,12 @@ def test_an_ekf_failsafe_before_the_takeoff_is_a_warning():
         return next(f.severity for f in found if f.title.startswith("Error: EKFCHECK"))
 
     assert severity(10.0) == Severity.WARN and severity(30.0) == Severity.CRITICAL
+
+
+def test_a_disarm_that_moved_nothing_was_on_the_ground():
+    # Forum log 145690_12: no landing event, the height 0.1 m before and 3 s after.
+    assert not [
+        x
+        for x in EventsCheck().run(_aloft_disarm_log(height=0.0, falls=False))
+        if x.title.startswith("Disarmed in flight")
+    ]

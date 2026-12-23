@@ -236,7 +236,10 @@ class VibrationCheck(Check):
                     sev,
                     f"Accelerometer clipping (IMU{imu})",
                     f"IMU{imu} recorded {int(total)} accelerometer clipping event(s). " + meaning,
-                    recommendation="Reduce vibration at the source (balance props, soft-mount the FC) before the next flight.",
+                    recommendation="Reduce vibration at the source (balance props, soft-mount the FC) before the next flight."
+                    if sev == Severity.CRITICAL
+                    else "Look at what happened just before the clips; balance the props and check the mounting if they come "
+                    "back in calm flight.",
                     time_start_s=onset,
                     time_end_s=float(times[-1]) if times.size else None,
                     message_types=["VIBE"],

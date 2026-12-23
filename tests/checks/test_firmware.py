@@ -251,3 +251,17 @@ def test_vibration_compensation_without_vibration_names_the_changed_altitude_gai
     assert "PSC_JERK_Z 30 (default 5)." in quiet.explanation and "PSC_POSZ_P" not in quiet.explanation
     assert "PSC_*" in quiet.recommendation and "props" not in quiet.recommendation
     assert "props" in run(60.0).recommendation
+
+
+def test_an_altitude_assist_on_a_planned_approach_is_a_note():
+    # Forum log 103142_0: Q_ASSIST_ALT 70, the demanded altitude falling through it on the way home.
+    def severity(asked):
+        msgs = {
+            "MSG": [{"TimeUS": 10_000_000, "Message": "Alt assist 69.0m"}],
+            "TECS": build_series(0.0, 10.0, h=[69.0] * 200, hdem=[asked] * 200),
+        }
+        log = make_flight_log(msgs, params={"Q_ENABLE": 1.0, "Q_ASSIST_ALT": 70.0}, vehicle_kind="plane")
+        (f,) = [f for f in FirmwareVerdictsCheck().run(log) if f.title.startswith("VTOL motors assisted")]
+        return f.severity
+
+    assert severity(65.0) == Severity.INFO and severity(100.0) == Severity.WARN

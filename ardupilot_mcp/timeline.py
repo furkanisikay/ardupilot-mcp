@@ -115,7 +115,7 @@ def _in_armed(t: float, armed: list[tuple[float, float]], never_armed: bool = Fa
 # message), not a moment in the flight. They are reported as conditions, never as onset.
 _CONDITION_CHECKS = {"compass", "calibration", "config", "param_audit", "sensors", "prearm"}
 # Statistics of a whole flight reported by a check that otherwise reports events.
-_CONDITION_TITLES = (NOISE_TITLE,)
+_CONDITION_TITLES = (NOISE_TITLE, "Overpowered: hovers at", "Underpowered: hovers at")
 # Design choice: a finding present from the start of the flight (window opening
 # within the first CONDITION_START_SHARE of armed time) and covering at least
 # CONDITION_SHARE of it is a flight-long condition, not an event.

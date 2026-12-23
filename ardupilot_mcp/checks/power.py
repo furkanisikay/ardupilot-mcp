@@ -42,6 +42,9 @@ DROP_CRIT_V = 4.0  # an even larger fast collapse -> CRITICAL
 # Without a current sensor, a drop as the throttle rises by this share of its range within a second is load
 # (design choice: 107723_3, a QuadPlane's VTOL takeoff, 0 to 0.59 with a 2.65 V step on 8 cells).
 DROP_THROTTLE_RISE = 0.3
+# Design choice: a pack whose median voltage from this long after its lowest point is above the low level only sagged
+# (116493_0: 30.4 V at 93 A, then 36.5 V for an hour).
+RECOVERED_AFTER_S = 30.0
 # A pack that gives way on a tumbling vehicle did not start the upset. Design choice: roll or pitch was more than
 # DROP_TILT_DEG off its target within DROP_TILT_S before the step (consequences.py also asks for the loss of control).
 DROP_TILT_DEG, DROP_TILT_S = 60.0, 5.0
@@ -472,15 +475,25 @@ class PowerCheck(Check):
             ]
         if low_run is not None:
             assert low is not None
+            later = volts[(times > t_at_min) & (times >= t_at_min + RECOVERED_AFTER_S)]
+            recovered = later.size > 0 and float(np.median(later)) > low
+            guessed = source.startswith("derived")
             return [
                 make_finding(
                     self.id,
-                    Severity.WARN,
+                    Severity.INFO if recovered and guessed else Severity.WARN,
                     "Battery reached low-voltage threshold",
                     f"{what} fell to {vmin:.2f} V, at or below the low-voltage level "
-                    f"({low:.2f} V, {source}). This is the low-battery warning point; the pack was "
-                    "nearing depletion.",
-                    recommendation="Shorten flights or land sooner; verify pack capacity/health and the BATT_LOW_VOLT setting.",
+                    f"({low:.2f} V, {source}). "
+                    + (
+                        f"It came back: from {RECOVERED_AFTER_S:.0f} s later on the median was {float(np.median(later)):.2f} V, "
+                        "so this was a sag under load and not an empty pack."
+                        if recovered
+                        else "This is the low-battery warning point; the pack was nearing depletion."
+                    ),
+                    recommendation="Check the pack's internal resistance and connectors if it sags this far at an ordinary load."
+                    if recovered
+                    else "Shorten flights or land sooner; verify pack capacity/health and the BATT_LOW_VOLT setting.",
                     time_start_s=t_start,
                     time_end_s=t_at_min,
                     message_types=[src],

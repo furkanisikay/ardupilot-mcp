@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 
+import numpy as np
+
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -148,6 +150,10 @@ class StartupMessagesCheck(Check):
             if cleared is not None:
                 sev = Severity.INFO
             kind = "warning" if sev is Severity.WARN else "note"
+            airborne = log.flying_mask(np.array([ts])) if ts is not None else None
+            in_flight = (
+                airborne is not None and bool(airborne[0]) and not _is_arming_failure(text.strip().lower())
+            )
             explanation = f'The firmware logged: "{text}". ' + (
                 "This is a pre-arm / configuration / health message the autopilot "
                 "emitted itself; review it before flying."
@@ -156,6 +162,8 @@ class StartupMessagesCheck(Check):
                 ", and the firmware arms only once every check it runs "
                 "passes, so the condition had cleared; it says nothing about the flight that followed."
                 if cleared is not None
+                else "It came in flight: look at what the vehicle did then."
+                if in_flight
                 else "This is a status note the autopilot emitted; usually informational "
                 "(an anomaly it auto-corrected, a reset, or an info-level event)."
             )
@@ -170,7 +178,7 @@ class StartupMessagesCheck(Check):
                 make_finding(
                     self.id,
                     sev,
-                    f"Startup {kind}: {label}",
+                    f"{'In-flight' if in_flight else 'Startup'} {kind}: {label}",
                     explanation,
                     time_start_s=ts,
                     message_types=["MSG"],

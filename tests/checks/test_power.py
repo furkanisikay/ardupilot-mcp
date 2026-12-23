@@ -566,3 +566,16 @@ def test_a_pack_that_gives_way_under_load_does_not_wait_for_the_failsafe_timer()
 
     assert [f.severity for f in crit(3.0)] == [Severity.CRITICAL]
     assert crit(1.0) == [] and crit(3.0, amps=0.0) == []  # a glitch; an unplugged pack
+
+
+def test_a_pack_that_only_sagged_is_not_near_depletion():
+    # Forum log 116493_0: 30.4 V at 93 A in the climb, then 36.5 V for an hour, with no level configured.
+    def low(after, **params):
+        volts = [37.8] * 20 + [30.5] * 120 + [after] * 600
+        log = make_flight_log({"BAT": build_series(0.0, 10.0, Volt=volts)}, params=params)
+        (f,) = [f for f in PowerCheck().run(log) if f.title == "Battery reached low-voltage threshold"]
+        return f
+
+    assert low(36.5).severity == Severity.INFO and "sag under load" in low(36.5).explanation
+    assert low(30.6).severity == Severity.WARN and "nearing depletion" in low(30.6).explanation
+    assert low(36.5, BATT_LOW_VOLT=31.0).severity == Severity.WARN  # the owner's own level

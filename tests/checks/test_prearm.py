@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.prearm import StartupMessagesCheck
 from ardupilot_mcp.model import CheckStatus, Severity
-from tests.helpers import make_flight_log
+from tests.helpers import build_series, make_flight_log
 
 
 def _msg_log(messages):
@@ -222,3 +222,14 @@ def test_an_arming_refusal_after_the_last_arm_stays_a_warning():
     log = _armed_after([(9_000_000, "PreArm: Battery 1 below minimum arming voltage")], 5_000_000)
     (f,) = StartupMessagesCheck().run(log)
     assert f.severity == Severity.WARN
+
+
+def test_a_message_in_flight_is_no_startup_note():
+    # Forum log 123223_0: the radio failsafe that landed the aircraft.
+    msgs = {
+        "MSG": [{"TimeUS": 30_000_000, "Message": "RC Short Failsafe: switched to QLAND"}],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * 600),
+    }
+    (f,) = StartupMessagesCheck().run(make_flight_log(msgs, vehicle_kind="plane"))
+    assert f.title.startswith("In-flight note: RC Short Failsafe") and "informational" not in f.explanation

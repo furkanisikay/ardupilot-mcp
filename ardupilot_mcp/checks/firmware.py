@@ -26,6 +26,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import numpy as np
+
 from ..ardupilot_meta import least_cell_voltage, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
@@ -62,6 +64,7 @@ class Verdict:
     disarmed_only_after_air_disarm: bool = False
 
 
+ALT_ASSIST_TITLE = "VTOL motors assisted: altitude too low"
 # Matched against the start of each MSG line (case-sensitive, as the firmware writes it).
 VERDICTS: tuple[Verdict, ...] = (
     Verdict(
@@ -159,7 +162,7 @@ VERDICTS: tuple[Verdict, ...] = (
     Verdict(
         re.compile(r"Alt assist"),
         Severity.WARN,
-        "VTOL motors assisted: altitude too low",
+        ALT_ASSIST_TITLE,
         "in fixed-wing flight the plane fell below Q_ASSIST_ALT above the ground, so the VTOL motors "
         "switched on to hold it up",
     ),
@@ -357,6 +360,9 @@ class FirmwareVerdictsCheck(Check):
             )
             if recovered or climbed:
                 sev = Severity.WARN
+            planned = v.title == ALT_ASSIST_TITLE and bool(times) and all(_asked_low(log, t) for t in times)
+            if planned:
+                sev = Severity.INFO
             note = (
                 trigger_note(log, min(times) if times else None)
                 if v.title.startswith("Firmware switched on vibration")
@@ -372,9 +378,14 @@ class FirmwareVerdictsCheck(Check):
                     + f": {v.meaning}. This is the firmware's own on-board conclusion, not an inference."
                     + (LOW_LEVEL_TXT if low_level else "")
                     + (RECOVERED_TXT if recovered else "")
+                    + (PLANNED_LOW_TXT if planned else "")
                     + (VTOL_CLIMBED_TXT if climbed else "")
                     + note,
-                    recommendation=NOT_VIBRATION_ADVICE if NOT_VIBRATION in note else _recommendation(v),
+                    recommendation=NOT_VIBRATION_ADVICE
+                    if NOT_VIBRATION in note
+                    else "Set Q_ASSIST_ALT below the lowest height planned for fixed-wing flight."
+                    if planned
+                    else _recommendation(v),
                     time_start_s=min(times) if times else None,
                     time_end_s=max(times) if times else None,
                     message_types=["MSG"],
@@ -430,10 +441,22 @@ class FirmwareVerdictsCheck(Check):
 # sent just before the vehicle announces the failsafe and logs ERR FAILSAFE_BATT.
 _BATTERY_STATUS = re.compile(r"Battery (\d+) is (low|critical)(?: ([\d.]+)V)?")
 BATTERY_STATUS_LOOKBACK_S = 1.0
+PLANNED_LOW_TXT = (
+    " The altitude the plane was asked for (TECS.hdem) had come down to Q_ASSIST_ALT too, so it was flying its approach and "
+    "not sinking out of control: Q_ASSIST_ALT is set above the height this flight was meant to be at."
+)
 LOW_LEVEL_TXT = (
     " It came from the low-battery level, or from a critical level set too high for a pack that was still healthy "
     "and with no action chosen, so it is not an emergency by itself."
 )
+
+
+def _asked_low(log: FlightLog, t: float) -> bool:
+    """Whether the demanded altitude was at or under Q_ASSIST_ALT within a second of ``t``."""
+    limit = log.params.get("Q_ASSIST_ALT", 0.0)
+    tt, asked = log.series("TECS", "hdem")
+    near = np.abs(tt - t) <= 1.0
+    return limit > 0 and bool(near.any()) and float(np.min(asked[near])) <= limit
 
 
 def low_battery_failsafe(log: FlightLog, times: list[float]) -> bool:

@@ -802,3 +802,15 @@ def test_vibration_that_starts_with_the_yaw_spin_is_not_its_cause():
         return bool(spin.explained_by)
 
     assert explained(20.0) and not explained(10.3)
+
+
+def test_a_thrust_loss_with_the_pack_collapsed_names_the_pack_not_the_weight():
+    from ardupilot_mcp.consequences import link_thrust_loss_to_underpowered
+
+    weight = make_finding(
+        "motors", Severity.WARN, "Underpowered: hovers at 70% throttle", "x.", time_start_s=5.0
+    )
+    thrust = _crit("thrust_loss", "Thrust loss", 112.9, 114.0)  # forum log 57299_0
+    pack = _crit("power", "Battery reached critical voltage", 112.5, 115.0)
+    link_thrust_loss_to_underpowered([weight, thrust, pack])
+    assert thrust.explained_by == [pack.title]

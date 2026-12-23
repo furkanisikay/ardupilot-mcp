@@ -211,7 +211,8 @@ class EKFCheck(Check):
                 "review the rest of the diagnosis (vibration, GPS, compass) for the root cause."
             )
         else:
-            sev = Severity.WARN
+            # Design choice: one sample over the line in a whole flight is no strain.
+            sev = Severity.WARN if np.count_nonzero(v_sel > WARN_RATIO) > 1 else Severity.INFO
             threshold = WARN_RATIO
             msg = (
                 f"EKF {sensor} variance high (>{WARN_RATIO:.1f}): peaked at {vmax:.2f} in {mtype}.{field}. "

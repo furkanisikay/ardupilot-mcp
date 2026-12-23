@@ -693,7 +693,7 @@ class GpsCheck(Check):
                 self.id,
                 Severity.WARN,
                 f"{label} never achieved a 3D fix",
-                f"{label} Status never reached {FIX_3D} (3D fix) across {status.size} samples; "
+                f"{label} Status never reached {FIX_3D} (3D fix) in the flight ({status.size} samples); "
                 f"the best fix type seen was {int(worst)}. Without a 3D fix the GPS cannot "
                 "supply usable position to the EKF.",
                 recommendation="Check antenna placement and interference; allow more time/clear sky to acquire a fix before flying.",

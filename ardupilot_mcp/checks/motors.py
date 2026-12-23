@@ -507,9 +507,10 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
         "that bends, the tilted motors can turn it harder than their torque does.",
         recommendation=(
             "Before flying again, check each motor's spin direction and prop against the motor diagram for "
-            "FRAME_CLASS/FRAME_TYPE. A props-out build needs the matching reversed frame type (for X, FRAME_TYPE "
-            "18 'BetaFlightXReversed'); a single motor turning the wrong way is fixed by swapping two of its wires "
-            "or its ESC direction setting. If every motor is right, brace the arms, or use the H frame type with all "
+            f"{q}FRAME_CLASS/{q}FRAME_TYPE. A motor turning the wrong way is fixed by swapping two of its wires or its ESC "
+            "direction setting. A props-out build needs every motor to turn as its frame type says: reverse all of them in "
+            "the ESCs, or choose a props-out frame type, which also numbers the motors differently, so remap the outputs "
+            "(SERVOn_FUNCTION) and repeat the motor test. If every motor is right, brace the arms, or use the H frame type with all "
             "motors reversed, where the twist helps the yaw."
         ),
         time_start_s=float(first.start_s),
