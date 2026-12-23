@@ -45,7 +45,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .ekf import EKF_CHECK_SUBSYS, FALLBACK_MSG, PREFERRED_MSG, WARN_RATIO
+from .ekf import EKF_CHECK_LAG_S, EKF_CHECK_SUBSYS, FALLBACK_MSG, PREFERRED_MSG, WARN_RATIO
 from .rcin import FLEW_ON_S, flew_on_after
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
 
@@ -173,6 +173,7 @@ COMPASS_TIMEOUT_S = 0.5
 # the four such pairs are 0.0-0.5 s apart.
 STOPPED_TOGETHER_S = 1.0
 STOPPED_TITLE = "and compass stopped together"
+NOT_BACK_NOTE = "they did not both come back"
 # "GPS 1: specified as DroneCAN1-125": the CAN node (UAVCAN before 4.3).
 GPS_NODE_RE = re.compile(r"GPS (\d): specified as (?:UAVCAN|DroneCAN)\d-(\d+)")
 DEVID_BUS_CAN = 3  # AP_HAL::Device::BUS_TYPE_UAVCAN: bits 0-2 of a COMPASS_DEV_ID; bits 8-15 are the node.
@@ -284,10 +285,15 @@ def _not_flown_on(log: FlightLog, f: Finding) -> None:
     window = np.arange(t0, t1 + 0.1, 0.1)
     flying = log.flying_mask(window)
     window = window[flying] if flying is not None else window
+    # The EKF can give up moments before the receiver reports the loss, and the failsafe's mode is then the one flown in.
     acted = any(
-        r.get("Subsys") in EKF_CHECK_SUBSYS and r.get("ECode") and t0 <= float(r["timestamp"]) <= t1 + 10.0
+        r.get("Subsys") in EKF_CHECK_SUBSYS
+        and r.get("ECode")
+        and t0 - EKF_CHECK_LAG_S <= float(r["timestamp"]) <= t1 + 10.0
         for r in log.get("ERR")
     )
+    modes = sorted((float(r["timestamp"]), r.get("Rsn")) for r in log.get("MODE") if "timestamp" in r)
+    acted = acted or next((r for a, r in reversed(modes) if a <= t0), None) == MODE_REASON_EKF_FAILSAFE
     if acted or not window.size or not log.mode_mask(window, NO_POSITION_MODES).all():
         return
     f.severity = Severity.WARN
@@ -426,7 +432,7 @@ class GpsCheck(Check):
             f"{label} sent its last position at t={last:.1f}s and compass {mag + 1} its last reading within "
             f"{max(abs(stop - COMPASS_TIMEOUT_S - last), 0.1):.1f} s of that. The receiver then sent nothing for at least "
             f"{GPS_TIMEOUT_S:.0f} s; "
-            + (f"both were back at t={back:.1f}s. " if back is not None else "they did not both come back. ")
+            + (f"both were back at t={back:.1f}s. " if back is not None else f"{NOT_BACK_NOTE}. ")
             + (
                 f"Both are the same CAN node ({node}), one unit on one cable. "
                 if shared

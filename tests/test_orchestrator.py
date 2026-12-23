@@ -149,3 +149,26 @@ def test_a_gps_or_supply_warning_the_vehicle_flew_on_after_comes_after_the_other
     assert report(75.3, land=80.0)[0][0] == "Battery sagged"  # armed for longer, but on the ground
     assert report(75.3, check="ekf")[0][0] == "Battery sagged"  # its cause may still be there
     assert "flew on" not in report(115.0)[1]
+
+
+def test_a_gps_and_compass_that_never_came_back_are_not_over():
+    from ardupilot_mcp.checks.gps import NOT_BACK_NOTE
+
+    class Stopped(_Emit):
+        def run(self, log):
+            return [
+                make_finding(
+                    "gps",
+                    Severity.WARN,
+                    "GPS and compass stopped together",
+                    f"{self.said}.",
+                    time_start_s=16.0,
+                    time_end_s=20.0,
+                )
+            ]
+
+    events = [{"timestamp": 0.0, "Id": 10}, {"timestamp": 60.0, "Id": 11}]
+    for said, over in ((NOT_BACK_NOTE, False), ("both were back at t=20.0s", True)):
+        Stopped.said = said
+        (f,) = diagnose(make_flight_log({"EV": events}), checks=[Stopped()]).findings
+        assert ("flew on" in f.explanation) == over  # forum log 105481_2

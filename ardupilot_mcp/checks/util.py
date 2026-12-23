@@ -158,3 +158,14 @@ def throttle_shares(log: FlightLog) -> list[tuple[str, np.ndarray, np.ndarray]]:
             percent = log.meta.vehicle_kind == "plane" and msg == "CTUN" and float(np.max(np.abs(tho))) > 1.5
             out.append((f"{msg}.ThO", t, tho / 100.0 if percent else tho))
     return out
+
+
+def flown_after(log: FlightLog, end: float, until: float | None = None) -> float:
+    """Seconds the vehicle stayed in the air from ``end`` to its first landing, its disarm or ``until``."""
+    stop = next((b for a, b in log.armed_intervals() if a <= end <= b), end)
+    rest = np.arange(end, stop if until is None else min(stop, until), 1.0)
+    flying = log.flying_mask(rest) if rest.size else None
+    if flying is None:
+        return 0.0
+    ground = np.flatnonzero(~flying)
+    return float(ground[0] if ground.size else rest.size)

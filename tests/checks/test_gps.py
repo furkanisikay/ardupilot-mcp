@@ -719,11 +719,11 @@ def test_a_fix_that_came_back_a_minute_before_the_end_did_not_end_the_flight():
     assert found(100, reason=6) == {Severity.CRITICAL}  # the EKF failsafe landed it
 
 
-def _lost_fix(mode, *, err_s=None, back=False, kind="copter"):
+def _lost_fix(mode, *, err_s=None, back=False, kind="copter", reason=1):
     """60 s in the air; the fix and the satellites are gone from 20 s on (forum log 144835_1)."""
     msgs = {
         "EV": [{"TimeUS": 0, "Id": 10}],
-        "MODE": [{"TimeUS": 0, "ModeNum": 5}, {"TimeUS": 10_000_000, "ModeNum": mode}],
+        "MODE": [{"TimeUS": 0, "ModeNum": 5}, {"TimeUS": 10_000_000, "ModeNum": mode, "Rsn": reason}],
         "GPS": build_series(
             0.0, 5.0, Status=[3] * 100 + [0] * 200, NSats=[12] * 100 + [0] * 200, HDop=[0.8] * 300
         ),
@@ -748,3 +748,5 @@ def test_a_lost_fix_the_flight_depended_on_stays_critical():
     assert _lost_fix(9) == {Severity.CRITICAL}  # LAND holds its place when it has one
     assert _lost_fix(2, back=True) == {Severity.CRITICAL}  # part of the loss was flown in LOITER
     assert _lost_fix(2, err_s=22.0) == {Severity.CRITICAL}  # 113381_0: the EKF failsafe acted
+    assert _lost_fix(2, err_s=18.0) == {Severity.CRITICAL}  # it acted just before the fix went
+    assert _lost_fix(2, reason=6) == {Severity.CRITICAL}  # and chose the mode the loss was flown in

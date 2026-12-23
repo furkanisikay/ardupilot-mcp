@@ -5,6 +5,7 @@ from __future__ import annotations
 from ardupilot_mcp.checks.integrity import IntegrityCheck
 from ardupilot_mcp.checks.power import PowerCheck
 from ardupilot_mcp.model import CheckStatus, Severity
+from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
@@ -831,3 +832,37 @@ def test_a_pack_that_read_low_only_on_the_ground_is_no_critical_battery():
 
     assert "Battery reached critical voltage" in titles(45.0)
     assert "Battery reached critical voltage" not in titles(29.0)
+
+
+def test_a_supply_that_stays_low_is_not_over_at_its_lowest_reading():
+    n = 2000
+    arm = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 200_000_000, "Id": 11}]
+    sinking = [12.6 - 1.3 * min(i / 800, 1.0) + (0.05 if i > 1000 else 0.0) for i in range(n)]
+
+    def found(volt, title, **params):
+        bat = build_series(0.0, 10.0, Volt=volt, Curr=[20.0] * n)
+        log = make_flight_log({"EV": arm, "BAT": bat}, vehicle_kind="copter", params=params)
+        return next(f for f in diagnose(log).findings if f.title.startswith(title))
+
+    # Forum logs 129644_0 and 80581_0: at its lowest early, then under the level to the landing.
+    low = found(sinking, "Battery reached low-voltage", BATT_LOW_VOLT=11.4, BATT_CRT_VOLT=10.5)
+    assert low.evidence.time_end_s > 199.0 and "flew on" not in low.explanation
+    # The level is too high for this pack (126196_0), but the pack did stay under it.
+    crit = found(sinking, "Battery reached critical", BATT_LOW_VOLT=12.0, BATT_CRT_VOLT=11.4)
+    assert crit.evidence.time_end_s > 199.0 and "flew on" not in crit.explanation
+    dip = [10.8 if 700 <= i < 900 else 12.4 for i in range(n)]
+    over = found(dip, "Battery reached low-voltage", BATT_LOW_VOLT=11.4, BATT_CRT_VOLT=10.0)
+    assert over.evidence.time_end_s < 91.0 and "flew on" in over.explanation
+
+
+def test_a_board_supply_that_stays_low_is_not_over_at_its_lowest_reading():
+    arm = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 100_000_000, "Id": 11}]
+
+    def found(vcc):
+        log = make_flight_log({"EV": arm, "POWR": build_series(0.0, 10.0, Vcc=vcc)}, vehicle_kind="copter")
+        return next(f for f in diagnose(log).findings if "(Vcc)" in f.title)
+
+    held = found([5.0 if i < 300 else 4.3 if i == 310 else 4.4 for i in range(1000)])  # 103338_0
+    assert held.evidence.time_end_s > 99.0 and "flew on" not in held.explanation
+    dip = found([4.4 if 300 <= i < 310 else 5.0 for i in range(1000)])
+    assert dip.evidence.time_end_s < 32.0 and "flew on" in dip.explanation

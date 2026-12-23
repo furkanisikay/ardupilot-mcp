@@ -40,7 +40,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .power import lean_error_before
-from .util import intervals_above, longest_run_above, make_finding
+from .util import flown_after, intervals_above, longest_run_above, make_finding
 from .vibration import CRIT_MS2, lane_imu, vibration_triggers
 
 # Variance test ratios are normalised: 1.0 is the rejection boundary, so a peak
@@ -548,9 +548,7 @@ def _flown_on(
     for run in runs:
         if any(run.start_s <= t <= run.end_s + EKF_CHECK_LAG_S for t in acted):
             return
-        landing = next((b for a, b in log.armed_intervals() if a <= run.end_s <= b), run.end_s)
-        flight = times[(times >= run.end_s) & (times <= landing)]  # times are in flight only
-        left.append(float(flight[-1]) - run.end_s if flight.size else 0.0)
+        left.append(flown_after(log, run.end_s))
     f.evidence.samples.update(
         {
             "rejected_from_s": round(runs[0].start_s, 1),

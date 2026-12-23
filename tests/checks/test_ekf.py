@@ -453,3 +453,39 @@ def test_a_rejection_without_the_other_ratios_stays_critical():
     }
     (f,) = [f for f in diagnose(make_flight_log(msgs)).findings if "velocity variance" in f.title]
     assert f.severity == Severity.CRITICAL
+
+
+def test_time_on_the_ground_and_a_second_hop_are_not_flight_after_a_rejection():
+    def ev(*events):
+        return {"extra": {"EV": [{"TimeUS": int(t * 1e6), "Id": i} for t, i in events]}}
+
+    hop = _rejected(end=132.0, **ev((0, 10), (1, 28), (30, 18), (110, 28), (130, 18), (132, 11)))
+    assert [f.severity for f in hop] == [Severity.CRITICAL]  # it landed 8 s after the rejection
+    one = _rejected(end=132.0, **ev((0, 10), (1, 28), (130, 18), (132, 11)))
+    assert [f.severity for f in one] == [Severity.WARN]
+
+
+def test_a_rejection_flown_through_claims_only_what_was_checked():
+    n = 1000
+    zero = [0.0] * n
+    fell = [80.0 if 620 <= i < 650 else 0.0 for i in range(n)]  # lost 40 s after the rejection
+    att = build_series(0.0, 10.0, DesRoll=zero, Roll=fell, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero)
+
+    def one(kind):
+        ratio = [1.3 if 200 <= i < 220 else 0.2 for i in range(n)]
+        flat = [0.2] * n
+        msgs = {
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 100_000_000, "Id": 11}],
+            "XKF4": build_series(0.0, 10.0, SV=ratio, SP=flat, SH=flat, SM=flat),
+            "ATT": att,
+        }
+        found = diagnose(make_flight_log(msgs, vehicle_kind=kind)).findings
+        return next(f for f in found if "velocity variance" in f.title)
+
+    copter, plane = one("copter"), one("plane")
+    assert copter.severity == plane.severity == Severity.WARN
+    assert "no control was lost in the 30 s after it" in copter.explanation
+    assert "EKF check never tripped" in copter.explanation
+    assert "EKF check" not in plane.explanation  # it runs in a QuadPlane's position modes only
+    # No check judges whether a rover or a sub lost control.
+    assert one("rover").severity == one("sub").severity == Severity.CRITICAL
