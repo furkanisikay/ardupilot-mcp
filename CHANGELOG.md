@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `vibration` (Copter, heli): **vibration that upset the navigation is critical, and the finding says how**: while the IMU shook at 30 m/s^2
+  or more, the climb rate of the EKF lane flying the vehicle was 1.5 m/s or more off the barometer's for 3 s, which can make the vehicle
+  climb or sink on its own in every mode that holds height (forum logs 63746, 18350, 115319, 141295).
+- `vibration` (not for planes): the advice says where to look first for the axis that shakes: propeller track or play in a motor for
+  the vertical, a motor bearing or propeller balance for both horizontal axes, the autopilot's mounting for one of them.
+- `vibration`: a note about peaks past 30 m/s^2 gives the median and no longer calls the vibration "mostly fine" when it is above ArduPilot's
+  normal 15 m/s^2 for most of the flight (forum logs 146483, 53734).
 - `attitude` (Copter): **rate gains too low for the airframe**: the roll and the pitch rate follow their targets 0.22 s late or more, as slow as
   the angle loop around them, on rate P gains under the firmware's default (forum logs 107280, 69999, 98528, 113718).
 - `attitude` (Copter, heli): **a hard shake in roll or pitch that lasts only seconds, or that the rate log folds down to a standstill**, is found

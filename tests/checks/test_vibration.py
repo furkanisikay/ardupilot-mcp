@@ -269,3 +269,97 @@ def test_clips_on_the_ground_are_not_a_rise_in_flight():
     assert clip_severity(24.0) == Severity.CRITICAL
     assert clip_severity(12.0) == Severity.WARN  # two seconds of it in flight
     assert clip_severity(9.0) == Severity.WARN  # none of it
+
+
+def test_vibration_that_puts_the_ekf_climb_rate_off_is_critical():
+    # Forum log 63746_0: the copter climbed on its own at 4 m/s while the EKF took it to hold its height.
+    def found(shake=45.0, climb=4.0, ekf_climb=0.0, kind="copter", lane=0):
+        n = 400
+        rates = [0.0] * 200 + [climb] * 60 + [0.0] * 140
+        height = [10.0]
+        for r in rates[1:]:
+            height.append(height[-1] + r / 10.0)
+        level = [10.0] * 190 + [shake] * 80 + [10.0] * 130
+        still = [5.0] * n
+        ekf = [0.0] * 200 + [-ekf_climb] * 60 + [0.0] * 140
+        log = make_flight_log(
+            {
+                "VIBE": build_series(0.0, 10.0, VibeX=still, VibeY=still, VibeZ=level),
+                "BARO": build_series(0.0, 10.0, Alt=height),
+                "XKF1": interleave_instances(
+                    "C",
+                    {0: build_series(0.0, 10.0, VD=ekf), 1: build_series(0.0, 10.0, VD=[-r for r in rates])},
+                ),
+                "XKF4": interleave_instances(
+                    "C", {c: build_series(0.0, 10.0, PI=[lane] * n) for c in (0, 1)}
+                ),
+                "EV": [{"timestamp": 0.0, "Id": 10}, {"timestamp": 0.5, "Id": 28}],
+            },
+            vehicle_kind=kind,
+        )
+        return VibrationCheck().run(log)
+
+    (f,) = found()
+    assert f.severity == Severity.CRITICAL and "4.0 m/s below the barometer's" in f.explanation
+    assert "can climb without being asked" in f.explanation and "holds height" in f.recommendation
+    assert 5.0 <= f.evidence.samples["climb_rate_off_s"] <= 7.0 and "BARO" in f.evidence.message_types
+    (f,) = found(climb=-4.0)
+    assert f.severity == Severity.CRITICAL and "can sink without being asked" in f.explanation
+    # The same climb, known to the EKF, or flown on a lane that knew it; the same error without the shaking.
+    assert [f.severity for f in found(ekf_climb=4.0)] == [Severity.WARN]
+    assert [f.severity for f in found(lane=1)] == [Severity.WARN]
+    assert found(shake=20.0) == []
+    assert [f.severity for f in found(climb=1.0)] == [Severity.WARN]
+    assert [f.severity for f in found(kind="plane")] == [Severity.WARN]
+
+
+def test_an_estimate_upset_by_vibration_raises_no_second_critical():
+    # Forum log 69107_0: the clipping is critical already, the axis warnings stay warnings.
+    n = 400
+    log = make_flight_log(
+        {
+            "VIBE": build_series(
+                0.0,
+                10.0,
+                VibeX=[40.0] * n,
+                VibeY=[5.0] * n,
+                VibeZ=[70.0] * n,
+            ),
+            "BARO": build_series(0.0, 10.0, Alt=[10.0] * 100 + [10.0 + 0.3 * i for i in range(300)]),
+            "NKF1": build_series(0.0, 10.0, VD=[0.0] * n),
+            "NKF4": build_series(0.0, 10.0, PI=[0] * n),
+            "EV": [{"timestamp": 0.0, "Id": 10}, {"timestamp": 0.5, "Id": 28}],
+        },
+        vehicle_kind="copter",
+    )
+    found = {f.title: f for f in VibrationCheck().run(log)}
+    assert found["Elevated VibeZ vibration"].severity == Severity.CRITICAL
+    assert "upset the navigation" in found["Elevated VibeZ vibration"].explanation
+    assert found["Elevated VibeX vibration"].severity == Severity.WARN
+    assert "upset" not in found["Elevated VibeX vibration"].explanation
+
+
+def test_the_advice_names_what_shakes_that_axis():
+    def advice(x, y, z, kind="copter"):
+        recs = build_series(0.0, 10.0, VibeX=[x] * 50, VibeY=[y] * 50, VibeZ=[z] * 50)
+        log = make_flight_log({"VIBE": recs}, vehicle_kind=kind)
+        return {f.title[9:14]: f.recommendation for f in VibrationCheck().run(log)}
+
+    assert "out of track" in advice(5.0, 5.0, 40.0)["VibeZ"]
+    assert "motor bearing" in advice(40.0, 40.0, 5.0)["VibeX"]
+    assert "cable" in advice(5.0, 40.0, 5.0)["VibeY"]
+    assert "cable" not in advice(5.0, 40.0, 5.0, kind="plane")["VibeY"]  # its propeller shakes other axes
+
+
+def test_a_level_above_normal_is_not_called_mostly_fine():
+    # Forum logs 146483_0 and 53734_3: a median of 16 m/s^2 or more with peaks past 30.
+    def found(z):
+        still = [5.0] * len(z)
+        return VibrationCheck().run(_log(build_series(0.0, 10.0, VibeX=still, VibeY=still, VibeZ=z)))
+
+    (f,) = found([18.0] * 98 + [40.0] * 2)
+    assert f.severity == Severity.INFO and "median 18 m/s^2" in f.explanation
+    assert "out of track" in f.recommendation
+    (f,) = found([10.0] * 98 + [40.0] * 2)
+    assert "mostly fine" in f.explanation and f.recommendation is None
+    assert found([18.0] * 100) == []
