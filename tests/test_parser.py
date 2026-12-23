@@ -291,6 +291,18 @@ def test_records_without_a_time_field_take_their_place_in_the_file(tmp_path, mon
     assert log.armed_intervals() == [(pytest.approx(1.2), pytest.approx(2.9))]
 
 
+@pytest.mark.parametrize("name", ["", "Id"])
+def test_events_whose_time_field_lost_its_name_take_their_place_in_the_file(tmp_path, monkeypatch, name):
+    from tests import synth_bin
+
+    monkeypatch.setitem(synth_bin.FORMATS, "EV", (68, "QB", [name, "Id"]))
+    msgs: list = [("ATT", {"TimeUS": 20_000_000 + i * 100_000, "Roll": 0.0}) for i in range(30)]
+    msgs.insert(13, ("EV", {name: 7, "Id": 10}))
+    p = str(tmp_path / "unnamed.bin")
+    build_bin(p, msgs, firmware=None)
+    assert [round(r["timestamp"], 3) for r in parse_bin(p).get("EV")] == [1.2]
+
+
 def test_pre_4x_gps_is_timed_by_its_boot_clock(tmp_path, monkeypatch):
     # Copter 3.2 GPS: TimeMS = GPS time of week, T = boot milliseconds.
     from tests import synth_bin

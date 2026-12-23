@@ -292,11 +292,14 @@ def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int, int]
         cut += int(offs.size - np.count_nonzero(whole))
         offs = offs[whole]
         positions[fmt.name] = offs
-        # A type the structured view can't express (``a`` arrays, a format char we have
+        # A type the structured view can't express (``a`` arrays, a name twice, a format char we have
         # no dtype for such as ``g`` half-floats, or a length mismatch) is decoded by
         # pymavlink on its own, so one odd type never sends the whole log down the slow path.
         dtype = None
-        if len(fmt.columns) == len(fmt.format) and all(ch in _NP_DTYPES for ch in fmt.format):
+        named = all(fmt.columns) and len(set(fmt.columns)) == len(
+            fmt.columns
+        )  # not so in a damaged FMT record
+        if named and len(fmt.columns) == len(fmt.format) and all(ch in _NP_DTYPES for ch in fmt.format):
             dtype = np.dtype([(c, _NP_DTYPES[ch]) for c, ch in zip(fmt.columns, fmt.format, strict=True)])
         if dtype is None or dtype.itemsize != fmt.len - 3:
             out[fmt.name] = _columns_via_pymavlink(reader, fmt, offs)

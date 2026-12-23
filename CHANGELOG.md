@@ -813,7 +813,7 @@ All notable changes to this project are documented here. The format is based on
   and the incident timeline no longer takes that moment for the impact (forum log 69170).
 - **A disarm that fell into a hole of the record no longer leaves a copter armed to the end of the log.** When the motors stand at their stop
   value after the hole and the height holds, the armed time ends with it. Handling the craft on the ground afterwards looked like a loss of attitude in flight.
-- A damaged format record that turns a number into text, or takes a sensor's instance number away, no longer makes every tool fail on the log, and
+- A damaged format record that takes the name of the time field away no longer leaves the events of the log without a time, and one that turns a number into text, or takes a sensor's instance number away, no longer makes every tool fail on the log, and
   a log whose clock stands still or repeats a time no longer breaks the `gps`, `attitude` and `baro` checks.
 - Two logs analysed at the same moment could leave the server without its error output and book one log's corruption on the other; logs are now read
   one at a time. What the decoder prints for each unreadable record no longer fills the client's server log.
