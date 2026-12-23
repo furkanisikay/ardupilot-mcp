@@ -1356,9 +1356,9 @@ def test_a_quadplane_standing_on_the_ground_does_not_fail_to_track():
 
 def test_a_tailsitter_that_stands_up_from_its_belly_does_not_fail_to_track():
     # Forum log 87408_0: its VTOL attitude reads -86 deg of pitch at rest and swings to 0 as the motors stand it up.
-    def losses(height, frame=10.0):
+    def losses(height, frame=10.0, pitch=None):
         n = 250
-        pitch = [-86.0] * 100 + [-86.0 + 0.9 * i for i in range(96)] + [0.0] * 54
+        pitch = pitch or [-86.0] * 100 + [-86.0 + 0.9 * i for i in range(96)] + [0.0] * 54
         messages = {
             "MODE": [{"TimeUS": 0, "ModeNum": 17}],
             "EV": [{"TimeUS": 0, "Id": 10}],
@@ -1376,6 +1376,8 @@ def test_a_tailsitter_that_stands_up_from_its_belly_does_not_fail_to_track():
     assert not losses(1.0)
     assert losses(20.0)  # it is in the air: that is a real loss
     assert losses(1.0, frame=1.0)  # a level QuadPlane that turns through 86 deg has tipped over
+    # Armed upright, it falls on its nose right at takeoff.
+    assert losses(1.0, pitch=[0.0] * 50 + [-0.9 * i for i in range(96)] + [-70.0 - i % 9 for i in range(104)])
 
 
 def test_roll_demand_jumps_inside_the_loiter_circle_are_the_l1_controller():

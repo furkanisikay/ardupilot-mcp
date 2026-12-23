@@ -686,8 +686,9 @@ class AttitudeTrackingCheck(Check):
                 and arm is not None
                 and tb.size
                 and np.interp(iv.end_s, tb, alt) - np.interp(arm, tb, alt) < STALL_MIN_HEIGHT_M
+                and all(np.ptp(np.interp([arm, iv.start_s], t, a)) <= STANDING_MAX_DEG for a in (roll, pitch))
             ):
-                until = iv.end_s  # still at its takeoff height: it was standing up
+                until = iv.end_s  # it lay as it was armed and stood up at its takeoff height
             if until - iv.start_s >= STANDING_MIN_S:
                 abs_err = np.where((times >= iv.start_s) & (times <= until), 0.0, abs_err)
         return abs_err

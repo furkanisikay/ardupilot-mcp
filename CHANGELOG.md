@@ -633,7 +633,8 @@ All notable changes to this project are documented here. The format is based on
 - `attitude` (Plane): a tailsitter that stands up from its belly is no longer reported as a lost attitude (forum log 87408).
 - A GPS that fell silent together with its compass during a loss of control no longer leaves a critical "lost 3D fix" beside the finding
   that says it did not cause the loss (forum log 105481).
-- An attitude loss that comes as a long thrust loss ends names that motor (forum logs 83521, 72610).
+- An attitude loss that comes as a long thrust loss ends names that motor (forum logs 83521, 72610). With the four entries above, the
+  benchmark has 151 false criticals instead of 154; top-1 and top-3 stay at 254 and 289 of 350.
 - An EKF velocity or position rejection that is at its worst while the GPS has no fix now names the lost fix, also when shorter rejections
   came before it (forum log 103657). Until now only one that began with the loss did.
 - EKF height rejections in a flight whose lane switches came from the barometer height name that finding: all cores share the barometer
