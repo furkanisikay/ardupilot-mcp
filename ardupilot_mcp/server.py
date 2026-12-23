@@ -395,7 +395,7 @@ def _num_or_none(v: object) -> float | None:
 
 
 @mcp.tool(annotations=_READONLY)
-def get_params(path: str, name_glob: str | None = None) -> ParamResult:
+def get_params(path: str, name_glob: str | None = None, changed_only: bool = False) -> ParamResult:
     """Parameter values recorded in the log's PARM dump. ``name_glob`` is a case-insensitive glob, e.g. 'INS_HNTCH_*'.
 
     Includes `total` (full param count), `metadata_url` (version-specific definitions to interpret values), and a
@@ -403,7 +403,8 @@ def get_params(path: str, name_glob: str | None = None) -> ParamResult:
     file and read it with `load_param_file`. `documented` gives each returned param's documented range, units,
     listed values and bitmask bits for the log's firmware (bundled, offline); a value outside the documented range
     or list is not necessarily wrong (some defaults, e.g. 0 = disabled, lie outside). `undocumented` names params
-    that release does not document.
+    that release does not document. `changed_from_default` gives the firmware default of each returned param that
+    was set to something else (logs from firmware 4.3 or later); `changed_only` returns only those params.
     """
     log = _load(path)
     all_params = log.params
@@ -412,9 +413,16 @@ def get_params(path: str, name_glob: str | None = None) -> ParamResult:
     if name_glob:
         pat = name_glob.upper()
         params = {k: v for k, v in params.items() if fnmatch(k.upper(), pat)}
+    changed = log.changed_params()
+    if changed_only:
+        params = {k: v for k, v in params.items() if k in changed}
 
     note: str | None = None
-    if log.meta.integrity != LogIntegrity.OK:
+    if changed_only and not log.param_defaults():
+        note = (
+            "this log does not record the firmware's defaults, so changed_only has nothing to compare with."
+        )
+    elif log.meta.integrity != LogIntegrity.OK:
         note = (
             "the log is truncated/partial, so this parameter snapshot may be incomplete — "
             "ask the user for their exported .param file and read it with load_param_file."
@@ -430,6 +438,7 @@ def get_params(path: str, name_glob: str | None = None) -> ParamResult:
         matched=len(params),
         total=total,
         source="log",
+        changed_from_default={k: changed[k][1] for k in sorted(params) if k in changed},
         metadata_url=docs.versioned_param_doc_url(log.meta.firmware_version, log.meta.vehicle_kind),
         note=note,
     )

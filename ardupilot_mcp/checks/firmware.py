@@ -32,7 +32,7 @@ from ..model import Finding, Severity
 from .base import Check, register_check
 from .rcin import RECOVERED_TXT, radio_failsafe_recovered
 from .util import make_finding
-from .vibration import trigger_note
+from .vibration import NOT_VIBRATION, trigger_note
 
 # QuadPlane::thrust_loss_check (ArduPlane/quadplane.cpp, Plane-4.7.0): throttle over 90%.
 VTOL_THR_SATURATED = 0.9
@@ -352,6 +352,11 @@ class FirmwareVerdictsCheck(Check):
             )
             if recovered or climbed:
                 sev = Severity.WARN
+            note = (
+                trigger_note(log, min(times) if times else None)
+                if v.title.startswith("Firmware switched on vibration")
+                else ""
+            )
             out.append(
                 make_finding(
                     self.id,
@@ -362,12 +367,8 @@ class FirmwareVerdictsCheck(Check):
                     + f": {v.meaning}. This is the firmware's own on-board conclusion, not an inference."
                     + (RECOVERED_TXT if recovered else "")
                     + (VTOL_CLIMBED_TXT if climbed else "")
-                    + (
-                        trigger_note(log, min(times) if times else None)
-                        if v.title.startswith("Firmware switched on vibration")
-                        else ""
-                    ),
-                    recommendation=_recommendation(v),
+                    + note,
+                    recommendation=NOT_VIBRATION_ADVICE if NOT_VIBRATION in note else _recommendation(v),
                     time_start_s=min(times) if times else None,
                     time_end_s=max(times) if times else None,
                     message_types=["MSG"],
@@ -459,6 +460,12 @@ def vtol_climbed(log: FlightLog, ts: float) -> bool:
     end = next((b for a, b in log.armed_intervals() if a <= ts <= b), float("inf"))
     after = (t > ts) & (t <= end)
     return bool(((climb[after] >= 0) & (thr[after] < VTOL_THR_SATURATED)).any())
+
+
+NOT_VIBRATION_ADVICE = (
+    "Find why the EKF's height and the accelerometers disagreed before flying again: check the height source, and "
+    "return the PSC_* parameters that were changed to their defaults."
+)
 
 
 def _recommendation(v: Verdict) -> str:

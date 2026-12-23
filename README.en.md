@@ -63,7 +63,7 @@ Every tool is read-only.
 | `vehicle_profile` | Frame, motor count, battery, hover throttle and power margin. |
 | `list_events` | Timeline of the `ERR`, `MODE`, `EV` and `MSG` records. |
 | `query_timeseries` | The raw series behind a finding, one instance at a time for multi-sensor messages. |
-| `get_params` | The log's parameters with the range, units and values documented for its firmware release. |
+| `get_params` | The log's parameters with the range, units and values documented for its firmware release, and which ones were changed from the default. |
 | `load_param_file` | Reads an exported `.param` file. |
 | `recommend_tuning` | Harmonic notch, PID and autotune advice. It applies nothing. |
 | `list_checks` | The registered checks. |

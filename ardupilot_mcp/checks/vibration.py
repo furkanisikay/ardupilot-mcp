@@ -282,6 +282,7 @@ def demote(f: Finding) -> bool:
 # Design choice: the vibration behind a vibration-compensation trigger is read over this
 # window before it (the firmware needs its condition for 1 s, ekf_check.cpp check_vibration).
 TRIGGER_LOOKBACK_S = 3.0
+NOT_VIBRATION = "vibration did not trigger it"
 
 
 def vibration_before(log: FlightLog, t: float) -> tuple[float, float, int] | None:
@@ -312,13 +313,15 @@ def trigger_note(log: FlightLog, t: float | None) -> str:
     # The trigger is the EKF's vertical velocity and position innovations (ekf_check.cpp), so
     # the vertical axis decides; clipping on any axis corrupts the vertical estimate too.
     if z_peak < WARN_MS2 and clips == 0:
+        changed = [f"{k} {v:g} (default {d:g})" for k, (v, d) in sorted(log.changed_params("PSC_").items())]
         return (
             f" The measured vertical vibration in the {TRIGGER_LOOKBACK_S:.0f} s before was low (VibeZ peak "
             f"{z_peak:.0f} m/s^2, X/Y {xy_peak:.0f}, no clipping; the wiki's acceptable level is under "
-            f"{WARN_MS2:.0f} m/s^2), so vibration did not trigger it: the EKF's "
+            f"{WARN_MS2:.0f} m/s^2), so {NOT_VIBRATION}: the EKF's "
             "height disagreed with the accelerometers for another reason. Look at the height source (a GPS "
             "glitch or poor GPS accuracy when GPS is the height source, prop wash on the barometer) and at an "
             "oscillating altitude controller (PSC_* parameters)."
+            + (f" Set away from the firmware default: {', '.join(changed)}." if changed else "")
         )
     return (
         f" Vibration was high in the {TRIGGER_LOOKBACK_S:.0f} s before (VibeZ peak {z_peak:.0f} m/s^2, X/Y "

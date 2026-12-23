@@ -296,6 +296,10 @@ class ParamResult(BaseModel):
     matched: int = Field(default=0, description="Params returned after the name filter.")
     total: int = Field(default=0, description="Total params available in the source (before filtering).")
     source: str = Field(default="log", description="'log' (PARM dump) or 'file' (exported .param).")
+    changed_from_default: dict[str, float] = Field(
+        default_factory=dict,
+        description="Firmware default, as the log records it, of each returned param set to something else.",
+    )
     metadata_url: str | None = Field(
         default=None,
         description="Version-specific parameter definitions (apm.pdef.xml) — meanings, ranges, values and "

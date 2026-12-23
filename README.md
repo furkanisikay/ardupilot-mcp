@@ -63,7 +63,7 @@ Bütün araçlar salt okunurdur.
 | `vehicle_profile` | Frame, motor sayısı, batarya, hover gazı ve güç marjı. |
 | `list_events` | `ERR`, `MODE`, `EV` ve `MSG` kayıtlarının zaman çizelgesi. |
 | `query_timeseries` | Bir bulgunun arkasındaki ham seri; çoklu sensörlerde instance seçilebilir. |
-| `get_params` | Logdaki parametreler ve o firmware sürümünde belgelenmiş aralık, birim ve değerler. |
+| `get_params` | Logdaki parametreler ve o firmware sürümünde belgelenmiş aralık, birim ve değerler; varsayılandan değiştirilenler ayrıca işaretlenir. |
 | `load_param_file` | Dışa aktarılmış `.param` dosyasını okur. |
 | `recommend_tuning` | Harmonik notch, PID ve autotune önerisi. Hiçbir şeyi uygulamaz. |
 | `list_checks` | Kayıtlı kontrollerin listesi. |

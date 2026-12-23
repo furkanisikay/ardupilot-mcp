@@ -405,6 +405,24 @@ class FlightLog:
         tb = self._tables.get(mtype)
         return [k for k in tb.cols if k != "timestamp"] if tb is not None else []
 
+    def param_defaults(self, prefix: str = "") -> dict[str, float]:
+        """Firmware default of each parameter as this board logs it (PARM.Default, 4.3 and later)."""
+        out: dict[str, float] = {}
+        for rec in self.get("PARM"):
+            name, default = rec.get("Name"), rec.get("Default")
+            if isinstance(name, str) and name.startswith(prefix) and isinstance(default, (int, float)):
+                if math.isfinite(default):
+                    out[name] = float(default)
+        return out
+
+    def changed_params(self, prefix: str = "") -> dict[str, tuple[float, float]]:
+        """``{name: (value, default)}`` of the parameters set to something else than the logged default."""
+        return {
+            k: (self.params[k], d)
+            for k, d in self.param_defaults(prefix).items()
+            if k in self.params and not math.isclose(self.params[k], d, rel_tol=1e-6, abs_tol=1e-9)
+        }
+
     def get(self, mtype: str, instance: int | None = None) -> list[Record]:
         """Records of a type as dicts; with ``instance``, only that sensor/core's records.
 

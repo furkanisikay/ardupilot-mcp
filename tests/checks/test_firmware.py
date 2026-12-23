@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
 from ardupilot_mcp.model import Severity
-from tests.helpers import make_flight_log
+from tests.helpers import build_series, make_flight_log
 
 
 def _msgs(*lines: tuple[float, str]) -> list[dict]:
@@ -214,3 +214,24 @@ def test_ekf_variance_after_a_disarm_in_flight_is_reported():
     # Forum 141707_0: disarmed in the air, the vehicle was still falling.
     (f,) = FirmwareVerdictsCheck().run(_ekf_variance_after_disarm(landed=False))
     assert f.title == "Firmware reported EKF variance"
+
+
+def test_vibration_compensation_without_vibration_names_the_changed_altitude_gains():
+    # Forum log 145303_0: PSC_JERK_Z 30 instead of 5, VibeZ under 7 m/s^2.
+    def run(vibe_z):
+        parm = [
+            {"TimeUS": 1, "Name": "PSC_JERK_Z", "Value": 30.0, "Default": 5.0},
+            {"TimeUS": 2, "Name": "PSC_POSZ_P", "Value": 1.0, "Default": 1.0},
+        ]
+        vibe = build_series(
+            0.0, 10.0, VibeX=[5.0] * 100, VibeY=[5.0] * 100, VibeZ=[vibe_z] * 100, Clip=[0.0] * 100
+        )
+        msgs = {"MSG": _msgs((8.0, "Vibration compensation ON")), "VIBE": vibe, "PARM": parm}
+        log = make_flight_log(msgs, params={r["Name"]: r["Value"] for r in parm}, vehicle_kind="copter")
+        (f,) = [x for x in FirmwareVerdictsCheck().run(log) if "vibration compensation" in x.title]
+        return f
+
+    quiet = run(6.0)
+    assert "PSC_JERK_Z 30 (default 5)." in quiet.explanation and "PSC_POSZ_P" not in quiet.explanation
+    assert "PSC_*" in quiet.recommendation and "props" not in quiet.recommendation
+    assert "props" in run(60.0).recommendation

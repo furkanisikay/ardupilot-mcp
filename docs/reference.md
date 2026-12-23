@@ -88,16 +88,17 @@ Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BA
 | `max_points` | `int` | `1000` |
 | `instance` | `int` | `null` |
 
-### `get_params(path, name_glob?)`
+### `get_params(path, name_glob?, changed_only?)`
 
 Parameter values recorded in the log's PARM dump. ``name_glob`` is a case-insensitive glob, e.g. 'INS_HNTCH_*'.
 
-Includes `total` (full param count), `metadata_url` (version-specific definitions to interpret values), and a `note` if the snapshot looks incomplete (truncated log) — in which case ask the user for their exported .param file and read it with `load_param_file`. `documented` gives each returned param's documented range, units, listed values and bitmask bits for the log's firmware (bundled, offline); a value outside the documented range or list is not necessarily wrong (some defaults, e.g. 0 = disabled, lie outside). `undocumented` names params that release does not document.
+Includes `total` (full param count), `metadata_url` (version-specific definitions to interpret values), and a `note` if the snapshot looks incomplete (truncated log) — in which case ask the user for their exported .param file and read it with `load_param_file`. `documented` gives each returned param's documented range, units, listed values and bitmask bits for the log's firmware (bundled, offline); a value outside the documented range or list is not necessarily wrong (some defaults, e.g. 0 = disabled, lie outside). `undocumented` names params that release does not document. `changed_from_default` gives the firmware default of each returned param that was set to something else (logs from firmware 4.3 or later); `changed_only` returns only those params.
 
 | Argument | Type | Default |
 |---|---|---|
 | `path` | `str` | required |
 | `name_glob` | `str` | `null` |
+| `changed_only` | `bool` | `false` |
 
 ### `load_param_file(path, name_glob?, firmware?)`
 

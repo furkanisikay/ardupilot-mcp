@@ -334,22 +334,12 @@ class ParamAuditCheck(Check):
 
     def _untuned(self, log: FlightLog) -> list[Finding]:
         """Copter: every initial-tune parameter still at its firmware default (PARM.Default)."""
-        last: dict[str, tuple[float, float]] = {}
-        for rec in log.get("PARM"):
-            name, value, default = rec.get("Name"), rec.get("Value"), rec.get("Default")
-            if (
-                name in INITIAL_TUNE_PARAMS
-                and isinstance(value, (int, float))
-                and isinstance(default, (int, float))
-            ):
-                last[name] = (float(value), float(default))
-        if len(last) < UNTUNED_MIN_PRESENT:
-            return []
-        if any(not np.isclose(v, d, rtol=1e-6, atol=1e-9) for v, d in last.values()):
+        last = {k: d for k, d in log.param_defaults().items() if k in INITIAL_TUNE_PARAMS}
+        if len(last) < UNTUNED_MIN_PRESENT or not last.keys().isdisjoint(log.changed_params()):
             return []
 
         def off(name: str) -> bool:
-            return name in last and last[name][0] == 0
+            return name in last and last[name] == 0
 
         return [
             make_finding(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.param_file import parse_param_file
 from ardupilot_mcp.server import get_params, load_param_file
+from tests.helpers import make_flight_log
 from tests.synth_bin import build_bin
 
 
@@ -73,6 +74,22 @@ def test_get_params_notes_incomplete_snapshot(tmp_path):
     p = _synth(tmp_path, {"WPNAV_SPEED": 500.0})
     res = get_params(p)
     assert res.note and "incomplete" in res.note.lower()
+
+
+def test_get_params_names_what_was_changed_from_the_firmware_default(tmp_path, monkeypatch):
+    parm = [
+        {"TimeUS": 1, "Name": "PSC_JERK_Z", "Value": 30.0, "Default": 5.0},
+        {"TimeUS": 2, "Name": "PSC_POSZ_P", "Value": 1.0, "Default": 1.0},
+    ]
+    log = make_flight_log({"PARM": parm}, params={"PSC_JERK_Z": 30.0, "PSC_POSZ_P": 1.0})
+    monkeypatch.setattr("ardupilot_mcp.server._load", lambda path: log)
+    assert get_params("x").changed_from_default == {"PSC_JERK_Z": 5.0}
+    assert get_params("x", changed_only=True).params == {"PSC_JERK_Z": 30.0}
+    # Firmware before 4.3 logs no defaults: say so instead of "nothing was changed".
+    old = make_flight_log({}, params={"PSC_JERK_Z": 30.0})
+    monkeypatch.setattr("ardupilot_mcp.server._load", lambda path: old)
+    res = get_params("x", changed_only=True)
+    assert res.params == {} and "does not record" in (res.note or "")
 
 
 def test_byte_order_mark_does_not_eat_the_first_parameter(tmp_path):
