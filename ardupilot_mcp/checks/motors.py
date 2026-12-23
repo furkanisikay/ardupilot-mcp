@@ -446,7 +446,11 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
     tip_from, tip_at, axis, rate_dps, share = tips[0]
     q = "Q_" if log.meta.vehicle_kind == "plane" else ""
     name, frame_type = ("roll", "pitch")[axis], log.params.get(q + "FRAME_TYPE")
-    frame_note = f" ({q}FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
+    frame_note = (
+        f" ({q}FRAME_TYPE {frame_type:.0f}, {meta.frame_type_name(frame_type)})"
+        if frame_type is not None
+        else ""
+    )
     toward = _tipped_toward(log, tip_from, tip_at)
     toward_note = (
         f" It fell straight at motor {toward[0]}, which was driven to {toward[2] * 100:.0f}% output ({toward[1]}), more than any "
@@ -592,7 +596,11 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     after = " and ".join(f"{s[0]:.1f} s" for s in spins)
     q = "Q_" if log.meta.vehicle_kind == "plane" else ""
     frame_type = log.params.get(q + "FRAME_TYPE")
-    frame_note = f" ({q}FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
+    frame_note = (
+        f" ({q}FRAME_TYPE {frame_type:.0f}, {meta.frame_type_name(frame_type)})"
+        if frame_type is not None
+        else ""
+    )
     return make_finding(
         "motors",
         Severity.CRITICAL,

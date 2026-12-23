@@ -262,7 +262,7 @@ def test_a_yaw_spin_against_the_controller_at_takeoff_is_critical():
     assert f.severity == Severity.CRITICAL
     assert f.evidence.time_start_s is not None and 0.9 <= f.evidence.time_start_s <= 1.2
     assert f.evidence.samples["peak_yaw_rate_dps"] == 150
-    assert "FRAME_TYPE 1" in f.explanation
+    assert "FRAME_TYPE 1, X" in f.explanation
 
 
 def test_a_yaw_spin_later_in_flight_is_not_a_reversed_frame():

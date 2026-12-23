@@ -44,7 +44,7 @@ from .checks.param_audit import (
     WEAK_PITCH_TITLE,
 )
 from .checks.power import DROP_TILT_DEG
-from .checks.vibration import SECONDARY_NOTE
+from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .model import Finding, Severity
 
 # Design choice: an EKF rejection up to this long after a loss of control ends still
@@ -91,6 +91,12 @@ RUNNING_FAULTS = (
         "Tipped over at takeoff",
         "the copter began to tip over against the controller (see that finding): the correction turned it over "
         "instead of holding it, so check the motor order and directions first.",
+    ),
+    (
+        "vibration",
+        COLLECTIVE_SWING_TITLE,
+        "the collective began to swing from end to end (see that finding): a rotor whose pitch runs up and down like that "
+        "leaves neither height nor attitude to hold.",
     ),
     (
         "health",

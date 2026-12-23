@@ -555,3 +555,30 @@ def test_a_hover_throttle_set_far_above_the_flown_one_is_named():
     assert found(0.49, 0.18) == ["Hover throttle set too high: MOT_THST_HOVER is 0.49, it hovers at 0.18"]
     assert found(0.35, 0.21) == []
     assert found(0.35, 0.08) == []  # the motors check calls that copter overpowered
+
+
+def test_a_high_minimum_motor_output_that_motors_sat_on_is_named():
+    def found(spin_min, low, kind="copter", prefix="MOT_", others=1500.0, roll=5.0):
+        motors = {f"C{n}": [1500.0] * 100 + [others] * 100 for n in range(1, 5)}
+        motors["C2"] = [1500.0] * 100 + [low] * 100
+        log = make_flight_log(
+            {
+                "RCOU": build_series(0.0, 10.0, **motors),
+                "ATT": build_series(0.0, 10.0, Roll=[roll] * 200, Pitch=[0.0] * 200),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [5.0] * 190),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            params={f"{prefix}SPIN_MIN": spin_min, "Q_ENABLE": 1.0}
+            | {f"SERVO{n}_FUNCTION": 32.0 + n for n in range(1, 5)},
+            vehicle_kind=kind,
+        )
+        return [f.title for f in ParamAuditCheck().run(log) if f.title.startswith("Minimum motor")]
+
+    # Forum log 83840_0: MOT_SPIN_MIN 0.3, and motors that sat at 1300 us while the X8 swung.
+    assert found(0.3, 1300.0) == ["Minimum motor output set high: MOT_SPIN_MIN is 0.30"]
+    assert found(0.3, 1300.0, "plane", "Q_M_") == ["Minimum motor output set high: Q_M_SPIN_MIN is 0.30"]
+    assert found(0.3, 1400.0) == []  # high, but no motor ever needed less
+    assert found(0.3, 1000.0) == []  # stopped, not held at the floor
+    assert found(0.3, 1300.0, others=1300.0) == []  # all on the floor: the throttle is closed
+    assert found(0.3, 1300.0, roll=80.0) == []  # tumbling
+    assert found(0.15, 1150.0) == []

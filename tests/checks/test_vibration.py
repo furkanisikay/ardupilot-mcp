@@ -218,3 +218,29 @@ def test_a_few_seconds_of_flight_need_two_seconds_above_critical():
     recs = _modern({"VibeZ": vz}, {}, n=40)
     vz_f = [f for f in VibrationCheck().run(_log(recs)) if f.title.startswith("Elevated VibeZ")]
     assert [f.severity for f in vz_f] == [Severity.WARN]
+
+
+def test_a_helicopter_collective_that_swings_end_to_end_is_critical():
+    def found(collective, mode=2, kind="heli"):
+        n = len(collective)
+        log = make_flight_log(
+            {
+                "CTUN": build_series(0.0, 10.0, ThO=collective),
+                "VIBE": build_series(0.0, 10.0, VibeZ=[17.0] * 150 + [30.0] * (n - 150)),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [10.0] * (n - 10)),
+                "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            vehicle_kind=kind,
+        )
+        return [f for f in VibrationCheck().run(log) if f.title.startswith("Collective")]
+
+    calm = [0.55] * 150
+    (f,) = found(calm + [0.05, 0.1, 0.9, 0.95] * 30)  # forum log 145101_0: a failed rotor head bearing
+    assert f.severity == Severity.CRITICAL and abs(f.evidence.time_start_s - 15.0) < 0.2
+    assert f.evidence.samples["vibe_z_before"] == 17.0 and f.evidence.samples["vibe_z_during"] == 30.0
+    assert found(calm + [0.05, 0.1, 0.9, 0.95] * 30, mode=0) == []  # Stabilize: the pilot's own collective
+    assert found(calm + [0.05, 0.1, 0.9, 0.95] * 30, kind="copter") == []
+    assert found(calm + [0.1] * 60 + [0.9] * 60) == []  # a descent, then a climb
+    assert found(calm + [0.05, 0.1, 0.9, 0.95] * 5 + [0.55] * 100) == []  # a two second gust
+    assert found(calm + [float("nan")] * 120) == []

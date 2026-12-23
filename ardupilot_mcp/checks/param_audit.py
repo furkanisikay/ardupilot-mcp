@@ -79,6 +79,13 @@ NOTCH_REF_HOVER_RATIO = 2.0
 # altitude-holding mode takes over (1 g of climb until the integrator catches up). Of 132 forum copters with a level
 # hover in the log and the value above its floor, five are at 2.7-4.2 and every other one at 1.65 or less.
 HOVER_SET_RATIO = 2.0
+# MOT_SPIN_MIN: the parameter documentation calls 0.15 the default and 0.25 "High"; above 0.3 the firmware refuses to
+# arm (AP_MotorsMulticopter.cpp). Design choice: reported only when a motor sat on that floor for this share of the
+# flight, a second at least, while the others carried the craft and it was not tumbling, so that the lost room is seen and not assumed. All
+# motors on the floor is a closed throttle (a landing). Of four forum logs at 0.25 or more, 83840_0 has 0.15 (21 s),
+# 140907_0 0.04, 142278_0 0.02 and 135358_0 0.4 s in a tip-over.
+SPIN_MIN_HIGH = 0.25
+SPIN_FLOOR_SHARE, SPIN_FLOOR_S, SPIN_FLOOR_US, SPIN_FLOOR_LEAN_DEG = 0.05, 1.0, 2.0, 30.0
 # EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
 HEIGHT_SRC_RANGEFINDER = 2
 HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
@@ -235,6 +242,51 @@ def _hover_throttle_too_high(log: FlightLog) -> list[Finding]:
     ]
 
 
+def _spin_min_too_high(log: FlightLog) -> list[Finding]:
+    """MOT_SPIN_MIN at the value ArduPilot calls high or above, and motors that sat on it in flight."""
+    from .esc import _motor_setup
+
+    if not log.has("RCOU") or (setup := _motor_setup(log)) is None:
+        return []
+    channels, pmin, pmax, spin_min = setup
+    if spin_min < SPIN_MIN_HIGH - 0.005:
+        return []
+    t, outs = log.series_many("RCOU", [c for c in channels if c in log.fields("RCOU")])
+    flying = log.flying_mask(t)
+    if t.size < 2 or not outs or flying is None:
+        return []
+    floor = pmin + spin_min * (pmax - pmin)
+    ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    if not ta.size:
+        return []
+    upright = np.interp(t, ta, np.maximum(np.abs(roll), np.abs(pitch))) <= SPIN_FLOOR_LEAN_DEG
+    pwm = np.array(outs)
+    # Below the floor a motor is spooling or stopped, not limited by it.
+    on_floor = np.abs(pwm - floor) <= SPIN_FLOOR_US
+    held = flying & upright & on_floor.any(axis=0) & (np.median(pwm, axis=0) > floor + SPIN_FLOOR_US)
+    total = float(np.count_nonzero(held) * np.median(np.diff(t)))
+    if total < SPIN_FLOOR_S or int(np.count_nonzero(held)) < SPIN_FLOOR_SHARE * int(np.count_nonzero(flying)):
+        return []
+    name = "Q_M_SPIN_MIN" if log.meta.vehicle_kind == "plane" else "MOT_SPIN_MIN"
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            f"Minimum motor output set high: {name} is {spin_min:.2f}",
+            f"No motor may run below {spin_min:.0%} of its output range in flight ({name}; the default is 0.15 and ArduPilot "
+            f"calls 0.25 high). In this flight at least one motor was held at that floor ({floor:.0f} us) for {total:.1f} s in "
+            "total while the others carried the craft. A motor on its floor cannot be slowed any further, so the roll, pitch or yaw correction that asked for it "
+            "comes out weaker than the controller expects, and the craft can swing or fail to descend.",
+            recommendation=f"Lower {name} as far as the motors still turn reliably (0.15 is the default; keep it above "
+            f"{name.replace('MIN', 'ARM')}), test it without propellers, and tune the rate gains again afterwards.",
+            time_start_s=float(t[held][0]),
+            time_end_s=float(t[held][-1]),
+            message_types=["PARM", "RCOU"],
+            samples={"spin_min": round(spin_min, 3), "at_floor_s": round(total, 1)},
+        )
+    ]
+
+
 def _angle_gains(p: dict[str, float]) -> list[Finding]:
     """Roll or pitch angle gain below the range ArduPilot documents for it."""
     low = {
@@ -283,6 +335,8 @@ class ParamAuditCheck(Check):
             out.extend(self._untuned(log))
             out.extend(_angle_gains(p))
             out.extend(_hover_throttle_too_high(log))
+        if log.meta.vehicle_kind in ("copter", "plane"):
+            out.extend(_spin_min_too_high(log))
         if log.meta.vehicle_kind == "plane":
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))
