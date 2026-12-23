@@ -328,12 +328,13 @@ def test_a_switch_out_of_stabilize_with_the_throttle_down_leaves_the_motors_at_i
 def test_a_radio_failsafe_that_disarmed_on_the_ground_is_not_critical():
     """Forum log 120347_0: armed for a moment with no RC link, hours before the flight that counts."""
 
-    def severities(airborne):
+    def severities(airborne, landed_logged=True):
         ev = [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 5_000_000, "Id": 11}]
         if airborne:
             ev.insert(1, {"TimeUS": 2_000_000, "Id": 28})
         else:
             ev[1:1] = [{"TimeUS": 2_000_000, "Id": 28}, {"TimeUS": 4_000_000, "Id": 18}]
+        ev = ev if landed_logged else [ev[0], ev[-1]]
         msgs = {
             "EV": ev,
             "ARM": [
@@ -350,6 +351,7 @@ def test_a_radio_failsafe_that_disarmed_on_the_ground_is_not_critical():
 
     assert severities(False) == {Severity.WARN}
     assert Severity.CRITICAL in severities(True)
+    assert Severity.CRITICAL in severities(True, landed_logged=False)  # not known to be on the ground
 
 
 def test_a_switch_to_stabilize_with_the_throttle_down_that_drops_the_copter():

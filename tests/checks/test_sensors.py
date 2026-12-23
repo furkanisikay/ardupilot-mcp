@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from ardupilot_mcp.checks.sensors import SensorsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
@@ -173,8 +175,8 @@ def test_copter_rangefinder_not_logged_without_the_ctun_bit():
     assert [f for f in SensorsCheck().run(log) if "Rangefinder" in f.title] == []
 
 
-def _gyros(*units, armed=True):
-    """IMU log at 10 Hz for 20 s; each unit is a function time -> X rate in rad/s."""
+def _gyros(*units, armed=True, field=None):
+    """IMU log at 10 Hz for 20 s; each unit is a function time -> X rate in rad/s, ``field`` the angle the compass turned."""
     recs = []
     for inst, rate in enumerate(units):
         for i in range(200):
@@ -182,6 +184,11 @@ def _gyros(*units, armed=True):
             recs.append({"TimeUS": i * 100_000, "I": inst, "GyrX": x, "GyrY": x / 2, "GyrZ": 0.0, "GH": 1})
     recs.sort(key=lambda r: r["TimeUS"])
     msgs = {"IMU": recs, "EV": [{"TimeUS": 0, "Id": 10}] if armed else [{"TimeUS": 0, "Id": 11}]}
+    if field is not None:
+        a = np.array([field(i / 10) for i in range(200)])
+        msgs["MAG"] = build_series(
+            0.0, 10.0, I=[0] * 200, MagX=200 * np.sin(a), MagY=-400 * np.sin(a), MagZ=447 * np.cos(a)
+        )
     return [f for f in SensorsCheck().run(make_flight_log(msgs, vehicle_kind="copter")) if "Gyro" in f.title]
 
 
@@ -194,6 +201,14 @@ def test_a_gyro_that_claims_a_fast_turn_the_other_one_does_not_see():
 
     (f,) = _gyros(still, stuck)
     assert (f.title, f.severity) == ("Gyro failed in flight (IMU1)", Severity.CRITICAL)
+    (g,) = _gyros(still, lambda t: stuck(t) + still(t))  # both move: the log does not say which one lies
+    assert g.title == "Gyro failed in flight (IMU0 or IMU1)"
+    assert "IMU1 if the craft was steady then, IMU0 if it really turned" in g.explanation
+    # A compass tells them apart: the field stays still, or it goes round with the craft.
+    (g,) = _gyros(still, lambda t: stuck(t) + still(t), field=lambda t: 0.0)
+    assert g.title == "Gyro failed in flight (IMU1)"
+    (g,) = _gyros(still, lambda t: stuck(t) + still(t), field=lambda t: max(0.0, t - 10.0) * 5.03)
+    assert g.title == "Gyro failed in flight (IMU0)"
     assert f.evidence.time_start_s == 10.0 and "health flag" in f.explanation
     (f,) = _gyros(still, stuck, armed=False)
     assert (f.title, f.severity) == ("Gyro failed on the ground (IMU1)", Severity.WARN)

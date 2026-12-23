@@ -1118,6 +1118,15 @@ def test_clipping_that_starts_after_the_attitude_loss_is_its_effect():
         return clip.severity, clip.explained_by
 
     assert run(391.5) == (Severity.WARN, ["Attitude tracking failure (roll)"])
+    zero = [0.0] * 5000
+    level = {
+        "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero, DesPitch=zero, Pitch=zero),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    lost = _crit("attitude", "Attitude tracking failure (roll)", 391.3, 401.6)
+    clip = _crit("vibration", "Accelerometer clipping (IMU0)", 391.5, 482.4)
+    downgrade_vibration_from_loss([lost, clip], make_flight_log(level, vehicle_kind="copter"))
+    assert clip.severity == Severity.CRITICAL  # it flew on level and went on clipping
     assert run(391.0) == (Severity.CRITICAL, [])
 
 

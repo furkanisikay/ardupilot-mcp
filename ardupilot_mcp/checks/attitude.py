@@ -255,6 +255,10 @@ TONE_SHARE, TONE_BAND, TONE_BAND_MIN_HZ, TONE_MIN_HZ, TONE_TRUE_HZ = 0.6, 0.15, 
 TONE_RATE_DPS, TONE_BURST_DPS, TONE_TARGET_SHARE, TONE_OUTPUT = 5.0, 60.0, 0.5, 0.02
 # One term leads when it is this much larger than each of the others.
 TONE_TERM_LEAD = 1.3
+TONE_GAP_S = 0.2  # a gap in the record that hides no more than a part of one swing
+# An oscillation slower than TONE_SLOW Hz for each 1/s of angle P is the angle loop outrunning the rate loop, unless the D
+# term leads: there a lower rate P makes it grow (see docs/SOURCES.md for the simulation behind it).
+TONE_SLOW, ANGLE_P_DEFAULT, ANGLE_STEP_DEG = 1.2, 4.5, 0.02
 TONE_TITLE = "Uncommanded {} oscillation"
 # A wing damps and gusts excite its own slow pitch and roll, and turns break a run, so the fixed-wing controller is judged on
 # windows anywhere in the flight, WING_WINDOWS of them, at WING_MIN_HZ or faster with WING_OUTPUT of full deflection (2.3 deg
@@ -281,6 +285,9 @@ FW_FULL_DEFLECTION = (
 # up to OSC_GAP_S.
 OSC_BEFORE_S, OSC_GAP_S = 10.0, 1.0
 OSC_AT_LOSS = "oscillating_at_loss"
+PLANE_QAUTOTUNE, COPTER_SYSTEMID = 22, 25
+OSC_HIT_S = 1.0  # a hard hit this shortly before the loss is its cause
+LEVEL_AGAIN_S = 10.0
 # The same measure and limits on the throttle output (CTUN.ThO) in Copter's modes with altitude control: AltHold, Auto,
 # Guided, Loiter, RTL, Circle, Land, PosHold, Brake, SmartRTL, Auto RTL. Of 125 forum copters with NOISE_MIN_S of them,
 # 113149_0 has 0.096 (its owner cured it with lower PSC_ACCZ_P and I), the next 0.045 and every other one 0.022 or less.
@@ -1116,7 +1123,7 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
     ]
     lost, lost_title = min(starts, default=(None, ""))
     out = [f for f in (noise, throttle) if f is not None]
-    if lost is not None:
+    if lost is not None and not _other_cause_open(log, lost):
         for f, signals, limit in (
             (noise, (("roll", "RATE", "ROut"), ("pitch", "RATE", "POut")), NOISE_WARN),
             (
@@ -1146,6 +1153,25 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
     return out + [f for f in (*tones, _lean_target_finding(log, check_id, lost)) if f is not None]
 
 
+def _other_cause_open(log: FlightLog, lost: float) -> bool:
+    """Whether a hit came just before ``lost``, or the log cannot show a failed motor: then no oscillation is to blame."""
+    from ..timeline import hard_hits  # late: the timeline and the thrust-loss check read this module
+    from .thrust_loss import frame_geometry
+
+    unseen = log.meta.vehicle_kind != "heli" and (not log.has("RCOU") or frame_geometry(log) is None)
+    return unseen or any(lost - OSC_HIT_S <= h <= lost for h in hard_hits(log))
+
+
+def flew_on_level(log: FlightLog, end: float) -> bool:
+    """Whether the vehicle flew on its attitude targets for LEVEL_AGAIN_S from a second after ``end``."""
+    t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    after = (t > end + 1.0) & (t <= end + 1.0 + LEVEL_AGAIN_S)
+    flying = log.flying_mask(t)
+    if not after.any() or t[-1] < end + 1.0 + LEVEL_AGAIN_S or flying is None or not flying[after].all():
+        return False
+    return float(np.maximum(np.abs(wrap_180(r - dr)), np.abs(p - dp))[after].max()) < WARN_DEG
+
+
 def _yaw_swing_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
     """Copter, heli and QuadPlane hover: the heading swings to and fro around a heading target that stands still."""
     t, (des, yaw) = log.series_many("ATT", ["DesYaw", "Yaw"])
@@ -1153,7 +1179,9 @@ def _yaw_swing_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
     if flying is None or t.size < 2:
         return None
     plane = log.meta.vehicle_kind == "plane"
-    flying = flying & (vtol_motors_on(log, t) if plane else ~log.mode_mask(t, {COPTER_AUTOTUNE}))
+    flying = flying & ~log.mode_mask(t, {PLANE_QAUTOTUNE if plane else COPTER_AUTOTUNE})
+    if plane:
+        flying = flying & vtol_motors_on(log, t)
     if lost is not None:
         flying = flying & (t < lost)
     err = np.where(flying, wrap_180(yaw - des), 0.0)
@@ -1185,7 +1213,11 @@ def _yaw_swing_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
     pre = "Q_A_" if plane else "ATC_"
     shown = [
         f"{n} ({log.params[n]:g})" if n in log.params else n
-        for n in (f"{pre}ACCEL_Y_MAX", f"{pre}RAT_YAW_P", f"{pre}ANG_YAW_P")
+        for n in (
+            log.param_name(f"{pre}ACC_Y_MAX", f"{pre}ACCEL_Y_MAX"),
+            f"{pre}RAT_YAW_P",
+            f"{pre}ANG_YAW_P",
+        )
     ]
     return make_finding(
         check_id,
@@ -1303,7 +1335,7 @@ def _tone(
     if t.size < TONE_MIN_SAMPLES or not np.isfinite(v).all():
         return None
     step = float(np.median(np.diff(t)))
-    if step <= 0 or float(np.max(np.diff(t))) > 10 * step:
+    if step <= 0 or float(np.max(np.diff(t))) > max(10 * step, TONE_GAP_S):
         return None
     grid = np.arange(t[0], t[-1], step)
     x = np.interp(grid, t, v)
@@ -1337,6 +1369,7 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
     if axis == "yaw":
         des = np.degrees(np.unwrap(np.radians(des)))
     error = np.abs(wrap_180(act - des))
+    swept = log.times("SIDD")  # system identification shakes the craft on purpose
     for message, want, got, pid, gains in sources:
         wing = message != "RATE"
         terms = ("P", "I", "D", "FF")
@@ -1353,6 +1386,8 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
         if plane:
             lift = vtol_motors_on(log, t)
             flying = flying & (~lift & ~log.mode_mask(t, PLANE_NO_TARGET_MODES) if wing else lift)
+        else:
+            flying = flying & ~log.mode_mask(t, {COPTER_SYSTEMID})
         if lost is not None:
             flying = flying & (t < lost)
         slowest, least, effort = (
@@ -1362,7 +1397,8 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
         best: list[tuple[float, float, float, float, float]] = []
         for start in np.arange(t[0], t[-1] - TONE_WIN_S, TONE_WIN_S):
             win = slice(*np.searchsorted(t, [start, start + TONE_WIN_S]))
-            tone = _tone(t[win], rate[win], floor=slowest if wing else 0.0) if flying[win].all() else None
+            free = flying[win].all() and not ((swept >= start) & (swept < start + TONE_WIN_S)).any()
+            tone = _tone(t[win], rate[win], floor=slowest if wing else 0.0) if free else None
             hit = tone is not None and tone[0] >= slowest and tone[1] >= TONE_RATE_DPS and tone[2] >= least
             if tone is not None and hit:
                 hz, size, share = tone
@@ -1391,6 +1427,9 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
             continue
         peak = max(best, key=lambda r: r[2])
         prefix = {"roll": "RLL_RATE_", "pitch": "PTCH_RATE_"}[axis] if wing else f"{gains}{name}_"
+        old = {"roll": "RLL2SRV_", "pitch": "PTCH2SRV_"}.get(axis, "")
+        if wing and f"{prefix}P" not in log.params and f"{old}P" in log.params:
+            prefix = old  # up to Plane 4.0
         return _tone_report(log, check_id, axis, best, peak, f"{pid}{letter}", prefix, t)
     return None
 
@@ -1414,14 +1453,23 @@ def _tone_report(
     """The finding for a run of windows (start, Hz, rate rms, share, output rms) with an oscillating rate loop."""
     start, hz, size, share, drive = peak
     sizes = _term_sizes(log, pid, start, hz)
+    wing = "RATE_" in prefix or "2SRV_" in prefix
     lead = _lead_term(sizes)
-    wing = "RATE_" in prefix
+    if "2SRV_" in prefix and lead == "P":
+        lead = None  # there the P term is the feed-forward on the demanded rate
     logged = 1.0 / float(np.median(np.diff(t)))
+    # A surface servo does not follow anything that could fold down.
+    real = hz if wing or logged >= TONE_TRUE_HZ else _unfolded_hz(log, axis, start, hz, size, logged)
     pace = (
         f"at about {hz:.1f} Hz"
-        if wing or logged >= TONE_TRUE_HZ  # a surface servo does not follow anything that could fold down
+        if real == hz
         else f"at {hz:.1f} Hz or faster (logged {logged:.0f} times a second, which hides anything over {logged / 2:.0f} Hz)"
+        if real is None
+        else f"at about {real:.0f} Hz (from how far the angle moved at that rate; logged only {logged:.0f} times a second)"
     )
+    angle = prefix.replace("RAT_", "ANG_") + "P"
+    angle_p = float(log.params.get(angle, ANGLE_P_DEFAULT))
+    slow = not wing and lead != "D" and real is not None and real < TONE_SLOW * angle_p
     shown = {
         k: f"{prefix}{k}" + (f" ({log.params[prefix + k]:.3g})" if prefix + k in log.params else "")
         for k in "PID"
@@ -1433,9 +1481,14 @@ def _tone_report(
         + (" did not ask for it" if wing else " asked for it")
         + f"; that one frequency made up {share:.0%} of the {'fast ' if wing else ''}motion. "
         f"The {axis} rate controller swung along with {drive:.0%} of its full output, so the loop keeps the oscillation going: "
-        "its gains are too high for this airframe, or a loose or flexing part feeds back into it."
+        + (
+            "it is a slow one, in which the angle loop asks for more than the rate loop can follow in time. A lower rate P "
+            "mostly makes that worse."
+            if slow
+            else "its gains are too high for this airframe, or a loose or flexing part feeds back into it."
+        )
     )
-    if lead is not None:
+    if lead is not None and not slow:
         text += (
             f" Most of that output is the {lead} term ({pid}.{lead}: {sizes[lead]:.2g} rms, all three "
             f"{', '.join(f'{k} {v:.2g}' for k, v in sizes.items())}), so "
@@ -1447,8 +1500,10 @@ def _tone_report(
         TONE_TITLE.format(axis),
         text,
         recommendation=(
-            f"Halve {shown[lead]} and fly again; "
-            if lead is not None
+            f"Halve {angle} ({angle_p:.3g}) and {shown['I']} and fly again, and leave {shown['P']} as it is; "
+            if slow
+            else f"Halve {shown[lead]} and fly again; "
+            if lead is not None and wing
             else f"Halve {shown['P']}, {shown['I']} and {shown['D']}; "
         )
         + "repeat until it stops. "
@@ -1463,7 +1518,7 @@ def _tone_report(
         message_types=[pid] if wing else ["RATE", "ATT", *([pid] if sizes else [])],
         samples={
             f"{axis}_rate_rms_dps": round(size, 1),
-            f"{axis}_osc_hz": round(hz, 2),
+            f"{axis}_osc_hz": round(real or hz, 2),
             f"{axis}_osc_output": round(drive, 3),
             f"{axis}_osc_share": round(share, 2),
             **{f"{axis}_{k.lower()}_term_rms": round(v, 4) for k, v in sizes.items()},
@@ -1471,12 +1526,29 @@ def _tone_report(
     )
 
 
+def _unfolded_hz(
+    log: FlightLog, axis: str, start: float, hz: float, size: float, logged: float
+) -> float | None:
+    """The true frequency of an oscillation logged too slowly, from its rate and its angle; None when ATT cannot say.
+
+    Folding changes the frequency and not the sizes, and an angle that swings with an rms of A turns at 2 pi f A.
+    """
+    t, angle = log.series("ATT", axis.capitalize())
+    part = slice(*np.searchsorted(t, [start, start + TONE_WIN_S]))
+    t, angle = t[part], np.degrees(np.unwrap(np.radians(angle[part])))
+    if t.size < 2 or abs(float(np.median(np.diff(t))) * logged - 1.0) > 0.1:
+        return None  # logged at another pace, it folds to another frequency
+    swing = _tone(t, angle, hz)
+    if swing is None or swing[1] <= ANGLE_STEP_DEG:
+        return None
+    return max(hz, size / (2 * math.pi * swing[1]))
+
+
 def _jump_level(t: np.ndarray, out: np.ndarray, min_s: float = NOISE_MIN_S) -> float | None:
     """Rms jump of an output from one NOISE_STEP_S to the next, median over its windows (NOISE_*); None if too short."""
     if t.size < 2:
         return None
-    keep = np.unique(np.searchsorted(t, np.arange(t[0], t[-1], NOISE_STEP_S)))
-    t, out = t[keep], out[keep]
+    t, out = _every_step(t, out)
     close = np.diff(t) < 3 * NOISE_STEP_S
     jumps, window = np.diff(out)[close] ** 2 / 2, ((t[1:] - t[0]) // NOISE_WINDOW_S)[close]
     full = [w for w in np.unique(window) if np.sum(window == w) >= NOISE_WINDOW_S / NOISE_STEP_S / 2]
@@ -1485,10 +1557,16 @@ def _jump_level(t: np.ndarray, out: np.ndarray, min_s: float = NOISE_MIN_S) -> f
     return float(np.median([np.sqrt(np.mean(jumps[window == w])) for w in full]))
 
 
+def _every_step(t: np.ndarray, out: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """One sample for each NOISE_STEP_S."""
+    keep = np.unique(np.searchsorted(t, np.arange(t[0], t[-1], NOISE_STEP_S)))
+    keep = keep[keep < t.size]  # arange can round past its end
+    return t[keep], out[keep]
+
+
 def _short_jump_level(t: np.ndarray, out: np.ndarray) -> float | None:
     """The same jump over a few seconds: from the median jump, so that one step or a take-off does not count."""
-    keep = np.unique(np.searchsorted(t, np.arange(t[0], t[-1], NOISE_STEP_S)))
-    t, out = t[keep], out[keep]
+    t, out = _every_step(t, out)
     jumps = np.abs(np.diff(out))[np.diff(t) < 3 * NOISE_STEP_S]
     if jumps.size * NOISE_STEP_S < THROTTLE_SHORT_S:
         return None

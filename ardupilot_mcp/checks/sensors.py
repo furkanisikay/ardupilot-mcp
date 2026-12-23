@@ -61,6 +61,7 @@ MAG_UNHEALTHY_FRACTION = 0.20
 # In flight they drift further apart for a moment in every shaken craft. Design choice: medians over GYRO_STEP_S that stay
 # GYRO_APART_DPS apart for GYRO_APART_S. Of the forum logs 126100_0 does this for 48 s, every other one for 0.5 s at most.
 GYRO_STEP_S, GYRO_APART_DPS, GYRO_APART_S = 0.5, 100.0, 3.0
+GYRO_MAG_SAMPLES = 10  # compass samples needed to say which of two gyros is right
 GYRO_TITLE = "Gyro failed"
 
 
@@ -204,6 +205,26 @@ class SensorsCheck(Check):
         return None
 
 
+def _compass_agrees(log: FlightLog, rates: dict[int, np.ndarray], start: float, end: float) -> int | None:
+    """Which gyro's turn (deg/s, in ``rates``) the first compass sees too between ``start`` and ``end``; None when it cannot tell."""
+    t, axes = log.series_many("MAG", ["MagX", "MagY", "MagZ"], min(log.instances("MAG"), default=None))
+    inside = (t >= start) & (t <= end)
+    field = np.array(axes)[:, inside] if t.size else np.zeros((3, 0))
+    norm = np.linalg.norm(field, axis=0)
+    if norm.size < GYRO_MAG_SAMPLES or not np.isfinite(norm).all() or norm.min() <= 0:
+        return None
+    field = field / norm
+    turned = np.degrees(np.arccos(np.clip((field[:, 1:] * field[:, :-1]).sum(axis=0), -1.0, 1.0)))
+    seen = float(np.median(turned / np.maximum(np.diff(t[inside]), 1e-3)))
+    # A turn about the field itself does not move it, so only the part across it counts.
+    off = {
+        i: abs(float(np.median(np.linalg.norm(np.cross(w, field.T), axis=1))) - seen)
+        for i, w in rates.items()
+    }
+    near, far = sorted(off, key=lambda i: off[i])[:2]
+    return near if off[far] > GYRO_APART_DPS / 2 and off[far] > 3.0 * off[near] else None
+
+
 def _failed_gyro_finding(log: FlightLog) -> Finding | None:
     """One gyro reads a fast turn, or a constant value, for seconds while another one contradicts it."""
     gyros: dict[int, tuple[np.ndarray, np.ndarray]] = {}
@@ -236,14 +257,22 @@ def _failed_gyro_finding(log: FlightLog) -> Finding | None:
         window = xyz[:, (t >= run.start_s + GYRO_STEP_S) & (t <= run.end_s)]
         return window if window.size else np.zeros((3, 1))
 
-    # The odd one out of three; of two, the one that does not move at all, else the one that claims the turn.
+    # The odd one out of three; of two, the one that does not move at all, else the one the compass contradicts.
+    unsure = False
     suspects = [i for i in pair if sum(i in p for p in apart) > 1]
     frozen = [i for i in pair if float(np.ptp(reading(i), axis=1).max()) == 0.0]
     if len(suspects) == 1:
         bad = suspects[0]
     elif len(frozen) == 1:
         bad = frozen[0]
+    elif (
+        agrees := _compass_agrees(
+            log, {i: np.median(reading(i), axis=1) for i in pair}, run.start_s, run.end_s
+        )
+    ) is not None:
+        bad = pair[0] if agrees == pair[1] else pair[1]
     else:
+        unsure = True
         bad = max(pair, key=lambda i: float(np.linalg.norm(np.median(reading(i), axis=1))))
     good = pair[0] if bad == pair[1] else pair[1]
     values = np.median(reading(bad), axis=1)
@@ -259,11 +288,17 @@ def _failed_gyro_finding(log: FlightLog) -> Finding | None:
     return make_finding(
         SensorsCheck.id,
         Severity.CRITICAL if in_flight else Severity.WARN,
-        f"{GYRO_TITLE} {'in flight' if in_flight else 'on the ground'} (IMU{bad})",
+        f"{GYRO_TITLE} {'in flight' if in_flight else 'on the ground'} "
+        + (f"(IMU{pair[0]} or IMU{pair[1]})" if unsure else f"(IMU{bad})"),
         f"From t={at:.1f}s the gyro of IMU{bad} read {values[0]:.0f}, {values[1]:.0f} and {values[2]:.0f} deg/s on X, Y and "
         f"Z for {run.duration_s + GYRO_STEP_S:.0f} s, while IMU{good} read "
         f"{', '.join(f'{v:.0f}' for v in np.median(reading(good), axis=1))} deg/s. Both are fixed to one airframe, so one of them "
         "is wrong; the firmware refuses to arm from a difference of 5 deg/s on."
+        + (
+            f" With only these two units the log does not say which: IMU{bad} if the craft was steady then, IMU{good} if it really turned."
+            if unsure
+            else ""
+        )
         + (
             " Its health flag (IMU.GH) stayed good, so the firmware did not notice."
             if health.size and health.min() == 1

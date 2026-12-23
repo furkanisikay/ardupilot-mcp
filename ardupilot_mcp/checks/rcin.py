@@ -345,6 +345,7 @@ def radio_failsafe_on_ground(log: FlightLog, ts: float) -> bool:
     )
     return (
         said
+        and log.flight_state_logged  # else "on the ground" is not known
         and bool(log.get("ARM"))
         and not any(abs(t - ts) <= DISARM_WITHIN_S for t, _ in inflight_disarms(log))
     )

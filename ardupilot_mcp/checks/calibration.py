@@ -148,6 +148,7 @@ NOSE_OUT, NOSE_MIN_DPS, NOSE_BANK_DEG, NOSE_S, NOSE_GAIN_DPS, NOSE_STEP_S = 0.5,
 # half of the samples within ELEV_SPREAD. Of 45 forum planes 135787_0 (V-tail set 8 deg low) holds 0.60; the next steady
 # one 0.39, and 103142_0 0.46 with no steady value at all.
 ELEV_LEVEL_DEG, ELEV_MIN_S, ELEV_OFFSET, ELEV_SPREAD, ELEV_MIN_SPEED_MS = 10.0, 30.0, 0.5, 0.1, 8.0
+ELEV_CLIMB_MS = 1.0
 ELEV_FULL = 4500.0  # AETR.Elev in centidegrees, held to +/- 4500 (AP_PitchController.cpp)
 # The same for the roll, on any plane fast enough to fly. Design choice: the ailerons go from less than ROLL_AIL_FROM of
 # their travel to ROLL_AIL_TO against the roll without a break, and the roll rate is then ROLL_GAIN_DPS higher and within
@@ -407,6 +408,8 @@ def _trim_at_end_finding(log: FlightLog) -> Finding | None:
         if low is None or high is None or trim is None or armed is None or not armed.any():
             continue
         rest = float(np.median(v[armed]))
+        if not low - dz <= rest <= high + dz:
+            continue  # no receiver: not a stick at rest
         end = "MIN" if trim - low <= dz else "MAX" if high - trim <= dz else None
         if end is None or high - low <= 4 * dz or abs(rest - trim) <= STICK_REST_MAX_OFFSET_US:
             continue
@@ -907,6 +910,9 @@ def _elevator_offset_finding(log: FlightLog) -> Finding | None:
     level &= np.abs(np.interp(t, ta, pitch)) < ELEV_LEVEL_DEG
     level &= np.abs(np.interp(t, ta, pitch - demand)) < ELEV_LEVEL_DEG / 2
     level &= np.isfinite(elev)
+    climbs = log.series("GPS", "VZ", min(log.instances("GPS"), default=None))
+    if climbs[0].size > 1:
+        level &= np.abs(np.interp(t, *climbs)) < ELEV_CLIMB_MS  # a glide is not level flight
     seconds = float(level.sum()) * float(np.median(np.diff(t)))
     if seconds < ELEV_MIN_S:
         return None
@@ -925,7 +931,8 @@ def _elevator_offset_finding(log: FlightLog) -> Finding | None:
         "until the integrator has built this offset up, as after a transition or a mode change, the nose goes "
         f"{other}.",
         recommendation=f"Set the neutral of the elevator (or of both V-tail or elevon surfaces) further {side}: adjust the linkage "
-        "or SERVOn_TRIM, or fly with SERVO_AUTO_TRIM on. Check the centre of gravity and the angle of the tail first.",
+        "or SERVOn_TRIM, or fly with SERVO_AUTO_TRIM on. Check the centre of gravity and the angle of the tail first. A flying wing whose "
+        "profile needs raised elevons is built that way; leave it.",
         time_start_s=float(t[level][0]),
         time_end_s=float(t[level][-1]),
         message_types=["AETR", "ATT"],

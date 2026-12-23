@@ -559,6 +559,17 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `attitude`: **the advice for an oscillating rate loop fits its speed**. A slow one, in which the angle loop outruns the rate loop, gets
+  a lower ATC_ANG_xxx_P: halving the rate P makes it grow (simulated over 9000 settings). A fast one gets P, I and D halved together. The
+  frequency is now the true one also at 10 Hz of logging, read from the size of the angle.
+- `attitude`: system identification and QAUTOTUNE are no oscillation. Parameter names follow the firmware (ATC_ACC_Y_MAX from 4.7 on,
+  RLL2SRV_P up to Plane 4.0). A record whose sampling rounded past its end no longer stops the check.
+- An attitude loss does not name an oscillation when the craft was hit just before it, or when the log cannot show a dead motor.
+- `vibration`: clipping that goes on in level flight after a short recovered attitude loss stays critical.
+- `sensors`: of two gyros that contradict each other the compass decides which one failed; without it both are named.
+- `calibration`: no stick-centre warning without a receiver, no elevator-offset warning from a glide.
+- `gps`: a fix loss the vehicle flew on from "alone did not bring it down", which stays true when it crashed later.
+- `events`, `firmware`: a radio failsafe is softened as "on the ground" only when the log says when the vehicle was on the ground.
 - `thrust_loss`, `motors`: with `MOT_PWM_TYPE` 8 or 9 (PWMRange, PWMAngle) full motor output is read from `SERVOn_MIN`/`SERVOn_MAX`, not from
   1000-2000 us, which hid a motor at its maximum (129529).
 - `thrust_loss`, `attitude`: a motor is named from its corner only when the log covers the 3 s of flight before; a log that began just

@@ -259,8 +259,8 @@ def _in_flight(log: FlightLog, times: np.ndarray, *arrays: np.ndarray) -> tuple[
 
 MODE_REASON_EKF_FAILSAFE = 6  # ModeReason::EKF_FAILSAFE (AP_Vehicle/ModeReason.h)
 FLEW_ON_TXT = (
-    f" The satellites came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after, so the loss did not "
-    "end the flight."
+    f" The satellites came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after, so the loss "
+    "alone did not bring it down."
 )
 # AP_GPS::GPS_Status: 5 is an RTK float solution, 6 a fixed one (AP_GPS.h). Design choice: a receiver at float for half of the
 # flight is reported, as information (122069_0 0.55; the two other forum receivers that lost the fixed solution 0.34 and 0.32).

@@ -21,7 +21,14 @@ oscillation crosses zero every swing).
 
 from __future__ import annotations
 
-from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE, OSC_AT_LOSS, STALL_TITLE
+from .checks.attitude import (
+    LEAN_CRIT_DEG,
+    LEVEL_AGAIN_S,
+    NOISE_TITLE,
+    OSC_AT_LOSS,
+    STALL_TITLE,
+    flew_on_level,
+)
 from .checks.calibration import (
     COLLECTIVE_REVERSED_TITLE,
     NOSE_RISES_TITLE,
@@ -51,6 +58,7 @@ from .checks.power import DROP_TILT_DEG
 from .checks.rcin import IDLE_IN_AIR_TITLE, THROTTLE_CUT_TITLE
 from .checks.sensors import GYRO_TITLE
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
+from .flight_log import FlightLog
 from .model import Finding, Severity
 
 # Design choice: an EKF rejection up to this long after a loss of control ends still
@@ -720,7 +728,7 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
-def downgrade_vibration_from_loss(findings: list[Finding]) -> list[Finding]:
+def downgrade_vibration_from_loss(findings: list[Finding], log: FlightLog | None = None) -> list[Finding]:
     """A vibration CRITICAL that starts with a motor's thrust loss, or clipping that starts after an attitude loss, is
     its effect: a WARN naming it."""
     losses = [f for f in findings if f.check_id == "thrust_loss" and f.severity == Severity.CRITICAL]
@@ -753,6 +761,9 @@ def downgrade_vibration_from_loss(findings: list[Finding]) -> list[Finding]:
             t0, t1 = lost.evidence.time_start_s, lost.evidence.time_end_s
             if lost.check_id != "attitude" or lost.severity != Severity.CRITICAL or t0 is None or t1 is None:
                 continue
+            last = f.evidence.time_end_s or t
+            if log is not None and last > t1 + LEVEL_AGAIN_S and flew_on_level(log, t1):
+                continue  # it flew on level and went on clipping: no tumble
             if t0 < t <= t1 + SLACK_S:
                 f.severity = Severity.WARN
                 f.explained_by.append(lost.title)

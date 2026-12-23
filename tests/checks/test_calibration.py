@@ -591,17 +591,18 @@ def test_a_trim_at_the_end_of_the_stick_travel_is_a_warning():
     assert len(found(RC2_TRIM=1990)) == 1
     assert found() == [] and found(RC2_TRIM=1040) == []
     assert found(RC2_TRIM=1000, stick=1005.0) == []  # the stick does rest there
+    assert found(RC2_TRIM=1000, stick=0.0) == []  # no receiver
     assert found(kind="plane", RC2_TRIM=1000) == []
     assert found(RC2_TRIM=1000, RC2_MIN=1000, RC2_MAX=1000) == []  # never calibrated: no range
 
 
 def test_a_steady_elevator_in_level_flight_is_an_offset():
-    def found(elev, pitch=2.0, seconds=60, qtun=None, kind="plane"):
+    def found(elev, pitch=2.0, seconds=60, qtun=None, kind="plane", sink=0.0):
         n = seconds * 10
         msgs = {
             "AETR": build_series(0.0, 10.0, Elev=[elev(i) for i in range(n)]),
             "ATT": build_series(0.0, 10.0, Roll=[0.0] * n, Pitch=[pitch] * n, DesPitch=[2.0] * n),
-            "GPS": build_series(0.0, 5.0, Spd=[18.0] * (n // 2), Status=[3] * (n // 2)),
+            "GPS": build_series(0.0, 5.0, Spd=[18.0] * (n // 2), Status=[3] * (n // 2), VZ=[sink] * (n // 2)),
             "EV": [{"TimeUS": 0, "Id": 10}],
             "STAT": build_series(0.0, 1.0, isFlying=[1] * seconds, Armed=[1] * seconds),
         }
@@ -616,6 +617,7 @@ def test_a_steady_elevator_in_level_flight_is_an_offset():
     assert found(lambda i: 2700.0 if i % 2 else 1900.0) == []  # working, not held
     assert found(lambda i: 2700.0, pitch=9.0) == []  # still off its pitch demand
     assert found(lambda i: 2700.0, seconds=20) == []
+    assert found(lambda i: 2700.0, sink=1.5) == []  # a glide
     assert found(lambda i: 2700.0, qtun=0.4) == []  # the lift motors carry it
     assert found(lambda i: float("nan")) == []
 

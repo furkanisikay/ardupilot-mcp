@@ -142,7 +142,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # The motors' power went only after the craft had tipped over.
     findings = link_power_loss_to_tumble(findings)
     # Vibration that starts with a motor's thrust loss is its effect.
-    findings = downgrade_vibration_from_loss(findings)
+    findings = downgrade_vibration_from_loss(findings, log)
     # An attitude loss inside a running battery, RC, yaw-spin or attitude fault is its consequence.
     findings = link_attitude_loss_to_running_fault(findings)
     # An attitude loss on a vehicle with a dead rate integrator or a reversed rudder names that.
