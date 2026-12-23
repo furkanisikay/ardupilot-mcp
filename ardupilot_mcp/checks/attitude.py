@@ -237,6 +237,12 @@ NOISE_STEP_S = 0.1
 NOISE_WINDOW_S = 5.0
 NOISE_MIN_S = 20.0
 NOISE_WARN = 0.06
+# Thrust follows the output, so on a copter that hovers on little throttle a small jump shakes the motors as much as a large
+# one does elsewhere (THROTTLE_NOISE_G, for the throttle). Design choice: NOISE_HOVER_SHARE of the median CTUN.ThO in flight
+# will do as well, from NOISE_FLOOR on. Of 214 forum copters judged it adds eight to the 42 over NOISE_WARN: six are
+# labelled with an oscillation as the cause or a part of it (130915_0, 96277_0, 133017_0, 113149_0, 29577_0, 101181_0), two
+# are not (56965_0, 119838_0). From 0.2 to 0.3 of the hover throttle six of eight labels name something else.
+NOISE_HOVER_SHARE, NOISE_FLOOR = 0.3, 0.02
 # QuadPlane: the same jump in the logged D term, at least NOISE_D_LEAD times the P term's, is a D gain set too high for the
 # noise. The logged output shows less of it (81822_0: 0.05). Design choice: of the forum QuadPlanes the
 # two tailsitters with Q_A_RAT_PIT_D 0.04 (81822_0, 80746_0) have 0.09 and 0.06, 7.5 and 8 times P; the next with 0.06 has 2.2 times P (136161_0).
@@ -1638,10 +1644,15 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         d, p = (_flight_jump(log, pid + field[0], term) for term in ("D", "P"))
         if d is not None and p is not None and d[0] >= max(NOISE_WARN, NOISE_D_LEAD * p[0]):
             d_led[axis] = d[0], p[0]
-    loud = [axis for axis, level in levels.items() if level >= NOISE_WARN or (plane and axis in d_led)]
+    hover = None if plane else _hover_output(log)
+    limit = min(NOISE_WARN, max(NOISE_FLOOR, NOISE_HOVER_SHARE * hover)) if hover is not None else NOISE_WARN
+    loud = [axis for axis, level in levels.items() if level >= limit or (plane and axis in d_led)]
     d_led = {axis: v for axis, v in d_led.items() if axis in loud}
     if not loud or span is None:
         return None
+    defaults = log.param_defaults(gains)
+    rates = [f"{gains}{axis}_{term}" for axis in ("RLL", "PIT") for term in "PID"]
+    untuned = all(r in defaults for r in rates) and log.changed_params(gains).keys().isdisjoint(rates)
     d_names = {axis: f"{gains}{'RLL' if axis == 'roll' else 'PIT'}_D" for axis in d_led}
     d_text = "".join(
         f" On {axis} the D term makes the noise: it jumps by {d * 100:.0f}% and the P term by {p * 100:.0f}% "
@@ -1660,10 +1671,22 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         )
         + " (rms) between one moment and the next (RATE.ROut, RATE.POut). A well-tuned "
         + ("craft" if plane else "copter")
-        + " stays near 1%. The "
+        + " stays near 1%. "
+        + (
+            f"This copter hovers on {hover:.0%} throttle, so the larger jump is {max(levels.values()) / hover:.0%} of the output that carries it. "
+            if hover is not None and max(levels.values()) < NOISE_WARN
+            else ""
+        )
+        + "The "
         + ("motors, and a tailsitter's elevons," if plane else "motors")
         + " follow every jump, so they and their ESCs run hot and wear, and less output is left to fly with. "
         "Rate gains too high for the frame, motor noise the notch filter does not remove, or a flexing frame cause it."
+        + (
+            f" The roll and pitch rate gains are still the firmware defaults ({gains}RLL_P {log.params[rates[0]]:.3g}): a starting "
+            "point, not a tune for this airframe."
+            if untuned
+            else ""
+        )
         + d_text,
         recommendation=(
             (f"Halve {' and '.join(d_names.values())} first. " if d_names else "")
@@ -1679,6 +1702,15 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
             **{f"{axis}_d_term_rms": round(d, 3) for axis, (d, _) in d_led.items()},
         },
     )
+
+
+def _hover_output(log: FlightLog) -> float | None:
+    """Copter: the median throttle output in flight, a share of full output; None when it is not logged as one."""
+    t, out = log.series("CTUN", "ThO")
+    flying = log.flying_mask(t)
+    out = out[flying & (out > THROTTLE_CARRYING)] if flying is not None else out[:0]
+    hover = float(np.median(out)) if out.size else None
+    return hover if hover is not None and hover <= 1.0 else None
 
 
 def _flight_jump(log: FlightLog, message: str, field: str) -> tuple[float, float, float] | None:

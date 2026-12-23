@@ -732,6 +732,16 @@ class FlightLog:
 
         With ``since``, the disarm before it: the arm of that later flight, or None if nothing took off."""
         opened = since if since is not None else -np.inf
+        # ArduPlane and Rover say so on every arm (AP_Arming_Plane::arm), also when the event itself was lost.
+        said = [
+            float(r["timestamp"])
+            for r in self.get("MSG")
+            if str(r.get("Message", "")).startswith("Throttle armed")
+            and _is_number(r.get("timestamp"))
+            and opened < float(r["timestamp"]) < first_disarm
+        ]
+        if said:
+            return said[0]
         flight = [
             float(r["timestamp"])
             for r in self.get("EV")
