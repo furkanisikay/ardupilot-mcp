@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `launch` (Plane): **a launch too slow to fly**: control was lost within 3 s of the launch, before AIRSPEED_MIN was ever reached, and the
+  aircraft came straight back down (CRITICAL). The attitude loss names it (forum logs 68125, 102892).
+- `calibration` (Plane): **the plane rolls away faster the further its ailerons are held against the roll**, in flight above
+  AIRSPEED_MIN (CRITICAL): reversed, loose or too soft ailerons or elevons (forum logs 122289, 123223).
+- `attitude` (QuadPlane): a loss of attitude that begins **as the lift motors stop at the end of a transition** says so, with the speed
+  at that moment and what to check (forum log 140403).
 - `thrust_loss`: **a motor at its maximum that never turns the craft back is named**, also when the other motors run near full output or
   the opposite one is not the lowest (forum logs 129529, 132001, 132570, 133605, 29310). While the battery is below its critical
   voltage it is a warning that names the battery (140954). Benchmark, with the two `esc` rules below: the labelled cause is

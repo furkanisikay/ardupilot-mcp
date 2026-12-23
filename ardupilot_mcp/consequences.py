@@ -25,6 +25,7 @@ from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE, STALL_TITLE
 from .checks.calibration import (
     COLLECTIVE_REVERSED_TITLE,
     NOSE_RISES_TITLE,
+    ROLLS_AGAINST_TITLE,
     RUDDER_REVERSED_TITLE,
     SURFACE_TITLES,
 )
@@ -717,6 +718,8 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
     stall = next((f for f in findings if f.title == STALL_TITLE), None)
     if stall is None:
         return findings
+    # A stalled wing drops against its ailerons too, and the stall finding measured the speed.
+    findings = [f for f in findings if f.title != ROLLS_AGAINST_TITLE]
     for f in findings:
         t, end = f.evidence.time_start_s, stall.evidence.time_end_s
         if (
@@ -785,6 +788,7 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         SURFACE_TITLES[
             "pitch"
         ]: "with an elevator that works backwards (see that finding): every correction pitched it further",
+        ROLLS_AGAINST_TITLE: "with a roll that ran away against its ailerons (see that finding)",
         NOSE_RISES_TITLE: "with a nose that rose against full down elevator (see that finding)",
         WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
         # Last: the others are faults, this one only a missing step.
@@ -823,13 +827,14 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
 
 
 def link_attitude_loss_to_steep_launch(findings: list[Finding]) -> list[Finding]:
-    """Attitude CRITICALs from a too-steep launch until the aircraft next left the ground name it.
+    """Attitude CRITICALs from a too steep or too slow launch until the aircraft next left the ground name it.
 
     One that starts after the aircraft came down is a wreck lying armed: a WARN.
     """
     for m in (f for f in findings if f.check_id == "launch"):
         m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
         until = m.evidence.samples.get("on_ground_until_s")
+        how = "slow" if "slowly" in m.title else "steep"
         for f in findings:
             t = f.evidence.time_start_s
             if f.check_id != "attitude" or f.severity != Severity.CRITICAL or t is None:
@@ -840,12 +845,12 @@ def link_attitude_loss_to_steep_launch(findings: list[Finding]) -> list[Finding]
             if t > m1:
                 f.severity = Severity.WARN
                 f.explanation += (
-                    f" The aircraft had already come down at t={m1:.1f}s after a launch that was too steep and lay "
+                    f" The aircraft had already come down at t={m1:.1f}s after a launch that was too {how} and lay "
                     "there still armed, so this is not a loss of control in flight."
                 )
             else:
                 f.explanation += (
-                    f" It began {t - m0:.1f} s after a launch too steep to fly (see that finding): the wing "
+                    f" It began {t - m0:.1f} s after a launch too {how} to fly (see that finding): the wing "
                     "stalled, and a stalled wing cannot follow the autopilot."
                 )
     return findings

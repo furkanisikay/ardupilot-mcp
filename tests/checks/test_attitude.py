@@ -1450,3 +1450,42 @@ def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning()
     assert "Halve PSC_ACCZ_P and PSC_ACCZ_I" in f.recommendation and "0.13" not in f.recommendation
     assert found(0.03) == [] and found(0.07, seconds=15) == []
     assert found(0.07, mode=0) == []  # Stabilize: the pilot's own throttle
+
+
+# -- a QuadPlane lost as its lift motors stopped ---------------------------------------
+
+
+def _after_transition(*, stop_s=10.0, lost_s=10.4, mode=5, quad=1.0, tilt=0.0, before=0.0):
+    """10 Hz: the lift motors run until ``stop_s``, the nose falls 40 deg from ``lost_s`` on for 3 s."""
+    t = np.arange(0.0, 20.0, 0.1)
+    pitch = np.where(
+        (t >= lost_s) & (t < lost_s + 3.0), -40.0, np.where((t > stop_s - 1) & (t <= stop_s), before, 0.0)
+    )
+    zero = [0.0] * t.size
+    log = make_flight_log(
+        {
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}],
+            "ATT": build_series(0.0, 10.0, Roll=zero, DesRoll=zero, Pitch=list(pitch), DesPitch=zero),
+            "QTUN": build_series(0.0, 10.0, ThO=list(np.where(t <= stop_s, 0.4, 0.0))),
+            "GPS": build_series(0.0, 10.0, Spd=[14.0] * t.size, GCrs=zero),
+        },
+        params={"Q_ENABLE": quad, "AIRSPEED_MIN": 7.0, "Q_TILT_MASK": tilt, "Q_TILT_MAX": 45.0},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    return next(f for f in AttitudeTrackingCheck().run(log) if "tracking failure" in f.title)
+
+
+def test_a_loss_as_the_lift_motors_stop_says_so():
+    f = _after_transition(tilt=3.0)  # forum log 140403_0
+    assert f.title == "Attitude tracking failure (pitch) as the transition to forward flight ended"
+    assert "14.0 m/s (AIRSPEED_MIN 7 m/s)" in f.explanation and "Q_TILT_MAX (45 deg)" in f.recommendation
+    assert "Q_TILT_MAX" not in _after_transition().recommendation
+
+
+def test_a_loss_at_another_time_does_not_name_the_transition():
+    assert "transition" not in _after_transition(lost_s=13.0).title
+    assert "transition" not in _after_transition(quad=0.0).title
+    assert "transition" not in _after_transition(mode=19).title  # still a hover mode
+    assert "transition" not in _after_transition(before=-30.0).title  # out of control before

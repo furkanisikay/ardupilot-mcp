@@ -48,7 +48,7 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
-from .attitude import TAILSITTER_FRAME_CLASS, vtol_motors_on
+from .attitude import TAILSITTER_FRAME_CLASS, _plane_speed, vtol_motors_on
 from .base import Check, register_check
 from .util import intervals_above, make_finding
 
@@ -139,6 +139,12 @@ SURFACE_TITLES = {"roll": "Ailerons work backwards", "pitch": "Elevator works ba
 # at all, whatever the gain.
 NOSE_RISES_TITLE = "Nose rises against full down elevator"
 NOSE_OUT, NOSE_MIN_DPS, NOSE_BANK_DEG, NOSE_S, NOSE_GAIN_DPS, NOSE_STEP_S = 0.5, 15.0, 60.0, 0.5, 20.0, 0.05
+# The same for the roll, on any plane fast enough to fly. Design choice: the ailerons go from less than ROLL_AIL_FROM of
+# their travel to ROLL_AIL_TO against the roll without a break, and the roll rate is then ROLL_GAIN_DPS higher and within
+# 10% of its highest, past ROLL_BANK_DEG of bank and still going over. Ailerons that work slow a roll down, whatever started it (a gust, 108252_0: 92 to 37 deg/s).
+ROLLS_AGAINST_TITLE = "Rolls away against its ailerons"
+ROLL_AIL_FROM, ROLL_AIL_TO, ROLL_MIN_S, ROLL_GAIN_DPS, ROLL_PEAK_SHARE = 0.4, 0.75, 0.5, 20.0, 0.9
+ROLL_BANK_DEG = 45.0
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
@@ -174,10 +180,15 @@ class CalibrationCheck(Check):
             _surface_reversed_finding(log, "roll"),
             _surface_reversed_finding(log, "pitch"),
             _nose_rises_finding(log),
+            _rolls_against_finding(log),
             _collective_reversed_finding(log),
         ):
             if extra is not None:
                 findings.append(extra)
+        if any(
+            f.title == SURFACE_TITLES["roll"] for f in findings
+        ):  # measured over the whole flight, so it says more
+            findings = [f for f in findings if f.title != ROLLS_AGAINST_TITLE]
         return findings
 
     # -- compass offsets -----------------------------------------------------
@@ -687,6 +698,66 @@ def _nose_rises_finding(log: FlightLog) -> Finding | None:
             time_end_s=iv.end_s,
             message_types=["AETR", "IMU", "ATT", "QTUN"],
             samples={"nose_rate_start_dps": round(float(first)), "nose_rate_end_dps": round(float(last))},
+        )
+    return None
+
+
+def _rolls_against_finding(log: FlightLog) -> Finding | None:
+    """Plane: in wing-borne flight the roll grows faster the further the ailerons are held against it."""
+    vmin_name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    vmin = log.params.get(vmin_name)
+    if log.meta.vehicle_kind != "plane" or not vmin or not log.has_all("AETR", "ATT", "GPS"):
+        return None
+    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+        return None
+    ta, ail = log.series("AETR", "Ail")
+    ti, gyro = log.series("IMU", "GyrX", min(log.instances("IMU"), default=None))
+    tt, roll = log.series("ATT", "Roll")
+    if min(ta.size, ti.size, tt.size) < 2:
+        return None
+    t = np.arange(max(ta[0], ti[0]), min(ta[-1], ti[-1]), NOSE_STEP_S)
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 5:
+        return None
+    out = np.interp(t, ta, ail) / 4500.0
+    rate = np.convolve(np.degrees(np.interp(t, ti, gyro)), np.ones(5) / 5, "same")
+    against = flying & ~vtol_motors_on(log, t) & (out * rate < 0)
+    for iv in intervals_above(t, against.astype(float), 0.5, ROLL_MIN_S):
+        a, b = np.searchsorted(t, [iv.start_s, iv.end_s])
+        full = a + int(np.argmax(np.abs(out[a : b + 1]) >= ROLL_AIL_TO))
+        if abs(out[full]) < ROLL_AIL_TO or abs(out[a]) > ROLL_AIL_FROM or t[full] - t[a] < ROLL_MIN_S:
+            continue
+        rates = np.abs(rate[a : full + 1])
+        if rates[-1] - rates[0] < ROLL_GAIN_DPS or rates[-1] < ROLL_PEAK_SHARE * rates.max():
+            continue
+        speed, source, types = _plane_speed(log, t[a : full + 1])
+        if not np.nanmin(speed) >= vmin:
+            continue  # too slow, or unknown: the wing may simply have stalled
+        bank = np.interp([t[a], t[full]], tt, roll)
+        if abs(bank[1]) < ROLL_BANK_DEG or bank[1] * rate[full] < 0:
+            continue
+        return make_finding(
+            "calibration",
+            Severity.CRITICAL,
+            ROLLS_AGAINST_TITLE,
+            f"From t={t[a]:.1f}s the plane rolled one way while the ailerons were held the other way (AETR.Ail against "
+            f"IMU.GyrX). As they went from {abs(out[a]) * 100:.0f}% to {abs(out[full]) * 100:.0f}% of their travel within "
+            f"{t[full] - t[a]:.1f} s, the roll got faster and not slower, from {rates[0]:.0f} to {rates[-1]:.0f} deg/s (bank "
+            f"{bank[0]:+.0f} to {bank[1]:+.0f} deg). The plane flew at {np.nanmin(speed):.0f} m/s or more, {vmin_name} is "
+            f"{vmin:.0f} m/s. So the ailerons (or elevons) work backwards, or they are loose, or so soft that the air "
+            f"bends or breaks them or the wing at that speed; only a wing that stalls well above {vmin_name} looks the same. The speed "
+            f"is {source}.",
+            recommendation="On the ground in FBWA, bank the plane right: the right aileron must go down and the left one up; if "
+            "not, flip SERVOn_REVERSED on those outputs, then correct RCn_REVERSED so that the stick still works in "
+            "MANUAL. Then hold each surface and try to turn it by hand against its servo: horn, linkage and hinge must not "
+            "give, and the wing must not twist.",
+            time_start_s=float(t[a]),
+            time_end_s=iv.end_s,
+            message_types=["AETR", "IMU", "ATT", *types],
+            samples={
+                "roll_rate_start_dps": round(float(rates[0])),
+                "roll_rate_end_dps": round(float(rates[-1])),
+            },
         )
     return None
 

@@ -59,3 +59,72 @@ def test_level_throws_and_steep_ones_that_flew_away_are_clean():
 
 def test_a_jolt_after_the_aircraft_was_moving_is_not_a_launch():
     assert LaunchCheck().run(_launch(gps_before=12.0)) == []
+
+
+# -- too slow --------------------------------------------------------------------------
+
+
+def _slow(
+    *,
+    top: float = 6.0,
+    push: float = 17.0,
+    held: bool = True,
+    mode: int = 13,
+    fix: int = 3,
+    params=None,
+    sensor=None,
+):
+    """Carried at walking pace, launched at t=10 s to ``top`` m/s; it rolls over from 10.3 s and is down at 11.5 s."""
+    t = np.arange(0.0, 20.0, 0.1)
+    since = t - 10.0
+    fly = (since >= 0) & (since < 1.5)
+    roll = np.where(since >= 0.3, 90.0 if held else 0.0, 0.0)
+    if not held:
+        roll[(since >= 0.3) & (since < 0.5)] = 40.0  # one wobble of the hand
+    msgs = {
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}],
+        "IMU": build_series(0.0, 10.0, AccX=list(np.where((since > -0.2) & (since < 0.5), push, 0.5))),
+        "BARO": build_series(0.0, 10.0, Alt=list(np.where(fly, 2.0, 0.0))),
+        "ATT": build_series(
+            0.0, 10.0, Roll=list(roll), DesRoll=[0.0] * t.size, Pitch=[5.0] * t.size, DesPitch=[5.0] * t.size
+        ),
+        "GPS": build_series(
+            0.0, 10.0, Spd=list(np.where(fly, top, 1.0)), GCrs=[0.0] * t.size, Status=[fix] * t.size
+        ),
+    }
+    if sensor is not None:
+        msgs["ARSP"] = build_series(0.0, 10.0, Airspeed=list(np.where(fly, sensor, 0.0)))
+    return LaunchCheck().run(
+        make_flight_log(
+            msgs,
+            params={"ARSPD_FBW_MIN": 9.0, **(params or {})},
+            vehicle_type="ArduPlane",
+            vehicle_kind="plane",
+        )
+    )
+
+
+def test_a_launch_that_never_reached_the_minimum_airspeed_is_critical():
+    [f] = _slow()  # forum logs 68125_0 (5.9 of 9 m/s) and 102892_0 (8.5 of 9 m/s)
+    assert f.severity == Severity.CRITICAL and f.title == "Launched too slowly to fly"
+    assert f.evidence.samples["fastest_mps"] == 6.0 and 9.9 < f.evidence.time_start_s < 10.2
+    assert f.evidence.samples["on_ground_until_s"] > 19
+
+
+def test_launches_that_flew_or_were_none_are_not_slow():
+    assert _slow(top=11.0) == []
+    assert _slow(push=6.0) == []  # a take-off roll
+    assert _slow(held=False) == []  # 122289_0 wobbled as it left the hand and flew away
+    assert _slow(mode=0) == []  # MANUAL has no demanded attitude
+    assert _slow(fix=1) == []  # no speed without a fix
+    assert _slow(params={"Q_ENABLE": 1}) == [] and _slow(params={"ARSPD_FBW_MIN": 0.0}) == []
+
+
+def test_a_launch_into_the_wind_is_judged_by_the_airspeed_sensor():
+    sensor = {"ARSPD_TYPE": 1, "ARSPD_USE": 1}
+    assert _slow(params=sensor, sensor=12.0) == []
+    assert len(_slow(params=sensor, sensor=7.0)) == 1
+    # A dead sensor: the ground speed decides.
+    assert _slow(params=sensor, sensor=0.0, top=12.0) == []
+    assert _slow(params=sensor, sensor=0.0)[0].evidence.samples["fastest_mps"] == 6.0

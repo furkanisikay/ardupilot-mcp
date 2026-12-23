@@ -8,6 +8,7 @@ import pytest
 from ardupilot_mcp.checks.calibration import (
     LARGE_OFFSET_MGAUSS,
     NOSE_RISES_TITLE,
+    ROLLS_AGAINST_TITLE,
     RUDDER_REVERSED_TITLE,
     SURFACE_TITLES,
     CalibrationCheck,
@@ -568,3 +569,44 @@ def test_a_nose_the_elevator_slows_or_the_lift_motors_move_is_not_a_reversed_ele
     assert _transition(120, elevator=4500) == []  # the elevator asks for it
     assert _transition(120, lift=0.6) == []  # the lift motors run: a failed motor does this (100406_0)
     assert _transition(120, quad=0) == []
+
+
+# -- a roll that runs away against the ailerons ---------------------------------------
+
+
+def _runaway(rate_end, *, aileron=4500, speed=15.0, bank=-20.0, lift=None):
+    """A plane that flies level for 10 s, then rolls left for 1 s at 20 to ``rate_end`` deg/s as the ailerons go right."""
+    n, k = 600, 50
+    rate = np.concatenate([np.zeros(500), -np.linspace(20, rate_end, k), np.zeros(n - 500 - k)])
+    ail = np.concatenate([np.zeros(500), np.linspace(0.05, 1.0, k) * aileron, np.zeros(n - 500 - k)])
+    zero = np.zeros(n)
+    msgs = {
+        "AETR": build_series(0.0, 50.0, Ail=ail, Elev=zero, Rudd=zero),
+        "IMU": build_series(0.0, 50.0, GyrX=np.radians(rate), GyrY=zero, GyrZ=zero),
+        "ATT": build_series(
+            0.0, 50.0, Roll=np.where(rate < 0, bank, 0) + np.cumsum(rate) / 50, DesRoll=zero, Pitch=zero
+        ),
+        "GPS": build_series(0.0, 50.0, Spd=[speed] * n, GCrs=zero),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    if lift is not None:
+        msgs["QTUN"] = build_series(0.0, 50.0, ThO=[lift] * n)
+    log = make_flight_log(
+        msgs, params={"AIRSPEED_MIN": 12.0, "Q_ENABLE": float(lift is not None)}, vehicle_kind="plane"
+    )
+    return [f for f in CalibrationCheck().run(log) if f.title == ROLLS_AGAINST_TITLE]
+
+
+def test_a_roll_that_grows_with_the_ailerons_held_against_it_is_critical():
+    [f] = _runaway(110)  # forum logs 122289_0 (soft elevons, 0 to 98 deg/s) and 123223_0 (ailerons reversed)
+    assert f.severity == Severity.CRITICAL and "AIRSPEED_MIN is 12 m/s" in f.explanation
+    assert f.evidence.samples["roll_rate_end_dps"] > f.evidence.samples["roll_rate_start_dps"] + 20
+    assert len(_runaway(110, lift=0.0)) == 1
+
+
+def test_a_roll_the_ailerons_slow_or_ask_for_or_a_slow_plane_is_no_runaway():
+    assert _runaway(22) == []  # the rate does not grow
+    assert _runaway(110, aileron=-4500) == []  # the ailerons ask for it
+    assert _runaway(110, speed=10.0) == []  # below AIRSPEED_MIN the wing may have stalled
+    assert _runaway(110, bank=30.0) == []  # it rolls back to level: a turn being ended (82892_0)
+    assert _runaway(110, lift=0.4) == []  # the lift motors run
