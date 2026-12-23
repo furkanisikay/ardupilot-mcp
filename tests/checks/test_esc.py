@@ -183,3 +183,26 @@ def test_a_low_current_that_is_not_a_stopped_forward_motor():
     assert not EscCheck().run(_forward_log(before_a=0.5, cut_a=0.0))  # the sensor never read
     assert not EscCheck().run(_forward_log(mode=18))  # QHOVER: the pusher is not flying the plane
     assert not EscCheck().run(_forward_log(qtun=0.4))  # the lift motors drew the earlier current
+
+
+def test_a_craft_that_does_not_fall_kept_its_motors():
+    # Forum log 125755_0: a fuel cell carried the load, so the battery current fell to nothing in a hover.
+    log = _flight([8.5] * 150 + [0.2] * 150, [14.9] * N, [1300] * N)
+    for climb, expected in ((-50.0, 0), (-500.0, 1)):
+        ctun = build_series(0.0, 10.0, CRt=[0.0] * 150 + [climb] * 150)
+        msgs = {m: log.get(m) for m in ("BAT", "RCOU", "EV")} | {"CTUN": ctun}
+        assert len(EscCheck().run(make_flight_log(msgs, params=PARAMS, vehicle_kind="copter"))) == expected
+
+
+def test_power_lost_after_the_craft_tipped_over_is_a_warning():
+    # Forum logs 42527_0 and 49427_0: the tumble came first.
+    log = _flight([8.5] * 150 + [0.2] * 150, [14.9] * N, [1300] * N)
+    for over_at, severity in ((144, Severity.WARN), (155, Severity.CRITICAL)):
+        zero = [0.0] * N
+        roll = [0.0] * over_at + [90.0] * (N - over_at)
+        att = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero)
+        msgs = {m: log.get(m) for m in ("BAT", "RCOU", "EV")} | {"ATT": att}
+        (f,) = EscCheck().run(make_flight_log(msgs, params=PARAMS, vehicle_kind="copter"))
+        assert f.severity == severity and ("tumbled_at_s" in f.evidence.samples) == (
+            severity == Severity.WARN
+        )

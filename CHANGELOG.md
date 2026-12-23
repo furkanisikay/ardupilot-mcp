@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `thrust_loss`: **the motor that failed is named in more falls**: when the mixer cut the opposite motor to its minimum before
+  the dead one reached full output (forum logs 128352, 125755), and when a calm hover fell straight at a motor in under
+  0.4 s (42527). A turn that the correction had already slowed is no longer read as a dead motor.
+- `esc`: a loss of motor power is reported only when the craft falls, and is a warning that names the loss of control when the
+  craft had tipped over first. Vibration that a motor outlived by a minute is listed after that motor's failure.
 - `rcin` (Copter): **throttle input cut off in one step**: a failsafe preset or a throttle-cut switch flown as a real
   command. `motors`: **overpowered**, a hover throttle below what the firmware can learn. `gps`: **no date** (GPS week 0).
 - `gps`: a receiver that **falls silent** is measured from its last frame to its next one. The firmware logs one NO_FIX record

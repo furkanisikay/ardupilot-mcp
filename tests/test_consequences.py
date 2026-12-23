@@ -681,3 +681,25 @@ def test_a_gps_unit_that_stops_in_a_loss_of_control_is_not_the_cause():
     link_faults_to_stopped_unit([_att(10.0, 15.0), unit, ekf])
     assert unit.severity == Severity.WARN and "did not cause it" in unit.explanation
     assert ekf.explained_by == []
+
+
+def test_power_lost_in_a_tumble_names_the_loss_of_control():
+    from ardupilot_mcp.consequences import link_power_loss_to_tumble
+
+    motor = _crit("thrust_loss", "Thrust loss on motor 1", 64.2, 64.5)
+    power = _crit("esc", "Motors lost power while still commanded", 65.1, 66.0)
+    link_power_loss_to_tumble([motor, _att(64.4, 65.0), power])
+    assert power.explained_by == []  # the power went first
+    power.evidence.samples["tumbled_at_s"] = 64.5
+    link_power_loss_to_tumble([motor, _att(64.4, 65.0), power])
+    assert power.explained_by == [motor.title]
+
+
+def test_vibration_a_motor_outlived_is_listed_after_its_failure():
+    from ardupilot_mcp.consequences import survived_faults_last
+
+    clip = _crit("vibration", "Accelerometer clipping (IMU0)", 43.0, 2494.0)  # forum log 125755_0
+    motor = _crit("thrust_loss", "Thrust loss on motor 4", 2493.6, 2494.0)
+    assert survived_faults_last([clip, motor]) == [motor, clip]
+    late = _crit("vibration", "Accelerometer clipping (IMU0)", 2480.0, 2494.0)
+    assert survived_faults_last([late, motor]) == [late, motor]

@@ -92,6 +92,15 @@ SPIN_MIN_MARGIN = 0.03
 # SPIN_DPS or more against a yaw output past SPIN_OUT for SPIN_S, and the throttle output passes the firmware's
 # minimum for the thrust-loss check. Three forum copters under control until then did so, all with a dead motor.
 SPIN_DPS, SPIN_OUT, SPIN_S = 60.0, 0.4, 0.5
+# Design choice: a fall out of a calm hover straight at one motor (CALM_COS), whose output had risen by CALM_RISE to
+# CALM_FULL while the rate controller pushed the other way (CALM_OUT), when CALM_FROM_S to CALM_TO_S before the tilt
+# error passed CALM_TILT_DEG it was under CALM_ERR_DEG and the rate output moved by CALM_SWING at most. It is for the
+# falls too fast for the corner pattern at 10 Hz logging (42527_0). Of the 227 forum logs seven pass, each labelled
+# with a failed motor or ESC. An eighth, 140808_0, hit a tree: its motor stopped the turn (CORNER_SLOWED) before the
+# craft was over CALM_OVER_DEG.
+CALM_COS, CALM_FULL, CALM_RISE, CALM_OUT = 0.85, 0.9, 0.25, 0.35
+CALM_TILT_DEG, CALM_ERR_DEG, CALM_SWING, CALM_OVER_DEG = 25.0, 2.0, 0.1, 60.0
+CALM_FROM_S, CALM_TO_S, CALM_AFTER_S = 4.0, 1.2, 0.5
 # QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
 # quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
 HOVER_SPEED_SHARE = 0.5
@@ -203,6 +212,74 @@ def motor_channel(log: FlightLog, motor: int) -> str:
     return configured_channel(log, motor) or f"C{motor}"
 
 
+def _calm_fall_note(log: FlightLog) -> tuple[str, dict[str, float], int] | None:
+    """A craft hovering calmly that falls straight at one motor while that motor is driven to full output."""
+    from .attitude import CORNER_FLYING_S, CORNER_SLOWED
+
+    geo = frame_geometry(log)
+    if geo is None or not log.has_all("RATE", "RCOU", "ATT"):
+        return None
+    t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    flying = log.flying_mask(t)
+    err = np.vstack([(r - dr + 180.0) % 360.0 - 180.0, p - dp])
+    size = np.hypot(*err)
+    tipped = np.flatnonzero((size > CALM_TILT_DEG) & (True if flying is None else flying))
+    if flying is None or not tipped.size:
+        return None
+    t0 = float(t[tipped[0]])
+    before = (t >= t0 - CORNER_FLYING_S) & (t < t0)
+    calm = (t > t0 - CALM_FROM_S) & (t < t0 - CALM_TO_S)
+    if not calm.any() or not flying[before].all() or float(np.max(size[calm])) > CALM_ERR_DEG:
+        return None
+    fall = err[:, tipped[0]] / size[tipped[0]]
+    away = [-float(np.dot(fall, g)) / max(float(np.hypot(*g)), 1e-6) for g in geo]
+    motor = int(np.argmax(away))
+    ch = motor_channel(log, motor + 1)
+    if away[motor] < CALM_COS or ch not in log.fields("RCOU"):
+        return None
+    pmin, pmax = pwm_range(log)
+    tc, pwm = log.series("RCOU", ch)
+    act = (pwm - pmin) / (pmax - pmin)
+    near = (tc > t0 - 0.6) & (tc < t0 + 0.4)
+    usual = act[(tc > t0 - CALM_FROM_S) & (tc < t0 - CALM_TO_S)]
+    tr, (rr, ro, pr, po) = log.series_many("RATE", ["R", "ROut", "P", "POut"])
+    quiet = (tr > t0 - CALM_FROM_S) & (tr < t0 - CALM_TO_S)
+    during = np.abs(tr - t0) < 0.3
+    if not near.any() or not usual.size or not quiet.any() or not during.any():
+        return None
+    full, was = float(np.max(act[near])), float(np.median(usual))
+    push = -float((ro * fall[0] + po * fall[1])[during].min())
+    if (
+        full < CALM_FULL
+        or full - was < CALM_RISE
+        or push < CALM_OUT
+        or max(np.ptp(ro[quiet]), np.ptp(po[quiet])) > CALM_SWING
+    ):
+        return None
+    over = t[tipped][size[tipped] >= CALM_OVER_DEG]
+    end = min(t0 + CALM_AFTER_S, float(over[0]) if over.size else np.inf)
+    turn = (rr * fall[0] + pr * fall[1])[(tr >= t0 - 0.3) & (tr <= end)]
+    if turn.size and (turn < CORNER_SLOWED * np.maximum.accumulate(turn)).any():
+        return None  # the correction worked: something else had turned the craft
+    start = float(tc[near][np.argmax(act[near] >= was + CALM_RISE / 2)])
+    text = (
+        f" It began at motor {motor + 1}'s corner: out of a calm hover (tilt error under {CALM_ERR_DEG:.0f} deg) the craft "
+        f"fell toward motor {motor + 1} from {start:.1f} s, passing {CALM_TILT_DEG:.0f} deg at {t0:.1f} s, while motor "
+        f"{motor + 1} ({ch}) went from {was * 100:.0f}% to {full * 100:.0f}% output and the rate controller asked for "
+        f"{min(push, 1.0) * 100:.0f}% of full correction the other way (RCOU, RATE). A corner that falls while its motor is "
+        "driven that hard was not producing its thrust: a failed motor, ESC, signal or propeller."
+    )
+    samples = {
+        "corner_motor": float(motor + 1),
+        "corner_start_s": round(start, 2),
+        "corner_held_s": round(max(t0 - start, 0.0), 2),
+        "fall_direction_cos": round(away[motor], 2),
+        "output_before": round(was, 2),
+        "output_peak": round(full, 2),
+    }
+    return text, samples, motor + 1
+
+
 @register_check
 class ThrustLossCheck(Check):
     id = "thrust_loss"
@@ -281,11 +358,12 @@ class ThrustLossCheck(Check):
         t0 = float(t[lost[0]])
         if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
             return []
-        corner = corner_note(log, t0)
+        corner = corner_note(log, t0) or _calm_fall_note(log)
         if corner is None or oscillation_note(log, t0) is not None:
             return []
         cut = EscCheck().power_cut(log)
-        if cut is not None and (cut.evidence.time_start_s or 0.0) <= t0 + LOST_AFTER_S:
+        cut_first = cut is not None and cut.severity == Severity.CRITICAL  # a WARN came with the tumble
+        if cut is not None and cut_first and (cut.evidence.time_start_s or 0.0) <= t0 + LOST_AFTER_S:
             return []
         text, s, motor = corner
         level = np.flatnonzero((t < t0) & (lean_err <= WARN_DEG))

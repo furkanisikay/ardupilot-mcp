@@ -372,3 +372,45 @@ def test_a_thrust_loss_message_under_the_emergency_stop_is_not_a_motor_failure()
 
     assert found(67.1) == []
     assert found(70.0) == [Severity.CRITICAL]
+
+
+def _calm_fall(roll=(3.0, 13.0, 50.0, 129.0), hover_err=0.5, rate=(60.0, 200.0, 290.0, 410.0), peak=1935.0):
+    """Quad X at 10 Hz: calm hover to 8.0 s, then a fall to the right and forward onto motor 1 within 0.4 s."""
+    n, fall = 100, 80
+
+    def col(before, during, after):
+        return [before] * fall + list(during) + [after] * (n - fall - len(during))
+
+    att = build_series(
+        0.0, 10.0, DesRoll=[0.0] * n, Roll=col(hover_err, roll, roll[-1]), DesPitch=[0.0] * n,
+        Pitch=col(0.0, [-0.8 * x for x in roll], 0.0),
+    )  # fmt: skip
+    rates = build_series(
+        0.0, 10.0, R=col(0.0, rate, rate[-1]), RDes=[0.0] * n, ROut=col(0.0, (-0.2, -0.5, -0.6, -0.6), 0.0),
+        P=col(0.0, [-0.8 * x for x in rate], 0.0), PDes=[0.0] * n, POut=col(0.0, (0.2, 0.4, 0.5, 0.5), 0.0),
+    )  # fmt: skip
+    out = build_series(
+        0.0, 10.0, C1=col(1280.0, (1405.0, 1555.0, 1719.0, peak), 1500.0), C2=[1250.0] * n,
+        C3=[1400.0] * n, C4=[1300.0] * n,
+    )  # fmt: skip
+    params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+    msgs = {
+        "ATT": att,
+        "RATE": rates,
+        "RCOU": out,
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "CTUN": build_series(0.0, 10.0, ThO=[0.4] * n),
+    }
+    return make_flight_log(msgs, params=params, vehicle_kind="copter")
+
+
+def test_a_calm_hover_that_falls_straight_at_a_motor_names_it():
+    # Forum log 42527_0: over in 0.4 s, too fast for the corner pattern.
+    (f,) = ThrustLossCheck().run(_calm_fall())
+    assert (f.severity, f.title) == (Severity.CRITICAL, "Thrust loss on motor 1")
+    assert f.evidence.samples["fall_direction_cos"] > 0.95 and "out of a calm hover" in f.explanation
+    assert ThrustLossCheck().run(_calm_fall(hover_err=4.0)) == []  # not calm
+    assert ThrustLossCheck().run(_calm_fall(peak=1800.0)) == []  # the motor was not driven to full output
+    # Forum log 140808_0 hit a tree: the motor stopped the turn before the craft was over.
+    hit = _calm_fall(roll=(10.0, 25.0, 38.0, 40.0), rate=(130.0, 200.0, 60.0, 20.0))
+    assert ThrustLossCheck().run(hit) == []

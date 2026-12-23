@@ -197,14 +197,18 @@ NOISE_WINDOW_S = 5.0
 NOISE_MIN_S = 20.0
 NOISE_WARN = 0.06
 NOISE_TITLE = "Rate controller output oscillates"
-# A corner that lost its thrust: the mixer drives that motor (group) to full output, CORNER_LEAD or more above
-# the opposite one, and the body still rotates toward that corner, against the rate the controller asks for.
+# A corner that lost its thrust: the mixer drives that motor (group) to full output, or the opposite one to its
+# minimum, CORNER_LEAD or more apart, and the body still rotates toward that corner, against the rate the
+# controller asks for. Either end of the range will do: a light or slowly answering craft runs out of downward
+# range first (128352_0, 125755_0).
 # Copter's own thrust-loss check never sees it, because it stops judging once the attitude error passes 30 deg,
 # which a sudden loss reaches in under a second. Design choices: the pattern counts from CORNER_LOOKBACK_S before
 # the lean error first passes LEAN_CRIT_DEG to CORNER_AFTER_S past it and lasts CORNER_MIN_S. In the benchmark and
-# forum pools it lasts 0.4 s or more on ten flights with a failed motor, on two that an oscillation or a power cut
-# explains, and on 142533_0, which tipped over at take-off; every other flight has 0.3 s or less. Full output is
-# within 0.03 of MOT_SPIN_MAX, demand and rotation are both at least CORNER_RATE_DPS, and the vehicle must have
+# forum pools it lasts 0.4 s or more on nine flights with a failed motor, on two that an oscillation or a power cut
+# explains, on 142533_0, which tipped over at take-off, and on 88482_0, which hit something: there the correction
+# slowed the turn to a third before it grew again, while a dead motor's never fell under 0.78 of its peak
+# (CORNER_SLOWED). Every other flight has 0.3 s or less. Full output is
+# within 0.03 of MOT_SPIN_MAX, the minimum within 0.03 of MOT_SPIN_MIN, demand and rotation are both at least CORNER_RATE_DPS, and the vehicle must have
 # been flying for CORNER_FLYING_S before.
 CORNER_LOOKBACK_S = 2.0
 CORNER_AFTER_S = 0.5
@@ -213,6 +217,7 @@ CORNER_RATE_DPS = 60.0
 CORNER_FLYING_S = 3.0
 CORNER_FULL_MARGIN = 0.03
 CORNER_LEAD = 0.5
+CORNER_SLOWED = 0.5
 # A copter whose lean target swings because its horizontal velocity loop does, while the attitude
 # follows that target. AC_PosControl builds the acceleration target as the velocity PID output plus
 # the path's feed-forward acceleration (update_xy_controller in Copter-4.6.3, NE_update_controller in
@@ -580,7 +585,7 @@ class AttitudeTrackingCheck(Check):
         motors_saturated = self._motors_saturated(log, t0, t1)
         if sev == Severity.CRITICAL and motors_saturated:
             msg += (
-                " Motor outputs (RCOU C1-C4) were saturated near maximum while the attitude diverged, "
+                " Motor outputs (RCOU) were saturated near maximum while the attitude diverged, "
                 "so the craft was likely underpowered/overweight for the demand."
             )
 
@@ -657,10 +662,12 @@ class AttitudeTrackingCheck(Check):
         return finding
 
     def _motors_saturated(self, log: FlightLog, t0: float | None, t1: float | None) -> bool:
-        """True if any RCOU motor channel (C1..C4) averaged above saturation in [t0, t1]."""
-        if t0 is None or t1 is None or not log.has("RCOU"):
-            return False
-        for chan in ("C1", "C2", "C3", "C4"):
+        """True if any motor's RCOU channel averaged above saturation in [t0, t1]."""
+        from .motors import MotorsCheck
+
+        if t0 is None or t1 is None or not log.has("RCOU") or log.meta.vehicle_kind in ("heli", "plane"):
+            return False  # a helicopter's and a plane's first outputs are servos
+        for chan in MotorsCheck._motor_channels(log)[0]:
             times, vals = log.series("RCOU", chan)
             vals = vals[(times >= t0 - SATURATION_PAD_S) & (times <= t1 + SATURATION_PAD_S)]
             if vals.size and float(np.mean(vals)) >= MOTOR_SATURATION_US:
@@ -843,8 +850,11 @@ def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
 
 
 def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], int] | None:
-    """One motor at full output with its opposite far below while the body rotated toward it, before a lean."""
+    """One motor at full output, or its opposite at minimum, while the body rotated toward it, before a lean."""
     from .thrust_loss import (
+        SPIN_MAX_DEFAULT,
+        SPIN_MIN_DEFAULT,
+        SPIN_MIN_MARGIN,
         _hold,
         frame_geometry,
         motor_channel,
@@ -871,7 +881,8 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
     t, cols = t[win], {c: v[win] for c, v in cols.items()}
     pmin, pmax = pwm_range(log)
     out = np.vstack([(cols[c] - pmin) / (pmax - pmin) for c in chans])
-    spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", 0.95))
+    spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
+    spin_min = float(log.params.get(motor_prefix(log) + "SPIN_MIN", SPIN_MIN_DEFAULT))
     tr, rr = log.aligned("RATE", ["R", "RDes", "P", "PDes"])
     r, rd, p, pd = (_hold(tr, rr[k], t) for k in ("R", "RDes", "P", "PDes"))
     flying = log.flying_mask(t)
@@ -884,16 +895,22 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
             continue
         d = np.array(geo[k], dtype=float) / float(np.hypot(*geo[k]))
         demand, turn = rd * d[0] + pd * d[1], r * d[0] + p * d[1]
+        high, low = out[group].max(axis=0), out[opp].max(axis=0)
         with np.errstate(invalid="ignore"):
             mask = (
-                (out[group].max(axis=0) >= spin_max - CORNER_FULL_MARGIN)
-                & (out[group].max(axis=0) - out[opp].max(axis=0) >= CORNER_LEAD)
+                ((high >= spin_max - CORNER_FULL_MARGIN) | (low <= spin_min + SPIN_MIN_MARGIN))
+                & (high - low >= CORNER_LEAD)
                 & (demand >= CORNER_RATE_DPS)
                 & (turn <= -CORNER_RATE_DPS)
             )
         if flying is not None:
             mask &= flying
-        if mask.sum() * step >= CORNER_MIN_S:
+        if mask.sum() * step < CORNER_MIN_S:
+            continue
+        at = np.flatnonzero(mask)
+        speeds = -turn[at[0] : at[-1] + 1]
+        # A correction that had the turn down to half its speed worked: a hit or a gust turned the craft, not that motor.
+        if (speeds >= CORNER_SLOWED * np.maximum.accumulate(speeds)).all():
             hits.append((k, mask, demand, turn))
     if len(hits) != 1:
         return None  # none, or the pattern moves between corners (an oscillation, a tumble)
@@ -905,11 +922,12 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
         return None
     opp_txt = "/".join(str(j + 1) for j in opposite_side(geo, k))
     held = float(mask.sum() * step)
+    peak = float(np.max(out[same_side(geo, k)][:, mask]))
     text = (
-        f" It began at motor {k + 1}'s corner: from {first:.1f} s motor {k + 1} ({chans[k]}) was at full output and "
-        f"motor {opp_txt} far below it, a strong correction, yet for {held:.1f} s the body kept turning "
+        f" It began at motor {k + 1}'s corner: from {first:.1f} s motor {k + 1} ({chans[k]}) was driven up to "
+        f"{peak * 100:.0f}% output and motor {opp_txt} far below it, a strong correction, yet for {held:.1f} s the body kept turning "
         f"toward motor {k + 1} at up to {float(-turn[mask].min()):.0f} deg/s against a demand of "
-        f"{float(demand[mask].max()):.0f} deg/s the other way (RCOU, RATE). A corner that falls at full output was "
+        f"{float(demand[mask].max()):.0f} deg/s the other way (RCOU, RATE). A corner that falls while its motor is driven that hard was "
         "not producing its thrust: a failed motor, ESC or propeller, or a loose or twisted motor mount. Copter's own "
         "thrust-loss check stops judging past 30 deg of attitude error, so it does not report a loss this sudden."
     )

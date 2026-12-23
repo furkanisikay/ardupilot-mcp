@@ -599,7 +599,8 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
     for (check, title), (cause_check, cause_title), why in RUNNING_CAUSES:
         for f in findings:
             t = f.evidence.time_start_s
-            if f.check_id != check or title not in f.title or f.severity != Severity.CRITICAL or t is None:
+            effect = f.severity == Severity.CRITICAL or "tumbled_at_s" in f.evidence.samples
+            if f.check_id != check or title not in f.title or not effect or t is None:
                 continue
             for c in findings:
                 c0, c1 = c.evidence.time_start_s, c.evidence.time_end_s
@@ -722,6 +723,21 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+def link_power_loss_to_tumble(findings: list[Finding]) -> list[Finding]:
+    """A loss of motor power that came after the craft had tipped over names the loss that tipped it."""
+    for f in findings:
+        tumbled = f.evidence.samples.get("tumbled_at_s")
+        if f.check_id != "esc" or tumbled is None:
+            continue
+        for m in findings:
+            t = m.evidence.time_start_s
+            lost = m.check_id in ("thrust_loss", "attitude") and m.severity == Severity.CRITICAL
+            if lost and t is not None and tumbled - SLACK_S <= t <= (f.evidence.time_start_s or 0.0):
+                f.explained_by.append(m.title)
+                break
+    return findings
+
+
 def note_oscillation_on_power_loss(findings: list[Finding]) -> list[Finding]:
     """Motors that lost power after an oscillating output: say that it had been heating the ESCs.
 
@@ -796,7 +812,7 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
 
     Runs on the sorted list. A GPS, compass or EKF fault that was over well before the attitude,
     a motor or its thrust was lost, or a heading fault that had been running for a minute of controlled flight,
-    is a real fault but not what brought the vehicle down. The loss's own explanations stay first.
+    is a real fault but not what brought the vehicle down. Nor is vibration that a motor outlived by a minute. The loss's own explanations stay first.
     """
     losses = [
         f
@@ -823,19 +839,21 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     for f in findings:
         t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
         navigation = f.check_id in ("gps", "compass", "ekf") or f.title.startswith("No EKF yaw source")
-        if not navigation or f.severity != Severity.CRITICAL or f.title in named:
+        shaking = f.check_id == "vibration" and loss.check_id in ("esc", "thrust_loss")
+        if not (navigation or shaking) or f.severity != Severity.CRITICAL or f.title in named:
             continue
         if t0 is None or t1 is None or f.after_impact:
             continue
         # A flyaway runs until the collision, or until the pilot stops the motors because of it, so a position or
         # velocity fault counts only once it is over; so does any fault before a disarm.
         heading = f.check_id == "compass" or "(SM)" in f.title or f.title.startswith("No EKF yaw source")
-        outlasted = heading and t0 <= t - SURVIVED_RUN_S and loss.check_id != "events"
+        outlasted = (heading or shaking) and t0 <= t - SURVIVED_RUN_S and loss.check_id != "events"
         if t1 <= t - SURVIVED_GAP_S or outlasted:
             survived.append(f)
             f.explanation += (
                 f" The vehicle flew on under control until {t:.1f}s, {t - t0:.0f} s after this began, so it is a "
                 f"separate fault to fix and not the first suspect for the loss of control ({loss.title})."
+                + (" Long vibration also wears motors, props and solder joints." if shaking else "")
             )
         elif stalled and (f.check_id == "compass" or "magnetometer" in f.title):
             survived.append(f)

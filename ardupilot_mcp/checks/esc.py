@@ -52,6 +52,14 @@ VOLTAGE_HELD_SHARE = 0.90
 # A craft whose first second without current has a median rotation under this was already lying on
 # the ground (a crash the firmware had not disarmed yet); one that falls without motors tumbles.
 LYING_GYRO_RADS = 0.1
+# A craft without motor power falls: 1 m/s after 0.1 s. Design choice: one that never sinks at FALL_MS within FALL_S
+# was still carried by its motors, so the battery monitor did not see all of the current. On 125755_0 a fuel cell
+# carried the load and the battery idled at 0-8 A in a hover (sinking at 0.5 m/s at most); on the other 13 forum
+# logs with a cut the sink rate passes 1.2 m/s within the two seconds.
+FALL_MS, FALL_S = 1.0, 2.0
+# Past this tilt error the craft had tipped over before the current went: broken or stopped props, a pack thrown out
+# of its plug or an ESC giving up in the tumble. On 11 of the 14 logs the cut came first, or without a tumble.
+TUMBLED_DEG, TUMBLED_LOOKBACK_S = 50.0, 5.0
 
 # --- a plane's forward motor ---------------------------------------------------------
 # Design choice: with the throttle (CTUN.ThO, percent) at FORWARD_THROTTLE or more without a break, the current stayed
@@ -167,6 +175,8 @@ class EscCheck(Check):
             commanded = (out_t >= t) & (out_t < t_end) & (out_mean >= commanded_pwm)
             if not commanded.any() or _lying_still(log, t):
                 continue
+            if _held_up(log, t):
+                return None  # the monitor does not see the motors' current, so it cannot show a cut either
             outs = out_mean[commanded].tolist()
             return self._cut_finding(
                 log,
@@ -214,16 +224,24 @@ class EscCheck(Check):
         }
         if temps:
             samples["max_esc_temp_c"] = max(temps.values())
+        tumbled = _tumbled_at(log, t0)
+        after = ""
+        if tumbled is not None:
+            samples["tumbled_at_s"] = round(tumbled, 2)
+            after = (
+                f" The craft had already tipped more than {TUMBLED_DEG:.0f} deg away from its demand {t0 - tumbled:.1f} s "
+                "earlier, so this came with the tumble and did not start it."
+            )
         return make_finding(
             self.id,
-            Severity.CRITICAL,
+            Severity.CRITICAL if tumbled is None else Severity.WARN,
             POWER_LOSS_TITLE,
             f"At t={t0:.1f}s the battery current fell from {base_i:.1f} A to {cut_i:.1f} A and stayed there "
             f"for {t1 - t0:.1f} s while the motor outputs still asked for thrust (mean "
             f"{np.mean(outs):.0f} us). The pack voltage held ({v_before:.1f} V before, {v_after:.1f} V after) "
             "and the log kept running, so the battery and the flight controller stayed powered: the ESCs "
             "stopped driving the motors. That is an ESC shutting down (thermal or another protection, a "
-            "desync it did not recover from) or the ESCs' power feed failing." + temp_txt,
+            "desync it did not recover from) or the ESCs' power feed failing." + temp_txt + after,
             recommendation=(
                 "Check the ESC power leads and connectors, the ESC protection settings and temperatures, "
                 "and whether the ESCs are rated for the current this craft draws."
@@ -346,6 +364,26 @@ def _lying_still(log: FlightLog, t: float) -> bool:
     ti, gyr = log.series_many("IMU", ["GyrX", "GyrY", "GyrZ"], imu[0] if imu else None)
     win = (ti >= t) & (ti <= t + 1.0)
     return bool(win.any()) and float(np.median(np.sqrt(sum(g[win] ** 2 for g in gyr)))) < LYING_GYRO_RADS
+
+
+def _held_up(log: FlightLog, t: float) -> bool:
+    """Whether the vehicle never fell in the FALL_S after ``t`` (False when no climb rate is logged)."""
+    # QTUN logs m/s (ArduPlane/quadplane.cpp), Copter's CTUN cm/s (ArduCopter/Log.cpp).
+    name, per_ms = ("QTUN", 1.0) if log.meta.vehicle_kind == "plane" else ("CTUN", 100.0)
+    tc, climb = log.series(name, "CRt")
+    after = climb[(tc >= t) & (tc <= t + FALL_S)]
+    return after.size > 0 and float(after.min()) > -FALL_MS * per_ms
+
+
+def _tumbled_at(log: FlightLog, t: float) -> float | None:
+    """When the attitude error first passed TUMBLED_DEG in flight, within TUMBLED_LOOKBACK_S before ``t``."""
+    ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    over = (np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp) > TUMBLED_DEG) & (ta < t)
+    flying = log.flying_mask(ta)
+    if flying is not None:
+        over &= flying
+    past = ta[over & (ta >= t - TUMBLED_LOOKBACK_S)]
+    return float(past[0]) if past.size else None
 
 
 def _motor_setup(log: FlightLog) -> tuple[list[str], float, float, float] | None:
