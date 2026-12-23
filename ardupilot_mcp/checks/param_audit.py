@@ -92,10 +92,33 @@ YAW_JUMP_WINDOW_S = 1.0
 DEAD_INTEGRATOR_TITLE = "Rate integrator switched off"
 UNTUNED_TITLE = "Initial tuning parameters never set"
 COLLECTIVE_RANGE_TITLE = "Collective range leaves the swashplate no cyclic travel"
+WEAK_PITCH_TITLE = "Pitch control too weak: elevator barely used"
 # AP_MotorsHeli scales the collective from H_COL_MIN..H_COL_MAX onto the servos' 1000-2000 us, adds the
 # cyclic on top and holds the sum inside that travel. H_SW_TYPE 1 (H1) drives the collective on its own servo.
 SWASH_PWM_MIN, SWASH_PWM_MAX = 1000.0, 2000.0
 H_SW_TYPE_H1 = 1
+# A plane whose first loss of control is in pitch while the autopilot hardly used the elevator. The
+# elevator command (AETR.Elev, centidegrees, constrained to +-4500 in AP_PitchController::_get_rate_out)
+# follows the error in every loss, so a full elevator proves nothing (a stall, a broken linkage and a
+# reversed servo all fill it); an elevator that stays small while the nose is far off target and not
+# coming back is a loop too weak to use the authority it had. Design choice: median travel toward the
+# target below ELEVATOR_USED_MAX over the loss, at AIRSPEED_MIN or faster, the nose turning toward the
+# target at less than ELEVATOR_RESPONSE_MAX of the rate the controller asked for. In all 47 plane logs
+# of the benchmark and forum pools ten lose pitch first: -0.07 to 0.17 on 117787_0, 117787_1, 142491_0,
+# 102244_0 and 128317_1 (whose pilot reported an elevator that did not pull the plane out of a dive);
+# 0.40 on 106039_0, which was turning as asked; 0.99 or more on three; the tenth was in a VTOL mode.
+# Roll is not judged: no log shows it, and an ordinary AUTO turn (140451_0) uses 0.30 of the aileron.
+ELEVATOR_FULL_SCALE = 4500.0
+ELEVATOR_USED_MAX = 0.25
+ELEVATOR_RESPONSE_MAX = 0.5
+# What held it back is named from the log. AUTOTUNE halves P and D when the slew limiter trips before
+# any stick demand (Action IDLE_LOWER_PD, AP_AutoTune.cpp) and logs the gains it flies in ATRP, at
+# 25 Hz while it runs; the PARM values keep the old ones until it saves.
+AUTOTUNE_CUT_MAX = 0.5
+AUTOTUNE_LOG_GAP_S = 1.0
+# SRV_Channel functions: elevon left/right and V-tail left/right are driven by
+# (pitch +- roll or yaw) x MIXING_GAIN (Plane::channel_function_mixer, ArduPlane/servos.cpp).
+MIXED_ELEVATOR_FUNCTIONS = {77, 78, 79, 80}
 
 
 def _p(params: dict[str, float], name: str) -> float | None:
@@ -171,6 +194,7 @@ class ParamAuditCheck(Check):
         if log.meta.vehicle_kind == "plane":
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))
+            out.extend(_weak_pitch_control(log))
         out.extend(self._dead_integrators(log))
         if log.meta.vehicle_kind == "heli":
             out.extend(self._collective_range(p))
@@ -753,3 +777,133 @@ def _inflight_yaw_reset(log: FlightLog) -> tuple[float, float | None] | None:
         return when, None
     jump = abs((float(after[0]) - float(before[-1]) + 180.0) % 360.0 - 180.0)
     return when, jump
+
+
+def _weak_pitch_control(log: FlightLog) -> list[Finding]:
+    """Plane: pitch was lost first, at flying speed, with most of the elevator travel never asked for."""
+    # Imported here: attitude imports this module, and the checks list order follows the imports.
+    from .attitude import (
+        PLANE_NO_TARGET_MODES,
+        PLANE_Q_MODES,
+        WARN_DEG,
+        AttitudeTrackingCheck,
+        _held,
+        _plane_integrator_note,
+    )
+
+    p = log.params
+    vmin = _p(p, "AIRSPEED_MIN") if "AIRSPEED_MIN" in p else _p(p, "ARSPD_FBW_MIN")
+    if not vmin or not log.has_all("ATT", "AETR", "CTUN", "PIDP"):
+        return []
+    losses = [f for f in AttitudeTrackingCheck().run(log) if f.severity == Severity.CRITICAL]
+    first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0, default=None)
+    if first is None or "(pitch)" not in first.title:
+        return []
+    t0, t1 = first.evidence.time_start_s, first.evidence.time_end_s
+    if t0 is None or t1 is None:
+        return []
+    times, (des, act) = log.series_many("ATT", ["DesPitch", "Pitch"])
+    err = des - act
+    lost = (times >= t0) & (times <= t1) & (np.abs(err) > WARN_DEG)
+    lost &= ~log.mode_mask(times, PLANE_NO_TARGET_MODES | PLANE_Q_MODES)
+    flying = log.flying_mask(times)
+    if flying is not None:
+        lost &= flying
+    times, err = times[lost], err[lost]
+    toward = np.sign(err)
+    used, asked, got, speed, scaler = (
+        float(np.nanmedian(v)) if np.isfinite(v).any() else float("nan")
+        for v in (
+            toward * _held(log, "AETR", "Elev", times) / ELEVATOR_FULL_SCALE,
+            toward * _held(log, "PIDP", "Tar", times),
+            toward * _held(log, "PIDP", "Act", times),
+            _held(log, "CTUN", "As", times),
+            _held(log, "AETR", "SS", times),
+        )
+    )
+    # Written so that a missing (NaN) value never passes.
+    if not (used < ELEVATOR_USED_MAX and speed >= vmin and asked > 0 and got < ELEVATOR_RESPONSE_MAX * asked):
+        return []
+
+    off = float(np.median(err))  # the median: the impact itself throws the attitude far off
+    samples = {
+        "elevator_used_toward_target": round(used, 2),
+        "pitch_rate_asked_dps": round(asked, 1),
+        "pitch_rate_got_dps": round(got, 1),
+        "airspeed_mps": round(speed, 1),
+    }
+    named: list[str] = []
+    why: list[str] = []
+    fix: list[str] = []
+    types = ["ATT", "AETR", "PIDP", "CTUN"]
+    cut = _autotune_pitch_cut(log, t0)
+    if cut is not None:
+        named.append("AUTOTUNE cut its gain")
+        why.append(
+            f"AUTOTUNE was running and had cut the pitch P gain from {cut[0]:.3f} to {cut[1]:.3f} (ATRP.P), which the "
+            "saved parameters do not show"
+        )
+        fix.append(
+            "launch in FBWA or another stabilised mode, and start AUTOTUNE only once the plane flies level with height "
+            "to spare"
+        )
+        samples.update(autotune_p_start=round(cut[0], 4), autotune_p_at_loss=round(cut[1], 4))
+        types.append("ATRP")
+    if _plane_integrator_note(log, "pitch", t0, t1) is not None:
+        named.append("integrator")
+        why.append("the pitch integrator held the elevator the other way (PIDP.I)")
+        fix.append("do not let the integrator wind up (PTCH_RATE_I, PTCH_RATE_IMAX, the pitch trim)")
+    gain = _p(p, "MIXING_GAIN")
+    mixed = any(p.get(f"SERVO{n}_FUNCTION") in MIXED_ELEVATOR_FUNCTIONS for n in range(1, 33))
+    if mixed and gain is not None and gain < 1:
+        named.append("MIXING_GAIN")
+        why.append(
+            f"the V-tail or elevon mixer passes only MIXING_GAIN = {gain:.2f} of the elevator command to each servo, so "
+            f"the servos moved about {abs(used) * gain * 100:.0f}% of their travel for pitch"
+        )
+        fix.append("raise MIXING_GAIN if the surfaces have more throw to give")
+        samples["mixing_gain"] = round(gain, 2)
+    if flew_above_airspeed_max(log) is not None and np.isfinite(scaler):
+        named.append("SCALING_SPEED")
+        why.append(
+            f"the plane flew faster than its airspeed parameters describe, and with SCALING_SPEED = "
+            f"{p.get('SCALING_SPEED', 0.0):.0f} m/s the speed scaler was {scaler:.2f} (AETR.SS): the P and I terms are "
+            f"scaled by its square, {scaler**2:.2f}"
+        )
+        fix.append("set SCALING_SPEED and the AIRSPEED parameters to the speeds the plane really flies")
+        samples["speed_scaler"] = round(scaler, 2)
+    side = "" if used >= 0 else " in the opposite direction"
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            WEAK_PITCH_TITLE + (f" ({', '.join(named)})" if named else ""),
+            f"From {t0:.1f} s the nose was {abs(off):.0f} deg {'below' if off > 0 else 'above'} its target at "
+            f"{speed:.0f} m/s (medians), but the autopilot moved the elevator only {abs(used) * 100:.0f}% of its travel{side} "
+            f"(median AETR.Elev). It asked for {asked:.0f} deg/s toward the target and the plane turned at {got:.0f} deg/s. "
+            "Most of the elevator was never used, so the pitch loop was too weak for this plane."
+            + "".join(f" {w[0].upper()}{w[1:]}." for w in why),
+            recommendation=(
+                "Make the pitch loop stronger before flying again: "
+                + "; ".join([*fix, "raise PTCH_RATE_FF and PTCH_RATE_P"])
+                + ". Also check the centre of gravity and the elevator linkage: a plane that needs a lot of elevator to "
+                "hold its nose shows the same picture."
+            ),
+            time_start_s=t0,
+            time_end_s=t1,
+            message_types=types,
+            samples=samples,
+        )
+    ]
+
+
+def _autotune_pitch_cut(log: FlightLog, t0: float) -> tuple[float, float] | None:
+    """(first, current) pitch P gain when AUTOTUNE, running at ``t0``, had cut it to AUTOTUNE_CUT_MAX or less."""
+    if not {"Axis", "P"} <= set(log.fields("ATRP")):
+        return None
+    times, (axis, gain) = log.series_many("ATRP", ["Axis", "P"])
+    pitch = (axis == 1) & (times <= t0)
+    times, gain = times[pitch], gain[pitch]
+    if not times.size or t0 - times[-1] > AUTOTUNE_LOG_GAP_S or gain[-1] > AUTOTUNE_CUT_MAX * gain[0]:
+        return None
+    return float(gain[0]), float(gain[-1])
