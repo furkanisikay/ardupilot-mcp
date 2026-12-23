@@ -39,11 +39,13 @@ from .consequences import (
     link_rejections_to_turned_external_nav,
     link_rejections_to_vibration,
     link_rejections_to_vibration_trigger,
+    link_thrust_loss_to_oscillation,
     link_thrust_loss_to_underpowered,
     link_to_running_cause,
     link_velocity_rejections_to_gps_loss,
     link_velocity_rejections_to_late_vz,
     note_oscillation_on_power_loss,
+    recovered_loss_first,
     survived_faults_last,
 )
 from .dedupe import merge_duplicates
@@ -128,6 +130,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_yaw_imbalance(findings)
     # A thrust-loss finding on a copter that hovers high in its throttle range names that.
     findings = link_thrust_loss_to_underpowered(findings)
+    # One that named motor after motor in an oscillating copter names the oscillation.
+    findings = link_thrust_loss_to_oscillation(findings)
     # ESCs that cut out after an oscillating output had been heated by it.
     findings = note_oscillation_on_power_loss(findings)
     # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
@@ -167,6 +171,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings.sort(key=lambda f: _finding_sort_key(f, critical, log.meta.vehicle_kind == "plane"))
     # A navigation fault the vehicle had flown through is not the first suspect for a loss of control.
     findings = survived_faults_last(findings)
+    # Nor are sensor warnings before a loss of attitude the vehicle happened to recover from.
+    findings = recovered_loss_first(findings)
     # A finding another one names as its explanation is listed before it.
     findings = explanations_first(findings)
     incident = None

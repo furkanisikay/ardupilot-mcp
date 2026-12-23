@@ -884,3 +884,48 @@ def test_a_failed_transition_is_a_warning_only_when_the_aircraft_landed_and_was_
     assert run([(0.0, 57.0), (395.0, 437.0)], _att(425.0, 430.0)) == Severity.WARN  # forum log 123223_0
     assert run([(0.0, 57.0)]) == Severity.CRITICAL  # nothing shows how it ended
     assert run([(0.0, 57.0), (395.0, 437.0)], _att(50.0, 55.0)) == Severity.CRITICAL
+
+
+def test_a_thrust_loss_that_names_every_motor_in_an_oscillation_names_it():
+    from ardupilot_mcp.consequences import link_thrust_loss_to_oscillation
+
+    def pair(motors, t=20.0):
+        swing = make_finding(
+            "attitude",
+            Severity.WARN,
+            "Rate controller output oscillates (pitch)",
+            "x",
+            time_start_s=3.0,
+            time_end_s=90.0,
+        )
+        loss = _crit("thrust_loss", "Thrust loss on motor 1, 2, 3, 4", t, 80.0)  # forum log 114942_0
+        loss.evidence.samples["motors_named"] = motors
+        link_thrust_loss_to_oscillation([loss, swing])
+        return loss.explained_by
+
+    assert pair(4.0) == ["Rate controller output oscillates (pitch)"]
+    assert pair(2.0) == []  # two neighbours can be one weak side
+    assert pair(4.0, t=1.0) == []  # it came before the oscillation
+
+
+def test_vibration_before_a_motor_pinned_under_control_is_listed_after_it():
+    from ardupilot_mcp.consequences import survived_faults_last
+
+    shake = _crit("vibration", "Elevated VibeZ vibration", 33.5, 52.6)  # forum log 67291_0
+    motor = _crit("thrust_loss", "Thrust loss on motor 3", 46.1, 54.6)
+    assert survived_faults_last([shake, motor]) == [shake, motor]
+    motor.evidence.samples["peak_err_deg"] = 169.0
+    assert survived_faults_last([shake, motor]) == [motor, shake]
+
+
+def test_an_attitude_loss_it_recovered_from_comes_before_sensor_warnings():
+    from ardupilot_mcp.consequences import recovered_loss_first
+
+    mag = make_finding("ekf", Severity.WARN, "EKF magnetometer variance (SM)", "x", time_start_s=5.0)
+    setting = make_finding("param_audit", Severity.WARN, "A setting", "x", time_start_s=5.0)
+    lost = _att(10.0, 12.0)
+    assert recovered_loss_first([mag, setting, lost]) == [mag, setting, lost]
+    downgrade_recovered_attitude_loss([lost], 12.0)
+    assert recovered_loss_first([mag, setting, lost]) == [setting, lost, mag]
+    lost.explained_by.append(mag.title)
+    assert recovered_loss_first([mag, setting, lost]) == [mag, setting, lost]

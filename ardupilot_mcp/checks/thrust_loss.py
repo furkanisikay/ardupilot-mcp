@@ -376,7 +376,16 @@ class ThrustLossCheck(Check):
                 and e["end"] >= t0 - DETECTION_SLACK_S
             ]
             sig = max(near, key=lambda e: e["duration"]) if near else None
-            return [self._firmware_finding(log, firmware, sig)]
+            # The firmware waits for a level, sinking craft at full throttle. The named motor may have been pinned at
+            # its maximum long before that, while the craft spun or leaned: that is when its thrust went.
+            pinned = [
+                e["run_start"]
+                for e in (self._signature_episodes(log, firmware_gate=False) if t0 is not None else [])
+                if e["motor"] in firmware["motors"]
+                and len(firmware["motors"]) == 1
+                and e["start"] <= t0 <= e["end"] + DETECTION_SLACK_S
+            ]
+            return [self._firmware_finding(log, firmware, sig, min(pinned, default=None))]
         if episodes:
             return [self._signature_finding(max(episodes, key=lambda e: e["duration"]))]
         # Outside the firmware's gates its check cannot fire; the same output pattern on a
@@ -496,7 +505,9 @@ class ThrustLossCheck(Check):
             "boost_s": boost_s,
         }
 
-    def _firmware_finding(self, log: FlightLog, fw: dict, sig: dict | None) -> Finding:
+    def _firmware_finding(
+        self, log: FlightLog, fw: dict, sig: dict | None, pinned: float | None = None
+    ) -> Finding:
         heli = log.meta.vehicle_kind == "heli"
         named = [] if heli else fw["motors"]
         slowing = [s for t in fw["times"] if (s := slowing_descent(log, t)) is not None]
@@ -560,6 +571,16 @@ class ThrustLossCheck(Check):
             )
             samples["signature_motor"] = sig["motor"]
             samples["signature_s"] = round(sig["duration"], 2)
+        if len(named) > 1:
+            samples["motors_named"] = len(named)
+        onset = _onset(fw["start"], sig)
+        if pinned is not None and onset is not None and pinned < onset:
+            explanation += (
+                f" That motor had been driven to its maximum since t={pinned:.1f}s, before the "
+                "firmware's conditions for the message were met."
+            )
+            onset = pinned
+            samples["message_s"] = round(fw["start"], 2)
         return make_finding(
             self.id,
             Severity.WARN if even else Severity.CRITICAL,
@@ -581,7 +602,7 @@ class ThrustLossCheck(Check):
                 "Inspect that motor, its ESC, propeller (cracked, loose, wrong pitch) and wiring, and check the "
                 "craft is not overweight for its motors. Confirm the motor order matches the frame type."
             ),
-            time_start_s=_onset(fw["start"], sig),
+            time_start_s=onset,
             time_end_s=fw["end"],
             message_types=["MSG", "ERR", "MOTB"] + (["RCOU", "CTUN", "ATT"] if sig else []),
             samples=samples,
