@@ -322,3 +322,39 @@ def test_mission_corners_cut_wide_by_a_low_acceleration():
     assert not _titles(
         _corner(50.0, 26.0, radius=15000.0), "WPNAV_ACCEL is low"
     )  # 122250_0: a radius that allows it
+
+
+def _breached(action, mode=10, change=None, disarm=False, kind="ArduPlane", version="V4.2.0", **params):
+    """A fence breach at 20 s in ``mode``, with the mode change to ``change`` that answers it."""
+    n = 600
+    messages = {
+        "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}]
+        + ([{"TimeUS": 20_050_000, "Mode": change, "ModeNum": change}] if change is not None else []),
+        "STAT": build_series(0.0, RATE, isFlying=[1] * n, Armed=[1] * n),
+        "ERR": [
+            {"TimeUS": 20_000_000, "Subsys": 9, "ECode": 4},
+            {"TimeUS": 30_000_000, "Subsys": 9, "ECode": 0},
+        ],
+    }
+    if disarm:
+        messages["ARM"] = [{"TimeUS": 0, "ArmState": 1}, {"TimeUS": 20_100_000, "ArmState": 0}]
+    log = _log(messages, {"FENCE_ACTION": action, **params}, kind=kind, version=version)
+    return _titles(log, "Geofence breached and nothing happened")
+
+
+def test_a_fence_breach_without_a_reaction():
+    [f] = _breached(4.0)  # 79712_2: an action only Copter has
+    assert f.severity == Severity.WARN and f.evidence.samples["breaches"] == 1
+    assert "0, 1, 6, 7" in f.explanation
+    [f] = _breached(1.0)
+    assert "should have changed the mode" in f.explanation
+
+
+def test_a_fence_breach_that_was_answered_or_only_reported():
+    assert _breached(1.0, change=11) == []
+    assert _breached(0.0) == []  # report only
+    assert _breached(1.0, mode=11) == []  # already on its way home
+    assert _breached(1.0, RTL_AUTOLAND=1.0) == []  # a landing sequence goes on
+    assert _breached(1.0, mode=5, change=6, kind="ArduCopter", version="V4.6.3") == []
+    assert _breached(1.0, mode=0, disarm=True, kind="ArduCopter", version="V4.6.3") == []
+    assert len(_breached(1.0, mode=0, kind="ArduCopter", version="V4.6.3")) == 1

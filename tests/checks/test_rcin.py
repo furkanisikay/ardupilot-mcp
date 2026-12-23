@@ -372,7 +372,7 @@ def test_a_switch_to_stabilize_with_the_throttle_down_that_drops_the_copter():
         )  # fmt: skip
         return [(f.severity, f.title) for f in RCInputCheck().run(log)]
 
-    title = "Switched to a manual throttle mode with the throttle stick at zero"
+    title = "Switched to Stabilize or Acro with the throttle stick at zero"
     assert found() == [(Severity.CRITICAL, title)]  # forum log 104106_0
     assert found(fall_to=3.0) == [(Severity.WARN, title)]  # caught in time
     assert found(fall_to=7.0) == []  # it hardly sank
@@ -406,7 +406,7 @@ def test_a_switch_to_stabilize_with_the_throttle_up_that_leaps_off_the_ground():
 
 
 def test_the_manual_throttle_drop_is_not_a_descent_or_an_rc_loss_that_was_over():
-    title = "Switched to a manual throttle mode with the throttle stick at zero"
+    title = "Switched to Stabilize or Acro with the throttle stick at zero"
 
     def found(*, sink=0.0, back_at=None, lost=None, step=False, creeps=False, noise=0.0, low=False, fall=8.0):
         t = [k / 10 for k in range(400)]

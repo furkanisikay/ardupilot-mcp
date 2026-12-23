@@ -65,6 +65,23 @@ YAW_FULL, YAW_FULL_SHARE = 0.95, 0.05
 # ATRP.Axis and the AUTOTUNE_AXES bit of the yaw axis.
 AUTOTUNE_YAW_AXIS, AUTOTUNE_YAW_BIT = 2, 4
 AUTOTUNE_MIN_S = 10.0
+# CIRCLE, AUTO, RTL, LOITER, TAKEOFF, AVOID_ADSB, GUIDED: the autopilot steers, and the sticks add to it (Plane::stabilize_stick_mixing_fbw,
+# Attitude.cpp, and Plane::read_radio, radio.cpp, 3.7.1 to 4.6.3).
+STEERS_ITSELF = {1, 10, 11, 12, 13, 14, 15}
+FENCE_BREACHED = 10  # ModeReason::FENCE_BREACHED: no stick acts while the fence brings the plane back (Plane::fence_stickmixing)
+STICK_MIXING_OFF = {0, 3}  # NONE, VTOL_YAW
+# Design choice: ten seconds in the air (faster than AUTO_MIN_SPEED, so not taxiing) show how the sticks are left.
+AUTO_MIN_S, AUTO_MIN_SPEED = 10.0, 5.0
+# Design choice: the stick stood above the middle for this share of the automatic flight and asked for this share of the headroom.
+# Nine of 239 forum planes do that, none of them a fault-free flight; four fault-free ones push the stick up for a part of it.
+NUDGE_SHARE, NUDGE_MIN = 0.9, 0.2
+# Plane::throttle_watt_limiter (servos.cpp, 4.0 to 4.6.3) takes the throttle back while the battery gives more than BATT_WATT_MAX, down to
+# 25%. Design choice: slower than AIRSPEED_MIN with the battery within POWER_NEAR of that limit and the throttle this far below THR_MAX, as
+# long as the full-throttle rule asks for (SLOW_FULL_THROTTLE_S). Three forum planes set the limit; the other two pass it for 1 to 2 s.
+POWER_NEAR, POWER_CUT_PCT, POWER_HELD_S = 0.9, 10.0, 10.0
+# CIRCLE, FBWB, CRUISE, RTL, LOITER, TAKEOFF, AVOID_ADSB, THERMAL: the autopilot sets the throttle for an airspeed (does_auto_throttle, mode.h),
+# so below the minimum it asks for more. A QuadPlane can hover in AUTO and GUIDED too, where a low throttle is meant.
+HOLDS_AIRSPEED, MAY_HOVER = {1, 6, 7, 11, 12, 13, 14, 24}, {10, 15}
 
 
 def plane_settings(log: FlightLog) -> list[Finding]:
@@ -77,10 +94,45 @@ def plane_settings(log: FlightLog) -> list[Finding]:
         *_stall_prevention_holds_bank(log),
         *_no_tilt_yaw(log),
         *_yaw_autotune_idle(log),
+        *_throttle_nudged(log),
+        *_power_limit_holds_throttle(log),
     ]
 
 
-def _since(log: FlightLog, release: tuple[int, int]) -> bool:
+def stick_channel(log: FlightLog, map_param: str, default: int) -> tuple[int, float, float, float]:
+    """(channel, RCn_MIN, RCn_MAX, RCn_DZ) of a plane's stick."""
+    n = int(log.params.get(map_param, default))
+    low, high = log.params.get(f"RC{n}_MIN", 1100.0), log.params.get(f"RC{n}_MAX", 1900.0)
+    return n, low, high, log.params.get(f"RC{n}_DZ", 30.0)
+
+
+def sticks_act(log: FlightLog, times: np.ndarray) -> np.ndarray:
+    """Where a plane flies on its wing in a mode that steers itself and the firmware still takes the sticks."""
+    from .attitude import _held, vtol_motors_on
+
+    # No stick acts without a valid radio signal: THR_FS_VALUE marks a lost one.
+    n, low, high, dz = stick_channel(log, "RCMAP_THROTTLE", 3)
+    throttle = _held(log, "RCIN", f"C{n}", times)
+    link = (throttle >= low - dz) & (throttle <= high + dz)
+    if log.params.get("THR_FAILSAFE", 1):
+        link &= throttle >= log.params.get("THR_FS_VALUE", 950.0)
+    changes = sorted((float(r["timestamp"]), r.get("Rsn")) for r in log.get("MODE") if "timestamp" in r)
+    fenced = np.zeros(times.shape, dtype=bool)
+    for k, (start, reason) in enumerate(changes):
+        if reason == FENCE_BREACHED:
+            fenced |= (times >= start) & (times < (changes[k + 1][0] if k + 1 < len(changes) else np.inf))
+    ground = _held(log, "GPS", "Spd", times, min(log.instances("GPS"), default=None))
+    return (
+        _flying(log, times)
+        & log.mode_mask(times, STEERS_ITSELF)
+        & ~vtol_motors_on(log, times)
+        & ~(ground < AUTO_MIN_SPEED)
+        & link
+        & ~fenced
+    )
+
+
+def since(log: FlightLog, release: tuple[int, int]) -> bool:
     """Whether the log's firmware is known to be ``release`` or later."""
     version = re.search(r"(\d+)\.(\d+)\.", log.meta.firmware_version or "")
     return version is not None and (int(version[1]), int(version[2])) >= release
@@ -206,7 +258,7 @@ def _transition_decel_too_high(log: FlightLog) -> list[Finding]:
     v = _held(log, "GPS", "Spd", t, receiver)
     fix = _held(log, "GPS", "Status", t, receiver)
     seen = np.flatnonzero(~(fix < 3))  # without a 3D fix the distance and the speed are guesses
-    lead = BRAKE_LEAD_S if _since(log, BRAKE_LEAD_FROM) else 0.0
+    lead = BRAKE_LEAD_S if since(log, BRAKE_LEAD_FROM) else 0.0
     for run in np.split(seen, np.flatnonzero(np.diff(t[seen]) > QPOS_GAP_S) + 1):
         s, d, speed = state[run], dist[run], v[run]
         braking = np.flatnonzero((s >= QPOS_AIRBRAKE) & (s <= QPOS_POSITION2))
@@ -320,7 +372,7 @@ def _stall_prevention_holds_bank(log: FlightLog) -> list[Finding]:
     p = log.params
     name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
     vmin = p.get(name, 0.0)
-    if _since(log, STALL_SPEED_FROM) and p.get("AIRSPEED_STALL", 0.0) > 0:
+    if since(log, STALL_SPEED_FROM) and p.get("AIRSPEED_STALL", 0.0) > 0:
         name, vmin = "AIRSPEED_STALL", p["AIRSPEED_STALL"]
     if not p.get("STALL_PREVENTION") or vmin <= 0:
         return []
@@ -428,7 +480,7 @@ def _no_tilt_yaw(log: FlightLog) -> list[Finding]:
     tilts = p.get("Q_ENABLE") and p.get("Q_TILT_ENABLE", 1) and p.get("Q_TILT_MASK")
     if not tilts or p.get("Q_TILT_TYPE") != TILT_VECTORED_YAW or p.get("Q_TILT_YAW_ANGLE") != 0:
         return []
-    if not _since(log, TILT_YAW_ONLY_FROM):
+    if not since(log, TILT_YAW_ONLY_FROM):
         return []
     t, out = log.series("RATE", "YOut")
     hover = _flying(log, t) & log.mode_mask(t, PLANE_Q_MODES)
@@ -481,3 +533,113 @@ def _yaw_autotune_idle(log: FlightLog) -> list[Finding]:
             samples={"ACRO_YAW_RATE": 0.0, "YAW_RATE_ENABLE": 1.0},
         )
     ]
+
+
+def _throttle_nudged(log: FlightLog) -> list[Finding]:
+    """Plane: the throttle stick stood above the middle all through the automatic flight and made it faster."""
+    p = log.params
+    n, low, high, dz = stick_channel(log, "RCMAP_THROTTLE", 3)
+    t, pwm = log.series("RCIN", f"C{n}")
+    if not p.get("THROTTLE_NUDGE") or not t.size or high - low <= dz:
+        return []
+    on = sticks_act(log, t)
+    step = np.minimum(np.diff(t, append=t[-1:]), 1.0)
+    if float(step[on].sum()) < AUTO_MIN_S:
+        return []
+    if p.get(f"RC{n}_REVERSED", 0) or p.get(f"RC{n}_REV", 1) == -1:
+        pwm = low + high - pwm
+    # RC_Channel::pwm_to_range_dz, then Plane::read_radio: (control_in - 50) x 0.02 of the headroom.
+    nudge = np.clip(2.0 * (pwm - low - dz) / (high - low - dz) - 1.0, 0.0, 1.0)[on]
+    if float(np.mean(nudge >= NUDGE_MIN)) < NUDGE_SHARE:
+        return []
+    typical = float(np.median(nudge))
+    cruise_name = log.param_name("AIRSPEED_CRUISE", "TRIM_ARSPD_CM")
+    max_name = log.param_name("AIRSPEED_MAX", "ARSPD_FBW_MAX")
+    cruise = p.get(cruise_name, 0.0) / (100.0 if cruise_name == "TRIM_ARSPD_CM" else 1.0)
+    sensed = p.get("ARSPD_USE") == 1 and p.get("ARSPD_TYPE", 1) > 0
+    if sensed:
+        extra = max((p.get(max_name, 0.0) - cruise) * typical, 0.0)
+        effect = f"about {extra:.1f} m/s on top of {cruise_name} ({cruise:.0f} m/s)"
+    else:
+        extra = max((p.get("THR_MAX", 100.0) - p.get("TRIM_THROTTLE", 45.0)) * typical, 0.0)
+        effect = (
+            f"about {extra:.0f} points of throttle on top of TRIM_THROTTLE, as no airspeed sensor is in use"
+        )
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.INFO,
+            "Throttle stick above the middle sped up the whole automatic flight (THROTTLE_NUDGE)",
+            f"In the modes that steer themselves the throttle stick stood at {50 + typical * 50:.0f}% (RCIN), and with THROTTLE_NUDGE on, "
+            f"every step above 50% makes the plane fly faster than set: here {effect}. "
+            "When the radio link drops, the addition drops with it.",
+            recommendation="Leave the throttle stick at or below the middle in the automatic modes, or set THROTTLE_NUDGE to 0, and set the "
+            f"speed you want with {cruise_name} and TRIM_THROTTLE. Ignore this if the higher speed was meant.",
+            time_start_s=float(t[on][0]),
+            time_end_s=float(t[on][-1]),
+            message_types=["RCIN", "MODE", "PARM"],
+            samples={
+                "nudge": round(typical, 2),
+                "added_airspeed_ms" if sensed else "added_throttle_points": round(extra, 1),
+                "automatic_s": round(float(step[on].sum()), 1),
+            },
+        )
+    ]
+
+
+def _power_limit_holds_throttle(log: FlightLog) -> list[Finding]:
+    """Plane: BATTn_WATT_MAX kept the forward throttle down while the plane was slower than its minimum."""
+    from .attitude import _held
+
+    p = log.params
+    vmin_name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    vmin, thr_max = p.get(vmin_name, 0.0), p.get("THR_MAX", 100.0)
+    t = log.times("CTUN")
+    field = "ThO" if "ThO" in log.fields("CTUN") else "ThrOut"
+    asks = log.mode_mask(t, HOLDS_AIRSPEED | (set() if p.get("Q_ENABLE") else MAY_HOVER))
+    for n in log.instances("BAT") or [0]:
+        name = f"BATT{n + 1 if n else ''}_WATT_MAX"
+        limit = p.get(name, 0.0)
+        if limit <= 0 or not t.size:
+            continue
+        throttle = _held(log, "CTUN", field, t)
+        instance = n if log.instances("BAT") else None
+        power = _held(log, "BAT", "Volt", t, instance) * _held(log, "BAT", "Curr", t, instance)
+        held = (
+            _flying(log, t)
+            & asks
+            & (_airspeed(log, t) < vmin)
+            & (power >= POWER_NEAR * limit)
+            & (throttle > 0)
+            & (throttle <= thr_max - POWER_CUT_PCT)
+        )
+        runs = _runs(t, held, 1.0)
+        if not runs or t[runs[0][-1]] - t[runs[0][0]] < POWER_HELD_S:
+            continue
+        run = runs[0]
+        seconds, speed = float(t[run[-1]] - t[run[0]]), float(np.median(_airspeed(log, t)[run]))
+        cut, drawn = float(np.median(throttle[run])), float(np.median(power[run]))
+        return [
+            make_finding(
+                CHECK_ID,
+                Severity.WARN,
+                f"Battery power limit held the forward throttle at {cut:.0f}%: {name}",
+                f"For {seconds:.0f} s the plane flew at {speed:.1f} m/s, below {vmin_name} ({vmin:.0f} m/s), in a mode that sets the "
+                f"throttle itself, and the forward throttle still stood at {cut:.0f}% although THR_MAX is {thr_max:.0f}% (CTUN). The battery gave {drawn:.0f} W (BAT) and {name} is "
+                f"{limit:.0f} W: above that limit ArduPlane takes the forward throttle back, down to 25%. On a QuadPlane the lift motors' "
+                "power counts too, so a transition may leave nothing for the forward motor and never end.",
+                recommendation=f"Raise {name} above what lift and forward motors draw together, if battery, wiring and ESCs carry it, or set it "
+                "to 0 to switch the limit off.",
+                time_start_s=float(t[run[0]]),
+                time_end_s=float(t[run[-1]]),
+                message_types=["CTUN", "BAT", "PARM"],
+                samples={
+                    name: limit,
+                    "battery_w": round(drawn),
+                    "throttle_pct": round(cut, 1),
+                    "held_s": round(seconds, 1),
+                    "median_airspeed": round(speed, 1),
+                },
+            )
+        ]
+    return []

@@ -14,6 +14,7 @@ import numpy as np
 from ..flight_log import ONESHOT125_DIVIDER, ONESHOT125_MAX, FlightLog
 from ..model import Finding, Severity
 from ..param_meta import ParamCatalog, catalog_for, oldest_catalog
+from .plane_settings import since
 from .util import make_finding, wrap_180
 
 CHECK_ID = "param_audit"
@@ -52,6 +53,11 @@ CLIMB_RATE_MODES = {2, 5, 13, 16, 22}  # ALT_HOLD, LOITER, SPORT, POSHOLD, FLOWH
 ASKED_CLIMB_MS, STOPPED_S, STOPPED_M, CEILING_NEAR_M = 0.5, 5.0, 1.0, 2.0
 CEILING_ALOFT_M = 2.0
 FENCE_TYPE_ALT_MAX = 1
+# A breach changes the mode at once unless the vehicle is already on its way back (fence_check in fence.cpp, Copter-4.6.3, Plane-4.2.0
+# and 4.6.3): RTL, SMART_RTL, LAND, BRAKE, AUTO_RTL; RTL, GUIDED, QLAND, QRTL, AUTOLAND. Design choice: "at once" is this many seconds.
+FENCE_RETURNS = {"copter": {6, 9, 17, 21, 27}, "heli": {6, 9, 17, 21, 27}, "plane": {11, 15, 20, 21, 26}}
+PLANE_AUTO, FENCE_REACTS_S = 10, 3.0
+ERR_FAILSAFE_FENCE = 9  # LogErrorSubsystem::FAILSAFE_FENCE
 AVOID_AT_FENCE = 1
 FLOW_RANGE_SHARE, FLOW_RANGE_MARGIN_M = 0.7, 1.0
 GPS_TYPE_NONE = 3  # EK2_GPS_TYPE, EK3_GPS_TYPE before 4.1: no GPS, use optical flow
@@ -185,6 +191,69 @@ def far_outside_range(log: FlightLog, reported: str = "") -> list[Finding]:
             "it, or keep it if you set it on purpose.",
             message_types=["PARM"],
             samples={f[1].lower(): f[2] for f in top},
+        )
+    ]
+
+
+def fence_ignored(log: FlightLog) -> list[Finding]:
+    """The geofence was breached in flight and the vehicle flew on in the same mode, although FENCE_ACTION is not "report only"."""
+    kind = log.meta.vehicle_kind
+    action = log.params.get("FENCE_ACTION", 0.0)
+    if kind not in FENCE_RETURNS or not action:
+        return []
+    landing = kind == "plane" and action == 1 and log.params.get("RTL_AUTOLAND") in (1, 2)
+    changes = [float(r["timestamp"]) for r in log.get("MODE") if "timestamp" in r]
+    changes += [end for _, end in log.armed_intervals()]  # with the stick at zero Copter disarms instead
+    breaches = np.array(
+        [
+            float(r["timestamp"])
+            for r in log.get("ERR")
+            if r.get("Subsys") == ERR_FAILSAFE_FENCE and r.get("ECode") and "timestamp" in r
+        ]
+    )
+    if not breaches.size:
+        return []
+    on_its_way = FENCE_RETURNS[kind] | (
+        {PLANE_AUTO} if landing else set()
+    )  # that lets a landing sequence go on
+    flying = log.flying_mask(breaches)
+    ignored = [
+        float(t)
+        for t, up, busy in zip(
+            breaches,
+            breaches >= 0 if flying is None else flying,
+            log.mode_mask(breaches, on_its_way),
+            strict=True,
+        )
+        if up and not busy and not any(t - FENCE_REACTS_S <= c <= t + FENCE_REACTS_S for c in changes)
+    ]
+    if not ignored:
+        return []
+    # Copter treats a value it does not know as RTL; Plane does nothing with it, and has had these numbers since 4.1 (fence_check).
+    catalog = catalog_for(log.meta.firmware_version, kind) if kind == "plane" and since(log, (4, 1)) else None
+    listed = catalog.doc("FENCE_ACTION") if catalog else None
+    values = (listed.values if listed else None) or []
+    unknown = bool(values) and action not in values
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.WARN,
+            f"Geofence breached and nothing happened: FENCE_ACTION is {action:.0f}",
+            f"The fence was breached {len(ignored)} time(s) in flight, first at {ignored[0]:.0f} s (ERR FAILSAFE_FENCE), and the vehicle flew "
+            f"on in the mode it was in. FENCE_ACTION decides what a breach does, and it is {action:.0f}"
+            + (
+                f", which this firmware does not know: it lists {', '.join(f'{v:g}' for v in values)}, and a value it does not "
+                "know does nothing."
+                if unknown
+                else ", so it should have changed the mode."
+            ),
+            recommendation="Set FENCE_ACTION to an action the parameter reference of this vehicle and version lists; the numbers differ "
+            "between Copter and Plane. Then test the fence with room to spare."
+            if unknown
+            else "Look for a refused mode change at that time in the messages, and test the fence again with room to spare.",
+            time_start_s=ignored[0],
+            message_types=["ERR", "MODE", "PARM"],
+            samples={"FENCE_ACTION": action, "breaches": len(ignored)},
         )
     ]
 

@@ -27,6 +27,7 @@ from .limits import (
     attitude_lost_at_zero_throttle,
     climb_stopped_at_ceiling,
     far_outside_range,
+    fence_ignored,
     half_a_servo_pair,
     precision_landing_given_up,
     slow_input_shaping,
@@ -1025,6 +1026,7 @@ class ParamAuditCheck(Check):
             out.extend(attitude_lost_at_zero_throttle(log))
         if log.meta.vehicle_kind == "plane":
             out.extend(half_a_servo_pair(log))
+        out.extend(fence_ignored(log))
         told = [f.title + (f.explanation if f.severity is Severity.CRITICAL else "") for f in out]
         out.extend(far_outside_range(log, " ".join(told)))
         return out

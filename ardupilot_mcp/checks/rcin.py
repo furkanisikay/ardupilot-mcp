@@ -100,7 +100,7 @@ DROP_STICK, DROP_HEIGHT_M, DROP_WITHIN_S, DROP_GROUND_M = 0.05, 3.0, 4.0, 2.0
 DROP_FALL_MS = 3.0  # over half a second; a slower one is a descent
 DROP_HELD_S, DROP_RAISED = 0.5, 0.3  # past DROP_RAISED sooner than this the stick was on its way up
 STICK_TO_MOTOR_MODES = {0, 1}
-DROP_TITLE = "Switched to a manual throttle mode with the throttle stick at zero"
+DROP_TITLE = "Switched to Stabilize or Acro with the throttle stick at zero"
 # The other way round: a copter that stands on the ground at idle in a mode that lands or holds the height, and is switched to
 # Stabilize or Acro with the stick up. Copter::set_mode refuses that ("throttle too high": stick above half the hover throttle,
 # Copter::get_non_takeoff_throttle) to keep it from leaping off the ground, but only once ap.land_complete is set, so not in the
@@ -110,7 +110,7 @@ DROP_TITLE = "Switched to a manual throttle mode with the throttle stick at zero
 LEAP_IDLE, LEAP_STILL_MS, LEAP_CLIMB_MS = 0.05, 0.5, 2.0
 LEAP_BEFORE_S, LEAP_THROTTLE_S, LEAP_WITHIN_S = 0.5, 0.6, 1.5
 HOVER_DEFAULT = 0.35  # AP_MOTORS_THST_HOVER_DEFAULT (AP_MotorsMulticopter.h)
-LEAP_TITLE = "Leapt off the ground: switched to a manual throttle mode with the throttle stick up"
+LEAP_TITLE = "Leapt off the ground: switched to Stabilize or Acro with the throttle stick up"
 RECOVERED_TXT = (
     f" The link came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after the last loss, "
     "so the loss did not end the flight."
