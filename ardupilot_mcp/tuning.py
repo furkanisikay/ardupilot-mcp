@@ -101,6 +101,8 @@ def _analyze_pid(log: FlightLog, findings: list[Finding]) -> list[TuningRecommen
     if not log.has("ATT") or kind not in _PID_FAMILIES:
         return []
     out: list[TuningRecommendation] = []
+    from .checks.attitude import GUST_MAX_DEG, AttitudeTrackingCheck
+
     roll_fam, pitch_fam = _PID_FAMILIES[kind]
     until = _loss_start(findings) - PID_LOSS_MARGIN_S
     too_much = next((f.title for f in findings if any(k in f.title.lower() for k in _TOO_MUCH_GAIN)), None)
@@ -119,11 +121,13 @@ def _analyze_pid(log: FlightLog, findings: list[Finding]) -> list[TuningRecommen
         if keep is None:
             keep = np.ones(t_act.shape, dtype=bool)
         keep &= t_act < until
-        if kind == "plane":
-            # No attitude target in these modes (see checks/attitude.py).
-            from .checks.attitude import PLANE_NO_TARGET_MODES
-
-            keep &= ~log.mode_mask(t_act, PLANE_NO_TARGET_MODES)
+        # Only what the attitude check judges too (no target in some Plane modes, a QuadPlane still
+        # standing, stopped motors), and nothing from a tumble on, whatever the diagnosis called it.
+        size = np.abs(err)
+        keep &= (size == 0.0) | (AttitudeTrackingCheck()._in_flight(log, t_act, size) > 0.0)
+        tumbled = t_act[keep & (size > GUST_MAX_DEG)]
+        if tumbled.size:
+            keep &= t_act < tumbled[0] - PID_LOSS_MARGIN_S
         err = err[keep]
         t_kept = t_act[keep]
         n = int(err.size)  # the samples the RMS is computed over, not the whole log

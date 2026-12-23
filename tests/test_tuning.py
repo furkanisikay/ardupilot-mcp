@@ -267,6 +267,20 @@ def test_the_crash_itself_is_not_poor_tuning():
         Pitch=[0.0] * n,
     )
     log = make_flight_log({"ATT": att})
+    assert not analyze_tuning(log, area="pid")  # past 90 deg it is a tumble even with no finding to say so
+
+
+def test_pid_advice_stops_before_the_first_loss_of_control():
+    n, lost = 1100, 100
+    att = build_series(
+        0.0,
+        50.0,
+        DesRoll=[0.0] * n,
+        Roll=[0.5] * (n - lost) + [60.0] * lost,
+        DesPitch=[0.0] * n,
+        Pitch=[0.0] * n,
+    )
+    log = make_flight_log({"ATT": att})
     assert analyze_tuning(log, area="pid")
     assert not analyze_tuning(log, "pid", [_finding("attitude", "Attitude tracking failure (roll)", 20.0)])
 
