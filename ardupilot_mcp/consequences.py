@@ -662,8 +662,8 @@ def link_compass_rejection_to_wrong_heading(findings: list[Finding]) -> list[Fin
             continue
         f.explained_by.append(heading.title)
         f.explanation += (
-            " The GPS shows, without the compass, that the heading was wrong in this flight (see that finding), so the "
-            "compass reading or its calibration is at fault, not the EKF's limits."
+            " The GPS velocity, which knows nothing of the compass, also shows a wrong heading in this flight (see that "
+            "finding): look at the compass and its calibration first, unless a line or tether pulled on the craft."
         )
     return findings
 
