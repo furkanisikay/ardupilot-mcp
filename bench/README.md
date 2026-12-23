@@ -78,9 +78,11 @@ only then did it join the benchmark. These rows are never re-measured.
 | 28 forum flights, December 2026 | `c6a696d` | 13 / 27 | 17 / 27 | 13 / 28 | 16 / 28 | 12 |
 | 45 forum flights, December 2026 | `bd2c9ac` | 16 / 39 | 21 / 39 | 10 / 38 | 14 / 38 | 27 |
 | 76 forum flights, 7 of them without a fault, December 2026 | `1219314` | 23 / 67 | 41 / 67 | 17 / 69 | 28 / 69 | 34 |
+| 72 forum flights, 9 of them without a fault, December 2026 | `8c0be72` | 20 / 63 | 29 / 63 | 13 / 62 | 24 / 62 | 18 |
 
-Of the last batch, 21 labels are weak (a guess in the thread, or one its owner doubted). Those flights did not join the benchmark; the 55
-others score 17 / 49, 31 / 49, 14 / 51, 22 / 51 and 18 false criticals.
+Of the 76 flights, 21 labels are weak (a guess in the thread, or one its owner doubted). Those flights did not join the benchmark; the 55
+others score 17 / 49, 31 / 49, 14 / 51, 22 / 51 and 18 false criticals. Of the 72 flights, 16 labels are weak and stay out too; the 56 others score
+18 / 49, 23 / 49, 10 / 48, 18 / 48 and 12 false criticals.
 
 Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
 
