@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude`: **an axis that oscillates by itself**, on copters, helicopters and QuadPlanes in hover, is found from its body rate: one
+  frequency neither target asks for, with the controller's output swinging along. The finding names the gain whose term makes
+  most of that output (forum logs 134167, 143932). Planes in forward flight are judged on their own controller and gains (73403).
+- `attitude`: **a heading that swings around a still target** names the yaw gain and acceleration limit (122473), and **a lean target
+  shaken by the velocity loop** names PSC_VELXY_D or PSC_NE_VEL_D (126920).
+- `attitude`: the throttle oscillation in altitude-holding modes is measured **against the hover throttle**, so it is found on strong
+  copters that hover low, and within seconds when it is violent (133017, 131743).
+- `attitude`: a loss of attitude on an axis whose output was oscillating until that moment **names the oscillation as its
+  explanation**, unless a motor, supply, EKF or vibration fault came first (131743, 132485).
 - `calibration` (QuadPlane): **the nose rises faster and faster against full down elevator** with the lift motors off (CRITICAL): a
   reversed elevator or a centre of gravity too far back. An attitude loss names it (forum logs 31535, 65883).
 - `motors`: an output imbalance between the two diagonals of a quad is reported as **a yaw torque, not a matter of balance**, and

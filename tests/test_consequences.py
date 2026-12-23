@@ -10,6 +10,7 @@ from ardupilot_mcp.consequences import (
     downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
     downgrade_transition_flown_home,
+    link_attitude_loss_to_oscillation,
     link_attitude_loss_to_thrust_loss,
     link_faults_to_stopped_unit,
     link_to_running_cause,
@@ -937,3 +938,26 @@ def test_an_attitude_loss_it_recovered_from_comes_before_sensor_warnings():
     assert recovered_loss_first([mag, setting, lost]) == [setting, lost, mag]
     lost.explained_by.append(mag.title)
     assert recovered_loss_first([mag, setting, lost]) == [mag, setting, lost]
+
+
+def test_an_attitude_loss_names_the_oscillation_that_ran_until_then():
+    # Forum logs 131743_0 and 132485_0: the outputs oscillated from take-off until the copter rolled over.
+    def run(*others, still=1.0, title="Attitude tracking failure (roll)"):
+        noise = make_finding(
+            "attitude",
+            Severity.WARN,
+            "Rate controller output oscillates (roll)",
+            "x",
+            time_start_s=5.0,
+            samples={"oscillating_at_loss": still} if still else {},
+        )
+        loss = _crit("attitude", title, 100.0, 103.0)
+        link_attitude_loss_to_oscillation([noise, loss, *others])
+        return loss.explained_by
+
+    assert run() == ["Rate controller output oscillates (roll)"]
+    assert run(_crit("vibration", "Accelerometer clipping (IMU0)", 101.0, 102.0)) != []  # the crash itself
+    assert run(_crit("vibration", "Accelerometer clipping (IMU0)", 20.0, 102.0)) == []
+    assert run(_crit("thrust_loss", "Thrust loss on motor 1", 99.0, 102.0)) == []
+    assert run(still=0.0) == []
+    assert run(title="Attitude tracking failure (roll) as motor 3 lost thrust") == []

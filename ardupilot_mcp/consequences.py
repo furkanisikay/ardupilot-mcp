@@ -21,7 +21,7 @@ oscillation crosses zero every swing).
 
 from __future__ import annotations
 
-from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE, STALL_TITLE
+from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE, OSC_AT_LOSS, STALL_TITLE
 from .checks.calibration import (
     COLLECTIVE_REVERSED_TITLE,
     NOSE_RISES_TITLE,
@@ -878,6 +878,42 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
             " The copter hovers near the top of its throttle range (see the underpowered finding), so "
             "running out of thrust is expected from its weight before any motor fault; fix that first."
         )
+    return findings
+
+
+def link_attitude_loss_to_oscillation(findings: list[Finding]) -> list[Finding]:
+    """The first attitude CRITICAL names an oscillation that had run through the flight and still ran as it began.
+
+    Not when anything else critical (a motor, the supply, the EKF, vibration) had started by then or already explains the
+    loss: a failed motor on an oscillating craft is still a failed motor.
+    """
+    losses = [
+        f
+        for f in findings
+        if f.check_id == "attitude"
+        and f.severity == Severity.CRITICAL
+        and f.evidence.time_start_s is not None
+    ]
+    swings = [f for f in findings if f.evidence.samples.get(OSC_AT_LOSS)]
+    if not losses or not swings:
+        return findings
+    first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
+    t = first.evidence.time_start_s or 0.0
+    other = any(
+        f.severity == Severity.CRITICAL
+        and f.check_id not in ("attitude", "firmware", "events")
+        and (f.evidence.time_start_s is None or f.evidence.time_start_s <= t)
+        for f in findings
+    )
+    if first.explained_by or other or "lost thrust" in first.title:
+        return findings
+    first.explained_by = [f.title for f in swings]
+    first.explanation += (
+        " The controller's output had been oscillating through the flight and still was when the attitude went (see that "
+        "finding), and no motor, supply or sensor fault came first: an oscillating loop has no margin left to catch an "
+        "upset, so quiet it before looking for anything else."
+    )
+    first.recommendation = f"Quiet the oscillation first (see that finding). {first.recommendation}"
     return findings
 
 
