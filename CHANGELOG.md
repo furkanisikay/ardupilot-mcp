@@ -47,6 +47,12 @@ All notable changes to this project are documented here. The format is based on
   a log that stops in the air like that is critical as a craft that shook, most likely, to pieces (forum log 45544).
 - `sensors` (Copter, heli): **an accelerometer that does not average 1 g along the vertical in flight**, further off than the bias the EKF can
   learn (EK3_ACC_BIAS_LIM, 1 m/s^2): vibration or a failing sensor behind a height that runs away (forum logs 54194, 17916, 94668).
+  When the EKF flew on that IMU the finding opens the warnings and explains the height and velocity rejections of its core. One that
+  is right at rest is reported by `vibration`, as vibration can shift an average without clipping (forum logs 84104, 136738).
+- `compass` (Copter, heli): **a heading that does not fit the way the craft moves**: it leans one way and speeds up another, 30 deg or
+  more apart, with drag and wind taken out (forum logs 119470, 124767, 88482).
+- `firmware`: the note on vibration compensation no longer calls the vibration low when VIBE is zero because the board measures its
+  first IMU only.
 - `config`: **a flight mode channel that also carries a switch function** (FLTMODE_CH or MODE_CH and RCn_OPTION on one channel): each can
   swallow the other's switch movements, and firmware from 4.1 refuses to arm with it. The finding counts the mode positions the switch
   went through when the mode never changed (forum log 134888).

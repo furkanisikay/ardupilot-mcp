@@ -28,6 +28,7 @@ from .consequences import (
     downgrade_voltage_drop_after_loss_of_control,
     explanations_first,
     flown_through_warnings,
+    is_shifted_accelerometer,
     link_attitude_loss_to_control_setup,
     link_attitude_loss_to_missing_tune,
     link_attitude_loss_to_oscillation,
@@ -49,6 +50,7 @@ from .consequences import (
     link_recording_end_to_loss_of_control,
     link_rejections_to_earlier_compass,
     link_rejections_to_gps_height,
+    link_rejections_to_shifted_accelerometer,
     link_rejections_to_turned_external_nav,
     link_rejections_to_vibration,
     link_rejections_to_vibration_trigger,
@@ -120,6 +122,10 @@ def _finding_sort_key(
     # QuadPlane's noisy lift-motor output (labelled as the
     # cause on two of the 8 forum logs that have it, against six of 11 copters), after those that stand on their own; then earliest evidence first.
     t = f.evidence.time_start_s if f.evidence.time_start_s is not None else float("inf")
+    # An accelerometer the EKF flew on that averages wrong upsets the height all flight long: it opens the warnings. On the
+    # eight forum logs with one the label names the vibration, the accelerometer or its calibration.
+    if is_shifted_accelerometer(f):
+        t = float("-inf")
     later = f.check_id == "prearm" or _is_symptom(f) or not critical.isdisjoint(f.explained_by)
     later = later or f.title in flown or (plane and f.title.startswith(NOISE_TITLE))
     return (f.after_impact, -f.severity.rank, later and f.severity != Severity.CRITICAL, t)
@@ -158,6 +164,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_height_rejections_to_barometer(findings)
     # Velocity rejections with a receiver whose vertical velocity comes late are its effect.
     findings = link_velocity_rejections_to_late_vz(findings)
+    # Height and velocity rejections on an accelerometer that averages wrong name it.
+    findings = link_rejections_to_shifted_accelerometer(findings)
     # EKF rejections that begin during critical vibration name it.
     findings = link_rejections_to_vibration(findings)
     # A yaw spin, a failed transition or an in-flight disarm that begins inside the fault behind it names it.

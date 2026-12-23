@@ -55,6 +55,18 @@ INTERFERENCE_TITLE = "Compass interference from motors/current"
 INTERFERENCE_STEP_S, INTERFERENCE_MAX_TURN_RAD, INTERFERENCE_MIN_PAIRS = 1.0, 0.35, 50
 INTERFERENCE_MIN_R2 = 0.5
 MIN_CURRENT_SPAN_A, MIN_THROTTLE_SPAN = 5.0, 0.15
+# Heading against the way the craft really moves. A copter speeds up where it leans, by g * tan(lean) (the same model as
+# AC_PosControl::accel_to_lean_angles), less the drag of its speed through the wind. Over HEADING_WINDOW_S the GPS
+# acceleration is fitted as c * (lean turned by ATT.Yaw) + d * (GPS velocity) + wind, all as north + i * east, and the angle of
+# c is the heading error. Design choices: a window counts when the lean explains HEADING_MIN_R2 of what speed and wind leave,
+# with c between HEADING_GAIN; the finding needs HEADING_SHARE of the windows past HEADING_OFF_DEG, where half of every push
+# goes sideways (firmware refuses to arm when two estimators differ by 20 deg, ATTITUDE_CHECK_THRESH_YAW_RAD, AP_AHRS.cpp,
+# Copter-4.6.3). Of 196 forum copters and helicopters with such a window the median error of a flight is 3 deg on half of
+# them, 13 or less on 90%, and 36 to 104 on the five that fire (88482_0, 116663_1, 119470_0, 124767_0, 139371_0); the next is at 24.
+HEADING_WINDOW_S, HEADING_STEP_S, HEADING_LAG_S, HEADING_MIN_FLOWN_S = 40.0, 0.2, 0.1, 20.0
+HEADING_MIN_R2, HEADING_GAIN, HEADING_SHARE, HEADING_OFF_DEG = 0.6, (0.5, 1.6), 0.5, 30.0
+HEADING_MAX_LEAN_DEG = 35.0
+GRAVITY = 9.80665
 _COMPASS_USE = ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3")
 
 
@@ -66,7 +78,8 @@ class CompassCheck(Check):
     requires = {"MAG"}
     description = (
         "Per-compass field-strength stability from MAG, and the field the motor current adds from MAG + IMU + BAT/CTUN "
-        "(offsets are covered by the calibration check)."
+        "(offsets are covered by the calibration check); on a copter or helicopter also a heading that does not fit the way it "
+        "moves when it leans."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -100,6 +113,8 @@ class CompassCheck(Check):
                 elif f.title.startswith(INTERFERENCE_TITLE):
                     f.explanation += " The heading the EKF takes from this compass swings with the throttle."
                 findings.append(f)
+        if (heading := _heading_error_finding(log)) is not None:
+            findings.append(heading)
         return findings
 
     def _interference_findings(self, log: FlightLog, inst: int = 0) -> list[Finding]:
@@ -250,6 +265,81 @@ class CompassCheck(Check):
                 },
             )
         ]
+
+
+def heading_errors(log: FlightLog) -> list[tuple[float, float]]:
+    """(start, heading error in degrees, positive when the craft really points further clockwise) of each window that tells."""
+    from .attitude import height_over_takeoff
+
+    ta, (roll, pitch, yaw) = log.series_many("ATT", ["Roll", "Pitch", "Yaw"])
+    tg, (status, speed, course) = log.series_many(
+        "GPS", ["Status", "Spd", "GCrs"], min(log.instances("GPS"), default=None)
+    )
+    fix = (status >= 3) & np.isfinite(speed) & np.isfinite(course)
+    tg, speed, course = tg[fix], speed[fix], course[fix]
+    if ta.size < 2 or tg.size < 2 or tg[-1] - tg[0] < HEADING_MIN_FLOWN_S:
+        return []
+    velocity = speed * np.exp(1j * np.radians(course))
+    lean = np.clip(np.radians([roll, pitch]), -1.2, 1.2)
+    push = GRAVITY * (-np.tan(lean[1]) + 1j * np.tan(lean[0])) * np.exp(1j * np.radians(yaw))
+    pushed = np.concatenate([[0.0], np.cumsum((push[1:] + push[:-1]) / 2 * np.diff(ta))])
+    t = np.arange(tg[0] + 1.0, tg[-1] - 1.0, HEADING_STEP_S)
+    flying, height = log.flying_mask(t), height_over_takeoff(log, t)
+    if flying is None:
+        return []
+    use = flying & (np.interp(t, tg[1:], np.diff(tg)) < 0.5)
+    use &= np.degrees(np.hypot(*(np.interp(t, ta, a) for a in lean))) < HEADING_MAX_LEAN_DEG
+    if height is not None:
+        use &= height > 1.5
+    t = t[use]
+    # Both sides are the change over 1 s; the GPS velocity comes HEADING_LAG_S late.
+    gained = np.interp(t + 0.5, tg, velocity) - np.interp(t - 0.5, tg, velocity)
+    due = np.interp(t + 0.5 - HEADING_LAG_S, ta, pushed) - np.interp(t - 0.5 - HEADING_LAG_S, ta, pushed)
+    other = np.column_stack([np.interp(t, tg, velocity), np.ones(t.size)])
+    out = []
+    for start in np.arange(t[0], t[-1], HEADING_WINDOW_S) if t.size else []:
+        w = (t >= start) & (t < start + HEADING_WINDOW_S)
+        if np.count_nonzero(w) * HEADING_STEP_S < HEADING_MIN_FLOWN_S:
+            continue
+        # What speed and wind explain comes out of both sides first; the rest is the plain fit of one on the other.
+        a, b = (y[w] - other[w] @ np.linalg.lstsq(other[w], y[w], rcond=None)[0] for y in (gained, due))
+        aa, bb, ba = (float(np.vdot(a, a).real), float(np.vdot(b, b).real), np.vdot(b, a))
+        if min(aa, bb) <= 0 or abs(ba) ** 2 / (aa * bb) < HEADING_MIN_R2:
+            continue
+        if HEADING_GAIN[0] <= abs(ba) / bb <= HEADING_GAIN[1]:
+            out.append((float(start), float(np.degrees(np.angle(ba)))))
+    return out
+
+
+def _heading_error_finding(log: FlightLog) -> Finding | None:
+    """Copter, heli: leaning one way moves the craft another way, so its heading is wrong."""
+    if log.meta.vehicle_kind not in ("copter", "heli"):
+        return None
+    errors = heading_errors(log)
+    off = [(t, e) for t, e in errors if abs(e) >= HEADING_OFF_DEG]
+    if not off or len(off) < HEADING_SHARE * len(errors):
+        return None
+    worst = max((e for _, e in off), key=abs)
+    typical = float(np.median([abs(e) for _, e in off]))
+    return make_finding(
+        CompassCheck.id,
+        Severity.WARN,
+        f"Heading is about {typical:.0f} deg wrong in flight",
+        f"When the craft leans, it speeds up in a direction {typical:.0f} deg away from the one its heading (ATT.Yaw) gives, in "
+        f"{len(off)} of the {len(errors)} stretches of {HEADING_WINDOW_S:.0f} s that tell (the worst {abs(worst):.0f} deg: it really "
+        f"points further {'clockwise' if worst > 0 else 'counter-clockwise'} than it believes). Measured from the GPS velocity, with "
+        "the drag and a steady wind taken out. With the heading this far off every correction in Loiter, Auto, RTL and Guided "
+        "goes partly sideways, so the craft circles or runs away. A line or tether that pulls on the craft looks the same.",
+        recommendation="Do not fly GPS modes before the heading is right. Compare ATT.Yaw with the real direction on the ground, away "
+        "from metal; check the compass orientation (COMPASS_ORIENT), move the compass away from the battery wires and motors, "
+        "calibrate it again outdoors, and then fly a short leg forward in Stabilize or AltHold first. With a GPS heading "
+        "(EK3_SRC1_YAW 2 or 3) check the antenna positions instead.",
+        # One stretch alone, which a gust or a line can bend, does not lead the report.
+        time_start_s=off[0][0] if len(off) > 1 else None,
+        time_end_s=off[-1][0] + HEADING_WINDOW_S if len(off) > 1 else None,
+        message_types=["ATT", "GPS"],
+        samples={"heading_error_deg": round(worst, 0), "stretches_off": len(off), "stretches": len(errors)},
+    )
 
 
 def _motor_load(log: FlightLog) -> tuple[str, str, np.ndarray, np.ndarray] | None:

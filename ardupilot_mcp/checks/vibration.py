@@ -137,7 +137,7 @@ class VibrationCheck(Check):
     title = "Vibration levels"
     category = "vibration"
     requires = {"VIBE"}
-    description = "Per-axis vibration magnitude and accelerometer clipping from VIBE, and a helicopter collective that swings end to end."
+    description = "Per-axis vibration magnitude and accelerometer clipping from VIBE, an accelerometer whose average vibration shifts, and a helicopter collective that swings end to end."
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
@@ -145,6 +145,10 @@ class VibrationCheck(Check):
         findings.extend(self._clip_findings(log))
         if (swing := _collective_swing_finding(log)) is not None:
             findings.append(swing)
+        from .sensors import accel_shift_finding  # it reads lane_imu from here
+
+        if (shift := accel_shift_finding(log)) is not None and shift.check_id == self.id:
+            findings.append(shift)
         return findings
 
     def _axis_findings(self, log: FlightLog) -> list[Finding]:
@@ -463,6 +467,11 @@ def trigger_note(log: FlightLog, t: float | None) -> str:
     if found is None:
         return ""
     z_peak, xy_peak, clips = found
+    if z_peak == xy_peak == 0.0:  # get_vibration_levels: boards with less memory measure the first IMU only
+        return (
+            " VIBE is zero for the IMU the EKF flew on, because this board measures the vibration of its first IMU only, so "
+            "the log does not say how strongly that one was shaken. Look at its AccZ in the IMU message."
+        )
     # The trigger is the EKF's vertical velocity and position innovations (ekf_check.cpp), so
     # the vertical axis decides; clipping on any axis corrupts the vertical estimate too.
     if z_peak < WARN_MS2 and clips == 0:
