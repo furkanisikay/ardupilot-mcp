@@ -157,6 +157,7 @@ COMPASS_ORIENT = ("COMPASS_ORIENT", "COMPASS_ORIENT2", "COMPASS_ORIENT3")
 FLYBAR_TITLE = "Rate P and D gains too high for a flybar head"
 COLLECTIVE_RANGE_TITLE = "Collective range leaves the swashplate no cyclic travel"
 WEAK_PITCH_TITLE = "Pitch control too weak: elevator barely used"
+WEAK_ROLL_TITLE = "Roll control too weak: slow to turn with aileron travel to spare"
 # AP_MotorsHeli scales the collective from H_COL_MIN..H_COL_MAX onto the servos' 1000-2000 us, adds the
 # cyclic on top and holds the sum inside that travel. H_SW_TYPE (H_SWASH_TYPE up to 3.6) 1 (H1) drives the collective on its own servo.
 SWASH_PWM_MIN, SWASH_PWM_MAX = 1000.0, 2000.0
@@ -171,10 +172,20 @@ H_SW_TYPE_H1 = 1
 # of the benchmark and forum pools ten lose pitch first: -0.07 to 0.17 on 117787_0, 117787_1, 142491_0,
 # 102244_0 and 128317_1 (whose pilot reported an elevator that did not pull the plane out of a dive);
 # 0.40 on 106039_0, which was turning as asked; 0.99 or more on three; the tenth was in a VTOL mode.
-# Roll is not judged: no log shows it, and an ordinary AUTO turn (140451_0) uses 0.30 of the aileron.
+# Pitch is judged over a loss only: in ordinary flight the nose follows the flight path, not the demanded rate alone.
 ELEVATOR_FULL_SCALE = 4500.0
 ELEVATOR_USED_MAX = 0.25
 ELEVATOR_RESPONSE_MAX = 0.5
+# Roll before any loss of it: the controller asks for the angle error over RLL2SRV_TCONST (AP_RollController::get_servo_out),
+# limited to RLL2SRV_RMAX when that is set. Design choice: over ROLL_WEAK_S in which it asked for ROLL_ASKED_DPS or more, at
+# AIRSPEED_MIN or faster and up to an error of ROLL_LOST_DEG, the wing turned at under ELEVATOR_RESPONSE_MAX of that rate (best
+# fit over lags up to ROLL_LAG_S) on under AILERON_USED_MAX of the aileron (median). The median of 62 forum planes is 0.85; the
+# next above the limit is 0.58 (120353_0). A flight that ends in a stall is left out: a stalled wing does not answer either.
+ROLL_ASKED_DPS, ROLL_ASKED_MAX_DPS = 15.0, 60.0
+ROLL_LAG_S, ROLL_STEP_S, ROLL_GAP_S = 0.5, 0.1, 0.3
+ROLL_LOST_DEG = 45.0
+ROLL_WEAK_S = 3.0
+AILERON_USED_MAX = 0.5
 # What held it back is named from the log. AUTOTUNE lowers P and D when the slew limiter trips (Actions
 # LOWER_PD and IDLE_LOWER_PD, AP_AutoTune.cpp) and logs the gains it flies in ATRP, at 25 Hz while it
 # runs. Design choice: it is named when the pitch P is down to half or less of what the session began
@@ -500,6 +511,7 @@ class ParamAuditCheck(Check):
             out.extend(self._airspeed_envelope(log))
             out.extend(self._slow_at_full_throttle(log))
             out.extend(_weak_pitch_control(log))
+            out.extend(_weak_roll_control(log))
             out.extend(_flown_below_airspeed_min(log))
         out.extend(self._dead_integrators(log))
         if log.meta.vehicle_kind == "heli":
@@ -1358,6 +1370,107 @@ def _weak_pitch_control(log: FlightLog) -> list[Finding]:
             time_start_s=t0,
             time_end_s=t1,
             message_types=types,
+            samples=samples,
+        )
+    ]
+
+
+def _weak_roll_control(log: FlightLog) -> list[Finding]:
+    """Plane: in flight the wing turned at under half the roll rate asked for while most of the aileron was never used."""
+    # Imported here: attitude imports this module, and the checks list order follows the imports.
+    from .attitude import (
+        AILERON_FULL_SCALE,
+        PLANE_NO_TARGET_MODES,
+        PLANE_Q_MODES,
+        STALL_TITLE,
+        TCONST_DEFAULT_S,
+        AttitudeTrackingCheck,
+        _held,
+        vtol_motors_on,
+    )
+
+    p = log.params
+    vmin = log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    if not vmin or not log.has_all("ATT", "AETR", "CTUN"):
+        return []
+    times, (des, act) = log.series_many("ATT", ["DesRoll", "Roll"])
+    flying = log.flying_mask(times)
+    if flying is None or times.size < 2:
+        return []
+    err = (des - act + 180.0) % 360.0 - 180.0
+    good = flying & ~vtol_motors_on(log, times)
+    good &= ~log.mode_mask(times, PLANE_NO_TARGET_MODES | PLANE_Q_MODES)
+    good &= _held(log, "CTUN", "As", times) >= vmin
+    lost = times[good & (np.abs(err) > ROLL_LOST_DEG)]
+    if lost.size:
+        good &= times <= lost[0]
+    grid = np.arange(times[0], times[-1], ROLL_STEP_S)
+    i = np.clip(np.searchsorted(times, grid), 1, times.size - 1)
+    good = good[i] & good[i - 1] & (np.diff(times)[i - 1] <= ROLL_GAP_S)
+    limit = p.get("RLL2SRV_RMAX") or ROLL_ASKED_MAX_DPS
+    asked = np.clip(
+        np.interp(grid, times, err) / (p.get("RLL2SRV_TCONST") or TCONST_DEFAULT_S), -limit, limit
+    )
+    if grid.size < 2 or (good & (np.abs(asked) >= ROLL_ASKED_DPS)).sum() * ROLL_STEP_S < ROLL_WEAK_S:
+        return []
+    rate = np.gradient(np.interp(grid, times, np.degrees(np.unwrap(np.radians(act)))), ROLL_STEP_S)
+    share = -np.inf
+    for lag in range(round(ROLL_LAG_S / ROLL_STEP_S) + 1):
+        n = grid.size - lag
+        on = good[:n] & good[lag:] & (np.abs(asked[:n]) >= ROLL_ASKED_DPS)
+        if on.sum() * ROLL_STEP_S >= ROLL_WEAK_S:
+            share = max(
+                share,
+                float(np.dot(asked[:n][on], rate[lag:][on]) / np.dot(asked[:n][on], asked[:n][on])),
+            )
+    on = good & (np.abs(asked) >= ROLL_ASKED_DPS)
+    at, toward = grid[on], np.sign(asked[on])
+    aileron = toward * _held(log, "AETR", "Ail", at) / AILERON_FULL_SCALE
+    used = float(np.nanmedian(aileron)) if np.isfinite(aileron).any() else np.nan
+    # Written so that a missing (NaN) value never passes.
+    if not (-np.inf < share < ELEVATOR_RESPONSE_MAX and used < AILERON_USED_MAX):
+        return []
+    if any(f.title == STALL_TITLE for f in AttitudeTrackingCheck().run(log)):
+        return []
+    speed = float(np.median(_held(log, "CTUN", "As", at)))
+    scale = _held(log, "AETR", "SS", at)
+    scaler = float(np.nanmedian(scale)) if np.isfinite(scale).any() else np.nan
+    samples = {
+        "roll_response": round(share, 2),
+        "aileron_used_toward_target": round(used, 2),
+        "roll_rate_asked_dps": round(float(np.median(np.abs(asked[on]))), 1),
+        "asked_for_s": round(on.sum() * ROLL_STEP_S, 1),
+        "airspeed_mps": round(speed, 1),
+    }
+    why = fix = ""
+    if flew_above_airspeed_max(log) is not None and np.isfinite(scaler):
+        why = (
+            f" The plane flew faster than its airspeed parameters describe, and with SCALING_SPEED = "
+            f"{p.get('SCALING_SPEED', 0.0):.0f} m/s the speed scaler was {scaler:.2f} (AETR.SS): the P and I terms are "
+            f"scaled by its square, {scaler**2:.2f}."
+        )
+        fix = "set SCALING_SPEED and the AIRSPEED parameters to the speeds the plane really flies; "
+        samples["speed_scaler"] = round(scaler, 2)
+    gains = "RLL_RATE_FF and RLL_RATE_P" if "RLL_RATE_P" in p else "RLL2SRV_P"
+    did = f"only {share * 100:.0f}% of that" if share > 0 else "not that way at all"
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            WEAK_ROLL_TITLE + (" (SCALING_SPEED)" if why else ""),
+            f"For {on.sum() * ROLL_STEP_S:.0f} s of flight at about {speed:.0f} m/s, before any loss of roll, the autopilot asked for "
+            f"{samples['roll_rate_asked_dps']:.0f} deg/s of roll (median of ATT.DesRoll - Roll over RLL2SRV_TCONST) and the plane "
+            f"turned at {did}, while the ailerons stood at {used * 100:.0f}% of their travel toward the target (median AETR.Ail). "
+            "The controller had travel to spare, so the roll loop is too weak for this plane or its ailerons do too little."
+            + why,
+            recommendation=(
+                "Before flying again check that the ailerons move the right way and as far as they mechanically can when the "
+                f"autopilot commands them (SERVOn_MIN and SERVOn_MAX, linkages, MIXING_GAIN on elevons). Then {fix}raise {gains}, "
+                "or fly AUTOTUNE with height to spare."
+            ),
+            time_start_s=float(at[0]),
+            time_end_s=float(at[-1]),
+            message_types=["ATT", "AETR", "CTUN"],
             samples=samples,
         )
     ]

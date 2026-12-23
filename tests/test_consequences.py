@@ -580,6 +580,18 @@ def test_a_weak_pitch_loop_is_named_before_the_airspeed_range():
     assert loss.severity == Severity.CRITICAL
 
 
+def test_a_weak_roll_control_is_named_by_a_roll_loss_only():
+    from ardupilot_mcp.checks.param_audit import WEAK_ROLL_TITLE
+    from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
+
+    weak = make_finding("param_audit", Severity.WARN, WEAK_ROLL_TITLE + " (SCALING_SPEED)", "x.")
+    roll, pitch = _att(217.0, 220.0), _att(217.0, 220.0)  # forum log 137589_0
+    roll.title, pitch.title = "Attitude tracking failure (roll)", "Attitude tracking failure (pitch)"
+    link_attitude_loss_to_control_setup([weak, roll])
+    link_attitude_loss_to_control_setup([weak, pitch])
+    assert roll.explained_by == [weak.title] and pitch.explained_by == []
+
+
 def test_an_unexplained_attitude_loss_names_a_missing_tune():
     from ardupilot_mcp.consequences import link_attitude_loss_to_missing_tune
 
