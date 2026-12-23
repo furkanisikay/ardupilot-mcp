@@ -152,6 +152,14 @@ VZ_LAG_MIN_CORR = 0.8  # the best shift must explain the climb rate well
 VZ_LAG_MIN_WINDOWS = 3
 VZ_LAG_WARN_S = 0.3  # every qualifying window shows at least this lag
 
+ALT_RUNAWAY_TITLE = "altitude ran away from the barometer"
+# GPS altitude against the barometer: with a 3D fix, the difference between them moves by this much in
+# this time,
+# for at least LOSS_MIN_DURATION_S, and no other receiver moves with this one (then the barometer is wrong).
+ALT_RUNAWAY_M, ALT_RUNAWAY_WINDOW_S = 40.0, 10.0
+# EKF3 calls the receiver's own speed accuracy bad above this (calcGpsGoodToAlign, m/s).
+SPEED_ACC_BAD = 1.0
+
 
 def _vz_lag_windows(log: FlightLog, inst: int) -> list[tuple[float, float, float, float]]:
     """(start, end, lag s, correlation) of each flight window where GPS.VZ aligns with GPS.Alt.
@@ -274,6 +282,7 @@ class GpsCheck(Check):
                 self._rate_finding(log, inst, label),
                 self._accuracy_finding(log, inst, label),
                 self._vz_lag_finding(log, inst, label),
+                self._altitude_runaway_finding(log, inst, label, receivers),
             ):
                 if extra is not None:
                     findings.append(extra)
@@ -398,6 +407,71 @@ class GpsCheck(Check):
             time_end_s=float(t[bad][-1]) if bad.any() else None,
             message_types=["GPA"],
             samples={"longest_s": round(run, 1), "peak_hacc_m": round(worst, 1), "limit_m": round(limit, 2)},
+        )
+
+    def _altitude_runaway_finding(
+        self, log: FlightLog, inst: int, label: str, receivers: list[int]
+    ) -> Finding | None:
+        """A receiver that still claims a 3D fix while its altitude leaves the barometer's."""
+        tb, baro = log.series("BARO", "Alt", 0 if log.instances("BARO") else None)
+        if tb.size < 20:
+            return None
+
+        def change(i: int) -> tuple[np.ndarray, np.ndarray]:
+            t, (alt, status) = log.series_many("GPS", ["Alt", "Status"], i)
+            t, alt, status = _in_flight(log, t, alt, status)
+            fixed = (status >= FIX_3D) & np.isfinite(alt)
+            t, off = t[fixed], alt[fixed] - np.interp(t[fixed], tb, baro)
+            return t, np.abs(off - off[np.searchsorted(t, t - ALT_RUNAWAY_WINDOW_S)]) if t.size else off
+
+        t, moved = change(inst)
+        if t.size < 20 or longest_run_above(t, moved, ALT_RUNAWAY_M) < LOSS_MIN_DURATION_S:
+            return None
+        k = int(np.argmax(moved > ALT_RUNAWAY_M))
+        for i in receivers:
+            to, mo = change(i) if i != inst else (t[:0], moved[:0])
+            if to.size and np.interp(t[k], to, mo) > ALT_RUNAWAY_M / 2:
+                return None  # two receivers left the barometer together: the barometer is the odd one out
+        ivs = intervals_above(t, moved, ALT_RUNAWAY_M)
+        start = max(float(t[k]) - ALT_RUNAWAY_WINDOW_S, float(t[0]))
+        ta, acc = log.series("GPA", "SAcc", inst if log.instances("GPA") else None)
+        # It began to go wrong when its speed accuracy was last good for a whole second.
+        good = intervals_above(ta[ta <= t[k]], -acc[ta <= t[k]], -SPEED_ACC_BAD, LOSS_MIN_DURATION_S)
+        if good:
+            start = good[-1].end_s
+        fused = log.params.get("EK3_SRC1_POSZ") == 3
+        peak = float(moved.max())
+        return make_finding(
+            self.id,
+            Severity.CRITICAL if fused else Severity.WARN,
+            f"{label} {ALT_RUNAWAY_TITLE}",
+            f"{label} still reported a 3D fix, but within {ALT_RUNAWAY_WINDOW_S:.0f} s its altitude moved up to "
+            f"{peak:.0f} m against the barometer (first past {ALT_RUNAWAY_M:.0f} m at t={t[k]:.1f}s). The aircraft "
+            "cannot have moved for one sensor and not for the other: the receiver's solution was wrong, as with "
+            "jamming, a blocked antenna or a failing receiver. "
+            + (
+                "EK3_SRC1_POSZ is 3 (GPS), so EKF3 took its height from this receiver and any height-controlled mode "
+                "followed the error."
+                if fused
+                else "EKF3 took its height from another source, but GPS velocity and position came from the same solution."
+            ),
+            recommendation=(
+                "Use the barometer (or a rangefinder) as the height source, EK3_SRC1_POSZ = 1, unless an RTK fix is "
+                "guaranteed for the whole flight. "
+                if fused
+                else ""
+            )
+            + "Find what degraded the receiver: check satellite count and GPA accuracy around this time, the antenna "
+            "and its cable, and radio transmitters or jamming near the site.",
+            time_start_s=start,
+            time_end_s=float(ivs[-1].end_s),
+            message_types=["GPS", "BARO"],
+            samples={
+                "max_change_m": round(peak),
+                "threshold_m": ALT_RUNAWAY_M,
+                "window_s": ALT_RUNAWAY_WINDOW_S,
+                "height_source": int(fused),
+            },
         )
 
     def _vz_lag_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:

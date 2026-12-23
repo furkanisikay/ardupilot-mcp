@@ -24,7 +24,7 @@ from __future__ import annotations
 from .checks.attitude import LEAN_CRIT_DEG
 from .checks.calibration import RUDDER_REVERSED_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
-from .checks.gps import LATE_EKF_FOLLOW_S
+from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S
 from .checks.motors import UNDERPOWERED_TITLE
 from .checks.param_audit import COLLECTIVE_RANGE_TITLE, DEAD_INTEGRATOR_TITLE
 from .model import Finding, Severity
@@ -152,6 +152,25 @@ def link_position_rejections_to_late_gps(findings: list[Finding]) -> list[Findin
                 f.explanation += (
                     f" It began while the GPS was delivering late frames ({gps.title.lower()}), and the EKF's "
                     "position rejections followed those frames, so the receiver is the cause to fix first."
+                )
+    return findings
+
+
+def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
+    """EKF CRITICALs that begin while the GPS the EKF takes its height from gives a wrong one name it."""
+    for gps in findings:
+        if ALT_RUNAWAY_TITLE not in gps.title or gps.severity != Severity.CRITICAL:
+            continue
+        g0, g1 = gps.evidence.time_start_s, gps.evidence.time_end_s
+        for f in findings:
+            t = f.evidence.time_start_s
+            if f.check_id != "ekf" or f.severity != Severity.CRITICAL or None in (t, g0, g1):
+                continue
+            if g0 <= t <= g1 and gps.title not in f.explained_by:  # type: ignore[operator]
+                f.explained_by.append(gps.title)
+                f.explanation += (
+                    " It began while the GPS, the EKF's height source, was giving a wrong solution (see the GPS "
+                    "altitude finding): the EKF was rejecting that receiver, so fix the GPS or the height source first."
                 )
     return findings
 

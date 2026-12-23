@@ -20,6 +20,10 @@ All notable changes to this project are documented here. The format is based on
   (WARNING at the end of the 1000-2000 us servo travel, CRITICAL past it). H_COL_MIN or H_COL_MAX
   there takes the servos to their end on collective alone. Forum log 138795 (H_COL_MAX 2100), which
   tipped over at takeoff, now leads with it.
+- `gps`: **a GPS altitude that ran away from the barometer** while the receiver still claimed a 3D
+  fix: 40 m of change between the two within 10 s (WARNING; CRITICAL when EK3_SRC1_POSZ makes the
+  GPS the height source). EKF rejections that begin during it name it. Forum log 141345, where the
+  GPS altitude fell 340 m in 14 s and the barometer 23 m, now leads with it.
 - `ekf` (Copter): **an EKF height that drifts once the motors spin** (WARNING). The vertical
   accelerometer reading shifts on every IMU as the motors start, no vertical-velocity source is
   configured, and the EKF believes the craft is moving while it stands on the ground. Forum logs

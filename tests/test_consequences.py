@@ -105,6 +105,24 @@ def test_a_position_rejection_traced_to_late_gps_frames_is_listed_after_the_gps(
     assert ekf.explained_by == []
 
 
+def test_rejections_during_a_wrong_gps_height_name_the_gps():
+    from ardupilot_mcp.consequences import link_rejections_to_gps_height
+
+    def ekf(t):
+        return make_finding("ekf", Severity.CRITICAL, "EKF velocity variance (SV)", "x.", time_start_s=t)
+
+    def gps(sev):
+        title = "GPS altitude ran away from the barometer"
+        return make_finding("gps", sev, title, "x", time_start_s=252.0, time_end_s=340.0)
+
+    before, during = ekf(200.0), ekf(253.0)
+    link_rejections_to_gps_height([before, during, gps(Severity.CRITICAL)])
+    assert before.explained_by == [] and during.explained_by == ["GPS altitude ran away from the barometer"]
+    during = ekf(253.0)
+    link_rejections_to_gps_height([during, gps(Severity.WARN)])  # the GPS was not the height source
+    assert during.explained_by == []
+
+
 def test_a_velocity_rejection_inside_an_earlier_compass_rejection_names_it():
     from ardupilot_mcp.consequences import link_rejections_to_earlier_compass
 

@@ -546,3 +546,26 @@ def test_one_slow_frame_where_the_log_starts_does_not_make_the_gps_unhealthy():
     assert not _timing_unhealthy(np.array([600.0] + [200.0] * 300)).any()
     # A receiver that really slowed down still fails the average test.
     assert _timing_unhealthy(np.array([200.0] * 50 + [230.0] * 200)).any()
+
+
+def test_a_gps_altitude_that_leaves_the_barometer():
+    # Forum log 141345_0: a 3D fix all along, the altitude falling hundreds of metres in a hover.
+    n = 300
+    alt = [100.0] * 200 + [100.0 - 2.0 * i for i in range(100)]
+
+    def run(second=None, **params):
+        kw = {"Status": [3] * n, "NSats": [12] * n, "HDop": [0.8] * n}
+        gps = build_series(0.0, 5.0, Alt=alt, **kw)
+        if second is not None:
+            gps = interleave_instances("I", {0: gps, 1: build_series(0.0, 5.0, Alt=second, **kw)})
+        baro = build_series(0.0, 5.0, Alt=[20.0] * n)
+        acc = build_series(0.0, 5.0, SAcc=[0.2] * 190 + [2.0] * 110)
+        log = make_flight_log({"GPS": gps, "BARO": baro, "GPA": acc}, params=params)
+        return [f for f in GpsCheck().run(log) if "ran away" in f.title]
+
+    (warn,) = run(EK3_SRC1_POSZ=1.0)
+    assert warn.severity == Severity.WARN
+    (crit,) = run(EK3_SRC1_POSZ=3.0)
+    assert crit.severity == Severity.CRITICAL
+    assert 37.5 < crit.evidence.time_start_s < 38.5  # where its own accuracy went bad
+    assert run(second=alt, EK3_SRC1_POSZ=3.0) == []  # both receivers agree: the barometer is wrong
