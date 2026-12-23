@@ -633,6 +633,8 @@ class FlightLog:
           end of that pause, ``_opening_arm_time``).
         * Such a log may carry no edge at all (the disarm was not reached either). When
           ``LOG_DISARMED`` is 0 the whole log was recorded while armed.
+        * The same goes for a later flight of the log: a second disarm with a takeoff before it
+          (EV AUTO_ARMED or NOT_LANDED) had an arm the logger was not yet running for.
 
         An arm with no matching disarm (crash, truncated log) runs to the end of the log.
         Returns ``[]`` when arming cannot be determined.
@@ -657,7 +659,12 @@ class FlightLog:
         start: float | None = (
             self._opening_arm_time(edges[0][0]) if not edges[0][1] and not complete else None
         )
+        disarmed: float | None = None
         for t, armed in edges:
+            if not armed and start is None and disarmed is not None and not complete:
+                start = self._opening_arm_time(t, disarmed)
+            if not armed:
+                disarmed = t
             if armed and start is None:
                 start = t
             elif not armed and start is not None:
@@ -669,19 +676,23 @@ class FlightLog:
             out.append((start, max(start, last)))
         return out
 
-    def _opening_arm_time(self, first_disarm: float) -> float:
+    def _opening_arm_time(self, first_disarm: float, since: float | None = None) -> float | None:
         """When a log that opens armed-looking actually armed: 0, unless it opens with the
-        logger's after-disarm/refusal persistence and a pause before the flight (ARM_PERSIST_GAP_S)."""
+        logger's after-disarm/refusal persistence and a pause before the flight (ARM_PERSIST_GAP_S).
+
+        With ``since``, the disarm before it: the arm of that later flight, or None if nothing took off."""
+        opened = since if since is not None else -np.inf
         flight = [
             float(r["timestamp"])
             for r in self.get("EV")
             if r.get("Id") in (15, 28)
             and _is_number(r.get("timestamp"))
-            and float(r["timestamp"]) < first_disarm
+            and opened < float(r["timestamp"]) < first_disarm
         ]
         if not flight:
-            return 0.0
+            return 0.0 if since is None else None
         t = self.times("ATT")
+        t = t[t > opened]
         modes = self.times("MODE")
         if self.meta.vehicle_kind == "copter" and modes.size:
             # Copter writes a MODE record on every arm (AP_Arming_Copter::arm), so a pause in the
@@ -698,9 +709,10 @@ class FlightLog:
             for r in self.get("MSG")
             if str(r.get("Message", "")).startswith("Arm: ")
             and _is_number(r.get("timestamp"))
-            and float(r["timestamp"]) < min(flight)
+            and opened < float(r["timestamp"]) < min(flight)
         ]
-        return max([float(t[gaps[-1] + 1]) if gaps.size else 0.0, *refused])
+        found = [*([float(t[gaps[-1] + 1])] if gaps.size else []), *refused]
+        return max(found, default=0.0 if since is None else min(flight))
 
     def armed_mask(self, times: np.ndarray) -> np.ndarray | None:
         """Boolean mask of ``times`` that fall inside any armed interval (None if never armed)."""

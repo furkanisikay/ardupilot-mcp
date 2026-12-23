@@ -441,6 +441,7 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- A later flight in a log whose arm was not recorded (LOG_DISARMED 0) counts as armed, so its checks run.
 - The firmware's thrust-loss message while the pilot's emergency stop holds the motors is no longer a thrust loss.
 - A sudden voltage drop that comes while the motors fight a loss of control, in a log without a current reading, is a WARN.
 - A motor emergency stop whose clearing was not logged no longer hides every later flight in the log: arming again

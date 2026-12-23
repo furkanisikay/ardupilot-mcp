@@ -301,3 +301,15 @@ def test_arming_clears_a_motor_stop_whose_clearing_was_not_logged():
     # A switch that arms with the stop on (RCx_OPTION 165) proves nothing.
     log.params["RC7_OPTION"] = 165.0
     assert log.motor_stops()[0] == (5.0, 31.0)
+
+
+def test_a_later_flight_whose_arm_was_not_logged_is_an_armed_interval():
+    # Forum 144361_0: disarm at 277.5 s, the logger pauses and resumes on the next arm, disarm at 375.0 s.
+    att = build_series(0.0, 10.0, Roll=[0.0] * 300) + build_series(50.0, 10.0, Roll=[0.0] * 300)
+    ev = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in ((2, 15), (20, 11), (52, 15), (70, 11))]
+    arm = [{"TimeUS": int(t * 1e6), "ArmState": 0} for t in (20, 70)]
+    mode = [{"TimeUS": 50_000_000, "Mode": 0}]
+    log = make_flight_log({"ATT": att, "EV": ev, "ARM": arm, "MODE": mode}, vehicle_kind="copter")
+    assert log.armed_intervals() == [(0.0, 20.0), (pytest.approx(50.0), 70.0)]
+    ground = make_flight_log({"ATT": att, "EV": ev[:2] + ev[3:], "ARM": arm}, vehicle_kind="copter")
+    assert ground.armed_intervals() == [(0.0, 20.0)]  # nothing took off before the second disarm
