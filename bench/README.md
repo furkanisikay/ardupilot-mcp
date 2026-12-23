@@ -58,6 +58,16 @@ A finding points at a cause through its check (`CATEGORY_CHECKS`). For the `even
 or symptom named in the title decides it (a recording that ends mid-flight is the brown-out
 signature).
 
+## Results on unseen logs
+
+The benchmark's logs also guided the checks, so its scores flatter them. Each batch below was
+labelled from its thread and scored once before anyone read the reports or changed a check for it;
+only then did it join the benchmark. These rows are never re-measured.
+
+| Batch | Code | Top-1 | Top-3 | Strict first | Strict top-3 | False criticals |
+|---|---|---|---|---|---|---|
+| 16 forum crashes, December 2026 | `638b65b` | 7 / 16 | 10 / 16 | 4 / 12 | 7 / 12 | 10 |
+
 ## Results
 
 The changelog notes how each change moved these numbers. CI checks this table against
