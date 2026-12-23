@@ -12,6 +12,7 @@ from ardupilot_mcp.checks.calibration import (
     ROLLS_AGAINST_TITLE,
     RUDDER_REVERSED_TITLE,
     SURFACE_TITLES,
+    UNANSWERED_TITLE,
     CalibrationCheck,
 )
 from ardupilot_mcp.model import CheckStatus, Severity
@@ -634,6 +635,7 @@ def _dive(*, elevator=4500, speed=30.0, rate=-20.0, demand=10.0, lift=None, wind
 def test_a_nose_that_falls_against_the_elevator_far_above_the_stall_is_critical():
     [f] = _dive()  # 120353_0: 31 m/s, the elevator fully up, -19 to -57 deg
     assert f.severity == Severity.CRITICAL and "far too fast for a stall" in f.explanation
+    assert len(_dive(speed=18.5)) == 1  # 103447_1: 1.6 times the least airspeed, a loose servo plug
     [f] = _dive(wind=None)
     assert f.severity == Severity.WARN and "tailwind" in f.explanation
 
@@ -644,6 +646,82 @@ def test_a_stall_or_a_nose_that_was_told_to_drop_is_no_elevator_fault():
     assert _dive(demand=-40.0) == []  # so does the pitch target
     assert _dive(rate=-6.0) == []  # 135787_0: a few degrees in a gust
     assert _dive(lift=0.4) == [] and _dive(mode=0) == []
+
+
+# -- ailerons the roll does not answer ------------------------------------------------
+
+
+def _unanswered(
+    rate,
+    *,
+    aileron=1.0,
+    speed=30.0,
+    sensor=True,
+    load=1.0,
+    want=0.0,
+    mode=5,
+    seconds=4.0,
+    scaler=1.0,
+    lift=None,
+    ground=None,
+    wind=-1.0,
+):
+    """Banked 30 deg for 10 s, then the ailerons go left at once and the bank changes at ``rate`` deg/s."""
+    n, k = 750, round(seconds * 50)
+    p = np.concatenate([np.zeros(500), np.full(k, rate), np.zeros(n - 500 - k)])
+    held = np.concatenate([np.zeros(500), np.ones(k), np.zeros(n - 500 - k)])
+    zero = np.zeros(n)
+    roll = (30.0 + np.cumsum(p) / 50 + 180.0) % 360.0 - 180.0
+    msgs = {
+        "AETR": build_series(0.0, 50.0, Ail=-4500 * aileron * held, Elev=zero, Rudd=zero, SS=zero + scaler),
+        "IMU": build_series(0.0, 50.0, GyrX=np.radians(p), GyrY=zero, GyrZ=zero, AccZ=zero - 9.8 * load),
+        "ATT": build_series(0.0, 50.0, Roll=roll, DesRoll=np.where(held > 0, want, 30.0), Pitch=zero),
+        "GPS": build_series(0.0, 50.0, Spd=[ground or speed] * n, GCrs=zero),
+        "ARSP": build_series(0.0, 50.0, Airspeed=[speed] * n),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+    }
+    if lift is not None:
+        msgs["QTUN"] = build_series(0.0, 50.0, ThO=[lift] * n)
+    if wind is not None:
+        msgs["XKF2"] = build_series(0.0, 50.0, VWN=[wind] * n, VWE=zero)
+    params = {"AIRSPEED_MIN": 12.0, "ARSPD_TYPE": 1.0, "ARSPD_USE": float(sensor)}
+    log = make_flight_log(msgs, params=params, vehicle_kind="plane")
+    return [f for f in CalibrationCheck().run(log) if f.title == UNANSWERED_TITLE]
+
+
+def test_a_roll_that_goes_on_against_held_ailerons_far_above_the_stall_is_critical():
+    [f] = _unanswered(25.0)  # 33873_0a: 34 m/s, over on its back at a steady 25 deg/s
+    assert f.severity == Severity.CRITICAL and "it had not stalled" in f.explanation
+    assert "deg the other way" in f.explanation and f.evidence.samples["bank_start_deg"] == 30
+    # Half the travel is all the scaler gives there.
+    assert len(_unanswered(25.0, aileron=0.5, scaler=0.4)) == 1
+    assert _unanswered(25.0, aileron=0.5) == []
+
+
+def test_a_stall_is_named_where_the_speed_does_not_rule_it_out():
+    for doubt in (
+        {"speed": 13.0},
+        {"load": 7.0},
+        {"ground": 9.0},  # a blocked tube reads fast in a stall
+        {"wind": None},  # no wind estimate: nothing backs the sensor
+        {"sensor": False, "wind": None},
+    ):
+        [f] = _unanswered(25.0, **doubt)
+        assert f.severity == Severity.WARN and "a wing that stalled" in f.explanation
+    assert "tailwind" in f.explanation
+    [f] = _unanswered(25.0, sensor=False)  # an estimated wind rules it out, but is no ground for a CRITICAL
+    assert f.severity == Severity.WARN and "it had not stalled" in f.explanation
+    assert _unanswered(25.0, speed=10.0) == []  # below AIRSPEED_MIN
+
+
+def test_a_bank_that_stays_where_it_is_is_a_warning_and_one_that_comes_back_is_none():
+    [f] = _unanswered(-1.0)  # 20763_0: elevons hard over for 4 s, 2 deg/s
+    assert f.severity == Severity.WARN and "rolled only 4 deg the way they ask" in f.explanation
+    assert _unanswered(-15.0) == []
+    assert _unanswered(-1.0, seconds=1.0) == []
+    assert _unanswered(-1.0, want=25.0) == []  # it is where it was asked to be
+    assert _unanswered(-1.0, mode=0) == [] and _unanswered(-1.0, lift=0.4) == []
 
 
 # -- the airspeed sensor against GPS -------------------------------------------------

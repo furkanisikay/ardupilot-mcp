@@ -563,13 +563,32 @@ def test_attitude_losses_after_a_steep_launch_name_it():
 
 
 def test_a_stall_replaces_the_roll_against_the_ailerons():
-    from ardupilot_mcp.checks.calibration import ROLLS_AGAINST_TITLE
+    from ardupilot_mcp.checks.calibration import ROLLS_AGAINST_TITLE, UNANSWERED_TITLE
     from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
 
     stall = _crit("attitude", "Stalled: too slow to stay in the air", 959.0, 962.0)
-    rolls = _crit("calibration", ROLLS_AGAINST_TITLE, 959.5, 961.0)
-    assert link_attitude_loss_to_running_fault([stall, rolls]) == [stall]
-    assert link_attitude_loss_to_running_fault([rolls]) == [rolls]
+    for title in (ROLLS_AGAINST_TITLE, UNANSWERED_TITLE):
+        rolls = _crit("calibration", title, 959.5, 961.0)
+        assert link_attitude_loss_to_running_fault([stall, rolls]) == [stall]
+        assert link_attitude_loss_to_running_fault([rolls]) == [rolls]
+
+
+def test_a_roll_that_does_not_answer_the_ailerons_is_named_by_the_roll_loss():
+    from ardupilot_mcp.checks.calibration import UNANSWERED_TITLE
+    from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
+
+    fault = make_finding(
+        "calibration", Severity.WARN, UNANSWERED_TITLE, "x.", time_start_s=48.0, time_end_s=55.0
+    )
+    loss = _crit("attitude", "Attitude tracking failure (roll)", 48.6, 55.0)
+    link_attitude_loss_to_control_setup([loss, fault])
+    assert loss.explained_by == [UNANSWERED_TITLE]
+    weak = make_finding(
+        "param_audit", Severity.WARN, "Roll control too weak: slow to turn with aileron travel to spare", "x."
+    )
+    loss = _crit("attitude", "Attitude tracking failure (roll)", 48.6, 55.0)
+    link_attitude_loss_to_control_setup([loss, fault, weak])  # 144973_0: this one says why
+    assert loss.explained_by == [weak.title]
 
 
 def test_the_first_attitude_loss_names_a_switched_off_integrator():

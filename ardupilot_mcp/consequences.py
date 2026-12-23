@@ -43,6 +43,7 @@ from .checks.calibration import (
     RUDDER_REVERSED_TITLE,
     SURFACE_TITLES,
     TRIM_AT_END_TITLE,
+    UNANSWERED_TITLE,
 )
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
@@ -1082,7 +1083,7 @@ def link_attitude_loss_to_running_fault(
     findings = [
         f
         for f in findings
-        if f.title != ROLLS_AGAINST_TITLE
+        if f.title not in (ROLLS_AGAINST_TITLE, UNANSWERED_TITLE)
         or not s0 - STALL_DROP_S <= (f.evidence.time_start_s or 0.0) <= s1 + SLACK_S
     ]
     for f in findings:
@@ -1159,7 +1160,12 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
 
 
 # Faults measured at one moment of the flight, and the axis they are on.
-MOMENTARY_FAULTS = {ROLLS_AGAINST_TITLE: "(roll)", NOSE_FALLS_TITLE: "(pitch)", NOSE_RISES_TITLE: "(pitch)"}
+MOMENTARY_FAULTS = {
+    ROLLS_AGAINST_TITLE: "(roll)",
+    UNANSWERED_TITLE: "(roll)",
+    NOSE_FALLS_TITLE: "(pitch)",
+    NOSE_RISES_TITLE: "(pitch)",
+}
 
 
 def _attitude_losses(findings: list[Finding]) -> list[Finding]:
@@ -1252,6 +1258,8 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         "demanded the lean it could not reach",
         WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
         WEAK_ROLL_TITLE: "with a roll control that had been too weak before (see the parameter finding)",
+        # Last: every other one says more about why.
+        UNANSWERED_TITLE: "with a roll that did not answer the ailerons (see that finding)",
     }
     losses = _attitude_losses(findings)
     wrong = next(

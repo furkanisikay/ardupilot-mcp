@@ -45,6 +45,11 @@ All notable changes to this project are documented here. The format is based on
 - Motors on outputs 15 to 18 (RCO2) are read by the checks that read the motor outputs (forum logs 142148, 145577, 146567).
 - An ERR record that the firmware writes several times is one finding when it is critical too, so it no longer pushes the cause out of the first
   three (forum logs 82913, 25518, 23691).
+- `calibration` (Plane): **a roll that does not answer the ailerons**: they are held over for seconds and the bank stays, or goes the other
+  way. The finding compares the speed and the g on the wing with what a stall needs, and names both faults where they cannot be told apart
+  (forum logs 33873, 136731, 122360, 20763, 90646, 144973, 145765).
+- `calibration` (Plane): **a nose that falls against full up elevator** is reported from 1.5 times AIRSPEED_MIN, where a level turn at 60
+  degrees of bank does not stall the wing yet (forum log 103447).
 - `baro` (Copter): **a barometer altitude that jumps as the propellers spin up**: at take-off it moves 6 m or more while the GPS altitude
   stays. A warning when the height the autopilot flies on follows, else a note (forum logs 133891, 133889, 142695).
 - `config`: **settings the firmware's own arming checks refuse, found on a craft that flew with them**, as notes: one switch function on two
