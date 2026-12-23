@@ -30,6 +30,7 @@ from .consequences import (
     link_rejections_to_gps_height,
     link_rejections_to_vibration,
     link_thrust_loss_to_underpowered,
+    note_oscillation_on_power_loss,
     survived_faults_last,
 )
 from .dedupe import merge_duplicates
@@ -96,6 +97,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_yaw_imbalance(findings)
     # A thrust-loss finding on a copter that hovers high in its throttle range names that.
     findings = link_thrust_loss_to_underpowered(findings)
+    # ESCs that cut out after an oscillating output had been heated by it.
+    findings = note_oscillation_on_power_loss(findings)
     # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
     findings = link_attitude_loss_to_thrust_loss(findings)
     # Vibration that starts with a motor's thrust loss is its effect.

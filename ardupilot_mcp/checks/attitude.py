@@ -175,6 +175,17 @@ OSC_MIN_BLOCKS = 2
 OSC_RATE_DPS = 30.0
 OSC_MIN_SWINGS = 4
 OSC_LOOKBACK_S = 10.0
+# Roll and pitch output that jumps from one sample to the next all flight long: gains or filtering that let noise or
+# an oscillation through to the motors, which heats them and the ESCs. The jump is the rms difference between samples
+# NOISE_STEP_S apart (the slowest RATE logging seen; undersampling moves an oscillation's frequency, not its size)
+# over sqrt(2), taken per NOISE_WINDOW_S and then as the median over at least NOISE_MIN_S of flight. Design choice:
+# NOISE_WARN of full output. 89 forum copters: the four flights without a fault have 0.013 or less, half of all have
+# less than 0.013; 11 pass 0.06, six of them labelled with a tuning oscillation as the cause or a part of it.
+NOISE_STEP_S = 0.1
+NOISE_WINDOW_S = 5.0
+NOISE_MIN_S = 20.0
+NOISE_WARN = 0.06
+NOISE_TITLE = "Rate controller output oscillates"
 # A corner that lost its thrust: the mixer drives that motor (group) to full output and the opposite
 # one to minimum, which is all the authority the frame has, and the body still rotates toward that
 # corner, against the rate the controller asks for. Copter's own thrust-loss check never sees it,
@@ -269,6 +280,7 @@ class AttitudeTrackingCheck(Check):
             self._judge(log, "lean", times, lean_err, rule="lean", axis_errs=axis_errs),
             self._judge(log, "yaw", times, heading_err, rule="heading"),
             _velocity_loop_finding(log, self.id),
+            _output_noise_finding(log, self.id),
         ]
         return [f for f in findings if f is not None]
 
@@ -641,6 +653,51 @@ def _swings(log: FlightLog, field: str, t0: float) -> list[tuple[float, float, f
             runs = []
         runs = [*runs, (float(t[idx[0]]), float(t[idx[-1]]), float(np.max(np.abs(seg))))] if ok else []
     return runs
+
+
+def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
+    """A roll or pitch controller output that oscillates through the whole flight."""
+    levels: dict[str, float] = {}
+    span: tuple[float, float] | None = None
+    for axis, field in (("roll", "ROut"), ("pitch", "POut")):
+        t, out = log.series("RATE", field)
+        flying = log.flying_mask(t)
+        if flying is None or not flying.any():
+            return None
+        t, out = t[flying], out[flying]
+        keep = np.unique(np.searchsorted(t, np.arange(t[0], t[-1], NOISE_STEP_S)))
+        t, out = t[keep], out[keep]
+        close = np.diff(t) < 3 * NOISE_STEP_S
+        jumps, window = np.diff(out)[close] ** 2 / 2, ((t[1:] - t[0]) // NOISE_WINDOW_S)[close]
+        full = [w for w in np.unique(window) if np.sum(window == w) >= NOISE_WINDOW_S / NOISE_STEP_S / 2]
+        if len(full) * NOISE_WINDOW_S < NOISE_MIN_S:
+            return None
+        levels[axis] = float(np.median([np.sqrt(np.mean(jumps[window == w])) for w in full]))
+        span = float(t[0]), float(t[-1])
+    loud = [axis for axis, level in levels.items() if level >= NOISE_WARN]
+    if not loud or span is None:
+        return None
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        f"{NOISE_TITLE} ({' and '.join(loud)})",
+        "Through most of the flight the rate controller's "
+        + " and ".join(
+            f"{axis} output jumped by {level * 100:.0f}% of full output" for axis, level in levels.items()
+        )
+        + " (rms) between one moment and the next (RATE.ROut, RATE.POut). A well-tuned copter stays near 1%. The "
+        "motors follow every jump, so they and their ESCs run hot and wear, and less output is left to fly with. "
+        "Rate gains too high for the frame, motor noise the notch filter does not remove, or a flexing frame cause it.",
+        recommendation=(
+            "Set up the harmonic notch filter first. If the output still oscillates in a hover, halve ATC_RAT_RLL_P/I/D "
+            "and ATC_RAT_PIT_P/I/D and repeat until it is quiet, then tune up again. Feel the motors after a short "
+            "flight: they must not be hot."
+        ),
+        time_start_s=span[0],
+        time_end_s=span[1],
+        message_types=["RATE"],
+        samples={f"{axis}_output_rms": round(level, 3) for axis, level in levels.items()},
+    )
 
 
 def _oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:

@@ -58,6 +58,9 @@ ESC_TEMP_PROTECT_MAX_C = 140.0
 TEMP_MIN_DURATION_S = 5.0
 
 
+POWER_LOSS_TITLE = "Motors lost power while still commanded"
+
+
 @register_check
 class EscCheck(Check):
     id = "esc"
@@ -189,7 +192,7 @@ class EscCheck(Check):
         return make_finding(
             self.id,
             Severity.CRITICAL,
-            "Motors lost power while still commanded",
+            POWER_LOSS_TITLE,
             f"At t={t0:.1f}s the battery current fell from {base_i:.1f} A to {cut_i:.1f} A and stayed there "
             f"for {t1 - t0:.1f} s while the motor outputs still asked for thrust (mean "
             f"{np.mean(outs):.0f} us). The pack voltage held ({v_before:.1f} V before, {v_after:.1f} V after) "

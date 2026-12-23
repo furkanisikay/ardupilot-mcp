@@ -21,10 +21,11 @@ oscillation crosses zero every swing).
 
 from __future__ import annotations
 
-from .checks.attitude import LEAN_CRIT_DEG
+from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE
 from .checks.calibration import RUDDER_REVERSED_TITLE, SURFACE_TITLES
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
+from .checks.esc import POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
@@ -466,6 +467,21 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
             " The copter hovers near the top of its throttle range (see the underpowered finding), so "
             "running out of thrust is expected from its weight before any motor fault; fix that first."
         )
+    return findings
+
+
+def note_oscillation_on_power_loss(findings: list[Finding]) -> list[Finding]:
+    """Motors that lost power after an oscillating output: say that it had been heating the ESCs.
+
+    Only a note: the ESC may have failed on its own, so the power loss stays the first thing to look at.
+    """
+    noise = next((f for f in findings if f.title.startswith(NOISE_TITLE)), None)
+    for f in findings:
+        if noise is not None and f.check_id == "esc" and f.title == POWER_LOSS_TITLE:
+            f.explanation += (
+                " The rate controller's output had oscillated through the flight (see that finding), which overheats "
+                "ESCs: quiet it before flying with new ones."
+            )
     return findings
 
 

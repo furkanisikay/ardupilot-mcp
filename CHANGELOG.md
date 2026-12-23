@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format is based on
 - `calibration` (Plane): **ailerons or an elevator that work backwards** (CRITICAL): the attitude was lost
   against a deflected surface, and in the flight before that the surface had pushed the plane the
   wrong way. Forum log 34453 now leads with the reversed elevator. QuadPlanes are not judged.
+- `attitude`: **a rate controller output that oscillates all flight long** (WARN), whatever the attitude
+  looks like: it heats the motors and ESCs. 11 of 89 forum copters have it. When ESCs cut out later in
+  such a flight (forum logs 132194, 136727 and 143061), that finding says so.
 - `motors`: **a yaw spin against the controller in flight** (CRITICAL): the craft is level and still turns
   against a strong yaw output, as with a motor mount that turned on its arm (forum log 101517, which now
   leads with it) or a stopped motor. The same spin right after takeoff is also found when it is slow but

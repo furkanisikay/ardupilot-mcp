@@ -6,6 +6,7 @@ from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
     downgrade_rejections_after_loss_of_control,
     link_attitude_loss_to_thrust_loss,
+    note_oscillation_on_power_loss,
 )
 from ardupilot_mcp.model import Severity
 
@@ -522,3 +523,11 @@ def test_a_yaw_spin_during_a_thrust_loss_names_it():
     link_attitude_loss_to_thrust_loss([loss, spin])
     assert spin.explained_by == ["Thrust loss on motor 1"]
     assert "the heading was lost" in spin.explanation
+
+
+def test_an_esc_cut_out_after_an_oscillating_output_mentions_the_heat():
+    noise = make_finding("attitude", Severity.WARN, "Rate controller output oscillates (roll)", "x")
+    cut = _crit("esc", "Motors lost power while still commanded", 100.0, 101.0)
+    assert "overheats ESCs" not in note_oscillation_on_power_loss([cut])[0].explanation
+    note_oscillation_on_power_loss([noise, cut])
+    assert "overheats ESCs" in cut.explanation and cut.explained_by == []

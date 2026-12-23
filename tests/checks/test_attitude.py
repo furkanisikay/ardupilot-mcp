@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from ardupilot_mcp.checks.attitude import AttitudeTrackingCheck
+from ardupilot_mcp.checks.attitude import NOISE_TITLE, AttitudeTrackingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -930,3 +930,38 @@ def test_copter_small_velocity_corrections_and_a_steady_wind_lean_are_normal():
 def test_copter_velocity_loop_needs_enough_windows():
     # 80 s of flight gives five 30 s windows, under the six the finding needs.
     assert AttitudeTrackingCheck().run(_velocity_copter(1.4, seconds=80.0)) == []
+
+
+def _output_log(jump, *, seconds=60, hz=10.0, vehicle="copter"):
+    n = int(seconds * hz)
+    zero = [0.0] * n
+    out = [jump * (1 if int(i * 10 / hz) % 2 else -1) for i in range(n)]
+    msgs = {
+        "RATE": build_series(0.0, hz, ROut=out, POut=zero),
+        "ATT": build_series(
+            0.0,
+            10.0,
+            **dict.fromkeys(
+                ("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * (seconds * 10)
+            ),
+        ),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    log = make_flight_log(msgs, vehicle_kind=vehicle)
+    return [
+        (f.title, f.severity) for f in AttitudeTrackingCheck().run(log) if f.title.startswith(NOISE_TITLE)
+    ]
+
+
+def test_an_output_that_oscillates_all_flight_is_a_warning():
+    # Forum logs 143061_0 and 132194_0: 6-7% of full output from sample to sample, then the ESCs cut out.
+    assert _output_log(0.07) == [(f"{NOISE_TITLE} (roll)", Severity.WARN)]
+    assert _output_log(0.07, hz=400.0) == [
+        (f"{NOISE_TITLE} (roll)", Severity.WARN)
+    ]  # same at a high logging rate
+
+
+def test_a_quiet_or_short_or_fixed_wing_output_is_not():
+    assert _output_log(0.013) == []
+    assert _output_log(0.07, seconds=15) == []
+    assert _output_log(0.07, vehicle="plane") == []
