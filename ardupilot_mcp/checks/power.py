@@ -58,6 +58,10 @@ FS_VOLTSRC_RESTING = 1
 # Design choice: a run below a threshold at the end of an armed period counts only when it
 # lasts at least this long, so the last sample or two of a crash's current spike does not.
 END_RUN_MIN_S = 1.0
+# A telemetry log can stop in the middle of a fall, which hides that the voltage comes back (95901_0: 14.5 V on 6S
+# as the link ended, 22.8 V 3 s later in the onboard log). So a run at its end does not count once the
+# craft was already this far off its attitude: the firmware's own crash angle (CRASH_CHECK_ANGLE_DEVIATION_DEG, crash_check.cpp).
+END_RUN_FALL_DEG = 30.0
 # Design choice: where no failsafe voltage is configured and the critical level is only estimated from the cell count,
 # a pack that later in the same flight stays above the low level for this long was sagging under load, not empty: a
 # warning. The forum logs with an estimated critical: 82633_0 (35 s), 101251_0 (33 s) and 82633_1 (11 s) flew on for
@@ -524,6 +528,7 @@ class PowerCheck(Check):
                         float(t[-1]) - run.end_s < 1.0
                         and run.duration_s >= (BEFORE_CUT_S if b in cut_at else END_RUN_MIN_S)
                         and rested_below(run.start_s, run.end_s, level)
+                        and not (log.is_telemetry and lean_error_before(log, run.start_s) > END_RUN_FALL_DEG)
                     )
                     if held or at_end:
                         i = int(np.argmin(np.where(in_run, v, np.inf)))
@@ -1042,4 +1047,5 @@ def lean_error_before(log: FlightLog, t0: float) -> float:
     if not near.any():
         return 0.0
     roll, des_roll, pitch, des_pitch = (c[near] for c in cols)
-    return float(max(np.abs((roll - des_roll + 180) % 360 - 180).max(), np.abs(pitch - des_pitch).max()))
+    off = np.concatenate((np.abs((roll - des_roll + 180) % 360 - 180), np.abs(pitch - des_pitch)))
+    return float(np.fmax(off, 0.0).max())  # telemetry misses the demand at some samples

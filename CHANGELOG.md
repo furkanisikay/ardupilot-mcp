@@ -679,6 +679,19 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `.tlog`: **a telemetry log says when the craft was flying**, from the state in the autopilot's heartbeat. Taxiing, handling on the ground
+  and a wreck lying on its side are no longer judged as flight: a loss of attitude 30 s after a hard landing and one on the launch strip
+  are gone (forum logs 12728, 18790).
+- `.tlog`: **the frame and the vehicle are read from the heartbeat when the parameters or the firmware's name were not received.** The tail
+  servo of a tricopter and a spare channel of a quad were reported as motors out of balance (forum log 74787).
+- `.tlog`: the receiver's channels are read from firmware that only sends RC_CHANNELS_RAW (Copter 3.2 and before), so RC loss and stick
+  checks run on it (forum logs 9744, 15598).
+- `.tlog`: **a log of another autopilot is refused with its reason** instead of being read with ArduPilot's modes, and an antenna tracker on
+  the link is never taken for the vehicle.
+- `.tlog`, `power`: a voltage that falls below its critical level in the last seconds of a craft already out of control no longer counts as
+  an empty pack that caused it (forum log 95901).
+- `.tlog`, `attitude`: a tumble is timed from its start also when the link lost the target attitude for up to 3 s, so the navigation errors it
+  causes are no longer listed as the cause (forum log 142533).
 - `motors`: a yaw spin the craft came back from and flew on for a minute or more is a warning and names no motor (forum log 54786).
 - `vibration`: a log with tens of thousands of messages is read in seconds instead of minutes (forum log 96429).
 - An attitude loss is no longer blamed on a thrust loss that began minutes before it and had stopped in between (forum log 144361).
