@@ -118,6 +118,8 @@ OLD_FRAME_CLASS = {
 class LogMeta:
     vehicle_type: str | None = None
     vehicle_kind: str | None = None  # copter/heli/plane/rover/sub/tracker/unknown
+    #: Copter's FRAME_CLASS as a telemetry log's messages tell it, for when its parameters do not.
+    frame_class: int | None = None
     firmware_version: str | None = None
     board: str | None = None
     start_time_s: float | None = None
@@ -521,6 +523,8 @@ class FlightLog:
             cls, kind = OLD_FRAME_CLASS.get(next(names, "")), self.params["FRAME"]
         if cls is None:
             cls = meta.frame_class(self.params)
+        if cls is None:
+            cls = self.meta.frame_class
         return (None if cls is None else int(cls)), (None if kind is None else int(kind))
 
     def param_name(self, *names: str) -> str:

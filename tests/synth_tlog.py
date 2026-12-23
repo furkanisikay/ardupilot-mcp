@@ -28,10 +28,16 @@ def build_tlog(
     return path
 
 
-def heartbeat(mode: int, armed: bool, *, gcs: bool = False) -> object:
+def heartbeat(
+    mode: int,
+    armed: bool,
+    *,
+    gcs: bool = False,
+    kind: int = mav.MAV_TYPE_QUADROTOR,
+    autopilot: int = mav.MAV_AUTOPILOT_ARDUPILOTMEGA,
+    status: int = mav.MAV_STATE_ACTIVE,
+) -> object:
     if gcs:
         return mav.MAVLink_heartbeat_message(mav.MAV_TYPE_GCS, mav.MAV_AUTOPILOT_INVALID, 0, 0, 0, 3)
     base = mav.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | (mav.MAV_MODE_FLAG_SAFETY_ARMED if armed else 0)
-    return mav.MAVLink_heartbeat_message(
-        mav.MAV_TYPE_QUADROTOR, mav.MAV_AUTOPILOT_ARDUPILOTMEGA, base, mode, 4, 3
-    )
+    return mav.MAVLink_heartbeat_message(kind, autopilot, base, mode, status, 3)
