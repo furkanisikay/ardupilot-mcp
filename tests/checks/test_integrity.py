@@ -5,7 +5,7 @@ from __future__ import annotations
 from ardupilot_mcp.checks.integrity import IntegrityCheck
 from ardupilot_mcp.flight_log import FlightLog, LogMeta
 from ardupilot_mcp.model import CheckStatus, LogIntegrity, Severity
-from tests.helpers import build_series, make_flight_log
+from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
 def test_always_runs_even_on_empty_log():
@@ -117,3 +117,52 @@ def test_one_arm_written_as_ev_and_arm_still_counts_as_one():
         {"ATT": att, "EV": [{"TimeUS": 2_000_000, "Id": 10}], "ARM": [{"TimeUS": 2_000_000, "ArmState": 1}]}
     )
     assert [f.title for f in IntegrityCheck().run(log)] == ["Recording ended while armed"]
+
+
+def _stops_flying(*, kind="copter", height=20.0, fall=0.0, lean=0.0, jolt=0.0, vz=0.0, att=True, imu2=False):
+    """Armed at 0 s, climbs to ``height`` in 10 s and stops recording at 30 s; the rest applies to the last second."""
+    n = 300
+    alt = [min(i / 100, 1.0) * height - max(i - (n - 20), 0) * fall / 10 for i in range(n)]
+    last = [float(i >= n - 10) for i in range(n)]
+    acc = [-9.8 - jolt * last[i] - 0.1 * (i % 2) for i in range(n)]  # a live sensor is never quite still
+    zero = [0.0] * n
+    messages = {
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "STAT": build_series(0.0, 10.0, isFlying=[1.0] * n),
+        "BARO": build_series(0.0, 10.0, Alt=alt),
+        "GPS": build_series(0.0, 10.0, Status=[3] * n, Spd=[5.0] * n, VZ=[vz * x for x in last]),
+        "IMU": build_series(0.0, 10.0, AccX=zero, AccY=zero, AccZ=acc),
+    }
+    if imu2:  # the first IMU is dead, the second one lives
+        live = build_series(0.0, 10.0, AccX=zero, AccY=zero, AccZ=acc)
+        messages["IMU"] = interleave_instances(
+            "I", {0: build_series(0.0, 10.0, AccX=zero, AccY=zero, AccZ=zero), 1: live}
+        )
+    if att:
+        roll = [lean * x for x in last]
+        messages["ATT"] = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero)
+    log = make_flight_log(messages, vehicle_kind=kind)
+    log.meta.duration_s = (n - 1) / 10
+    (f,) = IntegrityCheck().run(log)
+    return f.severity, "under control" in f.title
+
+
+def test_a_recording_that_stops_while_the_craft_still_flies_as_told_is_critical():
+    # Forum logs 146149_0 and 133132_0: the autopilot lost its supply in the air.
+    controlled = (Severity.CRITICAL, True)
+    assert _stops_flying() == controlled
+    assert _stops_flying(kind="plane") == controlled
+    assert _stops_flying(imu2=True) == controlled
+
+
+def test_a_recording_cut_by_a_crash_a_landing_or_a_bench_run_is_not_under_control():
+    plain = (Severity.WARN, False)
+    assert _stops_flying(lean=40.0) == plain
+    assert _stops_flying(fall=8.0) == plain
+    assert _stops_flying(vz=9.0) == plain
+    assert _stops_flying(jolt=60.0) == plain
+    assert _stops_flying(jolt=60.0, imu2=True) == plain
+    assert _stops_flying(height=0.4) == plain  # never left the ground
+    assert _stops_flying(kind="rover") == plain
+    assert _stops_flying(att=False) == plain  # nothing shows the attitude
+    assert _stops_flying(lean=float("nan")) == plain

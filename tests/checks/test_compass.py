@@ -217,3 +217,4 @@ def test_an_unstable_compass_xkfs_never_selected_is_a_warning():
         )
         f = [x for x in CompassCheck().run(log) if "compass 2" in x.title]
         assert [x.severity for x in f] == [severity]
+        assert (f[0].evidence.time_start_s is None) == (selected == 0)  # a backup does not lead the report

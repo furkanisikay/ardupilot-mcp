@@ -203,6 +203,23 @@ def _aloft_disarm_log(*, height=40.0, lean_err=2.0, falls=True, sinking=0.0, spi
     return make_flight_log({"EV": log.get("EV"), "ARM": log.get("ARM"), **msgs}, vehicle_kind="copter")
 
 
+def test_without_an_arm_message_a_disarm_that_dropped_the_vehicle_is_still_found():
+    # 120807_0, Copter 4.0.5: only EV 11 says that it was disarmed at 18 m.
+    def found(crash=False, **kw):
+        log = _aloft_disarm_log(**kw)
+        messages = {k: log.get(k) for k in ("EV", "BARO", "ATT")}
+        if crash:
+            messages["ERR"] = [{"TimeUS": 20_000_000, "Subsys": 12, "ECode": 1}]
+        log = make_flight_log(messages, vehicle_kind="copter")
+        return [
+            (f.title, f.severity) for f in EventsCheck().run(log) if f.title.startswith("Disarmed in flight")
+        ]
+
+    assert found() == [("Disarmed in flight (unknown)", Severity.CRITICAL)]
+    assert found(falls=False) == found(lean_err=40.0) == found(height=5.0) == []
+    assert found(crash=True) == []  # the crash check disarmed it
+
+
 def test_switch_disarm_that_dropped_a_controlled_vehicle_is_critical():
     # Forum log 102748_0: switched off and on again at 40 m while climbing level.
     (f,) = [x for x in EventsCheck().run(_aloft_disarm_log()) if x.title.startswith("Disarmed in flight")]

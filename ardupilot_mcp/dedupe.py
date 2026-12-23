@@ -26,6 +26,7 @@ Nothing is dropped: every absorbed finding is named in ``related`` with its time
 
 from __future__ import annotations
 
+from .checks.ekf import LANE_BARO_TITLE
 from .checks.motors import YAW_PAIR_TITLE
 from .model import Finding, Severity
 
@@ -114,7 +115,7 @@ _ECHO_CHECKS = ("events", "firmware", "prearm")
 
 def topic(f: Finding) -> str | None:
     """The event topic a finding reports, or None if it is not merged with others."""
-    if f.check_id == "ekf" and f.title == _EKF_LANE_TITLE:
+    if f.check_id == "ekf" and f.title in (_EKF_LANE_TITLE, LANE_BARO_TITLE):
         return _LANE
     if f.check_id in _SPECIFIC:
         return _SPECIFIC[f.check_id]

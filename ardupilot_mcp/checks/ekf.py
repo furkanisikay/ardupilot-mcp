@@ -32,11 +32,14 @@ mid-log (a lane switch) is reported as INFO with its time.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .power import lean_error_before
 from .util import intervals_above, longest_run_above, make_finding
 from .vibration import lane_imu, vibration_triggers
 
@@ -95,6 +98,49 @@ SENSOR_FIELDS: tuple[tuple[str, str], ...] = (
 )
 
 
+# NavEKF3_core::errorScore is the larger of half the velocity plus position test ratio and the height test ratio; XKF4
+# logs their square roots (AP_NavEKF3_Outputs.cpp). Design choice: three switches or more in flight, each within 10 s of a
+# height ratio of 0.2 or more in both cores and twice the GPS part, come from the height source. On the 331 forum logs
+# 102980_0 (4 of 4, the barometer in a sealed body) and both flights of 145480 (propeller wash) do.
+LANE_SWITCHES, LANE_WINDOW_S, LANE_HEIGHT_MIN, LANE_HEIGHT_RATIO = 3, 10.0, 0.2, 2.0
+LANE_LEAN_DEG = 30.0  # off target in the 5 s before: Copter's CRASH_CHECK_ANGLE_DEVIATION_DEG
+LANE_BARO_TITLE = "EKF lane switches driven by the barometer height"
+SRC_BARO = 1  # AP_NavEKF_Source::SourceZ::BARO
+
+
+def _lane_errors(log: FlightLog, old: int, new: int, t: float) -> tuple[float, float]:
+    """(height part in both cores, GPS part in either) of the EKF3 error score before a lane switch at ``t``."""
+    height, other = [], []
+    for core in (old, new):
+        times, cols = log.series_many(PREFERRED_MSG, ["SV", "SP", "SH"], core)
+        near = (times > t - LANE_WINDOW_S) & (times <= t)
+        if not near.any():
+            return 0.0, 0.0
+        sv, sp, sh = (c[near] for c in cols)
+        height.append(float(np.max(sh**2)))
+        other.append(float(np.max(0.5 * (sv**2 + sp**2))))
+    return min(height), max(other)
+
+
+# EKF3 turns its heading to the compass when the compass left the gyro's on the way up (AP_NavEKF3_MagFusion.cpp,
+# NavEKF3_core::controlMagYawReset). Design choice: a velocity or position rejection up to 10 s later follows from it.
+YAW_REALIGNED_RE = re.compile(r"EKF[23] IMU(\d+) .*ground mag anomaly, yaw re-aligned")
+YAW_REALIGNED_S = 10.0
+
+
+def _yaw_realigned_before(log: FlightLog, core: int, onset: float) -> float | None:
+    """Seconds from the core's last "ground mag anomaly, yaw re-aligned" to ``onset``, None past YAW_REALIGNED_S."""
+    since = [
+        onset - float(rec["timestamp"])
+        for rec in log.get("MSG")
+        if "timestamp" in rec
+        and (m := YAW_REALIGNED_RE.search(str(rec.get("Message"))))
+        and int(m.group(1)) == core
+        and 0.0 <= onset - float(rec["timestamp"]) <= YAW_REALIGNED_S
+    ]
+    return min(since, default=None)
+
+
 @register_check
 class EKFCheck(Check):
     id = "ekf"
@@ -141,6 +187,8 @@ class EKFCheck(Check):
                 high = times[(cols["SM"] > WARN_RATIO) & (times <= onset)]
                 if field != "SM" and high.size:
                     f.evidence.samples["compass_high_s_before"] = round(onset - float(high[-1]), 1)
+                if field in ("SV", "SP") and (turned := _yaw_realigned_before(log, core, onset)) is not None:
+                    f.evidence.samples["yaw_realigned_s_before"] = round(turned, 1)
                 if field == "SM" and f.severity == Severity.CRITICAL:
                     _compass_alone(log, f, times, cols, primary)
                 if field == "SV" and f.severity == Severity.CRITICAL:
@@ -243,18 +291,45 @@ class EKFCheck(Check):
         if changes.size == 0:
             return []
         t = float(times[changes[0]])
+        flying = log.flying_mask(times)
+        airborne = [
+            int(i)
+            for i in changes
+            if mtype == PREFERRED_MSG
+            and (flying is None or flying[i])
+            and lean_error_before(log, float(times[i])) < LANE_LEAN_DEG  # a fall upsets every sensor
+        ]
+        errors = [_lane_errors(log, int(pi[i - 1]), int(pi[i]), float(times[i])) for i in airborne]
+        height = [h for h, other in errors if h >= max(LANE_HEIGHT_MIN, LANE_HEIGHT_RATIO * other)]
+        # EK3_ALT_SOURCE (before 4.1): 0 is the barometer.
+        source = log.params.get("EK3_SRC1_POSZ", log.params.get("EK3_ALT_SOURCE", 0.0) + SRC_BARO)
+        by_baro = len(height) == len(errors) >= LANE_SWITCHES and source == SRC_BARO
         return [
             make_finding(
                 self.id,
-                Severity.INFO,
-                "EKF primary core changed (lane switch)",
+                Severity.WARN if by_baro else Severity.INFO,
+                LANE_BARO_TITLE if by_baro else "EKF primary core changed (lane switch)",
                 f"The primary EKF core changed {changes.size} time(s); first at t={t:.1f}s "
                 f"(core {int(pi[changes[0] - 1])} -> {int(pi[changes[0]])}). EKF3 switches lanes when the "
-                "active core's sensors look worse than another's — look at what that IMU/sensor was doing then.",
-                time_start_s=t,
+                "active core's sensors look worse than another's"
+                + (
+                    f". Each of the {len(height)} switches in flight came while the height error was what counted: in the 10 s "
+                    f"before, its part of the core's error score (XKF4.SH squared) reached {min(height):.2f}-{max(height):.2f}, in "
+                    f"the old core and the new one alike, and the GPS part at most {max(o for _, o in errors):.2f}. All cores "
+                    "share the height source, the barometer, so its reading and not one IMU sets off the switches."
+                    if by_baro
+                    else " — look at what that IMU/sensor was doing then."
+                ),
+                recommendation="Check that the autopilot's case lets the static pressure in without letting the airflow or the "
+                "propellers blow on the barometer: vent a sealed body, cover the sensor with open-cell foam. Compare BARO.Alt with "
+                "GPS.Alt between hover and forward flight."
+                if by_baro
+                else None,
+                time_start_s=float(times[airborne[0]]) if by_baro else t,
                 time_end_s=float(times[changes[-1]]),
                 message_types=[mtype],
-                samples={"lane_switches": int(changes.size)},
+                samples={"lane_switches": int(changes.size)}
+                | ({"height_error_score": round(max(height), 2)} if by_baro else {}),
             )
         ]
 

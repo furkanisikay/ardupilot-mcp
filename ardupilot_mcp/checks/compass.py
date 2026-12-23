@@ -89,6 +89,7 @@ class CompassCheck(Check):
                     )
                 elif used and inst not in used:
                     f.evidence.samples["ekf_unused"] = 1.0
+                    f.evidence.time_start_s = None  # a backup steered nothing, so it does not lead the report
                 if used and inst not in used and f.severity == Severity.CRITICAL:
                     # A backup the EKF never selected did not steer the heading in this flight.
                     f.severity = Severity.WARN
