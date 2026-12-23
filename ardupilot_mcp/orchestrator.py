@@ -26,6 +26,7 @@ from .consequences import (
     downgrade_vibration_from_loss,
     downgrade_voltage_drop_after_loss_of_control,
     explanations_first,
+    flown_through_warnings,
     link_attitude_loss_to_control_setup,
     link_attitude_loss_to_oscillation,
     link_attitude_loss_to_plane_failsafe,
@@ -106,13 +107,16 @@ def _is_symptom(f: Finding) -> bool:
     )
 
 
-def _finding_sort_key(f: Finding, critical: set[str], plane: bool = False) -> tuple[bool, int, bool, float]:
+def _finding_sort_key(
+    f: Finding, critical: set[str], plane: bool = False, flown: frozenset[str] | set[str] = frozenset()
+) -> tuple[bool, int, bool, float]:
     # Consequences of a crash last; then most severe first; then a warning that a critical finding already
-    # explains, a symptom, messages the vehicle took off with anyway, and a QuadPlane's noisy lift-motor output (labelled as the
+    # explains, a symptom, a GPS or supply warning the vehicle flew on after (flown), messages it took off with anyway, and a
+    # QuadPlane's noisy lift-motor output (labelled as the
     # cause on two of the 8 forum logs that have it, against six of 11 copters), after those that stand on their own; then earliest evidence first.
     t = f.evidence.time_start_s if f.evidence.time_start_s is not None else float("inf")
     later = f.check_id == "prearm" or _is_symptom(f) or not critical.isdisjoint(f.explained_by)
-    later = later or (plane and f.title.startswith(NOISE_TITLE))
+    later = later or f.title in flown or (plane and f.title.startswith(NOISE_TITLE))
     return (f.after_impact, -f.severity.rank, later and f.severity != Severity.CRITICAL, t)
 
 
@@ -216,7 +220,9 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     ):
         findings = downgrade_recovered_attitude_loss(findings, AttitudeTrackingCheck().recovered_at(log))
     critical = {f.title for f in findings if f.severity == Severity.CRITICAL}
-    findings.sort(key=lambda f: _finding_sort_key(f, critical, log.meta.vehicle_kind == "plane"))
+    # A weak fix or a sagging pack that was over long before the flight was.
+    flown = flown_through_warnings(findings, log, timeline.impact_s)
+    findings.sort(key=lambda f: _finding_sort_key(f, critical, log.meta.vehicle_kind == "plane", flown))
     # A navigation fault the vehicle had flown through is not the first suspect for a loss of control.
     findings = survived_faults_last(findings)
     # Nor are sensor warnings before a loss of attitude the vehicle happened to recover from.

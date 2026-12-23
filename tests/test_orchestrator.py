@@ -124,3 +124,28 @@ def test_a_pre_arm_message_comes_after_what_was_measured_in_flight():
     message = make_finding("prearm", Severity.WARN, "Startup warning: x", "x", time_start_s=1.0)
     measured = make_finding("gps", Severity.WARN, "High HDOP", "x", time_start_s=60.0)
     assert sorted([message, measured], key=lambda f: _finding_sort_key(f, set())) == [measured, message]
+
+
+def test_a_gps_or_supply_warning_the_vehicle_flew_on_after_comes_after_the_others():
+    def report(sag_end, disarmed=120.0, check="power", land=None):
+        class Two(_Emit):
+            def run(self, log):
+                sag = make_finding(
+                    check, Severity.WARN, "Battery sagged", "x.", time_start_s=74.8, time_end_s=sag_end
+                )
+                approach = make_finding(
+                    "landing", Severity.WARN, "Approach too steep", "x.", time_start_s=100.0
+                )
+                return [sag, approach]
+
+        ground = [{"timestamp": 1.0, "Id": 28}, {"timestamp": land, "Id": 18}] if land else []
+        events = [{"timestamp": 0.0, "Id": 10}, *ground, {"timestamp": disarmed, "Id": 11}]
+        found = diagnose(make_flight_log({"EV": events}), checks=[Two()]).findings
+        return [f.title for f in found], " ".join(f.explanation for f in found)
+
+    order, text = report(75.3)  # forum log 82633_0
+    assert order == ["Approach too steep", "Battery sagged"] and "the vehicle flew on for 45 s" in text
+    assert report(115.0)[0][0] == "Battery sagged"  # still low when the flight ended
+    assert report(75.3, land=80.0)[0][0] == "Battery sagged"  # armed for longer, but on the ground
+    assert report(75.3, check="ekf")[0][0] == "Battery sagged"  # its cause may still be there
+    assert "flew on" not in report(115.0)[1]

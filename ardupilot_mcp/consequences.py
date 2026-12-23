@@ -1555,6 +1555,27 @@ def _peak_tilt_error(f: Finding) -> float:
     return max(peaks, default=0.0)
 
 
+def flown_through_warnings(findings: list[Finding], log: FlightLog, impact_s: float | None) -> set[str]:
+    """Titles of the GPS and supply warnings that the vehicle flew on after for SURVIVED_GAP_S or more.
+
+    A weak fix or a sagging pack acts only while it lasts, so such a warning is listed behind the others. An EKF or
+    compass rejection that stops may leave its cause in place, so those keep their order.
+    """
+    flown: set[str] = set()
+    for f in findings:
+        end = f.evidence.time_end_s
+        if f.check_id not in ("gps", "power") or f.severity != Severity.WARN or f.after_impact or end is None:
+            continue
+        down = next((b for a, b in log.armed_intervals() if a <= end <= b), end)
+        rest = np.arange(end, min(down, impact_s if impact_s is not None else down), 1.0)
+        flying = log.flying_mask(rest) if rest.size else None
+        on = 0 if flying is None else int(np.count_nonzero(flying))
+        if on >= SURVIVED_GAP_S and not f.explained_by:
+            flown.add(f.title)
+            f.explanation += f" It was over by {end:.1f}s and the vehicle flew on for {on} s."
+    return flown
+
+
 def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     """Move navigation CRITICALs the vehicle had already flown through behind the loss of control.
 

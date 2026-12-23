@@ -1066,6 +1066,8 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- Report order: a **GPS or supply warning that was over while the vehicle flew on** for 10 s or more comes after the other warnings and
+  says so (forum logs 82633, 126196, 145422).
 - Report order: a loss of attitude that nothing else explains names an **angle gain below its documented range**, which is then
   listed first (forum logs 88325, 67713), as it already did for a vehicle that was never tuned.
 - Report order: warnings that show a fault rather than name one (an EKF velocity rejection without an explanation, an ERR
