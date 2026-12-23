@@ -93,6 +93,30 @@ GRAVITY = 9.80665
 AIRSPEED_DISABLED = re.compile(r"Airspeed sensor (\d+) failure\. Disabling")
 AIRSPEED_DISABLED_MIN = 2
 
+# A reading that moves faster than the craft can, while another source stays, is wrong. All four below are design choices
+# read off the forum logs; the changes are taken within JUMP_WITHIN_S.
+JUMP_WITHIN_S, JUMP_APART_S = 0.25, 0.5
+# Barometer: 200 m/s. Before control is lost, propeller wash, take-off and landing move it by 23 m at most in 783 logs; past
+# that come only wrong values (126100_0 5106 m, 51345_0 2214 m, 132168_1 2067 m, 47984_0 382 m, 134825_0 81 m).
+BARO_JUMP_M = 50.0
+# A smaller step, 20 m/s, counts when the GPS did not move, the craft had held its height and its throttle, and both the
+# height estimate and the throttle answered it (20157_0: 9 m, and the copter sank into the ground).
+BARO_STEP_M, BARO_HELD_M, BARO_FOLLOWED_M = 5.0, 0.5, 1.0
+BARO_THROTTLE_STEADY, BARO_THROTTLE_SHARE = 0.05, 0.2
+BARO_JUMP_TITLE = "Barometer height jumped in flight"
+# AP_RangeFinder_Backend::update_status (Copter-4.6.3): under RNGFNDn_MIN is status 2, over the maximum 3, else 4 (good), so with
+# a minimum of 0 a reading of 0 is good. Design choice: RFND_UP_M off the ground for RFND_ZERO_S (one log: 86311_1, 44 s).
+RFND_GOOD, RFND_UP_M, RFND_ZERO_S = 4, 3.0, 2.0
+# AC_WPNav::get_terrain_offset (Copter-4.2.0): the ground is the height less the rangefinder's distance. Design choice: 10 m.
+RFND_CLIMB_M, RFND_TARGET_MODES = 10.0, {3, 6, 9}  # AUTO, RTL, LAND
+# Airspeed: 40 m/s^2 along the flight path. Of the forum planes 32941_0 does it 82 times on the wing and 143068_0 25 times, every
+# other one twice at most.
+ARSPD_JUMP_MS, ARSPD_GROUND_MS, ARSPD_JUMPS = 10.0, 5.0, 5
+AIRSPEED_JUMP_TITLE = "Airspeed sensor reading jumps in flight"
+# AP_Arming::ins_accels_consistent refuses to arm from 0.75 m/s^2 between two units (ARMING_ACCTHRESH, AP_Arming.cpp,
+# Copter-4.6.3). Design choice in flight: medians over GYRO_STEP_S that stay 1 g apart for ACCEL_APART_S.
+ACCEL_APART_MS2, ACCEL_APART_S = 10.0, 3.0
+
 
 @register_check
 class SensorsCheck(Check):
@@ -110,12 +134,17 @@ class SensorsCheck(Check):
             findings.extend(self._rangefinder_finding(log))
             findings.extend(self._gps_finding(log))
         findings.extend(self._compass_health_finding(log))
+        shift = accel_shift_finding(log)
         return findings + [
             f
             for f in (
                 _failed_gyro_finding(log),
                 _airspeed_disabled_finding(log),
-                accel_shift_finding(log),
+                shift,
+                _failed_accel_finding(log, shift),
+                _barometer_jump_finding(log),
+                _rangefinder_zero_finding(log),
+                _airspeed_jump_finding(log),
             )
             if f and f.check_id == self.id  # a shift made by vibration is reported by that check
         ]
@@ -434,6 +463,12 @@ def _lanes_flown(log: FlightLog, lost: float) -> list[int]:
     return [int(c) for c, n in zip(cores, counts, strict=True) if n >= LANE_FLOWN_SHARE * counts.sum()] or [0]
 
 
+def _lanes_run(log: FlightLog) -> list[int]:
+    """EKF cores that run: one for each IMU in EK3_IMU_MASK (EK2_IMU_MASK)."""
+    mask = int(log.params.get("EK2_IMU_MASK" if flies_on_ekf2(log) else "EK3_IMU_MASK", 0) or 0)
+    return list(range(mask.bit_count()))
+
+
 def _vibe_level(log: FlightLog, imu: int) -> float | None:
     """Median VIBE of the IMU's worst axis in flight; None when the board does not measure it.
 
@@ -566,3 +601,291 @@ def _step_medians(t: np.ndarray, xyz: np.ndarray, edges: np.ndarray) -> np.ndarr
             for a, b in zip(cuts[:-1], cuts[1:], strict=True)
         ]
     ).T
+
+
+def _jumps(t: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(size, signed change) from each sample to the last one within JUMP_WITHIN_S.
+
+    The size is what exceeds both standing still and going on as in the second before: neither a fast climb nor the
+    impact that ends a fall is a jump. Zero where the log has a gap.
+    """
+    k = np.arange(t.size)
+    to = np.minimum(
+        np.maximum(np.searchsorted(t, t + JUMP_WITHIN_S + 1e-6, side="right") - 1, k + 1), t.size - 1
+    )
+    dt, dx = t[to] - t, x[to] - x
+    past = np.searchsorted(t, t - 1.0)
+    before = t - t[past]
+    rate = np.where(before >= 0.5, (x - x[past]) / np.maximum(before, 1e-3), 0.0)
+    size = np.minimum(np.abs(dx), np.abs(dx - rate * dt))
+    return np.where((dt > 0) & (dt <= 2 * JUMP_WITHIN_S), size, 0.0), dx
+
+
+def _starts(t: np.ndarray, size: np.ndarray, least: float) -> list[int]:
+    """The largest jump of ``least`` or more in every JUMP_APART_S."""
+    out: list[int] = []
+    for i in np.flatnonzero(size >= least):
+        if not out or t[i] - t[out[-1]] >= JUMP_APART_S:
+            out.append(int(i))
+        elif size[i] > size[out[-1]]:
+            out[-1] = int(i)
+    return out
+
+
+def _change(t: np.ndarray, x: np.ndarray, at: float) -> float | None:
+    """How far ``x`` moved from the second before ``at`` to the second after it, by medians."""
+    before, after = x[(t >= at - 1.0) & (t < at)], x[(t > at) & (t <= at + 1.0)]
+    return float(np.median(after) - np.median(before)) if before.size and after.size else None
+
+
+def _barometer_jump_finding(log: FlightLog) -> Finding | None:
+    """The barometer height moves in flight as no craft can, and what the autopilot did with it."""
+    if not log.has("BARO"):
+        return None
+    lost = _lean_lost(log)
+    tc, (height, target, throttle) = log.series_many("CTUN", ["Alt", "DAlt", "ThO"])
+    holds = log.meta.vehicle_kind in ("copter", "heli") and tc.size > 0
+    lane_type = "NKF4" if flies_on_ekf2(log) else "XKF4"
+    tl, lane = log.series(lane_type, "PI")
+    tg, (gps_alt, status) = log.series_many("GPS", ["Alt", "Status"], min(log.instances("GPS"), default=None))
+    tg, gps_alt = tg[status >= 3], gps_alt[status >= 3]
+    found = []
+    for inst in log.instances("BARO"):
+        t, alt = log.series("BARO", "Alt", inst)
+        flying = log.flying_mask(t)
+        if flying is None or t.size < 10:
+            continue
+        size, change = _jumps(t, alt)
+        for i in _starts(t, np.where(flying & (t < lost), size, 0.0), BARO_STEP_M):
+            at, by = float(t[i]), float(change[i])
+            gps = _change(tg, gps_alt, at)
+            if gps is not None and gps * np.sign(by) > abs(by) / 3:
+                continue  # the GPS saw the same
+            said = []
+            before, after = throttle[(tc >= at - 1.0) & (tc < at)], throttle[(tc > at) & (tc <= at + 1.5)]
+            answered = followed = False
+            if holds and before.size and after.size:
+                usual = float(np.median(before))
+                got = float(after.min() if by > 0 else after.max())
+                # Up means less throttle, down more.
+                answered = (
+                    usual > 0
+                    and float(np.ptp(before)) <= BARO_THROTTLE_STEADY
+                    and (usual - got) * np.sign(by) >= BARO_THROTTLE_SHARE * usual
+                )
+                error = height - target
+                held, off = error[(tc >= at - 1.0) & (tc < at)], error[(tc > at) & (tc <= at + 2.0)]
+                followed = (
+                    abs(float(np.median(held))) < BARO_HELD_M
+                    and float((off * np.sign(by)).max()) >= BARO_FOLLOWED_M
+                )
+                if answered:
+                    said.append(f"the throttle went from {usual:.2f} to {got:.2f}")
+                if answered and followed:
+                    said.insert(
+                        0,
+                        f"the height estimate followed it by up to {float((off * np.sign(by)).max()):.1f} m",
+                    )
+            near = (tl > at - 0.1) & (tl <= at + 1.0)
+            if size[i] >= BARO_JUMP_M and np.count_nonzero(near) > 1 and np.ptp(lane[near]) > 0:
+                said.append("the EKF changed its primary core")
+            if size[i] >= BARO_JUMP_M or (gps is not None and answered and followed):
+                found.append((bool(said), float(size[i]), at, by, inst, gps, said, float(alt[i])))
+    if not found:
+        return None
+    felt, _, at, by, inst, gps, said, level = max(found, key=lambda f: f[:2])
+    name = "barometer" if len(log.instances("BARO")) < 2 else f"barometer {inst + 1}"
+    return make_finding(
+        SensorsCheck.id,
+        Severity.WARN if felt else Severity.INFO,
+        BARO_JUMP_TITLE,
+        f"At t={at:.1f}s the height of the {name} (BARO.Alt) went from {level:.1f} m to {level + by:.1f} m within {JUMP_WITHIN_S:g} s. "
+        "No craft moves like that, so the reading is wrong"
+        + (f"; the GPS altitude moved {gps:.1f} m in that time" if gps is not None else "")
+        + ". "
+        + (f"Then {' and '.join(said)}. " if said else "The flight did not answer it. ")
+        + (f"It happened {len(found)} times in this flight. " if len(found) > 1 else "")
+        + "A single wrong value comes from the sensor or its bus. One that lasts longer can also be pressure: wind or "
+        "propeller wash on the flight controller, or a hatch that opens.",
+        recommendation="Check the barometer: its solder joints, cable and bus if it is external, and the foam and cover over it. If the "
+        "jumps come back, use another barometer (BARO_PRIMARY) or replace the board. BARO_FLTR_RNG makes the driver drop "
+        "single readings that are far from the average.",
+        time_start_s=min(f[2] for f in found),
+        time_end_s=max(f[2] for f in found) + JUMP_WITHIN_S,
+        message_types=["BARO", "CTUN", lane_type] if said else ["BARO"],
+        samples={
+            "barometer": inst,
+            "jump_m": round(by, 1),
+            "jump_at_s": round(at, 1),
+            "jumps": len(found),
+        },
+    )
+
+
+def _rangefinder_zero_finding(log: FlightLog) -> Finding | None:
+    """The rangefinder reports 0 m, and calls that good, with the craft well off the ground."""
+    from .attitude import height_over_takeoff
+
+    for inst in log.instances("RFND"):
+        t, (dist, status) = log.series_many("RFND", ["Dist", "Stat"], inst)
+        flying = log.flying_mask(t)
+        up = height_over_takeoff(log, t) if t.size else None
+        if flying is None or up is None:
+            continue
+        zero = flying & (dist == 0) & (status == RFND_GOOD) & (up > RFND_UP_M)
+        runs = intervals_above(t, zero.astype(float), 0.5, RFND_ZERO_S)
+        if not runs:
+            continue
+        run = max(runs, key=lambda r: r.duration_s)
+        number = inst + 1
+        low = log.param_name(f"RNGFND{number}_MIN", f"RNGFND{number}_MIN_CM")  # renamed, in metres, in 4.7
+        zero_low = log.params.get(low) == 0
+        tc, target = log.series("CTUN", "DAlt")
+        inside = (tc >= run.start_s) & (tc <= run.end_s) & log.mode_mask(tc, RFND_TARGET_MODES)
+        rose = float(target[inside].max() - target[inside][0]) if inside.any() else 0.0
+        used = (
+            log.meta.vehicle_kind == "copter"
+            and log.params.get("WPNAV_RFND_USE", 1.0) != 0
+            and rose >= RFND_CLIMB_M
+        )
+        high = float(up[(t >= run.start_s) & (t <= run.end_s)].max())
+        return make_finding(
+            SensorsCheck.id,
+            Severity.WARN if used else Severity.INFO,
+            "Rangefinder reads zero in flight and calls it good" + (f" ({low} is 0)" if zero_low else ""),
+            f"From t={run.start_s:.1f}s the rangefinder reported 0 m for {run.duration_s:.0f} s with status 4 (good), while the "
+            f"barometer had the craft up to {high:.0f} m above its takeoff point."
+            + (
+                f" The firmware calls a reading too low when it is under {low}. With 0 there nothing is under it, so what many "
+                "sensors send when they see nothing passes for the distance to the ground."
+                if zero_low
+                else ""
+            )
+            + (
+                f" In that time the height target of the automatic flight rose by {rose:.0f} m: a target above terrain is "
+                "added to the height minus the rangefinder's distance, and with a distance of 0 that ground rises with the craft."
+                if used
+                else ""
+            ),
+            recommendation=(
+                f"Set {low} to the shortest distance in the sensor's data sheet (0.2 m by default)"
+                if zero_low
+                else "Check the sensor's view, its power and its settings"
+            )
+            + f", and RNGFND{number}_MAX or RNGFND{number}_MAX_CM to what it reaches outdoors. Until then set WPNAV_RFND_USE to 0.",
+            time_start_s=run.start_s,
+            time_end_s=run.end_s,
+            message_types=["RFND", "BARO"] + (["CTUN"] if used else []),
+            samples={"rangefinder": number, "zero_s": round(run.duration_s, 1), "height_m": round(high, 1)}
+            | ({"target_rose_m": round(rose, 1)} if used else {}),
+        )
+    return None
+
+
+def _airspeed_jump_finding(log: FlightLog) -> Finding | None:
+    """Plane: the airspeed jumps again and again on the wing while the GPS speed stays."""
+    from .attitude import PLANE_Q_MODES, vtol_motors_on
+
+    if log.meta.vehicle_kind != "plane" or not log.has("ARSP"):
+        return None
+    lost = _lean_lost(log)
+    tg, (ground, status) = log.series_many("GPS", ["Spd", "Status"], min(log.instances("GPS"), default=None))
+    tg, ground = tg[status >= 3], ground[status >= 3]
+    for inst in log.instances("ARSP"):
+        t, speed = log.series("ARSP", "Airspeed", inst)
+        flying = log.flying_mask(t)
+        if flying is None or t.size < 10 or not tg.size:
+            continue
+        # The wash of lift motors reaches the tube, so only wing-borne flight counts.
+        wing = flying & (t < lost) & ~log.mode_mask(t, PLANE_Q_MODES) & ~vtol_motors_on(log, t)
+        steady = np.abs(np.interp(t + 1.0, tg, ground) - np.interp(t - 1.0, tg, ground)) < ARSPD_GROUND_MS
+        size, change = _jumps(t, speed)
+        at = _starts(t, np.where(wing & steady, size, 0.0), ARSPD_JUMP_MS)
+        if len(at) < ARSPD_JUMPS:
+            continue
+        big = max(at, key=lambda i: size[i])
+        name = "ARSPD_USE" if not inst else f"ARSPD{inst + 1}_USE"
+        used = log.params.get(name, 1.0) != 0
+        return make_finding(
+            SensorsCheck.id,
+            Severity.WARN if used else Severity.INFO,
+            AIRSPEED_JUMP_TITLE,
+            f"{len(at)} times between t={t[at[0]]:.0f}s and t={t[at[-1]]:.0f}s ARSP.Airspeed jumped by {ARSPD_JUMP_MS:g} m/s or more within "
+            f"{JUMP_WITHIN_S:g} s on the wing, while the GPS speed stayed. The largest: {speed[big]:.1f} to {speed[big] + change[big]:.1f} m/s at "
+            f"t={t[big]:.1f}s with {np.interp(t[big], tg, ground):.1f} m/s over the ground. An aircraft cannot change its speed that fast, so the "
+            "sensor, its bus or the tube gives a wrong value."
+            + (
+                " The autopilot uses this sensor: the travel of the surfaces is scaled with SCALING_SPEED divided by the airspeed, "
+                "and in automatic throttle modes TECS sets throttle and pitch from it, so each jump goes into the controls."
+                if used
+                else f" {name} is 0, so the autopilot did not fly on it. Do not switch it on before this is cured."
+            ),
+            recommendation="Look at the cable and its length, the connector and the bus of the sensor first, then at the tube and hoses "
+            f"(water, a loose fit, a tube that shakes on its mount). Until it reads steadily set {name} to 0.",
+            time_start_s=float(t[at[0]]),
+            time_end_s=float(t[at[-1]]),
+            message_types=["ARSP", "GPS"],
+            samples={"jumps": len(at), "largest_jump_ms": round(float(change[big]), 1)},
+        )
+    return None
+
+
+def _failed_accel_finding(log: FlightLog, shift: Finding | None) -> Finding | None:
+    """One accelerometer contradicts another one of the same board for seconds in flight."""
+    units = {}
+    for inst in log.instances("IMU"):
+        t, axes = log.series_many("IMU", ["AccX", "AccY", "AccZ"], inst)
+        if t.size and np.isfinite(axes).all() and not _switched_off(log, inst + 1):
+            units[inst] = (t, np.array(axes))
+    if len(units) < 2:
+        return None
+    start = min(float(t[0]) for t, _ in units.values())
+    edges = np.arange(start, max(float(t[-1]) for t, _ in units.values()) + GYRO_STEP_S, GYRO_STEP_S)
+    flying = log.flying_mask(edges[:-1])
+    if flying is None:
+        return None
+    steps = {i: _step_medians(t, xyz, edges) for i, (t, xyz) in units.items()}
+    apart = []
+    for a in steps:
+        for b in steps:
+            if a < b:
+                gap = np.where(flying, np.nan_to_num(np.linalg.norm(steps[a] - steps[b], axis=0)), 0.0)
+                apart += [
+                    (r.start_s, a, b, r)
+                    for r in intervals_above(edges[:-1], gap, ACCEL_APART_MS2, ACCEL_APART_S)
+                ]
+    if not apart:
+        return None
+    _, a, b, run = min(apart, key=lambda x: x[0])
+    inside = (edges[:-1] >= run.start_s) & (edges[:-1] <= run.end_s)
+    reading = {i: np.nanmedian(steps[i][:, inside], axis=1) for i in (a, b)}
+    # Over seconds a flight averages 1 g, so the one further from it is wrong.
+    bad = max((a, b), key=lambda i: abs(float(np.linalg.norm(reading[i])) - GRAVITY))
+    good = a if bad == b else b
+    if shift is not None and shift.evidence.samples["imu"] == bad:
+        return None  # its average says the same
+    core = next((c for c in _lanes_run(log) if lane_imu(log, c) == bad), None)
+    return make_finding(
+        SensorsCheck.id,
+        Severity.INFO if core is None else Severity.WARN,
+        f"Accelerometer of IMU{bad} failed in flight",
+        f"From t={run.start_s:.1f}s the accelerometer of IMU{bad} read {', '.join(f'{v:.0f}' for v in reading[bad])} m/s^2 on X, Y and Z "
+        f"for {run.duration_s + GYRO_STEP_S:.0f} s, while IMU{good} read {', '.join(f'{v:.0f}' for v in reading[good])} m/s^2. Both are fixed to one "
+        "board, so they have to agree; the firmware refuses to arm from a difference of 0.75 m/s^2 on (ARMING_ACCTHRESH). "
+        + (
+            f"EKF core {core} integrates this sensor, so its speed, position and lean run away from the other sensors."
+            if core is not None
+            else "No EKF core uses this IMU, so it did not steer the flight."
+        ),
+        recommendation="Do not fly on this autopilot. Compare IMU.AccX, AccY and AccZ of all units at rest after a restart and with the "
+        "board warm; if they still differ, replace the board.",
+        time_start_s=run.start_s,
+        time_end_s=run.end_s + GYRO_STEP_S,
+        message_types=["IMU"],
+        samples={
+            "imu": bad,
+            "difference_ms2": round(run.peak, 1),
+            "apart_s": round(run.duration_s + GYRO_STEP_S, 1),
+        }
+        | ({"ekf_core": core} if core is not None else {}),
+    )
