@@ -545,11 +545,12 @@ def test_a_plane_rolled_over_with_working_ailerons_is_not_reversed():
 
 def test_a_helicopter_that_climbs_on_less_collective_has_it_reversed():
     # Forum log 94127_0: 0.59 on the ground, 0.39 while it climbed.
-    def titles(ground, climb, kind="heli"):
+    def titles(ground, climb, kind="heli", mode=0, pull=None):
         alt = [0.0] * 200 + [i * 0.2 for i in range(200)]  # 10 Hz: 20 s on the ground, then up at 2 m/s
         msgs = {
-            "CTUN": build_series(0.0, 10.0, ThO=[ground] * 200 + [climb] * 200),
+            "CTUN": build_series(0.0, 10.0, ThO=[ground] * 100 + [pull or ground] * 100 + [climb] * 200),
             "BARO": build_series(0.0, 10.0, Alt=alt),
+            "MODE": [{"TimeUS": 0, "ModeNum": 0}, {"TimeUS": 20e6, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
         log = make_flight_log(msgs, params={"H_SW_COL_DIR": 1.0}, vehicle_kind=kind)
@@ -557,6 +558,10 @@ def test_a_helicopter_that_climbs_on_less_collective_has_it_reversed():
 
     assert titles(0.59, 0.39) == [("Collective works backwards", Severity.CRITICAL)]
     assert titles(0.2, 0.6) == [] and titles(0.45, 0.4) == [] and titles(0.59, 0.39, "copter") == []
+    # Forum log 68137_0: in Loiter CTUN.ThO is what the controller asks for, not what the landing floor leaves of it.
+    assert titles(0.59, 0.0, mode=5) == []
+    # Forum log 132302_0: the collective was pulled up for the lift-off, then lowered to climb on.
+    assert titles(0.3, 0.6, pull=0.8) == []
 
 
 # -- a nose that rises against the elevator ------------------------------------------
@@ -874,6 +879,11 @@ def test_a_helicopter_that_hovers_off_its_target_angle():
     assert not found(speed=8.0)  # forward flight
     assert not found(height=0.2) and not found(seconds=15)
     assert not found(kind="copter")
+    # Forum log 81252_0: without any integrator it stands off its target in forward flight too.
+    (f,) = found(offset=6.0, axis="Roll", speed=8.0, ATC_RAT_RLL_I=0.0, ATC_RAT_RLL_ILMI=0.0)
+    assert f.title == "Constant roll offset in flight (6 deg off the target)"
+    assert "ATC_RAT_RLL_I and ATC_RAT_RLL_ILMI both 0" in f.explanation
+    assert not found(offset=6.0, axis="Roll", speed=8.0, ATC_RAT_RLL_I=0.1, ATC_RAT_RLL_ILMI=0.0)
 
 
 # -- faults these rules must not make up ----------------------------------------------

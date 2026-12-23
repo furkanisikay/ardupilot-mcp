@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `param_audit` (heli): **a lowest collective above the one the helicopter hovers on** (H_COL_LAND_MIN, in 4.0 and 4.1 H_COL_MID, up to 3.6
+  H_LAND_COL_MIN), measured in flight. In Loiter and the other modes that hold the height such a helicopter cannot come down and takes
+  itself for landed (forum logs 68137, 75270).
+- `param_audit` (heli): **a landing detected in the air**, with the collective limits behind it (forum log 143468).
+- `param_audit` (heli): **a rotor speed that is not held in flight**: a warning when it stays below the
+  governor's setpoint because the throttle curve never takes it there, a note when it falls by 10% or more as the collective rises
+  (forum logs 111928, 129104, 132302).
+- `param_audit` (heli): **an AutoTune that ran out of its frequency range** names AUTOTUNE_FRQ_MIN and AUTOTUNE_FRQ_MAX (forum log 91915).
+- `param_audit` (Copter, heli): **a lean angle limit that holds the speed down** in AUTO, GUIDED and RTL (ANGLE_MAX, ATC_ANGLE_MAX,
+  PSC_ANGLE_MAX; forum log 132302).
+- `calibration` (heli): the constant roll or pitch offset is also found over the whole flight when the rate controller has no integrator at
+  all (ATC_RAT_xxx_I and _ILMI 0; forum log 81252).
 - `baro` (Copter): **a barometer altitude that jumps as the propellers spin up**: at take-off it moves 6 m or more while the GPS altitude
   stays. A warning when the height the autopilot flies on follows, else a note (forum logs 133891, 133889, 142695).
 - `config`: **settings the firmware's own arming checks refuse, found on a craft that flew with them**, as notes: one switch function on two
@@ -681,6 +693,9 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `calibration` (heli): "Collective works backwards" is judged on flight by hand alone, against the collective since arming. In Loiter the
+  log holds what the controller asks for, not what the swashplate gets, and a collective pulled up for the lift-off is not at rest
+  (forum logs 68137, 132302, whose collective works the right way).
 - `gps`: **a GPS altitude and a barometer that move apart no longer put the blame on the GPS** unless the receiver doubted itself in that
   time (speed accuracy worse than 1.5 m/s, EKF3's limit) or, without that figure in the log, its position jumped. Otherwise the finding is called "altitude and the barometer moved apart", says
   that the log does not tell which one was wrong, and sends you to the barometer first (forum logs 85880, 134825). It is critical only when
