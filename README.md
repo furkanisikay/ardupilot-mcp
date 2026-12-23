@@ -59,9 +59,10 @@ Bütün araçlar salt okunurdur.
 | `incident_timeline` | İlk anomaliyi ve çarpma anını bulur, olayları zaman sırasına koyar. Neden-sonuç iddia etmez. |
 | `forum_report` | discuss.ardupilot.org'a yapıştırılacak Markdown yanıtı hazırlar. GPS konumu içermez. |
 | `compare_logs` | İki uçuş arasında değişen parametreleri, firmware'i ve metrikleri yan yana koyar. |
+| `event_snapshot` | Bir anın çevresindeki saniyeleri tek tabloda gösterir: istenen ve gerçek duruş, irtifa, kumanda, her motor, batarya. |
 | `log_summary` | Araç, firmware, süre, uçuş modları ve log bütünlüğü. |
-| `vehicle_profile` | Frame, motor sayısı, batarya, hover gazı ve güç marjı. |
-| `list_events` | `ERR`, `MODE`, `EV` ve `MSG` kayıtlarının zaman çizelgesi. |
+| `vehicle_profile` | Frame, motor sayısı, hangi çıkışın neyi sürdüğü, batarya, hover gazı ve güç marjı. |
+| `list_events` | `ERR`, `MODE`, `EV` ve `MSG` kayıtlarının zaman çizelgesi. Yinelenenleri sayıp katlar, metne göre süzer. |
 | `query_timeseries` | Bir bulgunun arkasındaki ham seri; çoklu sensörlerde instance seçilebilir. |
 | `get_params` | Logdaki parametreler ve o firmware sürümünde belgelenmiş aralık, birim ve değerler; varsayılandan değiştirilenler ayrıca işaretlenir. |
 | `load_param_file` | Dışa aktarılmış `.param` dosyasını okur. |
