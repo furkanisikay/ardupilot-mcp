@@ -84,6 +84,18 @@ def test_internal_errors_from_the_prearm_text_and_prearm_defers():
     assert StartupMessagesCheck().run(log) == []
 
 
+def test_the_texts_of_a_firmware_without_wdog_report_the_watchdog():
+    # Forum log 47335_3 (Plane 3.9.8) has neither WDOG nor "WDG:".
+    texts = _msg((0.3, "Restored watchdog home"), (0.3, "Forcing safety off for watchdog"))
+    (f,) = HealthCheck().run(make_flight_log({"MSG": texts}))
+    assert (f.title, f.severity) == ("Flight controller was reset by its watchdog", Severity.CRITICAL)
+    assert "does not say whether" in f.explanation and "FT=" not in f.explanation
+    assert "fault_type" not in f.evidence.samples and f.evidence.time_start_s == 0.0
+    (f,) = HealthCheck().run(make_flight_log({"MSG": _msg((0.3, "Restored watchdog home"))}))
+    assert f.severity == Severity.WARN
+    assert not HealthCheck().run(make_flight_log({"MSG": _msg((0.3, "Watchdog enabled"))}))
+
+
 def test_watchdog_bit_is_not_reported_twice():
     log = make_flight_log({"WDOG": _wdog(3), "PM": build_series(0.0, 1.0, InE=[2048] * 3)})
     assert [f.title for f in HealthCheck().run(log)] == ["Flight controller was reset by its watchdog"]

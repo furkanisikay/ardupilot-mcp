@@ -115,6 +115,10 @@ SPIN_DPS, SPIN_OUT, SPIN_S = 60.0, 0.4, 0.5
 # named a motor and that hover below HOVER_UNDERPOWERED 120157_0, 144337_0 and 51962_1 do, each labelled too heavy for its motors. The nearest failed
 # motors, 137629_0 and 80581_0, lead their opposite by 0.29 and 0.44.
 PAIR_SLACK, PAIR_SINK_MS = 0.2, 1.5
+# A craft that sinks faster than that, still level, with one motor at its maximum and its opposite the lowest, is short of that
+# motor's thrust. Design choice: PAIR_SINK_MS over SINK_SAMPLES or more barometer samples. Of 654 forum logs eight do it, all
+# labelled with a failed motor or ESC (seven of them also pass a stricter rule); the next one, 115598_0 (its compass), sinks at 1.1 m/s.
+SINK_SAMPLES = 3
 # The mixer lowers the motor opposite a failed one. Design choice: a named motor that ran this much (output range) above the one
 # opposite it is no plain lack of headroom, however heavy the craft: at most 0.32 on the five heavy forum copters, 0.45 or more
 # where the motor had failed (98067_0).
@@ -745,8 +749,49 @@ class ThrustLossCheck(Check):
                 else self._yaw_spin_findings(log)
                 or self._carried_motor_findings(log)
                 or self._dropped_corner_findings(log)
+                or self._sinking_findings(log)
             )
         return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
+
+    def _sinking_findings(self, log: FlightLog) -> list[Finding]:
+        """The same outputs while the craft stayed level but came down: below the throttle the firmware's check asks for."""
+        baro = log.instances("BARO")
+        t, alt = log.series("BARO", "Alt", baro[0] if baro else None)
+        for e in self._signature_episodes(log, firmware_gate=False):
+            during = (t >= e["start"]) & (t <= e["end"])
+            if (
+                e["peak_err_deg"] >= CRASH_CHECK_ANGLE_DEVIATION_DEG
+                or not e["controlled_before"]
+                or during.sum() < SINK_SAMPLES
+                or not_that_motor(log, e["run_start"], e["channel"])
+            ):
+                continue
+            sink = -float(np.polyfit(t[during] - e["start"], alt[during], 1)[0])
+            if sink >= PAIR_SINK_MS:
+                return [self._sinking_finding(e, sink)]
+        return []
+
+    def _sinking_finding(self, sig: dict, sink: float) -> Finding:
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"Thrust-loss pattern on motor {sig['name']}",
+            f"For {sig['duration']:.1f} s from t={sig['start']:.1f}s motor {sig['name']} ({sig['channel']}) was at maximum output "
+            f"while the other motors had headroom and the opposite motor ({sig['opposite_txt']}) was the lowest, and the vehicle came "
+            f"down at {sink:.1f} m/s (BARO.Alt) near level. The mixer cannot give the others more without tipping it over, so a "
+            "motor that gives too little thrust takes the whole craft down. The firmware's own thrust-loss check waits for "
+            f"{THRUST_LOSS_CHECK_MINIMUM_THROTTLE:.0%} throttle for {THRUST_LOSS_CHECK_TRIGGER_SEC:.0f} s, so it stayed silent here.",
+            recommendation=f"Inspect motor {sig['name']}, its ESC (solder joints, signal wire, desync) and propeller before flying "
+            "again; confirm the motor order matches the frame type.",
+            time_start_s=sig["run_start"],
+            time_end_s=sig["end"],
+            message_types=["RCOU", "BARO", "ATT"],
+            samples={
+                "motor": sig["motor"],
+                "signature_s": round(sig["duration"], 2),
+                "sink_ms": round(sink, 1),
+            },
+        )
 
     def _carried_motor_findings(self, log: FlightLog) -> list[Finding]:
         """Six or more motors: level flight with one motor driven far above the rest and its opposite at minimum."""

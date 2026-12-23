@@ -93,6 +93,9 @@ LEGACY_INSTANCES: dict[str, tuple[str, tuple[str, ...]]] = {
 #: the gyro by AC_ATTITUDE_CONTROL_DEGX100 (ArduPlane-3.6.0). Its size over the gyro's is then 100 instead of
 #: 1: design choice, the geometric middle of the two.
 CENTIDEGREE_RATIO = 10.0
+# Design choice: RCO2 and RCOU records at most this far apart belong together (microseconds on the forum logs, and
+# RCOU comes every 40 to 100 ms).
+HIGH_OUTPUTS_LAG_S = 0.02
 
 #: Copter up to 3.3 logged the outputs and the throttle under other names: RCOU fields Chan1.. (3.2) or Ch1.. (3.3)
 #: for C1.., CTUN.ThrIn and ThrOut (0-1000) for ThI and ThO (0-1) (libraries/DataFlash/DataFlash.h and
@@ -283,6 +286,7 @@ class FlightLog:
         self._scale_centidegree_rates()
         self._modernise_old_copter_fields()
         self._modernise_old_plane_fields()
+        self._join_high_outputs()
         self._rebase_times()
 
     # -- construction helpers ------------------------------------------------
@@ -387,6 +391,17 @@ class FlightLog:
         # Early QuadPlane firmware wrote 0-1000: left under its old name, which no reader takes for a share.
         if qtun is not None and "ThrOut" in qtun.cols and np.nanmax(qtun.cols["ThrOut"], initial=0.0) <= 2.0:
             qtun.rename(OLD_PLANE_QTUN)
+
+    def _join_high_outputs(self) -> None:
+        """Give RCOU, which ends at output 14, the outputs 15 to 18 that the firmware writes right after it as RCO2."""
+        low, high = self._tables.get("RCOU"), self._tables.get("RCO2")
+        if low is None or high is None or not high.n:
+            return
+        at = np.clip(np.searchsorted(high.t, low.t), 0, high.n - 1)
+        together = np.abs(high.t[at] - low.t) <= HIGH_OUTPUTS_LAG_S
+        for name in ("C15", "C16", "C17", "C18"):
+            if name in high.cols and name not in low.cols:
+                low.cols[name] = np.where(together, self._numeric(high.cols[name])[at], np.nan)
 
     #: High-rate flight-controller messages that reliably carry the boot clock.
     #: Used to anchor the flight duration so a message family on a *different*

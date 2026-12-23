@@ -60,22 +60,21 @@ class IntegrityCheck(Check):
         ivs = log.armed_intervals()
         if not ivs or log.meta.duration_s is None:
             return []
-        # A log recorded only while armed (LOG_DISARMED=0) with no arm/disarm
-        # record at all says nothing about how it ended.
-        if not log.has("EV") and not log.has("ARM"):
-            return []
         from ..timeline import (
             ended_after_landing,
             log_ended_armed,
             stopped_under_control,
         )  # local: timeline imports the checks package
 
-        if not log_ended_armed(log, ivs):
+        controlled = stopped_under_control(log)
+        shaking = not controlled and stopped_under_control(log, shaking=True)
+        # A log recorded only while armed (LOG_DISARMED=0) with no arm/disarm record at all says nothing about how it
+        # ended, unless it stops in the middle of the flight.
+        recorded = log.has("EV") or log.has("ARM")
+        if not (log_ended_armed(log, ivs) if recorded else controlled or shaking):
             return []
         start = ivs[-1][0]
         landed = ended_after_landing(log)
-        controlled = stopped_under_control(log)
-        shaking = not controlled and stopped_under_control(log, shaking=True)
         return [
             make_finding(
                 "integrity",
@@ -88,8 +87,12 @@ class IntegrityCheck(Check):
                     if shaking
                     else ""
                 ),
-                f"The vehicle armed at t={start:.0f}s and the log stops at t={log.meta.duration_s:.0f}s "
-                "without a disarm. "
+                (
+                    f"The vehicle armed at t={start:.0f}s and the log stops at t={log.meta.duration_s:.0f}s "
+                    "without a disarm. "
+                    if recorded
+                    else f"The log stops at t={log.meta.duration_s:.0f}s and holds no arming or disarming record. "
+                )
                 + (
                     "By then it had landed, so the power was most likely unplugged without disarming."
                     if landed
@@ -122,7 +125,7 @@ class IntegrityCheck(Check):
                 # The event is the end of the recording, not the arming.
                 time_start_s=log.meta.duration_s,
                 time_end_s=log.meta.duration_s,
-                message_types=["EV"],
+                message_types=["EV"] if recorded else ["ATT"],
                 samples={"armed_at_s": round(start, 1), "log_end_s": round(log.meta.duration_s, 1)},
             )
         ]

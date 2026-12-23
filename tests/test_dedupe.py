@@ -8,7 +8,7 @@ from ardupilot_mcp.ardupilot_meta import ERR_SUBSYSTEMS
 from ardupilot_mcp.checks.firmware import FAILSAFE_REASONS, VERDICTS
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.dedupe import MERGE_SLACK_S, VERDICT_TOPICS, join_repeats, merge_duplicates, topic
-from ardupilot_mcp.model import Severity
+from ardupilot_mcp.model import Finding, Severity
 from tests.helpers import make_flight_log
 
 _SUBSYS = {name: n for n, name in ERR_SUBSYSTEMS.items()}
@@ -195,6 +195,24 @@ def test_a_repeated_warning_is_one_finding():
     assert errs[0].evidence.time_end_s == 83.7 and "the last time at t=83.7s" in errs[0].explanation
     assert [r.rsplit("t=", 1)[1] for r in errs[0].related] == ["45.5s", "83.7s"]
     assert not other.related and "again" not in other.explanation
+
+
+def test_an_err_record_the_firmware_repeats_is_one_critical_finding():
+    # Forum log 82913_0: the fence failsafe came three times and pushed the disarm in the air out of the top three.
+    def fence(t: float, severity: Severity = Severity.CRITICAL) -> Finding:
+        return make_finding(
+            "events",
+            severity,
+            "Error: FAILSAFE_FENCE (ECode 4)",
+            "x",
+            time_start_s=t,
+            samples={"Subsys": 9, "ECode": 4},
+        )
+
+    repeats, warned = [fence(t) for t in (10.0, 20.0, 30.0)], fence(5.0, Severity.WARN)
+    disarmed = [_f("events", Severity.CRITICAL, "Disarmed in flight (RC switch)", t) for t in (40.0, 50.0)]
+    assert join_repeats([warned, *repeats, *disarmed]) == [warned, repeats[0], *disarmed]
+    assert repeats[0].evidence.time_end_s == 30.0 and len(repeats[0].related) == 2
 
 
 def test_many_repeats_are_not_all_listed_but_stay_in_the_timeline():

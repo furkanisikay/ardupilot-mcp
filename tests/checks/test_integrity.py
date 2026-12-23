@@ -120,7 +120,18 @@ def test_one_arm_written_as_ev_and_arm_still_counts_as_one():
 
 
 def _stops_flying(
-    *, kind="copter", height=20.0, fall=0.0, lean=0.0, jolt=0.0, vz=0.0, att=True, imu2=False, hit=0.0, **more
+    *,
+    kind="copter",
+    height=20.0,
+    fall=0.0,
+    lean=0.0,
+    jolt=0.0,
+    vz=0.0,
+    att=True,
+    imu2=False,
+    hit=0.0,
+    params=None,
+    **more,
 ):
     """Armed at 0 s, climbs to ``height`` in 10 s and stops recording at 30 s; the rest applies to the last second."""
     n = 300
@@ -144,9 +155,13 @@ def _stops_flying(
     if att:
         roll = [lean * x for x in last]
         messages["ATT"] = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero)
-    log = make_flight_log(messages | more, vehicle_kind=kind)
+    log = make_flight_log(messages | more, params=params, vehicle_kind=kind)
     log.meta.duration_s = (n - 1) / 10
-    (f,) = IntegrityCheck().run(log)
+    findings = IntegrityCheck().run(log)
+    if not findings:
+        return None
+    (f,) = findings
+    assert ("no arming" in f.explanation) == (not log.has("EV"))
     return f.severity, "under control" in f.title
 
 
@@ -173,6 +188,14 @@ def test_a_recording_that_stops_while_the_craft_still_flies_as_told_is_critical(
     )
     assert _stops_flying(kind="heli", RATE=spin) == (Severity.WARN, False)
     assert _stops_flying(kind="heli", RATE=turning(70.0)) == controlled  # the most of 16 forum logs
+
+
+def test_a_log_without_arming_records_that_stops_in_the_middle_of_the_flight_is_critical():
+    # Forum log 112596_0 (LOG_DISARMED 0) has neither EV nor ARM and lost its supply in the air.
+    bare = {"kind": "plane", "params": {"LOG_DISARMED": 0}, "EV": []}
+    assert _stops_flying(**bare) == (Severity.CRITICAL, True)
+    assert _stops_flying(**bare, jolt=60.0) is None  # such a log also ends with every crash and landing
+    assert _stops_flying(**bare, height=0.4) is None
 
 
 def test_a_recording_cut_by_a_crash_a_landing_or_a_bench_run_is_not_under_control():

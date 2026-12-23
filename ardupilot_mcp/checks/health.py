@@ -93,6 +93,10 @@ PROCESSOR_FAULTS = {2, 3, 4, 5, 6}
 # (AP_BoardConfig/board_drivers.cpp, was_watchdog_safety_off).
 ARMED_AT_RESET = "Forcing logging for watchdog reset"
 SAFETY_OFF_AT_RESET = "Forcing safety off for watchdog"
+# Plane 3.9.8 and other firmware from before WDOG and "WDG:" say it only with these and with the home and attitude they
+# carry over; each is sent only when was_watchdog_reset() or one of its armed and safety variants holds
+# (AP_AHRS_DCM.cpp, DataFlash.cpp and board_drivers.cpp, ArduPlane-3.9.8).
+AFTER_RESET = ("Restored watchdog ", ARMED_AT_RESET, SAFETY_OFF_AT_RESET)
 
 # MON.Dly (ms): the firmware logs MON from 200 ms and declares main_loop_stuck at 500 ms.
 MAIN_LOOP_STUCK_MS = 500.0
@@ -153,7 +157,7 @@ class HealthCheck(Check):
     def _watchdog(self, log: FlightLog, texts: list[tuple[str, float | None]]) -> Finding | None:
         wdog = log.get("WDOG")
         wdg_texts = [(m, ts) for m, ts in texts if _WDG_TEXT.match(m)]
-        if not wdog and not wdg_texts:
+        if not wdog and not wdg_texts and not any(m.startswith(AFTER_RESET) for m, _ in texts):
             return None
         task = line = ftype = None
         name = ""
@@ -161,7 +165,7 @@ class HealthCheck(Check):
             rec = wdog[0]
             task, line, ftype = rec.get("Tsk"), rec.get("FL"), rec.get("FT")
             name = str(rec.get("TN") or "").strip("\x00 ")
-        else:
+        elif wdg_texts:
             m = _WDG_TEXT.match(wdg_texts[0][0])
             if m:
                 task, line, ftype = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -180,9 +184,13 @@ class HealthCheck(Check):
         what = (
             f"the processor hit a {fault} (FT={ft}) at source line {line}"
             if fault
+            else "this firmware does not say whether the main loop hung or the processor faulted"
+            if ftype is None
             else f"the main loop hung until the watchdog reset the processor (no fault recorded, FT={ft})"
         )
-        where = f" in scheduler task {task}" + (f", thread '{name}'" if name else "")
+        where = (
+            f" in scheduler task {task}" + (f", thread '{name}'" if name else "") if task is not None else ""
+        )
         severity = Severity.CRITICAL if ft in PROCESSOR_FAULTS or armed or safety_off else Severity.WARN
         # The reset happened before this log began; anchor the finding at the first trace of it
         # (the recovery texts come out at boot, before the first WDOG record).
@@ -192,7 +200,9 @@ class HealthCheck(Check):
             for m, ts in texts
             if isinstance(ts, (int, float)) and (_WDG_TEXT.match(m) or "watchdog" in m.lower())
         ]
-        samples: dict[str, float] = {"fault_type": ft, "armed_at_reset": int(armed)}
+        samples: dict[str, float] = {"armed_at_reset": int(armed)}
+        if ftype is not None:
+            samples["fault_type"] = ft
         if isinstance(task, (int, float)):
             samples["scheduler_task"] = int(task)
         if isinstance(line, (int, float)):
@@ -201,7 +211,7 @@ class HealthCheck(Check):
             self.id,
             severity,
             "Flight controller was reset by its watchdog",
-            f"This boot followed a watchdog reset: {what}{where}. The firmware writes WDOG only on the boot "
+            f"This boot followed a watchdog reset: {what}{where}. The firmware says so only on the boot "
             f"after the processor was reset for hanging or faulting, so the previous flight or session ended "
             f"with the autopilot restarting. {state}"
             + (
