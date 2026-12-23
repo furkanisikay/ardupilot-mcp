@@ -96,7 +96,7 @@ ORIENTATION_CUSTOM = 100
 COLLECTIVE_RANGE_TITLE = "Collective range leaves the swashplate no cyclic travel"
 WEAK_PITCH_TITLE = "Pitch control too weak: elevator barely used"
 # AP_MotorsHeli scales the collective from H_COL_MIN..H_COL_MAX onto the servos' 1000-2000 us, adds the
-# cyclic on top and holds the sum inside that travel. H_SW_TYPE 1 (H1) drives the collective on its own servo.
+# cyclic on top and holds the sum inside that travel. H_SW_TYPE (H_SWASH_TYPE up to 3.6) 1 (H1) drives the collective on its own servo.
 SWASH_PWM_MIN, SWASH_PWM_MAX = 1000.0, 2000.0
 H_SW_TYPE_H1 = 1
 # A plane whose first loss of control is in pitch while the autopilot hardly used the elevator. The
@@ -449,7 +449,7 @@ class ParamAuditCheck(Check):
     def _collective_range(self, p: dict[str, float]) -> list[Finding]:
         """Helicopter: a collective range that takes the swashplate servos to the end of their travel."""
         low, high = p.get("H_COL_MIN"), p.get("H_COL_MAX")
-        if p.get("H_SW_TYPE") == H_SW_TYPE_H1 or low is None or high is None:
+        if H_SW_TYPE_H1 in (p.get("H_SW_TYPE"), p.get("H_SWASH_TYPE")) or low is None or high is None:
             return []
         ends = [f"H_COL_MIN is {low:.0f}"] if low <= SWASH_PWM_MIN else []
         ends += [f"H_COL_MAX is {high:.0f}"] if high >= SWASH_PWM_MAX else []

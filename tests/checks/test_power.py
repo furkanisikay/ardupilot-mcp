@@ -446,6 +446,11 @@ def test_low_vcc_then_the_log_stops_armed_is_a_brownout():
         ("Flight-controller board voltage (Vcc) low, then the log stopped in flight", Severity.CRITICAL)
     ]
     assert f[0].evidence.samples["low_share"] == 0.35
+    # Forum log 114819_0: it tumbled first, so the log ended in the impact.
+    level = [0.0] * 100
+    att = build_series(0.0, 10.0, DesRoll=level, Roll=[0.0] * 90 + [90.0] * 10, DesPitch=level, Pitch=level)
+    tumbled = make_flight_log({"POWR": log.get("POWR"), "EV": log.get("EV"), "ATT": att})
+    assert [x.severity for x in PowerCheck().run(tumbled) if "Vcc" in x.title] == [Severity.WARN]
 
 
 def test_one_vcc_dip_at_impact_is_not_a_brownout():

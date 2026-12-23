@@ -406,6 +406,13 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- A thrust loss, tail or yaw-servo failure is no longer explained away: a VTOL wreck lying armed is not a climb that
+  cleared the warning, a yaw spin is not blamed on weight, a failed motor outranks a parameter, and helicopters and
+  tricopters are not told that a lift motor stopped.
+- A disarm or motor stop of a copter already falling or spinning is no longer named as the cause of the crash.
+- Critical vibration that begins minutes after a thrust loss, and a position fault that runs until the collision, keep
+  their severity and rank. A log that ends in a tumble is not a brown-out.
+- `calibration`: two compasses a steady angle apart are CRITICAL only when the flight shows which one is turned.
 - A log whose attitude, rate or compass messages hold only one record or no readable value no longer
   makes the `attitude`, `motors` or `calibration` check fail.
 - `compass`: **motor interference is measured as a vector**, with the craft's own rotation taken out by

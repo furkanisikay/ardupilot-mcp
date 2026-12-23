@@ -482,12 +482,19 @@ def _compass_orientation_finding(log: FlightLog) -> Finding | None:
                 )
         return make_finding(
             "calibration",
-            Severity.CRITICAL,
+            Severity.CRITICAL if wrong else Severity.WARN,
             f"Compass orientation: compasses {a} and {b} point {abs(angle):.0f} deg apart",
             f"Disarmed on the ground, compasses {a} and {b}, both in use, gave headings a steady "
             f"{abs(angle):.0f} deg apart. The firmware refuses to arm above {COMPASS_MAX_ANGLE_DEG:.0f} deg when its "
-            "compass check is on. An error this large and this steady is an orientation parameter that does not match "
-            "how a compass is mounted, not interference. The EKF then flies on a heading that can be far off: the "
+            "compass check is on. "
+            + (
+                "An error this large and this steady is an orientation parameter that does not match how a compass is "
+                "mounted, not interference."
+                if wrong
+                else "An orientation parameter that does not match how a compass is mounted does this; on a vehicle that "
+                "stands still, so does a compass that was never calibrated or has metal or a magnet beside it."
+            )
+            + " The EKF then flies on a heading that can be far off: the "
             "vehicle twitches in yaw, circles in Loiter or flies away." + wrong,
             recommendation="Set the external compass's COMPASS_ORIENT (COMPASS_ORIENT2, COMPASS_ORIENT3) to the way it is "
             "mounted (Yaw 90 is 2, Yaw 180 is 4, Yaw 270 is 6), or let the onboard compass calibration find it "

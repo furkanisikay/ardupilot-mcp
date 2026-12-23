@@ -86,7 +86,9 @@ class CompassCheck(Check):
                     f.explanation += (
                         f" {_COMPASS_USE[inst]} is 0, so the autopilot does not use this compass."
                     )
-                elif used and inst not in used and f.severity == Severity.CRITICAL:
+                elif used and inst not in used:
+                    f.evidence.samples["ekf_unused"] = 1.0
+                if used and inst not in used and f.severity == Severity.CRITICAL:
                     # A backup the EKF never selected did not steer the heading in this flight.
                     f.severity = Severity.WARN
                     in_use = ", ".join(str(i + 1) for i in sorted(used))

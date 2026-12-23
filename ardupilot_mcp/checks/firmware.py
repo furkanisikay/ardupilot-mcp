@@ -36,6 +36,8 @@ from .vibration import NOT_VIBRATION, trigger_note
 
 # QuadPlane::thrust_loss_check (ArduPlane/quadplane.cpp, Plane-4.7.0): throttle over 90%.
 VTOL_THR_SATURATED = 0.9
+# Q_M_THST_HOVER default (AP_MotorsMulticopter.h).
+VTOL_HOVER_DEFAULT = 0.35
 VTOL_CLIMBED_TXT = (
     " The descent then stopped with the VTOL throttle back under 90%, the conditions this test needs to "
     "stay raised, so the motors did carry the vehicle and this did not end the flight."
@@ -454,12 +456,17 @@ def vtol_climbed(log: FlightLog, ts: float) -> bool:
     """The descent behind a VTOL thrust-loss message at ``ts`` stopped with throttle to spare.
 
     QuadPlane::thrust_loss_check counts only while the throttle is at VTOL_THR_SATURATED or more
-    and the vehicle descends, so a climb below that throttle is the firmware's own all-clear.
+    and the vehicle descends, so a climb below that throttle is the firmware's own all-clear. Below the
+    hover throttle it is not the motors that stopped the descent: a wreck lies armed with a climb rate of 0.
     """
     t, (climb, thr) = log.series_many("QTUN", ["CRt", "ThO"])
     end = next((b for a, b in log.armed_intervals() if a <= ts <= b), float("inf"))
     after = (t > ts) & (t <= end)
-    return bool(((climb[after] >= 0) & (thr[after] < VTOL_THR_SATURATED)).any())
+    flying = log.flying_mask(t)
+    if flying is not None:
+        after &= flying
+    hover = float(log.params.get("Q_M_THST_HOVER") or VTOL_HOVER_DEFAULT)
+    return bool(((climb > 0) & (thr >= hover) & (thr < VTOL_THR_SATURATED))[after].any())
 
 
 NOT_VIBRATION_ADVICE = (

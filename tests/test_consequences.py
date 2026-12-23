@@ -197,6 +197,8 @@ def test_only_a_fault_that_was_over_is_listed_after_a_disarm():
     )
     over, running = gps(20.0, 25.0), gps(30.0, 200.0)
     assert survived_faults_last([over, running, disarm]) == [running, disarm, over]
+    hit = _att(200.0, 203.0)  # the flyaway ended in a collision
+    assert survived_faults_last([running, hit]) == [running, hit]
 
 
 def test_a_velocity_rejection_inside_an_earlier_compass_rejection_names_it():
@@ -295,8 +297,11 @@ def test_a_thrust_loss_on_an_underpowered_copter_names_it():
     tipped = make_finding(
         "thrust_loss", Severity.CRITICAL, "Thrust loss on motor 4", "x.", samples={"peak_err_deg": 60.0}
     )
-    link_thrust_loss_to_underpowered([tipped, under])
-    assert tipped.explained_by == []
+    spun = make_finding(
+        "thrust_loss", Severity.CRITICAL, "Thrust loss: yaw spin", "x.", samples={"peak_yaw_rate_dps": 200.0}
+    )
+    link_thrust_loss_to_underpowered([tipped, spun, under])
+    assert tipped.explained_by == [] and spun.explained_by == []
 
 
 def test_an_attitude_loss_during_a_thrust_loss_names_it():
@@ -357,6 +362,11 @@ def test_vibration_that_starts_with_a_thrust_loss_is_its_effect():
     downgrade_vibration_from_thrust_loss([with_it, before, loss])
     assert with_it.severity == Severity.WARN and with_it.explained_by == [loss.title]
     assert before.severity == Severity.CRITICAL and before.explained_by == []  # it may be the cause
+    # Thrust boost stayed logged for minutes: what begins to shake later has its own cause.
+    later = make_finding("vibration", Severity.CRITICAL, "Elevated VibeX vibration", "x.", time_start_s=400.0)
+    loss.evidence.time_end_s = 540.0
+    downgrade_vibration_from_thrust_loss([later, loss])
+    assert later.severity == Severity.CRITICAL and later.explained_by == []
 
 
 def test_an_attitude_loss_after_the_motors_lost_power_names_it():
@@ -476,11 +486,16 @@ def test_the_first_attitude_loss_names_a_switched_off_integrator():
     from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
 
     dead = make_finding(
-        "param_audit", Severity.WARN, "Rate integrator switched off: Q_A_RAT_PIT_IMAX is 0", "x."
+        "param_audit", Severity.WARN, "Rate integrator switched off: Q_A_RAT_RLL_IMAX is 0", "x."
     )
     first, second = _att(374.4, 376.0), _att(375.1, 376.0)
     link_attitude_loss_to_control_setup([second, dead, first])
     assert first.explained_by == [dead.title] and second.explained_by == []
+    motor = _crit("thrust_loss", "Thrust loss on motor 1", 374.0, 376.0)
+    failed = _att(374.4, 376.0)
+    failed.explained_by.append(motor.title)
+    link_attitude_loss_to_control_setup([failed, dead, motor])
+    assert failed.explained_by == [motor.title]
 
 
 def test_the_first_attitude_loss_names_a_reversed_rudder():

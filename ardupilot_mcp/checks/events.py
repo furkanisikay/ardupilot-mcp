@@ -79,6 +79,9 @@ LAND_EVENT_WINDOW_S = 5.0
 # for CONTROLLED_S, and it then fell DISARM_FALL_M (or the log ends before DISARM_FALL_S is over).
 DISARM_MIN_HEIGHT_M, CONTROLLED_LEAN_DEG, CONTROLLED_S = 10.0, 15.0, 2.0
 DISARM_FALL_M, DISARM_FALL_S = 5.0, 3.0
+# Design choice: a copter was no longer under control when it had sunk 3 m/s over the last second (past the 1.5 and
+# 2.5 m/s defaults of WPNAV_SPEED_DN and PILOT_SPEED_UP) or turned half a circle more than asked within CONTROLLED_S.
+SINK_MS, SINK_WINDOW_S, SPUN_DEG = 3.0, 1.0, 180.0
 DISARMED_TITLE, MOTOR_STOP_TITLE = "Disarmed in flight", "Motors stopped in flight (emergency stop switch)"
 # Records written by the disarm itself share its timestamp to within a scheduler tick.
 SAME_INSTANT_S = 0.05
@@ -97,6 +100,14 @@ def _dropped_from_control(log: FlightLog, t: float) -> tuple[float, float] | Non
     height = now - float(np.interp(armed[-1], tb, alt))
     if not (height >= DISARM_MIN_HEIGHT_M and np.nanmax(lean_err) < CONTROLLED_LEAN_DEG):
         return None
+    if log.meta.vehicle_kind != "plane":
+        # Falling level or spinning flat is a loss of control too: the stop then ended a fall, not a flight.
+        sank = float(np.interp(t - SINK_WINDOW_S, tb, alt)) - now
+        ty, yaws = log.series_many("ATT", ["Yaw", "DesYaw"])
+        turned = np.unwrap(np.array(yaws)[:, (ty > t - CONTROLLED_S) & (ty <= t)], period=360.0, axis=1)
+        spun = np.ptp(turned[0]) - np.ptp(turned[1]) if turned.shape[1] else 0.0
+        if sank >= SINK_MS * SINK_WINDOW_S or spun >= SPUN_DEG:
+            return None
     after = alt[(tb >= t) & (tb <= t + DISARM_FALL_S)]  # it may still rise a little first
     fell = after.size > 0 and float(after.max() - after[-1]) >= DISARM_FALL_M
     if not fell and tb[-1] >= t + DISARM_FALL_S:

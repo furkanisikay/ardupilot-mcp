@@ -137,6 +137,7 @@ def test_vtol_thrust_loss_whose_descent_stopped_is_a_warning():
 
     assert severities(0.02, 0.77) == [Severity.WARN, Severity.WARN]
     assert severities(-1.0, 0.77) == [Severity.CRITICAL, Severity.CRITICAL]  # still sinking
+    assert severities(0.0, 0.04) == [Severity.CRITICAL, Severity.CRITICAL]  # a wreck, still armed
     assert severities(0.5, 1.0) == [Severity.CRITICAL, Severity.CRITICAL]  # no throttle to spare
 
 

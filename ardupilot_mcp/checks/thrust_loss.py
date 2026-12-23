@@ -51,6 +51,7 @@ from ..model import Finding, Severity
 from ..motor_geometry import FRAME_DEFAULT, FRAME_GEOMETRY
 from .base import Check, register_check
 from .firmware import VERDICTS
+from .motors import yaws_by_torque
 from .util import intervals_above, make_finding
 
 # ArduCopter/crash_check.cpp
@@ -477,7 +478,7 @@ class ThrustLossCheck(Check):
         The controller keeps the craft level by slowing the motors across from the dead one, so what is
         left turns one way and the craft spins and sinks without ever leaning over.
         """
-        if not log.has("RATE") or not log.has("ATT"):
+        if not log.has("RATE") or not log.has("ATT") or not yaws_by_torque(log):
             return []
         t, (yaw, demand, out, thr) = log.series_many("RATE", ["Y", "YDes", "YOut", "AOut"])
         ta, (r, dr, p, dp) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])

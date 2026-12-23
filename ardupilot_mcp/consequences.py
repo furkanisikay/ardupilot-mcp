@@ -199,7 +199,12 @@ def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
         g0, g1 = gps.evidence.time_start_s, gps.evidence.time_end_s
         for f in findings:
             t = f.evidence.time_start_s
-            if f.check_id != "ekf" or f.severity != Severity.CRITICAL or None in (t, g0, g1):
+            if (
+                f.check_id != "ekf"
+                or f.severity != Severity.CRITICAL
+                or None in (t, g0, g1)
+                or "(SM)" in f.title
+            ):
                 continue
             if g0 <= t <= g1 and gps.title not in f.explained_by:  # type: ignore[operator]
                 f.explained_by.append(gps.title)
@@ -214,6 +219,8 @@ def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Find
     """An EKF compass rejection names motor interference on a compass in use, past CompassMot's limit."""
     for cause in findings:
         if not cause.title.startswith(INTERFERENCE_TITLE) or cause.severity == Severity.INFO:
+            continue
+        if cause.evidence.samples.get("ekf_unused"):
             continue
         for f in findings:
             if f.check_id == "ekf" and "(SM)" in f.title and f.severity != Severity.INFO:
@@ -359,7 +366,10 @@ def downgrade_vibration_from_thrust_loss(findings: list[Finding]) -> list[Findin
             continue
         for m in losses:
             m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
-            if m0 is None or m1 is None or not m0 - THRUST_LOSS_SHAKE_S <= t <= m1 + SLACK_S:
+            if m0 is None or m1 is None:
+                continue
+            # The loss lasts as long as thrust boost is logged; vibration that begins later has its own cause.
+            if not m0 - THRUST_LOSS_SHAKE_S <= t <= min(m1 + SLACK_S, m0 + THRUST_LOSS_ATTITUDE_S):
                 continue
             f.severity = Severity.WARN
             f.explained_by.append(m.title)
@@ -432,6 +442,16 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
     first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
     if wrong[0].title == UNTUNED_TITLE and first.explained_by:
         return findings
+    failed = {
+        f.title
+        for f in findings
+        if f.severity == Severity.CRITICAL and f.check_id in ("thrust_loss", "esc", "motors", "power")
+    }
+    if failed & set(first.explained_by):
+        return findings  # a motor or its supply failed: no setting would have held it
+    axis = "YAW" if "(yaw)" in first.title else "RLL" if "(roll)" in first.title else "PIT"
+    if wrong[0].title.startswith(DEAD_INTEGRATOR_TITLE) and f"_{axis}_IMAX" not in wrong[0].title:
+        return findings
     # In front of the speed note's finding: the set-up fault is the more specific explanation.
     first.explained_by.insert(0, wrong[0].title)
     first.explanation += f" This vehicle flew {wrong[1]}, so correct that before looking further."
@@ -472,8 +492,8 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
 
     Copter's thrust-loss check fires when the throttle is near its maximum while the copter still
     descends; a copter that needs most of its throttle to hover reaches that in ordinary flight.
-    A thrust loss found from a loss of attitude toward one motor (``peak_err_deg``) is a failed
-    motor, not weight, and is left alone.
+    A thrust loss found from a loss of attitude toward one motor (``peak_err_deg``) or from a yaw spin
+    (``peak_yaw_rate_dps``) is a failed motor, not weight, and is left alone.
     """
     under = [f for f in findings if f.check_id == "motors" and f.title.startswith(UNDERPOWERED_TITLE)]
     if not under:
@@ -481,7 +501,7 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
     for f in findings:
         if (
             f.check_id != "thrust_loss"
-            or "peak_err_deg" in f.evidence.samples
+            or f.evidence.samples.keys() & {"peak_err_deg", "peak_yaw_rate_dps"}
             or under[0].title in f.explained_by
         ):
             continue
@@ -566,7 +586,7 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     """Move navigation CRITICALs the vehicle had already flown through behind the loss of control.
 
     Runs on the sorted list. A GPS, compass or EKF fault that was over well before the attitude,
-    a motor or its thrust was lost, or that had been running for a minute of controlled flight,
+    a motor or its thrust was lost, or a heading fault that had been running for a minute of controlled flight,
     is a real fault but not what brought the vehicle down. The loss's own explanations stay first.
     """
     losses = [
@@ -593,9 +613,11 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
             continue
         if t0 is None or t1 is None or f.after_impact:
             continue
-        # A pilot may stop the motors because of a fault that is still running (a flyaway), so before a disarm
-        # only one that was over counts.
-        if t1 <= t - SURVIVED_GAP_S or (t0 <= t - SURVIVED_RUN_S and loss.check_id != "events"):
+        # A flyaway runs until the collision, or until the pilot stops the motors because of it, so a position or
+        # velocity fault counts only once it is over; so does any fault before a disarm.
+        heading = f.check_id == "compass" or "(SM)" in f.title or f.title.startswith("No EKF yaw source")
+        outlasted = heading and t0 <= t - SURVIVED_RUN_S and loss.check_id != "events"
+        if t1 <= t - SURVIVED_GAP_S or outlasted:
             survived.append(f)
             f.explanation += (
                 f" The vehicle flew on under control until {t:.1f}s, {t - t0:.0f} s after this began, so it is a "

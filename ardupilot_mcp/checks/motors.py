@@ -106,6 +106,8 @@ SPIN_IN_FLIGHT_TITLE = "Yaw spin against the controller in flight"
 TIP_ERR_DEG, TIP_RATE_DPS, TIP_OUT, TIP_OUT_RISE, TIP_CORR = 25.0, 30.0, 0.4, 0.3, -0.8
 TIP_WINDOW_S, TIP_LAG_S = 1.0, 0.15
 FLOWN_M, FLOWN_S = 2.0, 2.0
+# The land detector may read "flying" while a craft struggles on the ground (up to 29 s in the forum logs).
+TIP_MAX_AIR_S = 60.0
 TIP_OVER_TITLE = "Tipped over at takeoff against the controller"
 
 # Fraction of the flight a motor may spend saturated before it is a concern.
@@ -346,6 +348,12 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
             tips.append((float(began[0]) if began.size else at, at, axis, float(rate[-1]), float(-out[-1])))
     if not tips:
         return None
+    flying = log.flying_mask(t)
+    since = max(start for start, _ in log.armed_intervals() if start <= tips[0][1])
+    if flying is not None and tips[0][1] - since > TIP_MAX_AIR_S:
+        aloft = flying & (t >= since) & (t <= tips[0][1])
+        if float(aloft.sum()) * float(np.median(np.diff(t))) > TIP_MAX_AIR_S:
+            return None  # a low hover that long had shown the correction working
     tip_from, tip_at, axis, rate_dps, share = tips[0]
     name, frame_type = ("roll", "pitch")[axis], log.params.get("FRAME_TYPE")
     frame_note = f" (FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
@@ -379,7 +387,7 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
     )
 
 
-def _yaws_by_torque(log: FlightLog) -> bool:
+def yaws_by_torque(log: FlightLog) -> bool:
     q = "Q_" if log.meta.vehicle_kind == "plane" else ""
     if q and not log.params.get("Q_ENABLE"):
         return False
@@ -389,7 +397,7 @@ def _yaws_by_torque(log: FlightLog) -> bool:
 
 def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
     """A level multirotor turning against a strong yaw output, long after it had held its heading."""
-    if not log.has_all("RATE", "ATT") or not _yaws_by_torque(log):
+    if not log.has_all("RATE", "ATT") or not yaws_by_torque(log):
         return None
     t, (rate, demand, out, throttle) = log.series_many("RATE", ["Y", "YDes", "YOut", "AOut"])
     ta, (roll, des_roll, pitch, des_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
@@ -438,7 +446,7 @@ def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
 
 def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     """Every flight spinning up against the yaw demand right after takeoff."""
-    if not log.has("RATE") or not _yaws_by_torque(log):
+    if not log.has("RATE") or not yaws_by_torque(log):
         return None
     t, (rate, demand, out) = log.series_many("RATE", ["Y", "YDes", "YOut"])
     flying = log.flying_mask(t)

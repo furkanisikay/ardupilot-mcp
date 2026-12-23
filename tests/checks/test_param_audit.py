@@ -352,6 +352,10 @@ def test_a_collective_range_past_the_servo_travel_leaves_no_cyclic():
         ("Collective range leaves the swashplate no cyclic travel: H_COL_MAX is 2100", Severity.CRITICAL)
     ]
     assert titles(1000.0, 1700.0)[0][1] == Severity.WARN
+    old = make_flight_log(
+        {}, params={"H_COL_MIN": 1000.0, "H_COL_MAX": 2000.0, "H_SWASH_TYPE": 1.0}, vehicle_kind="heli"
+    )
+    assert not [f for f in ParamAuditCheck().run(old) if "Collective" in f.title]  # the name up to 3.6
     assert titles(1250.0, 1750.0) == []
     assert titles(1300.0, 2100.0, swash=1.0) == []  # H1: the collective has its own servo
 

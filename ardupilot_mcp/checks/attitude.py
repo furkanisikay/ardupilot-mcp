@@ -657,6 +657,8 @@ def _swings(log: FlightLog, field: str, t0: float) -> list[tuple[float, float, f
 
 def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
     """A roll or pitch controller output that oscillates through the whole flight."""
+    if log.meta.vehicle_kind == "heli":
+        return None  # a helicopter's rate outputs drive the swashplate, not the motors
     levels: dict[str, float] = {}
     span: tuple[float, float] | None = None
     for axis, field in (("roll", "ROut"), ("pitch", "POut")):

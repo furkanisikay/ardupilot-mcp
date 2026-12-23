@@ -68,6 +68,9 @@ VCC_MAX_SPREAD_V = 0.3
 # the log stops armed (144427_0: 56%); a single dip as a vehicle hits the ground is not
 # (145881_0: 1%, the motors cut by an RC glitch and the log ending on impact).
 VCC_BROWNOUT_LOW_SHARE = 0.10
+# Past 30 deg of attitude error (Copter's CRASH_CHECK_ANGLE_DEVIATION_DEG) within the last 3 s, the log ended in the
+# impact and says nothing about the supply (114819_0 tumbled first; 144427_0 stopped level).
+TUMBLE_LEAN_DEG, TUMBLE_S = 30.0, 3.0
 # Design choice: a median outside this is not a 5 V rail reading, so skip.
 VCC_PLAUSIBLE_MIN_V = 3.0
 VCC_PLAUSIBLE_MAX_V = 6.0
@@ -269,7 +272,9 @@ class PowerCheck(Check):
             from ..timeline import log_ended_armed  # local: timeline imports the checks package
 
             low_share = float(np.mean(vcc < VCC_MIN_V))
-            browned_out = log_ended_armed(log) and low_share >= VCC_BROWNOUT_LOW_SHARE
+            browned_out = (
+                log_ended_armed(log) and low_share >= VCC_BROWNOUT_LOW_SHARE and not _ended_tumbling(log)
+            )
             return [
                 make_finding(
                     self.id,
@@ -614,3 +619,11 @@ def _resting_drop(times: np.ndarray, rest: np.ndarray, i: int) -> float:
     if before.size == 0 or after.size == 0:
         return float("inf")  # nothing to compare: keep the step
     return float(np.median(before) - np.median(after))
+
+
+def _ended_tumbling(log: FlightLog) -> bool:
+    """The attitude was already lost in the last seconds of the log: it ended in the impact, not in a power cut."""
+    t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    last = t > (t[-1] - TUMBLE_S if t.size else 0.0)
+    lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)[last]
+    return bool((lean_err > TUMBLE_LEAN_DEG).any())

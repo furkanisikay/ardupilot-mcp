@@ -186,17 +186,19 @@ def test_switch_disarm_in_flight_is_info():
     assert [x.severity for x in f] == [Severity.INFO]
 
 
-def _aloft_disarm_log(*, height=40.0, lean_err=2.0, falls=True):
+def _aloft_disarm_log(*, height=40.0, lean_err=2.0, falls=True, sinking=0.0, spin_dps=0.0):
     """A copter disarmed by switch at 20 s, ``height`` m above the place it armed at."""
     log = _disarm_log(2, [])
     t = np.arange(0.0, 30.0, 0.1)
     alt = np.minimum(t * 5, height)
     if falls:
         alt = np.where(t > 20.0, np.maximum(height - 4.9 * (t - 20.0) ** 2, 0.0), alt)
+    alt = alt - sinking * np.clip(t - 18.0, 0.0, None)
     zero = np.zeros(t.size)
+    att = {"DesRoll": zero, "Roll": zero + lean_err, "DesPitch": zero, "Pitch": zero}
     msgs = {
         "BARO": build_series(0.0, 10.0, Alt=alt),
-        "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero + lean_err, DesPitch=zero, Pitch=zero),
+        "ATT": build_series(0.0, 10.0, **att, DesYaw=zero, Yaw=(spin_dps * t) % 360.0),
     }
     return make_flight_log({"EV": log.get("EV"), "ARM": log.get("ARM"), **msgs}, vehicle_kind="copter")
 
@@ -208,7 +210,9 @@ def test_switch_disarm_that_dropped_a_controlled_vehicle_is_critical():
     assert f.evidence.time_start_s == 20.0 and 22.0 < f.evidence.time_end_s < 24.0
 
 
-@pytest.mark.parametrize("kw", [{"height": 5.0}, {"lean_err": 40.0}, {"falls": False}])
+@pytest.mark.parametrize(
+    "kw", [{"height": 5.0}, {"lean_err": 40.0}, {"falls": False}, {"sinking": 8.0}, {"spin_dps": 200.0}]
+)
 def test_switch_disarm_low_after_a_loss_of_control_or_without_a_fall_is_info(kw):
     (f,) = [x for x in EventsCheck().run(_aloft_disarm_log(**kw)) if x.title.startswith("Disarmed in flight")]
     assert f.severity == Severity.INFO

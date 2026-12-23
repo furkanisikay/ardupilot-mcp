@@ -448,8 +448,13 @@ class GpsCheck(Check):
             f"{label} {ALT_RUNAWAY_TITLE}",
             f"{label} still reported a 3D fix, but within {ALT_RUNAWAY_WINDOW_S:.0f} s its altitude moved up to "
             f"{peak:.0f} m against the barometer (first past {ALT_RUNAWAY_M:.0f} m at t={t[k]:.1f}s). The aircraft "
-            "cannot have moved for one sensor and not for the other: the receiver's solution was wrong, as with "
-            "jamming, a blocked antenna or a failing receiver. "
+            "cannot have moved for one sensor and not for the other: "
+            + (
+                "the receiver's solution was wrong, as with jamming, a blocked antenna or a failing receiver. "
+                if len(receivers) > 1 or len(log.instances("BARO")) > 1
+                else "most likely the receiver's solution was wrong, as with jamming, a blocked antenna or a failing "
+                "receiver, but with one receiver and one barometer the log cannot rule out the barometer. "
+            )
             + (
                 "EK3_SRC1_POSZ is 3 (GPS), so EKF3 took its height from this receiver and any height-controlled mode "
                 "followed the error."
