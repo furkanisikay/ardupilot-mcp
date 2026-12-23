@@ -63,6 +63,8 @@ _TITLE_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("DEADRECKON", "ekf"),
     ("DEADRECKON", "gps"),
     ("INTERNAL_ERROR", "firmware_bug"),
+    # A mission that disarms the vehicle in the air is a setup error.
+    ("mission item", "configuration"),
     # A recording that stops mid-flight is the brown-out signature (integrity check).
     ("ended while armed", "power_brownout"),
 )
