@@ -343,15 +343,15 @@ def test_crash_flight_without_anomalies_has_no_onset():
 
 
 def test_a_hard_touchdown_the_plane_went_around_from_is_no_impact():
-    def impact(roll):
+    def impact(roll, stat=True):
         zero = [0.0] * 600
         att = build_series(
             0.0, 10.0, DesRoll=zero, Roll=[0.0] * 200 + [roll] * 400, DesPitch=zero, Pitch=zero
         )
-        log = make_flight_log(
-            {"EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 59_000_000, "Id": 11}], "ATT": att},
-            vehicle_kind="plane",
-        )
+        msgs = {"EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 59_000_000, "Id": 11}], "ATT": att}
+        if stat:
+            msgs["STAT"] = build_series(0.0, 1.0, isFlying=[1.0] * 60)
+        log = make_flight_log(msgs, vehicle_kind="plane")
         hard = make_finding(
             "landing", Severity.WARN, "Flare did not slow the descent", "x.", time_start_s=19.0
         )
@@ -359,6 +359,7 @@ def test_a_hard_touchdown_the_plane_went_around_from_is_no_impact():
         return build_timeline(log, [hard]).impact_s
 
     assert impact(0.0) is None and impact(60.0) == 20.0
+    assert impact(0.0, stat=False) == 20.0  # it may as well stand on the runway, armed
 
 
 def test_a_helicopter_that_follows_late_all_flight_is_a_condition_and_not_the_onset():

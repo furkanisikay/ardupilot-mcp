@@ -1567,7 +1567,10 @@ def test_a_small_steady_throttle_oscillation_is_a_warning():
 
     # Forum log 85103_0: 3.5 Hz at 1.5% of full output (rms) on a 21% hover, cured by the vertical gains.
     f = found(0.02)
-    assert f.severity == Severity.WARN and "swung steadily at about 3.5 Hz" in f.explanation
+    assert (
+        f.severity == Severity.WARN
+        and "swung steadily at 3.5 Hz or faster (logged 10 times a second" in f.explanation
+    )
     assert f.evidence.samples["throttle_osc_hz"] == pytest.approx(3.5, abs=0.1)
     assert "here 0.21 and 0.42" in f.recommendation
     assert found(0.01) is None  # 0.03 g

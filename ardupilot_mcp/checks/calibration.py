@@ -1000,9 +1000,11 @@ def _rolls_against_finding(log: FlightLog) -> Finding | None:
         ]
         if back and bool(log.flying_mask(np.array([back[0] + 1.0]))[0]):  # type: ignore[index]
             continue
-        # Nor does a plane with reversed ailerons fly on for ROLL_FLOWN_S, in any mode, on its wing alone.
+        # Nor does a plane with reversed ailerons fly on for ROLL_FLOWN_S on its wing alone, unless in MANUAL, where the stick
+        # drives the servo and may be reversed as well.
         later = (tt > t[full] + ROLL_BACK_S) & (tt <= t[full] + ROLL_BACK_S + ROLL_FLOWN_S)
         level = log.flying_mask(tt) & (np.abs(roll) < ROLL_BANK_DEG) & ~vtol_motors_on(log, tt)
+        level &= ~log.mode_mask(tt, {0})
         if tt[-1] >= t[full] + ROLL_BACK_S + ROLL_FLOWN_S and later.any() and level[later].all():
             continue
         no_wind = types == ["GPS"]

@@ -75,11 +75,19 @@ class IntegrityCheck(Check):
         start = ivs[-1][0]
         landed = ended_after_landing(log)
         controlled = stopped_under_control(log)
+        shaking = not controlled and stopped_under_control(log, shaking=True)
         return [
             make_finding(
                 "integrity",
-                Severity.INFO if landed else Severity.CRITICAL if controlled else Severity.WARN,
-                "Recording ended while armed" + (", in the air and under control" if controlled else ""),
+                Severity.INFO if landed else Severity.CRITICAL if controlled or shaking else Severity.WARN,
+                "Recording ended while armed"
+                + (
+                    ", in the air and under control"
+                    if controlled
+                    else ", in the air and shaking"
+                    if shaking
+                    else ""
+                ),
                 f"The vehicle armed at t={start:.0f}s and the log stops at t={log.meta.duration_s:.0f}s "
                 "without a disarm. "
                 + (
@@ -90,6 +98,10 @@ class IntegrityCheck(Check):
                     "the air. Most often it lost its supply (battery lead, power module or its connector, regulator); a "
                     "firmware reset looks the same in the log, and so does a card that failed or was full."
                     if controlled
+                    else "In its last second the vehicle was well above its takeoff height and still near its roll and pitch "
+                    "targets, but it turned back and forth far faster than the controller asked for. A craft that shakes like that "
+                    "breaks up or loses its supply in the air, so the recording most likely stopped with the crash."
+                    if shaking
                     else "A flight normally ends with a disarm, so the recording was cut while "
                     "the motors were armed — typical of an in-flight power loss, brown-out or crash."
                 ),
@@ -101,6 +113,9 @@ class IntegrityCheck(Check):
                     "and add a second supply. If the vehicle flew on, look for a second log written after a restart, and "
                     "check the SD card."
                     if controlled
+                    else "Look for the cause of the shaking first: the oscillation and vibration findings, the rate gains and the "
+                    "airframe. Then check the battery connector and the power module."
+                    if shaking
                     else "Look at the last seconds of the log (power, attitude, motor outputs); check battery "
                     "connector, power module and the SD card."
                 ),

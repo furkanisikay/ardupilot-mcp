@@ -31,9 +31,9 @@ from .util import intervals_above, make_finding, wrap_180
 RATE_P_DEFAULT = 0.135
 RATE_P_LOW = 0.04  # well below default -> unusually low
 # A strong copter needs little gain: the same output turns it harder, the lower it hovers. Design choice: from this median
-# throttle in flight on, a gain under RATE_P_LOW is a warning. Of 15 forum copters below RATE_P_LOW the five that hover at
-# 0.11 or less are strong ones; of the ten at 0.155 and more four are labelled with their tune (69913_0, 113718_0, 132485_0,
-# 90253_0), two with vibration (129577_0, 94668_0) and four have no label.
+# throttle in flight on, a gain under RATE_P_LOW is a warning. Of 14 forum copters below RATE_P_LOW the five that hover at
+# 0.11 or less are strong ones; of the nine at 0.155 and more four are labelled with their tune (69913_0, 113718_0, 132485_0,
+# 90253_0), one with vibration (129577_0) and four have no label.
 RATE_P_LOW_HOVER = 0.15
 # The lowest value of the documented range (AC_AttitudeControl.cpp, @Range 3 to 12 of ANG_RLL_P and ANG_PIT_P). The
 # highest one is not checked: AUTOTUNE leaves small copters above it, 27 of 278 forum logs.
@@ -959,7 +959,7 @@ class ParamAuditCheck(Check):
                         samples={param: 0.0},
                     )
                 )
-            elif v < RATE_P_LOW:
+            elif round(v, 6) < RATE_P_LOW:  # a parameter is a float32: 0.04 reads 0.0399999991
                 out.append(
                     make_finding(
                         self.id,

@@ -163,7 +163,10 @@ def test_a_recording_that_stops_while_the_craft_still_flies_as_told_is_critical(
         swing = [dps * (-1) ** i if i >= 290 else 0.0 for i in range(300)]
         return build_series(0.0, 10.0, RDes=zero, R=swing, PDes=zero, P=zero)
 
-    assert _stops_flying(kind="heli", RATE=turning(300.0)) == (Severity.WARN, False)
+    assert _stops_flying(kind="heli", RATE=turning(300.0)) == (
+        Severity.CRITICAL,
+        False,
+    )  # "in the air and shaking"
     assert _stops_flying(kind="heli", RATE=turning(70.0)) == controlled  # the most of 16 forum logs
 
 

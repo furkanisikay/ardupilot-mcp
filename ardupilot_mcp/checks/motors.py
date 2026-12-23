@@ -728,9 +728,11 @@ LIFT_MAX_SLACK, LIFT_OTHERS_MAX, LIFT_ALONE_S = 0.02, 0.75, 5.0
 LIFT_LEAN_DEG = 60.0
 # A quad's two motors of one spin direction (a diagonal) at Q_M_SPIN_MAX/MOT_SPIN_MAX less DIAGONAL_SLACK, both others at most
 # DIAGONAL_OTHERS_MAX: only a yaw demand does that, and seconds of it is a torque the craft cannot hold. Design choice, from 376
-# forum logs: a tailsitter blamed on its airframe holds it for 20, 12 and 11 s; the longest anywhere else is 1.7 s.
+# forum logs: a tailsitter blamed on its airframe holds it for 60 s in 7 runs; the longest anywhere else is 1.7 s.
 DIAGONAL_SLACK, DIAGONAL_OTHERS_MAX, DIAGONAL_S = 0.03, 0.80, 5.0
-DIAGONAL_YAW_DPS = 20.0  # a turn asked for at this rate drives one diagonal pair by design
+# A craft that does turn at this rate has the diagonal pair at work by design. The rate asked for (RATE.YDes) grows with the
+# heading error, so it is high just when the craft cannot turn.
+DIAGONAL_YAW_DPS = 20.0
 
 
 def _underpowered_finding(log: FlightLog) -> Finding | None:
@@ -858,9 +860,9 @@ def _diagonal_at_maximum_finding(log: FlightLog) -> Finding | None:
         held = (level[pair].min(axis=0) >= top) & (level[rest].max(axis=0) <= DIAGONAL_OTHERS_MAX)
         if flying is not None:
             held &= flying
-        turns, asked = log.series("RATE", "YDes")
+        turns, rate = log.series("RATE", "Y")
         if turns.size:
-            held &= np.abs(np.interp(t, turns, asked)) < DIAGONAL_YAW_DPS
+            held &= np.abs(np.interp(t, turns, rate)) < DIAGONAL_YAW_DPS
         runs = intervals_above(t, held.astype(float), 0.5, DIAGONAL_S)
         if runs and (found is None or runs[0].start_s < found[0][0].start_s):
             found = runs, pair, rest

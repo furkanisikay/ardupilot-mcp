@@ -126,6 +126,7 @@ def test_a_low_rate_gain_is_a_warning_on_a_copter_that_is_not_overpowered():
     assert severity(0.0273, 0.20) == [("Unusually low roll rate gain", Severity.WARN)]
     assert severity(0.0338, 0.10) == [("Unusually low roll rate gain", Severity.INFO)]
     assert severity(0.05, 0.20) == []
+    assert severity(0.03999999910593033, 0.20) == []  # the limit itself, as a log stores it (float32)
 
 
 def test_a_flybar_head_with_rate_p_and_d_is_a_warning():

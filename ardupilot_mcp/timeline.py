@@ -193,8 +193,11 @@ def ended_after_landing(log: FlightLog) -> bool:
     return upright and end - landed >= REST_END_S and float(jolt) < STOP_JOLT_MS2
 
 
-def stopped_under_control(log: FlightLog) -> bool:
-    """The recording stopped armed, in recorded flight, with the attitude on target and nothing that looks like an impact."""
+def stopped_under_control(log: FlightLog, shaking: bool = False) -> bool:
+    """The recording stopped armed, in recorded flight, with the attitude on target and nothing that looks like an impact.
+
+    ``shaking`` asks for the same stop with roll or pitch turning past UNDER_CONTROL_RATE_DPS off the asked rate instead.
+    """
     end, armed = log.meta.duration_s, log.armed_intervals()
     if end is None or log.is_telemetry or log.meta.vehicle_kind not in ("copter", "heli", "plane"):
         return False
@@ -208,7 +211,7 @@ def stopped_under_control(log: FlightLog) -> bool:
     off = max(np.abs((roll - des_roll + 180.0) % 360.0 - 180.0).max(), np.abs(pitch - des_pitch).max())
     tr, (want_roll, roll_rate, want_pitch, pitch_rate) = log.series_many("RATE", ["RDes", "R", "PDes", "P"])
     turned = np.maximum(np.abs(roll_rate - want_roll), np.abs(pitch_rate - want_pitch))
-    if (turned[tr > end - UNDER_CONTROL_S] > UNDER_CONTROL_RATE_DPS).any():
+    if bool((turned[tr > end - UNDER_CONTROL_S] > UNDER_CONTROL_RATE_DPS).any()) != shaking:
         return False
     flying = log.flying_mask(t)
     took_off = log.series("STAT", "isFlying")[1].size > 0 or any(
@@ -334,9 +337,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     for f in findings:
         # A hard touchdown at the end of the log's last automatic landing (checks/landing.py).
         touchdown = f.evidence.samples.get("final_touchdown_s") if f.check_id == "landing" else None
-        if touchdown is not None and not flew_on_level(
-            log, float(touchdown)
-        ):  # not a landing it went around from
+        # Not a landing it went around from; without a flight record a plane that stands armed looks the same.
+        if touchdown is not None and not (log.flight_state_logged and flew_on_level(log, float(touchdown))):
             impacts.append((float(touchdown), "hard touchdown after the flare"))
     stop = _plane_abrupt_stop(log, armed)
     if stop is not None:

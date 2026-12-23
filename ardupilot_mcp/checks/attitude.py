@@ -1668,6 +1668,10 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         if not run:
             return None
         tone, level = max(run, key=lambda w: w[2])[1], max(w[2] for w in run)
+        logged = 1.0 / float(np.median(np.diff(t)))
+        pace = f"at about {tone:.1f} Hz"
+        if logged < TONE_TRUE_HZ:
+            pace = f"at {tone:.1f} Hz or faster (logged {logged:.0f} times a second, which hides anything over {logged / 2:.0f} Hz)"
         start, end = run[0][0], run[-1][0] + TONE_WIN_S
     old = "PSC_ACCZ_P" in prm or "PSC_D_ACC_P" not in prm
     names = ("PSC_ACCZ_P", "PSC_ACCZ_I") if old else ("PSC_D_ACC_P", "PSC_D_ACC_I")
@@ -1681,7 +1685,7 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
             f"While the autopilot held the altitude, the throttle output jumped by {level:.0%} of full output (rms) between one "
             f"moment and the next, around a median of {hover:.0%} (CTUN.ThO): jolts of about {min(1.0, level / hover):.1f} g."
             if tone is None
-            else f"While the autopilot held the altitude, the throttle output swung steadily at about {tone:.1f} Hz for "
+            else f"While the autopilot held the altitude, the throttle output swung steadily {pace} for "
             f"{end - start:.0f} s, by {level:.1%} of full output (rms) at its worst around a median of {hover:.0%} (CTUN.ThO): "
             f"jolts of about {level / hover:.2f} g. A pilot or a gust does not make one steady tone; a control loop does."
         )

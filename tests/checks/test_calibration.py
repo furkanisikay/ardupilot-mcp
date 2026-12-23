@@ -795,9 +795,9 @@ def test_a_roll_against_the_ailerons_that_is_over_in_seconds_or_only_fast_over_g
     assert _runaway(110, recovers=True) == []
     # In MANUAL and ACRO the target is the roll itself, so being on it says nothing about the ailerons.
     assert len(_runaway(110, recovers=True, mode=0)) == len(_runaway(110, recovers=True, mode=4)) == 1
-    assert (
-        _runaway(110, recovers=True, mode=0, after_s=30) == []
-    )  # but reversed ailerons do not fly on for long
+    # Reversed ailerons do not fly on for long, but in MANUAL a stick reversed as well flies them home.
+    assert _runaway(110, recovers=True, mode=4, after_s=30) == []
+    assert len(_runaway(110, recovers=True, mode=0, after_s=30)) == 1
     [f] = _runaway(110, wind=None)
     assert f.severity == Severity.WARN and "with a tailwind the wing may simply have stalled" in f.explanation
 
