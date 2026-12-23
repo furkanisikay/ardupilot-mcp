@@ -30,7 +30,7 @@ from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, INTERLOCK_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, STOPPED_TITLE, VZ_LAG_TITLE
 from .checks.health import FROZEN_TITLE
-from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
+from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE, ZERO_CLIMB_TITLE
 from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
     DEAD_INTEGRATOR_TITLE,
@@ -144,6 +144,19 @@ RUNNING_CAUSES = (
         ("param_audit", "at full throttle"),
         "after the plane had reached full forward throttle and was still too slow: the transition ends only above "
         "that airspeed, so the forward thrust is what failed (see that finding).",
+    ),
+    # AC_FENCE_TYPE_ALT_MAX is 1 (AC_Fence.h).
+    (
+        ("events", "FAILSAFE_FENCE (ECode 1)"),
+        ("motors", ZERO_CLIMB_TITLE),
+        "after a climb that a closed throttle did not stop (see that finding): it carried the copter through the "
+        "fence's ceiling.",
+    ),
+    (
+        ("events", "in flight"),
+        ("motors", ZERO_CLIMB_TITLE),
+        "after the start of a climb that a closed throttle did not stop (see that finding): stopping the motors was the "
+        "only way left to bring it down.",
     ),
     # Altitude-holding modes fly the EKF height, not the barometer (AC_PosControl).
     (

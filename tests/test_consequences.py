@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
     downgrade_recovered_attitude_loss,
@@ -668,6 +669,14 @@ def test_a_finding_that_began_inside_the_fault_behind_it_names_it():
         (
             _crit("events", "Disarmed in flight (RC switch)", 132.4, 136.0),
             _crit("ekf", "EKF height variance (SH)", 115.4, 132.4),
+        ),
+        (
+            _crit("events", "Error: FAILSAFE_FENCE (ECode 1)", 149.7, 149.7),
+            _crit("motors", ZERO_CLIMB_TITLE, 144.0, 154.7),
+        ),
+        (
+            _crit("events", "Disarmed in flight (RC switch)", 154.8, 154.8),
+            _crit("motors", ZERO_CLIMB_TITLE, 144.0, 154.7),
         ),
     )
     for effect, cause in pairs:

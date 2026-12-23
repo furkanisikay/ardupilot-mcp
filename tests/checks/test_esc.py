@@ -248,3 +248,35 @@ def test_full_throttle_without_lift_off_or_current_is_reported():
     assert f.severity == Severity.WARN and f.title.startswith("No lift-off at high throttle")
     assert run(35.0) == []  # the motors turn: too heavy, or a weak battery
     assert run(2.3, climb=3.0) == []
+
+
+def _fall(*, carried=0.1, out=1700, yaw_rate=2.0, climb=-300.0, curr=None):
+    """12 s in a hover, then half a second in which the propellers carry ``carried`` g."""
+    n, k = 500, 300  # 25 Hz
+    fall = range(k, k + 13)
+
+    def during(hover, falling):
+        return [falling if i in fall else hover for i in range(n)]
+
+    msgs = {
+        "IMU": build_series(0.0, 25.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=during(-9.8, -9.8 * carried)),
+        "RCOU": build_series(0.0, 25.0, **{f"C{m}": during(1450, out) for m in range(1, 5)}),
+        "RATE": build_series(0.0, 25.0, Y=during(0.0, yaw_rate)),
+        "CTUN": build_series(0.0, 25.0, CRt=[0.0] * (k + 5) + [climb] * (n - k - 5)),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    if curr is not None:
+        msgs["BAT"] = build_series(0.0, 25.0, Volt=[22.0] * n, Curr=during(200.0, curr))
+    found = EscCheck().run(make_flight_log(msgs, params=PARAMS, vehicle_kind="copter"))
+    return [(f.title, f.severity, f.evidence.time_start_s) for f in found]
+
+
+def test_free_fall_with_the_outputs_up_is_a_loss_of_all_motors():
+    lost = [("Motors lost power while still commanded", Severity.CRITICAL, 12.0)]
+    assert _fall() == lost  # no battery monitor
+    assert _fall(curr=70.0) == lost  # a monitor whose reading lags: 144337_0
+
+    assert _fall(carried=0.5) == []  # the other motors still carry
+    assert _fall(yaw_rate=150.0) == []  # one motor stopped and took its yaw torque along: 139836_0
+    assert _fall(out=1200) == []  # the throttle was closed: a dive or a drop
+    assert _fall(climb=-20.0) == []  # it never fell: the accelerometer is wrong
