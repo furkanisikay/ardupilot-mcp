@@ -611,6 +611,18 @@ def test_a_refused_mode_gives_the_firmwares_reason(version, kind, mode, message,
     assert (f"Mode refused: {expected}", Severity.WARN) in _titles(log)
 
 
+def test_a_mode_refused_while_the_pilot_had_the_gps_off_says_so():
+    # 125871_1: thirteen tests with the GPS Disable switch, LOITER asked for in one of them.
+    def title(on, off):
+        said = [(on, "RC7: GPSDisable HIGH"), (20, "Mode change to LOITER failed: requires position")]
+        msg = [_at(t, Message=m) for t, m in sorted([*said, (off, "RC7: GPSDisable LOW")])]
+        found = _titles(_flight(ERR=[_at(20, Subsys=10, ECode=5)], MSG=msg))
+        return next(t for t, _ in found if t.startswith("Mode refused"))
+
+    assert title(15, 25).endswith("needs a position estimate and the pilot had switched the GPS off")
+    assert title(10, 15).endswith("it needs a position estimate (GPS)")
+
+
 def test_auto_on_an_empty_mission():
     # 42859_1: MIS_TOTAL copied from another vehicle, all items blank. 33873_0a has such items and never flew AUTO.
     def found(ids, modes=((0, 5, 1), (20, 3, 1), (22, 5, 1)), **kw):

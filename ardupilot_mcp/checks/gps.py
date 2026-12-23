@@ -879,7 +879,7 @@ class GpsCheck(Check):
         first_fix_t = float(times[first_fix_i]) if first_fix_i < times.size else None
         post_times = times[first_fix_i:]
         post_status = status[first_fix_i:]
-        switched_off = _pilot_disabled(log, post_times)
+        switched_off = gps_switched_off(log, post_times)
         post_status = np.where(switched_off, float(FIX_3D), post_status)
         # intervals_above on the *negated* status finds windows where Status < FIX_3D.
         loss_intervals = intervals_above(post_times, -post_status, float(-FIX_3D))
@@ -1123,7 +1123,7 @@ def _compass_device(log: FlightLog, mag: int) -> tuple[int, bool]:
     return devid, slots.get(devid) == 0
 
 
-def _pilot_disabled(log: FlightLog, times: np.ndarray) -> np.ndarray:
+def gps_switched_off(log: FlightLog, times: np.ndarray) -> np.ndarray:
     """Samples logged while a GPS Disable aux switch was HIGH, from the firmware's announcements."""
     off = np.zeros(times.shape, dtype=bool)
     since: float | None = None

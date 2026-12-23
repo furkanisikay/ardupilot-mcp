@@ -64,6 +64,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import low_battery_failsafe, vtol_climbed
+from .gps import gps_switched_off
 from .rcin import continued_auto, idled_by_the_stick, radio_failsafe_on_ground, radio_failsafe_recovered
 from .thrust_loss import H_RSC_RUNUP_DEFAULT_S
 from .util import make_finding
@@ -155,6 +156,7 @@ REFUSED_WHY = {
     "throttle too high": "the throttle stick was too high",
     "runup not complete": "the rotor was not up to speed",
 }
+GPS_OFF_WHY = "it needs a position estimate and the pilot had switched the GPS off"
 # Up to Copter 3.6 the message gives no reason, but these modes have only one: init() returns false without a position
 # (LOITER, RTL, GUIDED, CIRCLE, DRIFT, POSHOLD, BRAKE). A helicopter's rotor speed is a second one.
 # https://github.com/ArduPilot/ardupilot/tree/Copter-3.6.12/ArduCopter
@@ -585,6 +587,9 @@ class EventsCheck(Check):
         mode = mode_name(ecode, log.meta.vehicle_kind)
         why = _refusal(log, ts, ecode) if ts is not None else None
         position = why == REFUSED_WHY["requires position"]
+        switched_off = position and ts is not None and bool(gps_switched_off(log, np.array([ts]))[0])
+        if switched_off:
+            why = GPS_OFF_WHY
         return make_finding(
             self.id,
             Severity.WARN,
@@ -593,7 +598,9 @@ class EventsCheck(Check):
             + (f" at t={ts:.1f}s" if ts is not None else "")
             + f": the firmware refused the change (ERR FLIGHT_MODE, ECode {ecode}) and the vehicle stayed in the mode it was in"
             + (f", because {why}." if why else ". The log does not say why."),
-            recommendation="Fly only with a good GPS fix where that mode is the way out of trouble, and look at the GPS and EKF "
+            recommendation="Turn the GPS Disable switch (RCx_OPTION 65) off before asking for that mode; the switch is meant for tests."
+            if switched_off
+            else "Fly only with a good GPS fix where that mode is the way out of trouble, and look at the GPS and EKF "
             "findings for why there was no position; have a mode without GPS (AltHold, Stabilize) on the switch too."
             if position
             else "Correct what it lacked before relying on that mode; the mode switch does not try again by itself.",

@@ -1328,7 +1328,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 - `events`: a refused mode change is titled with the mode and the firmware's reason, "Mode refused: LOITER, it needs a position estimate (GPS)",
-  and the message of the same instant is not repeated by `prearm` (forum log 33234).
+  and the message of the same instant is not repeated by `prearm` (forum log 33234). It says so when the pilot had the GPS switched off then
+  (forum log 125871).
 - `rcin` (Copter): the titles of a switch with the throttle stick at zero, or up on the ground, name the modes (**Stabilize or Acro**).
 - **A passing fault that the vehicle flew on from for a minute is a warning**: an EKF rejection, the firmware's EKF variance message, a
   fence breach, a battery at its critical level or a climb with the throttle closed that was over 60 s or more before a flight in which
