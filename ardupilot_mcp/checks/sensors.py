@@ -19,6 +19,8 @@ flags a sensor whose configuration and data clearly disagree:
   WARN.
 * **Airspeed** — the firmware itself says each time it stops using an airspeed sensor that disagrees
   with the GPS or the EKF. Two or more times in one flight: WARN.
+* **Accelerometer** (Copter, heli) — over a flight the vertical axis has to average 1 g. Further off than the EKF can
+  learn as a bias: WARN.
 
 This check always runs (``requires`` is empty) and guards every source
 individually: a missing parameter or message simply skips that part, so the
@@ -68,6 +70,15 @@ GYRO_STEP_S, GYRO_APART_DPS, GYRO_APART_S = 0.5, 100.0, 3.0
 GYRO_MAG_SAMPLES = 10  # compass samples needed to say which of two gyros is right
 GYRO_TITLE = "Gyro failed"
 
+# Over a flight a hovering craft gains no lasting vertical speed, so its accelerometers have to average 1 g along the vertical.
+# Vibration past what the sensor can follow, or a failing sensor, shifts that average, and the EKF takes the rest for motion.
+# The limit is what it can learn as a bias: EK3_ACC_BIAS_LIM, 1 m/s^2 by default, and the same fixed in EKF2 (constrain of
+# accel_zbias). Design choice: mean over ACCEL_FLOWN_S or more, ACCEL_HEIGHT_M up, leaning less than ACCEL_LEAN_DEG. Of 225
+# forum copters and helicopters five pass it: 54194_0 (3.7, its label names the vertical accelerometer), 17916_0 (1.6) and
+# 94668_0 (1.0), both labelled vibration, and one IMU of several in 113381_0 (3.0) and 128352_0 (1.2), beside other faults.
+ACCEL_BIAS_LIMIT, ACCEL_FLOWN_S, ACCEL_HEIGHT_M, ACCEL_LEAN_DEG = 1.0, 20.0, 1.5, 20.0
+GRAVITY = 9.80665
+
 # AP_Airspeed::check_sensor_ahrs_wind_max_failures (AP_Airspeed_Health.cpp, Plane-4.6.2) stops using a sensor that
 # disagrees with the GPS speed by more than ARSPD_WIND_MAX, or with the EKF by more than ARSPD_WIND_GATE, and takes it back
 # when it agrees again. Once is a gust, a stall or a crash; design choice: two times in one flight are a sensor that does not fit.
@@ -81,7 +92,7 @@ class SensorsCheck(Check):
     title = "Sensor presence & health"
     category = "sensors"
     requires: set[str] = set()  # always runs; each source is guarded inside run()
-    description = "Configured-but-silent sensors, unhealthy sensors, a gyro that failed and an airspeed sensor disabled in flight, from params + RFND/GPS/MAG/IMU/MSG."
+    description = "Configured-but-silent sensors, unhealthy sensors, a gyro that failed, an accelerometer whose average is wrong in flight and an airspeed sensor disabled in flight, from params + RFND/GPS/MAG/IMU/MSG."
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
@@ -91,7 +102,15 @@ class SensorsCheck(Check):
             findings.extend(self._rangefinder_finding(log))
             findings.extend(self._gps_finding(log))
         findings.extend(self._compass_health_finding(log))
-        return findings + [f for f in (_failed_gyro_finding(log), _airspeed_disabled_finding(log)) if f]
+        return findings + [
+            f
+            for f in (
+                _failed_gyro_finding(log),
+                _airspeed_disabled_finding(log),
+                _vertical_accel_finding(log),
+            )
+            if f
+        ]
 
     # -- Rangefinder: configured (TYPE>0) but no RFND/RNGFND data -------------
 
@@ -270,6 +289,62 @@ def _compass_agrees(log: FlightLog, rates: dict[int, np.ndarray], start: float, 
     }
     near, far = sorted(off, key=lambda i: off[i])[:2]
     return near if off[far] > GYRO_APART_DPS / 2 and off[far] > 3.0 * off[near] else None
+
+
+def _vertical_accel_finding(log: FlightLog) -> Finding | None:
+    """Copter, heli: the accelerometer that averages furthest from 1 g along the vertical in flight."""
+    from .attitude import height_over_takeoff
+
+    ta, lean = log.series_many("ATT", ["Roll", "Pitch"])
+    if log.meta.vehicle_kind not in ("copter", "heli") or not ta.size:
+        return None
+    sources: list[tuple[str, int | None]] = [("IMU", i) for i in log.instances("IMU")] or [("IMU", None)]
+    if len(sources) == 1:
+        sources += [("IMU2", None), ("IMU3", None)]  # one message per sensor before 4.1
+    limit = log.params.get("EK3_ACC_BIAS_LIM", ACCEL_BIAS_LIMIT) or ACCEL_BIAS_LIMIT
+    found = []
+    others = []
+    for number, (mtype, inst) in enumerate(sources, start=1):
+        t, (ax, ay, az) = log.series_many(mtype, ["AccX", "AccY", "AccZ"], inst)
+        flying, height = log.flying_mask(t), height_over_takeoff(log, t)
+        if t.size < 2 or flying is None or height is None:
+            continue
+        r, p = (np.radians(np.interp(t, ta, a)) for a in lean)
+        up = np.sin(p) * ax - np.cos(p) * (np.sin(r) * ay + np.cos(r) * az)
+        use = (
+            flying & (height > ACCEL_HEIGHT_M) & (np.cos(r) * np.cos(p) > np.cos(np.radians(ACCEL_LEAN_DEG)))
+        )
+        seconds = np.count_nonzero(use) * float(np.median(np.diff(t)))
+        if seconds < ACCEL_FLOWN_S:
+            continue
+        mean = float(np.mean(up[use]))
+        if abs(mean - GRAVITY) > limit:
+            armed = log.armed_mask(t)
+            still = up[~armed] if armed is not None else up[:0]
+            rest = float(np.median(still)) if still.size >= 20 else None
+            found.append((abs(mean - GRAVITY), number, mtype, mean, seconds, rest))
+        else:
+            others.append(f"IMU {number} {mean:.1f}")
+    if not found:
+        return None
+    off, number, mtype, mean, seconds, rest = max(found)
+    return make_finding(
+        SensorsCheck.id,
+        Severity.WARN,
+        f"Accelerometer of IMU {number} reads {off:.1f} m/s^2 off in flight",
+        f"Over {seconds:.0f} s of level flight IMU {number} measured {mean:.1f} m/s^2 along the vertical on average, where a craft "
+        f"that neither falls nor climbs away has to read {GRAVITY:.1f}."
+        + (f" Before takeoff or after landing it read {rest:.1f}." if rest is not None else "")
+        + (f" For comparison: {', '.join(others)}." if others else "")
+        + f" The EKF can correct a constant error of {limit:.1f} m/s^2 at most; the rest it takes for motion, so its height and "
+        "vertical speed drift away while it uses this IMU. Strong vibration shifts an accelerometer's average like this, and "
+        "so does a sensor that is failing.",
+        recommendation="Reduce the vibration that reaches the flight controller (balance propellers or blades, soft mount, no taut "
+        "cables) and compare the average again. If it stays wrong with little vibration, or on one IMU only, calibrate the "
+        "accelerometers and replace the board if that does not help.",
+        message_types=[mtype, "ATT"],
+        samples={"imu": number, "mean_vertical_ms2": round(mean, 2), "bias_limit_ms2": round(limit, 2)},
+    )
 
 
 def _failed_gyro_finding(log: FlightLog) -> Finding | None:
