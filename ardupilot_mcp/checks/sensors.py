@@ -277,7 +277,7 @@ def _compass_agrees(log: FlightLog, rates: dict[int, np.ndarray], start: float, 
     inside = (t >= start) & (t <= end)
     field = np.array(axes)[:, inside] if t.size else np.zeros((3, 0))
     norm = np.linalg.norm(field, axis=0)
-    if norm.size < GYRO_MAG_SAMPLES or not np.isfinite(norm).all() or norm.min() <= 0:
+    if norm.size < GYRO_MAG_SAMPLES or not np.isfinite(norm).all() or (norm <= 0).any():
         return None
     field = field / norm
     turned = np.degrees(np.arccos(np.clip((field[:, 1:] * field[:, :-1]).sum(axis=0), -1.0, 1.0)))
