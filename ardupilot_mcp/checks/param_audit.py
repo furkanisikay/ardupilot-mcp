@@ -139,6 +139,7 @@ PILOT_LEAN_MODES = {0, 1, 2}
 
 DEAD_INTEGRATOR_TITLE = "Rate integrator switched off"
 UNTUNED_TITLE = "Initial tuning parameters never set"
+LOW_ANGLE_GAIN_TITLE = "Angle gain below its documented range"
 # AHRS_ORIENTATION value that makes the firmware use AHRS_CUSTOM_ROLL/PIT/YAW (AP_AHRS.cpp, Copter-3.6.8).
 ORIENTATION_CUSTOM = 100
 # From 4.2 on: AHRS_ORIENTATION 101 and 102 (ROTATION_CUSTOM_1 and _2) take the angles of CUST_ROT1_* and CUST_ROT2_*,
@@ -428,7 +429,7 @@ def _angle_gains(p: dict[str, float]) -> list[Finding]:
         make_finding(
             "param_audit",
             Severity.WARN,
-            f"Angle gain below its documented range ({named})",
+            f"{LOW_ANGLE_GAIN_TITLE} ({named})",
             f"{named}: ArduPilot documents {ANGLE_P_MIN:.0f} to 12 for this gain, with a default of 4.5. Below it the "
             "vehicle turns back to the demanded angle so slowly that a disturbance can carry it a long way off.",
             recommendation="Go back to the default (4.5) on both axes, tune the rate gains first, then run AUTOTUNE.",

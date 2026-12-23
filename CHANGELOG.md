@@ -1099,6 +1099,10 @@ All notable changes to this project are documented here. The format is based on
   for those corrections (forum logs 101722, 116280, 140717, 139902, 101196). The oscillation is listed first.
 - A loss of control in the mode the **EKF failsafe** switched to names the GPS, compass or EKF fault behind it (forum logs 49427, 58812,
   140808, 65365, 88482, 104106).
+- Report order: a **GPS or supply warning that was over while the vehicle flew on** for 10 s or more comes after the other warnings and
+  says so (forum logs 82633, 126196, 145422).
+- Report order: a loss of attitude that nothing else explains names an **angle gain below its documented range**, which is then
+  listed first (forum logs 88325, 67713), as it already did for a vehicle that was never tuned.
 - Report order: warnings that show a fault rather than name one (an EKF velocity rejection without an explanation, an ERR
   code, a heading that slipped, spare power, a check or monitor that was off, gaps in the recording) come after the other
   warnings. In 307 labelled forum logs none of them was ever the cause (forum logs 71308, 73403, 126920, 129644, 133017).

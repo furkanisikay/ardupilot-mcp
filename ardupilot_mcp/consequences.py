@@ -60,6 +60,7 @@ from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
     DEAD_INTEGRATOR_TITLE,
     HEIGHT_SOURCE_TITLE,
+    LOW_ANGLE_GAIN_TITLE,
     LOW_MAH_TITLE,
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
@@ -1062,8 +1063,8 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
 
 def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding]:
     """The first attitude CRITICAL names a control path set up wrong: a dead integrator, a
-    reversed surface, no cyclic, an elevator hardly used, no tune at all (unless another fault already
-    explains the loss)."""
+    reversed surface, no cyclic, an elevator hardly used, no tune at all or an angle gain out of range (these two
+    unless another fault already explains the loss)."""
     texts = {
         DEAD_INTEGRATOR_TITLE: "with a rate integrator switched off (see the parameter finding): it could not trim out "
         "a steady disturbance",
@@ -1083,9 +1084,11 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         TRIM_AT_END_TITLE: "with a stick centre set at the end of its travel (see that finding): the released stick itself "
         "demanded the lean it could not reach",
         WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
-        # Last: the others are faults, this one only a missing step.
+        # Last: the others are faults, these two only say that the tune was never made for this airframe.
         UNTUNED_TITLE: "on firmware-default tuning (see the parameter finding), a starting point that may not hold "
         "this airframe",
+        LOW_ANGLE_GAIN_TITLE: "with an angle gain under the range ArduPilot documents (see the parameter finding), so its "
+        "roll and pitch tune may not hold this airframe",
     }
     wrong = next(
         ((f, text) for title, text in texts.items() for f in findings if f.title.startswith(title)), None
@@ -1100,7 +1103,7 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
     if wrong is None or not losses:
         return findings
     first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
-    if wrong[0].title == UNTUNED_TITLE and first.explained_by:
+    if wrong[0].title.startswith((UNTUNED_TITLE, LOW_ANGLE_GAIN_TITLE)) and first.explained_by:
         return findings
     failed = {
         f.title
@@ -1649,6 +1652,27 @@ def _peak_tilt_error(f: Finding) -> float:
         if k.startswith("peak_err_deg_") and not k.endswith("_yaw") and isinstance(v, (int, float))
     ]
     return max(peaks, default=0.0)
+
+
+def flown_through_warnings(findings: list[Finding], log: FlightLog, impact_s: float | None) -> set[str]:
+    """Titles of the GPS and supply warnings that the vehicle flew on after for SURVIVED_GAP_S or more.
+
+    A weak fix or a sagging pack acts only while it lasts, so such a warning is listed behind the others. An EKF or
+    compass rejection that stops may leave its cause in place, so those keep their order.
+    """
+    flown: set[str] = set()
+    for f in findings:
+        end = f.evidence.time_end_s
+        if f.check_id not in ("gps", "power") or f.severity != Severity.WARN or f.after_impact or end is None:
+            continue
+        down = next((b for a, b in log.armed_intervals() if a <= end <= b), end)
+        rest = np.arange(end, min(down, impact_s if impact_s is not None else down), 1.0)
+        flying = log.flying_mask(rest) if rest.size else None
+        on = 0 if flying is None else int(np.count_nonzero(flying))
+        if on >= SURVIVED_GAP_S and not f.explained_by:
+            flown.add(f.title)
+            f.explanation += f" It was over by {end:.1f}s and the vehicle flew on for {on} s."
+    return flown
 
 
 def survived_faults_last(findings: list[Finding]) -> list[Finding]:
