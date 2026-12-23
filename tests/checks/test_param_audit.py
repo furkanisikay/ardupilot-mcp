@@ -564,10 +564,10 @@ def test_a_rotor_that_slows_as_the_collective_rises():
         return [f for f in found if f.title.startswith("Rotor speed not held")]
 
     (f,) = found(1260.0, 980.0)  # forum log 129104_0
-    assert f.severity == Severity.WARN and "from 1260 to 980 rpm" in f.title
+    assert f.severity == Severity.INFO and "from 1260 to 980 rpm" in f.title
     assert "30-40% collective" in f.explanation and "transmitter channel" in f.explanation
     (f,) = found(1300.0, 1290.0, mode=4.0)  # forum log 111928_0: the governor never took over
-    assert "governor set to 1500 rpm" in f.title
+    assert f.severity == Severity.WARN and "governor set to 1500 rpm" in f.title
     assert not found(1300.0, 1290.0, mode=2.0)  # H_RSC_GOV_RPM is not used
     assert not found(1505.0, 1495.0, mode=4.0)
     assert not found(1260.0, 1180.0) and not found(980.0, 1260.0)

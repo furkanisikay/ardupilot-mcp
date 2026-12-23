@@ -11,8 +11,9 @@ All notable changes to this project are documented here. The format is based on
   H_LAND_COL_MIN), measured in flight. In Loiter and the other modes that hold the height such a helicopter cannot come down and takes
   itself for landed (forum logs 68137, 75270).
 - `param_audit` (heli): **a landing detected in the air**, with the collective limits behind it (forum log 143468).
-- `param_audit` (heli): **a rotor speed that is not held in flight**: it falls by 10% or more as the collective rises, or stays below the
-  governor's setpoint because the throttle curve never takes it there (forum logs 111928, 129104, 132302).
+- `param_audit` (heli): **a rotor speed that is not held in flight**: a warning when it stays below the
+  governor's setpoint because the throttle curve never takes it there, a note when it falls by 10% or more as the collective rises
+  (forum logs 111928, 129104, 132302).
 - `param_audit` (heli): **an AutoTune that ran out of its frequency range** names AUTOTUNE_FRQ_MIN and AUTOTUNE_FRQ_MAX (forum log 91915).
 - `param_audit` (Copter, heli): **a lean angle limit that holds the speed down** in AUTO, GUIDED and RTL (ANGLE_MAX, ATC_ANGLE_MAX,
   PSC_ANGLE_MAX; forum log 132302).

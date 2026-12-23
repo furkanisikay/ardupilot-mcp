@@ -202,7 +202,8 @@ FLOOR_ALOFT_M, FLOOR_SINK_MS, FLOOR_HAND_S, FLOOR_HELD_S = 2.0, 0.5, 5.0, 10.0
 # governor at work, the ESC's or ArduPilot's (H_RSC_MODE 2 and 4, AP_MotorsHeli_RSC.cpp), and 4% in the other. Design choice:
 # ROTOR_SAG of the speed lost between the lowest and the highest tenth of the collective it flew on for ROTOR_BIN_S each, after the
 # run-up (13%, 21% and 27% in 111928_0, 129104_0 and 132302_0).
-# In mode 4 the firmware calls a rotor H_RSC_GOV_RANGE (100 rpm) below H_RSC_GOV_RPM an underspeed fault.
+# In mode 4 the firmware calls a rotor H_RSC_GOV_RANGE (100 rpm) below H_RSC_GOV_RPM an underspeed fault. Only that is a warning:
+# the two forum helicopters whose speed sags without a governor had another main fault.
 ROTOR_SPEED_TITLE = "Rotor speed not held in flight"
 ROTOR_SAG, ROTOR_BIN_S = 0.10, 5.0
 EV_RUNUP_COMPLETE, EV_BELOW_CRITICAL, EV_INTERLOCK_OFF = 58, 59, 56  # LogEvent, AP_Logger.h
@@ -762,7 +763,7 @@ def _rotor_speed(log: FlightLog) -> list[Finding]:
     return [
         make_finding(
             "param_audit",
-            Severity.WARN,
+            Severity.WARN if short else Severity.INFO,
             f"{ROTOR_SPEED_TITLE}: "
             + (
                 f"governor set to {target:.0f} rpm, rotor at {flight:.0f}"
