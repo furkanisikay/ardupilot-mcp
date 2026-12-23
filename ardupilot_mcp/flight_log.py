@@ -57,6 +57,7 @@ DEFAULT_INSTANCE_FIELDS: dict[str, str] = {
     "MAG": "I",
     "BAT": "Inst",
     "BARO": "I",
+    "ARSP": "I",
     "XKF1": "C",
     "XKF2": "C",
     "XKF3": "C",

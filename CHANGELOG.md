@@ -38,7 +38,7 @@ All notable changes to this project are documented here. The format is based on
   drops out, with the ARSPD_RATIO the flight asks for (forum logs 120562, 101680, 139620).
 - `param_audit` (Plane): **AIRSPEED_MIN above the speed flown**: the roll and pitch integrators stand still there (forum log 56689).
 - `calibration` (Plane): a nose that rises against full down elevator is now found on planes without lift motors too (forum log 89643), and a
-  roll against the ailerons also when the speed scaler leaves them only a part of their travel (forum log 122950).
+  roll against the ailerons also at a speed where a part of their travel has the force of all of it (forum log 122950).
 - `attitude`: an oscillating rate loop is also found in a flight of less than 30 s (forum log 95644).
 - `attitude` (heli): **roll and pitch that follow their targets 0.15 s or more late** are a warning, with the gains and the order in which
   ArduPilot's helicopter guide tunes them (forum logs 138486, 135104). Helicopter findings link to that guide, not to the multirotor pages.
@@ -630,6 +630,20 @@ All notable changes to this project are documented here. The format is based on
   came before it (forum log 103657). Until now only one that began with the loss did.
 - EKF height rejections in a flight whose lane switches came from the barometer height name that finding: all cores share the barometer
   (forum logs 146571, 145480).
+- `sensors`: a copter or helicopter log that never armed, with one IMU, no longer loses every sensor finding to an error.
+- `esc` (Plane): a forward motor that cut out, came back and then stopped for good is reported by its last cut, as critical; the first one
+  hid it.
+- `calibration` (Plane): a nose lifted by hand on the ground is no reversed elevator, and an airspeed tube that reads fast no longer turns a
+  stall into an elevator fault: GPS less the wind has to agree.
+- `calibration` (Plane): the airspeed sensor is compared in thin air too when the log has no CTUN.E2T (before Plane 4.1), with the density from
+  the barometer. The finding says that the autopilot flew by the sensor only for the primary one with ARSPD_USE 1.
+- `calibration`: the roll against small ailerons no longer says that the speed scaler limits their travel, and a helicopter without a GPS speed
+  is not taken to hover.
+- `sensors` (Copter, heli): the accelerometer average covers every attitude, so an acrobatic flight does not read as a faulty sensor.
+- `attitude` (Plane): a tracking error in a headwind is no longer taken for taxiing when an airspeed sensor in use shows that the plane is
+  fast enough.
+- `gps` (Copter): a lost fix in AltHold stays critical when the height came from the GPS (EK3_SRCn_POSZ 3).
+- `config`: a mode switch that moved between positions with the same mode is no longer given as proof that the mode was stuck.
 - `motors` (QuadPlane): a lift motor at its maximum on an aircraft that already lies on its back or side is no longer named as the overloaded
   corner (forum log 145153).
 - A hard touchdown a plane went around from is no longer taken for the impact, which turned every later critical into a warning.

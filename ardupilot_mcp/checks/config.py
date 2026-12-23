@@ -397,7 +397,8 @@ class ConfigSafetyCheck(Check):
         position = np.digitize(pwm if armed is None else pwm[armed], MODE_SWITCH_PWM)
         moves = int(np.count_nonzero(np.diff(position)))
         changes = len({r.get("ModeNum", r.get("Mode")) for r in log.get("MODE")})
-        stuck = moves > 0 and changes == 1
+        chosen = {log.param(f"FLTMODE{k + 1}", f"MODE{k + 1}") for k in np.unique(position)} - {None}
+        stuck = moves > 0 and changes == 1 and len(chosen) > 1  # positions with one mode change nothing
         return [
             make_finding(
                 self.id,

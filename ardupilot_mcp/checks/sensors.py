@@ -73,10 +73,10 @@ GYRO_TITLE = "Gyro failed"
 # Over a flight a hovering craft gains no lasting vertical speed, so its accelerometers have to average 1 g along the vertical.
 # Vibration past what the sensor can follow, or a failing sensor, shifts that average, and the EKF takes the rest for motion.
 # The limit is what it can learn as a bias: EK3_ACC_BIAS_LIM, 1 m/s^2 by default, and the same fixed in EKF2 (constrain of
-# accel_zbias). Design choice: mean over ACCEL_FLOWN_S or more, ACCEL_HEIGHT_M up, leaning less than ACCEL_LEAN_DEG. Of 225
-# forum copters and helicopters five pass it: 54194_0 (3.7, its label names the vertical accelerometer), 17916_0 (1.6) and
-# 94668_0 (1.0), both labelled vibration, and one IMU of several in 113381_0 (3.0) and 128352_0 (1.2), beside other faults.
-ACCEL_BIAS_LIMIT, ACCEL_FLOWN_S, ACCEL_HEIGHT_M, ACCEL_LEAN_DEG = 1.0, 20.0, 1.5, 20.0
+# accel_zbias). Design choice: mean over ACCEL_FLOWN_S or more, ACCEL_HEIGHT_M up, at any lean. Of 225
+# forum copters and helicopters five pass it: 54194_0 (3.6, its label names the vertical accelerometer), 17916_0 (1.6) and
+# 94668_0 (1.1), both labelled vibration, and one IMU of several in 113381_0 (3.0) and 128352_0 (1.9), beside other faults.
+ACCEL_BIAS_LIMIT, ACCEL_FLOWN_S, ACCEL_HEIGHT_M = 1.0, 20.0, 1.5
 GRAVITY = 9.80665
 
 # AP_Airspeed::check_sensor_ahrs_wind_max_failures (AP_Airspeed_Health.cpp, Plane-4.6.2) stops using a sensor that
@@ -306,14 +306,15 @@ def _vertical_accel_finding(log: FlightLog) -> Finding | None:
     others = []
     for number, (mtype, inst) in enumerate(sources, start=1):
         t, (ax, ay, az) = log.series_many(mtype, ["AccX", "AccY", "AccZ"], inst)
+        if t.size < 2:
+            continue
         flying, height = log.flying_mask(t), height_over_takeoff(log, t)
-        if t.size < 2 or flying is None or height is None:
+        if flying is None or height is None:
             continue
         r, p = (np.radians(np.interp(t, ta, a)) for a in lean)
         up = np.sin(p) * ax - np.cos(p) * (np.sin(r) * ay + np.cos(r) * az)
-        use = (
-            flying & (height > ACCEL_HEIGHT_M) & (np.cos(r) * np.cos(p) > np.cos(np.radians(ACCEL_LEAN_DEG)))
-        )
+        # At every lean: a craft that pushes up level and falls on its back averages 1 g over both, not over the level part.
+        use = flying & (height > ACCEL_HEIGHT_M)
         seconds = np.count_nonzero(use) * float(np.median(np.diff(t)))
         if seconds < ACCEL_FLOWN_S:
             continue
@@ -332,7 +333,7 @@ def _vertical_accel_finding(log: FlightLog) -> Finding | None:
         SensorsCheck.id,
         Severity.WARN,
         f"Accelerometer of IMU {number} reads {off:.1f} m/s^2 off in flight",
-        f"Over {seconds:.0f} s of level flight IMU {number} measured {mean:.1f} m/s^2 along the vertical on average, where a craft "
+        f"Over {seconds:.0f} s of flight IMU {number} measured {mean:.1f} m/s^2 along the vertical on average, where a craft "
         f"that neither falls nor climbs away has to read {GRAVITY:.1f}."
         + (f" Before takeoff or after landing it read {rest:.1f}." if rest is not None else "")
         + (f" For comparison: {', '.join(others)}." if others else "")

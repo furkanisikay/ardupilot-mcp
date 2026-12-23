@@ -682,6 +682,7 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
         same = curr[:start][fly[:start] & (np.abs(thr[:start] - thr[i]) <= FORWARD_SAME_THROTTLE)]
         return float(np.median(same)) if same.size * FORWARD_GRID_S >= FORWARD_REFERENCE_S else 0.0
 
+    recovered: Finding | None = None  # reported only when no later cut was the last one
     i = 0
     while i < t.size:
         start, reference = i, usual(i, i) if is_open[i] else 0.0
@@ -712,7 +713,7 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
         later = (t > t1) & (t <= landing) & fly & (np.abs(thr - np.median(thr[run])) <= FORWARD_SAME_THROTTLE)
         back = later & (curr > FORWARD_CUT_SHARE * drew)
         came_back = np.count_nonzero(back) * FORWARD_GRID_S >= FORWARD_REFERENCE_S
-        return make_finding(
+        finding = make_finding(
             "esc",
             Severity.WARN if came_back else Severity.CRITICAL,
             FORWARD_POWER_LOSS_TITLE,
@@ -743,7 +744,10 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
                 "energy_height_lost_m": round(float(energy[0] - energy[1]), 0),
             },
         )
-    return None
+        if not came_back:
+            return finding
+        recovered = recovered or finding
+    return recovered
 
 
 def _forward_motor_glide(log: FlightLog) -> Finding | None:

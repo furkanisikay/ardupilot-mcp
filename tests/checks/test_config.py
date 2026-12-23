@@ -154,10 +154,13 @@ def test_a_switch_function_on_the_flight_mode_channel():
         "RCIN": build_series(0.0, 10.0, C7=[1000.0] * 30 + [1500.0] * 30 + [2000.0] * 40),
         "MODE": [{"TimeUS": 0, "ModeNum": 0}],
     }
-    (f,) = found(msgs=msgs, FLTMODE_CH=7, RC7_OPTION=153)
+    modes = {"FLTMODE1": 0, "FLTMODE4": 2, "FLTMODE6": 5}
+    (f,) = found(msgs=msgs, FLTMODE_CH=7, RC7_OPTION=153, **modes)
     assert f.evidence.samples["mode_switch_moves"] == 2 and "never changed" in f.explanation
+    same = dict.fromkeys(modes, 5)  # every position selects Loiter: the mode has nothing to change to
+    assert "never changed" not in found(msgs=msgs, FLTMODE_CH=7, RC7_OPTION=153, **same)[0].explanation
     msgs["MODE"].append({"TimeUS": 3_000_000, "ModeNum": 5})
-    assert "never changed" not in found(msgs=msgs, FLTMODE_CH=7, RC7_OPTION=153)[0].explanation
+    assert "never changed" not in found(msgs=msgs, FLTMODE_CH=7, RC7_OPTION=153, **modes)[0].explanation
 
 
 def _flap_log(reversed_input: float):

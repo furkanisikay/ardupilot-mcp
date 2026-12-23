@@ -272,6 +272,8 @@ RTK_FLOAT_SHARE = 0.5
 # Copter modes whose requires_GPS() is false (Copter-4.6.3 ArduCopter/mode.h): STABILIZE, ACRO, ALT_HOLD, SPORT, FLIP,
 # GUIDED_NOGPS, SYSTEMID, AUTOROTATE. LAND, AUTOTUNE and FLOWHOLD are left out: they hold a position when they have one.
 NO_POSITION_MODES = {0, 1, 2, 13, 14, 20, 25, 26}
+POSZ_GPS = 3  # AP_NavEKF_Source::SourceZ::GPS
+EK2_ALT_GPS = 2  # EK2_ALT_SOURCE: 0 Baro, 1 rangefinder, 2 GPS
 
 
 def _not_flown_on(log: FlightLog, f: Finding) -> None:
@@ -282,6 +284,10 @@ def _not_flown_on(log: FlightLog, f: Finding) -> None:
     t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
     if log.meta.vehicle_kind not in ("copter", "heli") or t0 is None or t1 is None:
         return
+    if log.params.get("EK2_ALT_SOURCE") == EK2_ALT_GPS or any(
+        log.params.get(f"EK3_SRC{k}_POSZ") == POSZ_GPS for k in (1, 2, 3)
+    ):
+        return  # the GPS gave the height that AltHold holds
     window = np.arange(t0, t1 + 0.1, 0.1)
     flying = log.flying_mask(window)
     window = window[flying] if flying is not None else window
