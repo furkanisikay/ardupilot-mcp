@@ -173,6 +173,9 @@ All notable changes to this project are documented here. The format is based on
   The attitude or thrust that went after the cut names it.
 - `power`: a pack held **below MOT_BAT_VOLT_MIN** is critical although the battery failsafe is set lower: the firmware no longer makes up
   for the falling voltage, by the resting voltage the mixer uses. A thrust loss that begins then names it (forum log 103338).
+- `ekf`: **one core's height that ran away from the barometer** while another core still agreed with it: a warning when the autopilot
+  flew on that core for 2 s or more, else a note. The height test ratio (SH) stays low in such a core, because its own uncertainty grows
+  along (forum logs 73859, 62726).
 - `ekf`: **lane switches driven by the barometer height**: three or more in flight, each with the height error on top of the EKF's own error
   score in both cores, point to the barometer and not to one IMU (forum log 102980, an autopilot in a sealed body).
 - An EKF velocity or position rejection soon after "ground mag anomaly, yaw re-aligned" names **motor interference on the compass** the

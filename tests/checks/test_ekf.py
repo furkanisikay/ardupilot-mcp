@@ -543,3 +543,52 @@ def test_a_rejection_flown_through_claims_only_what_was_checked():
     assert "EKF check" not in plane.explanation  # it runs in a QuadPlane's position modes only
     # No check judges whether a rover or a sub lost control.
     assert one("rover").severity == one("sub").severity == Severity.CRITICAL
+
+
+def _core_heights(core_2, core_0=0.3, *, primary=0.0, lean=0.0, armed=(10, 100), **params):
+    """Findings for two cores' height innovations (m), functions of time or constants, at 10 Hz for 100 s."""
+    t = np.arange(0, 100, 0.1)
+    ipd = {0: core_0, 2: core_2}
+    cores = {c: [float(f(x)) if callable(f) else f for x in t] for c, f in ipd.items()}
+    n = t.size
+    log = make_flight_log(
+        {
+            "XKF3": interleave_instances("C", {c: build_series(0, 10, IPD=v) for c, v in cores.items()}),
+            "XKF4": interleave_instances(
+                "C",
+                {
+                    c: build_series(0, 10, SV=[0.1] * n, SP=[0.1] * n, SH=[0.1] * n, PI=[primary] * n)
+                    for c in cores
+                },
+            ),
+            "ATT": build_series(
+                0, 10, Roll=[lean] * n, DesRoll=[0.0] * n, Pitch=[0.0] * n, DesPitch=[0.0] * n
+            ),
+            "EV": [{"timestamp": float(armed[0]), "Id": 10}, {"timestamp": float(armed[1]), "Id": 11}],
+        },
+        params=params,
+    )
+    found = [f for f in EKFCheck().run(log) if f.title.startswith("EKF height diverged")]
+    return [(f.severity, f.title[-8:], f.evidence.samples["height_error_m"]) for f in found]
+
+
+def test_a_core_whose_height_runs_away_alone_is_named():
+    # 73859_0: a third core went bad and was then flown on, at a low height test ratio.
+    away = lambda t: 0.5 * max(0.0, t - 20)  # noqa: E731
+    assert _core_heights(away, primary=2.0) == [(Severity.WARN, "(core 2)", 40.0)]
+    assert _core_heights(away) == [(Severity.INFO, "(core 2)", 40.0)]
+    assert _core_heights(lambda t: -away(t), primary=2.0) == [(Severity.WARN, "(core 2)", 40.0)]
+    assert _core_heights(away, EK3_ALT_M_NSE=10.0) == []  # inside a gate of 50 m
+    assert _core_heights(away, EK3_AFFINITY=2.0) == []  # each core has its own barometer
+    assert _core_heights(away, EK3_SRC1_POSZ=3.0) == []  # GPS height, whose noise is another one
+    assert _core_heights(away, EK3_ALT_SOURCE=2.0) == []  # the same before 4.1
+
+
+def test_a_height_error_that_is_not_one_cores_own_is_not_reported():
+    jump = lambda t: 40.0 if t > 50 else 0.0  # noqa: E731
+    assert _core_heights(jump, jump) == []  # the sensor left both cores
+    # 82966_0: the barometer jumped, and the other core was reset to it.
+    assert _core_heights(jump, lambda t: 40.0 if 50 < t < 51 else 0.0) == []
+    assert _core_heights(lambda t: 40.0 if 50 < t < 51.5 else 0.0) == []  # too short
+    assert _core_heights(jump, lean=50.0) == []  # a fall upsets every sensor
+    assert _core_heights(jump, armed=(60, 61)) == []  # on the ground
