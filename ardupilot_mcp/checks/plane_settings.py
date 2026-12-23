@@ -265,7 +265,7 @@ def _roll_limit_tiny(log: FlightLog) -> list[Finding]:
     return [
         make_finding(
             CHECK_ID,
-            Severity.WARN,
+            Severity.CRITICAL,
             f"Roll limit of {limit:.2g} deg: the plane cannot turn",
             f"{name} = {value:.0f} limits the bank to {limit:.2g} deg in every mode that holds a bank. The roll demand stood at "
             f"that limit for {seconds:.0f} of {step[wing].sum():.0f} s (ATT.DesRoll), so the plane was asked to turn and could not.",

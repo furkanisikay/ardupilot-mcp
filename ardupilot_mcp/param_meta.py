@@ -10,7 +10,8 @@ no description or label is copied. The server reads them without network access.
 The metadata is documentation, not a constraint the firmware enforces: a Range is
 the recommended span (some defaults, such as 0 for "disabled", lie outside it), and a
 values list often names only the common choices (a BAUD parameter also takes the raw
-rate). It is shown next to a parameter for interpretation and never raises a finding.
+rate). It is shown next to a parameter for interpretation, and only a flight setting many times past its range
+raises a note (checks/limits.py), never a warning.
 """
 
 from __future__ import annotations
@@ -117,3 +118,20 @@ def catalog_for(firmware_version: str | None, vehicle_kind: str | None) -> Param
         return None
     version, match = picked
     return ParamCatalog(vehicle=vehicle, version=version, match=match, params=_load(vehicle, version))
+
+
+def oldest_catalog(vehicle_kind: str | None) -> ParamCatalog | None:
+    """The oldest bundled release of a vehicle, for a log older than every bundled major version or without one.
+
+    A parameter that kept its name kept its unit, with few exceptions, but its range may have moved.
+    """
+    vehicle = _VEHICLE.get(vehicle_kind or "")
+    versions = bundled().get(vehicle or "", [])
+    if vehicle is None or not versions:
+        return None
+    return ParamCatalog(
+        vehicle=vehicle,
+        version=versions[0],
+        match="oldest release at hand",
+        params=_load(vehicle, versions[0]),
+    )

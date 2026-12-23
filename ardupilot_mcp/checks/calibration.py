@@ -98,7 +98,7 @@ STICK_REST_SHARE = 0.02
 PLANE_REST_INPUT = 0.10
 # A trim within the deadzone of RCn_MIN or RCn_MAX leaves the stick travel on one side only (RC_Channel::pwm_to_angle_dz_trim),
 # so a released stick commands about half of the full lean. The arming check only refuses a trim beyond them (AP_Arming.cpp,
-# rc_in_calibration_check). Two of 209 forum copters have it: 116994_0 and 122589_0.
+# rc_in_calibration_check). Of the forum logs two copters have it, 116994_0 and 122589_0, and one plane, 119353_0.
 TRIM_AT_END_TITLE = "Stick centre set at the end of its travel"
 # Plane attitude against GPS motion. In a coordinated turn a plane banks into the turn, so the
 # sign of ATT.Roll matches the sign of the GPS course's rate of change; and its pitch follows the

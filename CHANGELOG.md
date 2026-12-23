@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `param_audit` (Copter): **a climb that stops because a height limit cuts it**, with the setting that does: the altitude fence (FENCE_ALT_MAX
+  less FENCE_MARGIN) or the height limit of optical flow navigation (0.7 times the rangefinder's maximum less 1 m). A warning when the
+  throttle stick asked for a climb and the height stood still at that limit (forum logs 71734, 26834, 133582).
+- `param_audit` (Copter, heli): **mission corners flown wide** because WPNAV_ACCEL is far too low for WPNAV_SPEED (forum log 48069).
+- `param_audit` (Copter): **a stick input in LAND that switched precision landing off** (LAND_REPOSITION; forum log 61267).
+- `param_audit` (Copter): **a tumble in Stabilize with the throttle closed**, where the mixer has next to nothing to steer with
+  (ATC_THR_MIX_MAN; forum log 118260).
+- `param_audit` (Copter): **a lean target that hardly follows the stick** because ATC_INPUT_TC is far too long, critical (forum log 56806).
+- `param_audit` (Plane): **one half of a servo pair without an output** (tilt servos, elevons, V-tail, twin throttles): a note, and a warning when the
+  other half moved (forum log 70796).
+- `param_audit`: one note names up to three **flight settings far outside their documented range**, most often a slip of the unit or the decimal point.
 - `param_audit` (heli): **a lowest collective above the one the helicopter hovers on** (H_COL_LAND_MIN, in 4.0 and 4.1 H_COL_MID, up to 3.6
   H_LAND_COL_MIN), measured in flight. In Loiter and the other modes that hold the height such a helicopter cannot come down and takes
   itself for landed (forum logs 68137, 75270).
@@ -21,7 +32,7 @@ All notable changes to this project are documented here. The format is based on
   all (ATC_RAT_xxx_I and _ILMI 0; forum log 81252).
 - `param_audit` (Plane, QuadPlane): **settings the flight shows to be wrong**. Warnings, each with the effect measured in the log: lift motors that
   keep helping because Q_ASSIST_SPEED is above the speed flown; a VTOL landing that overshoots because the plane brakes less than Q_TRANS_DECEL
-  assumes; a roll limit given in degrees where the parameter takes centidegrees; STALL_PREVENTION that holds the bank down in a long turn; a loiter
+  assumes; a roll limit given in degrees where the parameter takes centidegrees (critical); STALL_PREVENTION that holds the bank down in a long turn; a loiter
   radius the roll limit cannot fly; a tilt-rotor with Q_TILT_TYPE 2 and no Q_TILT_YAW_ANGLE; yaw left out of AUTOTUNE by ACRO_YAW_RATE 0.
   A note: Q_ASSIST_SPEED above AIRSPEED_MIN (forum logs 103296, 94698, 135525, 29581, 79479, 18167,
   28875, 56689, 104226, 141417, 138468).
@@ -708,6 +719,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `motors`: **a tip-over at takeoff against the controller** is also found in a slow log whose last sample comes after the tumble (forum log 9118).
 - `calibration` (heli): "Collective works backwards" is judged on flight by hand alone, against the collective since arming. In Loiter the
   log holds what the controller asks for, not what the swashplate gets, and a collective pulled up for the lift-off is not at rest
   (forum logs 68137, 132302, whose collective works the right way).

@@ -489,19 +489,24 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
             continue
         axis = int(np.argmax(np.abs(off[:, over[0]])))
         side, at = float(np.sign(off[axis, over[0]])), float(ta[here][over[0]])
-        near = (t >= at - TIP_WINDOW_S) & (t <= at + TIP_LAG_S) & (rates[4] > 0.0)
-        rate, out = side * rates[2 * axis][near], side * rates[2 * axis + 1][near]
-        if (
-            rate.size >= 4
-            and float(np.max(rate)) >= TIP_RATE_DPS
-            and out[-1] <= -TIP_OUT
-            and out[-1] - out[0] <= -TIP_OUT_RISE
-            and float(np.corrcoef(rate, out)[0, 1]) <= TIP_CORR
-        ):
-            began = t[near][np.flatnonzero(rate < TIP_RATE_DPS / 3)[-1:]]
-            tips.append(
-                (float(began[0]) if began.size else at, at, axis, float(np.max(rate)), float(-out[-1]))
-            )
+        # A slow log's last sample within the lag may come after the tumble, with the output already turned round. Without the
+        # lag it has to be a plain runaway, fastest at the end and never turning back: at 10 Hz an oscillation looks mirrored too.
+        for lag in (TIP_LAG_S, 0.0):
+            near = (t >= at - TIP_WINDOW_S) & (t <= at + lag) & (rates[4] > 0.0)
+            rate, out = side * rates[2 * axis][near], side * rates[2 * axis + 1][near]
+            if (
+                rate.size >= 4
+                and float(np.max(rate)) >= TIP_RATE_DPS
+                and out[-1] <= -TIP_OUT
+                and out[-1] - out[0] <= -TIP_OUT_RISE
+                and float(np.corrcoef(rate, out)[0, 1]) <= TIP_CORR
+                and (lag or (rate[-1] == np.max(rate) and np.min(rate) > -TIP_RATE_DPS / 3))
+            ):
+                began = t[near][np.flatnonzero(rate < TIP_RATE_DPS / 3)[-1:]]
+                tips.append(
+                    (float(began[0]) if began.size else at, at, axis, float(np.max(rate)), float(-out[-1]))
+                )
+                break
     if not tips:
         return None
     flying = log.flying_mask(t)

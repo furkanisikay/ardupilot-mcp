@@ -23,6 +23,15 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .limits import (
+    attitude_lost_at_zero_throttle,
+    climb_stopped_at_ceiling,
+    far_outside_range,
+    half_a_servo_pair,
+    precision_landing_given_up,
+    slow_input_shaping,
+    wide_mission_corners,
+)
 from .motors import OVERPOWERED_HOVER, THST_HOVER_MIN, measured_hover
 from .plane_settings import plane_settings
 from .util import intervals_above, make_finding, wrap_180
@@ -974,6 +983,15 @@ class ParamAuditCheck(Check):
         if log.meta.vehicle_kind in ("copter", "heli"):
             out.extend(self._compassless_yaw_source(p, log))
             out.extend(_lean_limit(log))
+            out.extend(slow_input_shaping(log))
+            out.extend(climb_stopped_at_ceiling(log))
+            out.extend(wide_mission_corners(log))
+            out.extend(precision_landing_given_up(log))
+        if log.meta.vehicle_kind == "copter":
+            out.extend(attitude_lost_at_zero_throttle(log))
+        if log.meta.vehicle_kind == "plane":
+            out.extend(half_a_servo_pair(log))
+        out.extend(far_outside_range(log, " ".join(f.title for f in out)))
         return out
 
     def _compassless_yaw_source(self, p: dict[str, float], log: FlightLog) -> list[Finding]:

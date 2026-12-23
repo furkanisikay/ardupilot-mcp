@@ -326,8 +326,11 @@ def test_without_the_thrust_curve_the_throttle_output_counts():
     assert _under(_hover_log(0.80, tho=0.50)) == []
 
 
-def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0):
-    """A copter lifting off with a small tilt; ``sign`` -1 makes its pitch correction act backwards."""
+def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0, turned_round=False, swung=False):
+    """A copter lifting off with a small tilt; ``sign`` -1 makes its pitch correction act backwards.
+
+    ``turned_round``: from 50 ms after 25 degrees the output pushes the other way, as past the tumble.
+    """
     n, dt = int(seconds * 100), 0.01
     pitch, rate, out = np.zeros(n), np.zeros(n), np.zeros(n)
     pitch[0] = 1.0
@@ -336,6 +339,11 @@ def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0):
         rate[i] = rate[i - 1] + dt * sign * 900.0 * out[i]
         pitch[i] = np.clip(pitch[i - 1] + dt * rate[i], -85, 85)
     zero = np.zeros(n)
+    if turned_round:
+        over = int(np.flatnonzero(np.abs(pitch) > 25.0)[0]) + 5
+        out[over:] = -out[over:]
+        if swung:
+            rate[over - 60 : over - 50] = -40.0
     msgs = {
         "RATE": build_series(
             0.0, 100.0, R=zero, ROut=zero, P=rate, POut=out, Y=zero, YOut=zero, YDes=zero, AOut=zero + 0.2
@@ -354,6 +362,14 @@ def test_a_copter_tipped_over_by_its_own_correction_at_takeoff_is_critical():
     (f,) = _takeoff(sign=-1)
     assert f.severity == Severity.CRITICAL
     assert "AHRS_ORIENTATION" in f.explanation and "FRAME_TYPE 1" in f.explanation
+
+
+def test_a_tip_over_whose_output_turned_round_right_after_it_still_counts():
+    # Forum log 9118_3: at 10 Hz the last sample within the lag came after the tumble.
+    (f,) = _takeoff(sign=-1, turned_round=True)
+    assert f.severity == Severity.CRITICAL and f.evidence.samples["opposing_output"] >= 0.4
+    # 122589_0 and 127808_0: the craft had swung back the other way within the last second, so its correction works.
+    assert _takeoff(sign=-1, turned_round=True, swung=True) == []
 
 
 def test_a_correction_that_works_or_a_copter_that_flew_is_not_a_wrong_setup():
