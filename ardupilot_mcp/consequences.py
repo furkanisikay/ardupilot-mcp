@@ -1244,13 +1244,14 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
             "pitch"
         ]: "with an elevator that works backwards (see that finding): every correction pitched it further",
         ROLLS_AGAINST_TITLE: "with a roll that ran away against its ailerons (see that finding)",
-        UNANSWERED_TITLE: "with a roll that did not answer the ailerons (see that finding)",
         NOSE_FALLS_TITLE: "with a nose that fell against up elevator (see that finding)",
         NOSE_RISES_TITLE: "with a nose that rose against full down elevator (see that finding)",
         TRIM_AT_END_TITLE: "with a stick centre set at the end of its travel (see that finding): the released stick itself "
         "demanded the lean it could not reach",
         WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
         WEAK_ROLL_TITLE: "with a roll control that had been too weak before (see the parameter finding)",
+        # Last: every other one says more about why.
+        UNANSWERED_TITLE: "with a roll that did not answer the ailerons (see that finding)",
     }
     losses = _attitude_losses(findings)
     wrong = next(

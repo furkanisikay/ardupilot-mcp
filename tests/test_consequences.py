@@ -581,6 +581,12 @@ def test_a_roll_that_does_not_answer_the_ailerons_is_named_by_the_roll_loss():
     loss = _crit("attitude", "Attitude tracking failure (roll)", 48.6, 55.0)
     link_attitude_loss_to_control_setup([loss, fault])
     assert loss.explained_by == [UNANSWERED_TITLE]
+    weak = make_finding(
+        "param_audit", Severity.WARN, "Roll control too weak: slow to turn with aileron travel to spare", "x."
+    )
+    loss = _crit("attitude", "Attitude tracking failure (roll)", 48.6, 55.0)
+    link_attitude_loss_to_control_setup([loss, fault, weak])  # 144973_0: this one says why
+    assert loss.explained_by == [weak.title]
 
 
 def test_the_first_attitude_loss_names_a_switched_off_integrator():
