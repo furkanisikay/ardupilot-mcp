@@ -41,6 +41,7 @@ def parse_bin(path: str) -> FlightLog:
     columns: dict[str, dict[str, np.ndarray]] | None = None
     messages: dict[str, list[dict]] | None = None
     off_clock = 0
+    end_dropped = False
 
     # DFReader writes corruption warnings to stderr (it does not raise) during both
     # the initial index pass and message reads. Capture them so we can flag a
@@ -62,7 +63,7 @@ def parse_bin(path: str) -> FlightLog:
             # A partially written final record is dropped silently: it is what any
             # log looks like when the battery is unplugged after landing, so on its
             # own it says nothing (the integrity check judges "ended while armed").
-            columns, _cut, off_clock = _decode_columns(reader)
+            columns, _cut, off_clock, end_dropped = _decode_columns(reader)
         except Exception:  # noqa: BLE001 - unusual layout: fall back to pymavlink's own decoding
             columns = None
             reader.rewind()
@@ -73,6 +74,8 @@ def parse_bin(path: str) -> FlightLog:
     integrity, integrity_detail = _assess_gaps(
         gap_bytes, gap_runs, tail_bytes, os.path.getsize(path), integrity, integrity_detail
     )
+    # A long tail of one fill byte is what a power loss leaves (_assess_tail): there the recording did end.
+    end_unread = end_dropped or (tail_bytes > _PAD_TOLERANCE and integrity == LogIntegrity.PARTIAL)
     if off_clock:
         note = (
             f"{off_clock} record(s) carry a time that does not fit the records around them (corrupt data, or "
@@ -84,7 +87,7 @@ def parse_bin(path: str) -> FlightLog:
     log = FlightLog(
         messages=messages,
         columns=columns,
-        meta=LogMeta(integrity=integrity, integrity_detail=integrity_detail),
+        meta=LogMeta(integrity=integrity, integrity_detail=integrity_detail, end_unread=end_unread),
         path=path,
         instance_fields=_extract_instance_fields(reader),
     )
@@ -266,7 +269,7 @@ def _gather(buf: np.ndarray, offs: np.ndarray, length: int, dtype: np.dtype) -> 
     return at_byte[offs + 3].view(dtype)
 
 
-def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int, int]:
+def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int, int, bool]:
     """Decode every message type into numpy columns using pymavlink's own index.
 
     pymavlink's indexer (``reader.offsets``, built by its C ``dfindexer`` when
@@ -275,7 +278,7 @@ def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int, int]
     creating one Python object per record. ~10x faster and ~15x less memory on
     large logs, and field-for-field identical to ``recv_match().to_dict()`` (checked
     by tests/test_parser.py). Returns (columns, records cut off at end-of-file, records left
-    out by :func:`_drop_off_clock`).
+    out by :func:`_drop_off_clock`, whether those end the file).
     """
     buf = np.frombuffer(reader.data_map, dtype=np.uint8)
     out: dict[str, dict[str, np.ndarray]] = {}
@@ -317,10 +320,10 @@ def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int, int]
             cols[col] = v
         out[fmt.name] = cols
     _gps_boot_clock(out)
-    off_clock = _drop_off_clock(out, positions)
+    off_clock, end_dropped = _drop_off_clock(out, positions)
     _split_old_position(reader, out)
     _stamp_untimed(out, positions)
-    return out, cut, off_clock
+    return out, cut, off_clock, end_dropped
 
 
 # Records are written in the order of their time. Design choice: a step back of more than CLOCK_BACK_S, or one ahead
@@ -329,8 +332,10 @@ def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int, int]
 CLOCK_BACK_S, CLOCK_AHEAD_S = 0.5, 86400.0
 
 
-def _drop_off_clock(columns: dict[str, dict[str, np.ndarray]], positions: dict[str, np.ndarray]) -> int:
-    """Leave out the records whose time does not fit the rest of the file; returns how many.
+def _drop_off_clock(
+    columns: dict[str, dict[str, np.ndarray]], positions: dict[str, np.ndarray]
+) -> tuple[int, bool]:
+    """Leave out the records whose time does not fit the rest of the file; returns how many, and whether the file ends in them.
 
     One corrupt timestamp put a sample years ahead, and a check that steps through the flight then ran for minutes or
     asked for terabytes; blocks out of order looked like faults. The file is cut at every step of the clock, and of all
@@ -345,11 +350,12 @@ def _drop_off_clock(columns: dict[str, dict[str, np.ndarray]], positions: dict[s
             continue
         clocks[name] = col.astype(np.float64) / (1e6 if field == "TimeUS" else 1e3)
     if not clocks:
-        return 0
+        return 0, False
     span = max(t.max() for t in clocks.values()) - min(t.min() for t in clocks.values())
     if span <= CLOCK_AHEAD_S and all(np.diff(t).min(initial=0.0) >= -CLOCK_BACK_S for t in clocks.values()):
-        return 0
-    order = np.argsort(np.concatenate([positions[n] for n in clocks]), kind="stable")
+        return 0, False
+    at = np.concatenate([positions[n] for n in clocks])
+    order = np.argsort(at, kind="stable")
     t = np.concatenate(list(clocks.values()))[order]
     # Cut at the steps ahead too: a zeroed time is followed by a step back to the right one.
     cuts = np.flatnonzero(np.abs(np.diff(t)) > CLOCK_BACK_S) + 1
@@ -382,7 +388,8 @@ def _drop_off_clock(columns: dict[str, dict[str, np.ndarray]], positions: dict[s
         if not ok.all():
             columns[name] = {k: v[ok] for k, v in columns[name].items()}
             positions[name] = positions[name][ok]
-    return int(t.size - np.count_nonzero(kept))
+    end_dropped = int(at.max() - at[keep].max()) > _PAD_TOLERANCE
+    return int(t.size - np.count_nonzero(kept)), end_dropped
 
 
 def _gps_boot_clock(columns: dict[str, dict[str, np.ndarray]]) -> None:

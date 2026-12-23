@@ -41,6 +41,9 @@ IS_FLYING_LAG_S, GPS_MOVING_MS = 3.0, 1.5
 SAME_EVENT_S = 0.5
 # Design choice: a fixed-wing that never reached this GPS speed while the flag read 1 was carried or taxied.
 NEVER_FLEW_MS = 5.0
+# Design choice: a stretch without servo records longer than both of these (the gap `timing` reports), after which no output
+# of a copter moves again for at least this many records, hides the disarm.
+LOST_DISARM_GAP_S, LOST_DISARM_GAP_FACTOR, LOST_DISARM_RECORDS = 0.5, 10.0, 10
 ARM_RESUME_GAP_S, ARM_MODE_TOL_S = 0.5, 0.3  # Copter: a pause that ends at the MODE record written on arming
 
 #: Field that carries the sensor/core instance for multi-instance messages. Modern
@@ -129,6 +132,8 @@ class LogMeta:
     duration_s: float | None = None
     integrity: LogIntegrity = LogIntegrity.OK
     integrity_detail: str | None = None
+    #: True when the file goes on after the last record that could be read: the log's end is not the recording's.
+    end_unread: bool = False
     #: "dataflash" (the onboard .bin log) or "tlog" (a ground station's MAVLink telemetry log).
     source: Literal["dataflash", "tlog"] = "dataflash"
     #: True when the log records the arm state throughout (a telemetry log's heartbeats), so
@@ -786,7 +791,8 @@ class FlightLog:
         * The same goes for a later flight of the log: a second disarm with a takeoff before it
           (EV AUTO_ARMED or NOT_LANDED) had an arm the logger was not yet running for.
 
-        An arm with no matching disarm (crash, truncated log) runs to the end of the log.
+        An arm with no matching disarm (crash, truncated log) runs to the end of the log, or to
+        the end of the hole in the record that swallowed the disarm (``_disarm_lost``).
         Returns ``[]`` when arming cannot be determined.
         """
         edges: list[tuple[float, bool]] = []
@@ -801,7 +807,8 @@ class FlightLog:
         complete = self.meta.arming_recorded  # every arm and disarm is recorded
         if not edges:
             if not complete and self.params.get("LOG_DISARMED") == 0 and end is not None:
-                return [(self._said_armed(0.0, end) or 0.0, end)]
+                since = self._said_armed(0.0, end) or 0.0
+                return [(since, self._disarm_lost(since) or end)]
             return []  # with complete records: never armed
         out: list[tuple[float, float]] = []
         # An onboard log whose first record is a disarm was armed from its start; complete
@@ -822,9 +829,29 @@ class FlightLog:
                     out.append((start, t))
                 start = None
         if start is not None:
-            last = end if end is not None else start
+            last = self._disarm_lost(start) or (end if end is not None else start)
             out.append((start, max(start, last)))
         return out
+
+    def _disarm_lost(self, since: float) -> float | None:
+        """End of a stretch without records that swallowed the disarm: the servo outputs moved before it and never after.
+
+        A copter that flies moves its outputs all the time. Without this, handling it on the ground was judged as flight.
+        """
+        if self.is_telemetry or self.meta.vehicle_kind != "copter":
+            return None
+        t, outs = self.series_many("RCOU", ["C1", "C2", "C3", "C4"])
+        outs = [o[t >= since] for o in outs]
+        t = t[t >= since]
+        if t.size < LOST_DISARM_RECORDS:
+            return None
+        moved = np.flatnonzero(np.any([np.diff(o) != 0 for o in outs], axis=0))
+        if not moved.size or t.size - 1 - moved[-1] < LOST_DISARM_RECORDS:
+            return None
+        k = int(moved[-1])  # the last change of any output lies between records k and k + 1
+        dt = np.diff(t)
+        hole = dt[k] > max(LOST_DISARM_GAP_S, LOST_DISARM_GAP_FACTOR * float(np.median(dt)))
+        return float(t[k + 1]) if hole else None
 
     def _said_armed(self, after: float, before: float) -> float | None:
         """First "Throttle armed" between two times: ArduPlane and Rover say so on every arm (AP_Arming_Plane::arm)."""

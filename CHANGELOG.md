@@ -749,6 +749,11 @@ All notable changes to this project are documented here. The format is based on
   for terabytes, or ran for minutes. Records whose time does not fit the ones around them (corrupt data, blocks out of order or written twice, the
   end of another log) are left out, and the log integrity finding says how many. Two of 524 forum logs have such records (146712, 104106);
   their findings are the same, and 146712 is now timed from its real start.
+- `integrity`: **a file that can only be read up to a damaged spot no longer reports a recording that stopped in the air.** The reading stopped
+  there, not the autopilot. The finding is a warning that says so and asks for a fresh copy of the log,
+  and the incident timeline no longer takes that moment for the impact (forum log 69170).
+- **A disarm that fell into a hole of the record no longer leaves a copter armed to the end of the log.** When no motor output moves again
+  after the hole, the armed time ends with it. Handling the craft on the ground afterwards looked like a loss of attitude in flight.
 - A damaged format record that turns a number into text, or takes a sensor's instance number away, no longer makes every tool fail on the log, and
   a log whose clock stands still or repeats a time no longer breaks the `gps`, `attitude` and `baro` checks.
 - Two logs analysed at the same moment could leave the server without its error output and book one log's corruption on the other; logs are now read

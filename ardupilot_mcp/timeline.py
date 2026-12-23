@@ -167,6 +167,8 @@ def log_ended_armed(log: FlightLog, armed: list[tuple[float, float]] | None = No
     # all says nothing about how it ended.
     if not log.has("EV") and not log.has("ARM"):
         return False
+    if log.meta.duration_s is not None and armed[-1][1] < log.meta.duration_s:
+        return False  # the disarm left its trace (or its record) before the end
     start = armed[-1][0]
     disarms = [_num(r.get("timestamp")) for r in log.get("EV") if r.get("Id") == 11]
     disarms += [_num(r.get("timestamp")) for r in log.get("ARM") if r.get("ArmState") == 0]
@@ -211,6 +213,8 @@ def stopped_under_control(log: FlightLog, shaking: bool = False) -> bool:
     end, armed = log.meta.duration_s, log.armed_intervals()
     if end is None or log.is_telemetry or log.meta.vehicle_kind not in ("copter", "heli", "plane"):
         return False
+    if log.meta.end_unread:
+        return False  # the file goes on: this is where the reading stopped, not the recording
     # Without any arming record (LOG_DISARMED 0) the armed time is the whole log; the last second below says how it ended.
     unrecorded = bool(armed) and not log.has("EV") and not log.has("ARM")
     if not (unrecorded or log_ended_armed(log, armed)) or ended_after_landing(log):
@@ -338,6 +342,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         ended_armed
         and not telemetry_cut
         and not on_ground
+        and not log.meta.end_unread
         and log.meta.duration_s is not None
         and not ended_after_landing(log)
     ):

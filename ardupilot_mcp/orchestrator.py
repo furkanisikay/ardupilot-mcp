@@ -222,7 +222,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # An RC loss the failsafe flew through until that disarm did not bring the vehicle down.
     findings = downgrade_rc_loss_before_return_disarm(findings)
     # A recording that ended armed at the end of a loss of control names it.
-    findings = link_recording_end_to_loss_of_control(findings)
+    if not log.meta.end_unread:  # there only the reading ended
+        findings = link_recording_end_to_loss_of_control(findings)
     # One that stopped while the craft shook names the oscillation before it.
     findings = link_shaking_stop_to_oscillation(findings)
     # An RC link that failed during a loss of control did not start it.

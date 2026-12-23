@@ -131,6 +131,7 @@ def _stops_flying(
     imu2=False,
     hit=0.0,
     params=None,
+    unread=False,
     **more,
 ):
     """Armed at 0 s, climbs to ``height`` in 10 s and stops recording at 30 s; the rest applies to the last second."""
@@ -157,11 +158,13 @@ def _stops_flying(
         messages["ATT"] = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero)
     log = make_flight_log(messages | more, params=params, vehicle_kind=kind)
     log.meta.duration_s = (n - 1) / 10
+    log.meta.end_unread = unread
     findings = IntegrityCheck().run(log)
     if not findings:
         return None
     (f,) = findings
     assert ("no arming" in f.explanation) == (not log.has("EV"))
+    assert ("The file goes on" in f.explanation) == unread
     return f.severity, "under control" in f.title
 
 
@@ -213,3 +216,9 @@ def test_a_recording_cut_by_a_crash_a_landing_or_a_bench_run_is_not_under_contro
     throttle = build_series(0.0, 10.0, ThO=[0.5] * 280 + [0.1] * 20)
     assert _stops_flying(CTUN=throttle) == plain  # it stands on a roof with the motors at idle
     assert _stops_flying(STAT=[]) == plain  # nothing says that it ever took off
+
+
+def test_a_recording_that_goes_on_unread_did_not_stop_in_the_air():
+    # A corrupt block in the middle of the flight ended the reading, and the report called it a power loss in the air.
+    assert _stops_flying(unread=True) == (Severity.WARN, False)
+    assert _stops_flying(unread=False) == (Severity.CRITICAL, True)

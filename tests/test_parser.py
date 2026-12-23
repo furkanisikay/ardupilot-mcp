@@ -493,3 +493,24 @@ def test_records_that_cannot_be_unpacked_are_not_printed(tmp_path, capfd):
     p.write_bytes(data)
     parse_bin(str(p))
     assert capfd.readouterr() == ("", "")
+
+
+def test_the_end_of_a_log_that_could_not_be_read_is_not_the_end_of_the_recording(tmp_path):
+    def unread(name, damage):
+        p = tmp_path / name
+        build_bin(str(p), _stamped(range(0, 4 * 10**7, 10**5)))
+        p.write_bytes(damage(p.read_bytes()))
+        return parse_bin(str(p)).meta.end_unread
+
+    assert not unread("whole.bin", lambda b: b)
+    assert not unread("cut.bin", lambda b: b[: len(b) // 2])
+    assert not unread(
+        "power_loss.bin", lambda b: b[: len(b) // 2] + bytes(5000)
+    )  # blocks that were never written
+    assert unread("corrupt.bin", lambda b: b[: len(b) // 2] + bytes(range(7, 107)) * 50)
+
+    # Records of another time after the last one that fits, and the same in the middle of the file.
+    whole = [i * 100_000 for i in range(200)]
+    after = build_bin(str(tmp_path / "after.bin"), _stamped(whole[100:] + whole[:60]))
+    inside = build_bin(str(tmp_path / "inside.bin"), _stamped(whole[60:120] + whole[:40] + whole[120:]))
+    assert parse_bin(after).meta.end_unread and not parse_bin(inside).meta.end_unread
