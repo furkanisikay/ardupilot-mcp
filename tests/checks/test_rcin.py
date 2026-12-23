@@ -338,7 +338,7 @@ def test_a_radio_failsafe_that_disarmed_on_the_ground_is_not_critical():
             "EV": ev,
             "ARM": [
                 {"TimeUS": 1_000_000, "ArmState": 1, "Method": 1},
-                {"TimeUS": 5_000_000, "ArmState": 0, "Method": 5},
+                {"TimeUS": 5_000_000, "ArmState": 0, "Method": 16},
             ],
             "MSG": [{"TimeUS": 5_000_000, "Message": "Radio Failsafe - Disarming"}],
             "ERR": [{"TimeUS": 5_000_000, "Subsys": 5, "ECode": 1}],

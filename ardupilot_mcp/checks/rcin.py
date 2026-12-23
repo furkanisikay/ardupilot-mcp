@@ -328,7 +328,11 @@ def radio_failsafe_on_ground(log: FlightLog, ts: float) -> bool:
         for r in log.get("MSG")
         if isinstance(r.get("timestamp"), (int, float))
     )
-    return said and not any(abs(t - ts) <= DISARM_WITHIN_S for t, _ in inflight_disarms(log))
+    return (
+        said
+        and bool(log.get("ARM"))
+        and not any(abs(t - ts) <= DISARM_WITHIN_S for t, _ in inflight_disarms(log))
+    )
 
 
 def flew_on_after(log: FlightLog, end: float, reason: int = MODE_REASON_RADIO_FAILSAFE) -> bool:
