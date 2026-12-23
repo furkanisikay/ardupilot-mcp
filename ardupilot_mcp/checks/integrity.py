@@ -31,6 +31,7 @@ from .util import make_finding
 _TRUNCATED_FLAG = 1.0
 _PARTIAL_FLAG = 2.0
 _UNKNOWN_FLAG = 9.0
+CUT_UNDER_CONTROL_TITLE = "Recording ended while armed, in the air and under control"
 
 
 @register_check
@@ -79,14 +80,9 @@ class IntegrityCheck(Check):
             make_finding(
                 "integrity",
                 Severity.INFO if landed else Severity.CRITICAL if controlled or shaking else Severity.WARN,
-                "Recording ended while armed"
-                + (
-                    ", in the air and under control"
-                    if controlled
-                    else ", in the air and shaking"
-                    if shaking
-                    else ""
-                ),
+                CUT_UNDER_CONTROL_TITLE
+                if controlled
+                else "Recording ended while armed" + (", in the air and shaking" if shaking else ""),
                 (
                     f"The vehicle armed at t={start:.0f}s and the log stops at t={log.meta.duration_s:.0f}s "
                     "without a disarm. "
