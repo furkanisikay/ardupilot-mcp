@@ -1529,7 +1529,8 @@ def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Findin
                     + (
                         "around the same moment"
                         if begins
-                        else f"and the rejection was worst then (t={worst:.1f}s)"
+                        else f"the fix came and went until t={gps.evidence.time_end_s or lost:.1f}s, and the rejection was worst "
+                        f"in that time (t={worst:.1f}s), though it first came at t={t:.1f}s"
                     )
                     + ": the velocities and positions it gives as it loses the satellites are wrong, so look at the GPS first."
                 )
@@ -1716,8 +1717,8 @@ def downgrade_rejections_flown_through(
             continue
         f.severity = Severity.WARN
         f.explanation += (
-            f" The last lasting rejection ended at t={end:.1f}s and the vehicle stayed in the air for {s['flown_on_s']:.0f} s "
-            f"more. {quiet}{'no' if quiet else 'No'} control was lost in the {FLOWN_THROUGH_S:.0f} s after it, so it was "
+            f" The last lasting rejection ended at t={end:.1f}s, and after each one the vehicle stayed in the air for "
+            f"{s['flown_on_s']:.0f} s or more. {quiet}{'no' if quiet else 'No'} control was lost in the {FLOWN_THROUGH_S:.0f} s after it, so it was "
             "flown through: a sensor to look at, not what ended the flight."
         )
     return findings

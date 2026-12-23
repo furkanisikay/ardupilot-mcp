@@ -77,6 +77,7 @@ GYRO_TITLE = "Gyro failed"
 # forum copters and helicopters five pass it: 54194_0 (3.6, its label names the vertical accelerometer), 17916_0 (1.6) and
 # 94668_0 (1.1), both labelled vibration, and one IMU of several in 113381_0 (3.0) and 128352_0 (1.9), beside other faults.
 ACCEL_BIAS_LIMIT, ACCEL_FLOWN_S, ACCEL_HEIGHT_M = 1.0, 20.0, 1.5
+CLIMB_OVER_S = 0.5  # the climb rate at each end of the flight is the barometer's change over this long
 GRAVITY = 9.80665
 
 # AP_Airspeed::check_sensor_ahrs_wind_max_failures (AP_Airspeed_Health.cpp, Plane-4.6.2) stops using a sensor that
@@ -319,22 +320,30 @@ def _vertical_accel_finding(log: FlightLog) -> Finding | None:
         if seconds < ACCEL_FLOWN_S:
             continue
         mean = float(np.mean(up[use]))
-        if abs(mean - GRAVITY) > limit:
+        # A flight that ends falling has gained vertical speed, which the accelerometer rightly leaves out.
+        edges = np.flatnonzero(np.diff(np.concatenate([[0], use.astype(int), [0]])))
+        gained = 0.0
+        for a, b in zip(t[edges[::2]], t[edges[1::2] - 1], strict=True):
+            h = height_over_takeoff(log, np.array([a, a + CLIMB_OVER_S, b - CLIMB_OVER_S, b]))
+            if h is not None and b - a > 2 * CLIMB_OVER_S:
+                gained += float((h[3] - h[2]) - (h[1] - h[0])) / CLIMB_OVER_S
+        due = GRAVITY + gained / seconds
+        if abs(mean - due) > limit:
             armed = log.armed_mask(t)
             still = up[~armed] if armed is not None else up[:0]
             rest = float(np.median(still)) if still.size >= 20 else None
-            found.append((abs(mean - GRAVITY), number, mtype, mean, seconds, rest))
+            found.append((abs(mean - due), number, mtype, mean, seconds, rest, due))
         else:
             others.append(f"IMU {number} {mean:.1f}")
     if not found:
         return None
-    off, number, mtype, mean, seconds, rest = max(found)
+    off, number, mtype, mean, seconds, rest, due = max(found)
     return make_finding(
         SensorsCheck.id,
         Severity.WARN,
         f"Accelerometer of IMU {number} reads {off:.1f} m/s^2 off in flight",
-        f"Over {seconds:.0f} s of flight IMU {number} measured {mean:.1f} m/s^2 along the vertical on average, where a craft "
-        f"that neither falls nor climbs away has to read {GRAVITY:.1f}."
+        f"Over {seconds:.0f} s of flight IMU {number} measured {mean:.1f} m/s^2 along the vertical on average, where gravity "
+        f"and the change of its climb rate over that time make {due:.1f}."
         + (f" Before takeoff or after landing it read {rest:.1f}." if rest is not None else "")
         + (f" For comparison: {', '.join(others)}." if others else "")
         + f" The EKF can correct a constant error of {limit:.1f} m/s^2 at most; the rest it takes for motion, so its height and "

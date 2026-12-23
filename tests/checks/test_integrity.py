@@ -167,6 +167,11 @@ def test_a_recording_that_stops_while_the_craft_still_flies_as_told_is_critical(
         Severity.CRITICAL,
         False,
     )  # "in the air and shaking"
+    # Turning one way only is no shaking: it may be the start of a roll-over.
+    spin = build_series(
+        0.0, 10.0, RDes=zero, R=[130.0 if i >= 296 else 0.0 for i in range(300)], PDes=zero, P=zero
+    )
+    assert _stops_flying(kind="heli", RATE=spin) == (Severity.WARN, False)
     assert _stops_flying(kind="heli", RATE=turning(70.0)) == controlled  # the most of 16 forum logs
 
 

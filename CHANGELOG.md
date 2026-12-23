@@ -630,6 +630,11 @@ All notable changes to this project are documented here. The format is based on
   came before it (forum log 103657). Until now only one that began with the loss did.
 - EKF height rejections in a flight whose lane switches came from the barometer height name that finding: all cores share the barometer
   (forum logs 146571, 145480).
+- `power`: a low supply is over once the voltage stayed back above the level for 10 s, so a dip minutes later no longer blames the pack for
+  what happened in between. A pack that sagged is low until its last sample under the level (forum log 82633).
+- `sensors`: a flight that ends in a fall no longer makes a sound accelerometer read as faulty.
+- `compass`: interference on a compass the EKF never used says so instead of that the heading swings with the throttle.
+- `integrity`: only turning to both sides counts as shaking when the recording stops in the air.
 - A recording that stopped in the air while the craft shook names the oscillation measured before it (forum log 45544).
 - `sensors`: a copter or helicopter log that never armed, with one IMU, no longer loses every sensor finding to an error.
 - `esc` (Plane): a forward motor that cut out, came back and then stopped for good is reported by its last cut, as critical; the first one

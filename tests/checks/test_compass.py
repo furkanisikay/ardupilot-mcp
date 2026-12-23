@@ -172,6 +172,7 @@ def test_a_turning_craft_without_interference_is_clean():
 def test_interference_on_a_compass_switched_off_is_a_note():
     (f,) = _turning_craft((0.0, 350.0, 0.0), params={"COMPASS_USE": 0.0})
     assert f.severity == Severity.INFO and "COMPASS_USE is 0" in f.explanation
+    assert "heading the EKF takes" not in f.explanation  # it takes none from it
 
 
 def _two_compasses(msgs):

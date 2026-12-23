@@ -149,12 +149,15 @@ def _and_params(log: FlightLog, prefix: str, *names: str) -> str:
 
 
 def _last_under(log: FlightLog, t: np.ndarray, v: np.ndarray, level: float, since: float) -> float:
-    """The last sample in flight at or below ``level`` in the armed interval of ``since``: when a low supply was over."""
+    """The last sample in flight at or below ``level`` in the armed interval of ``since``, before the supply was back above it
+    for RECOVERED_S: when a low supply was over."""
     stop = next((b for a, b in log.armed_intervals() if a <= since <= b), since)
     under = (t >= since) & (t <= stop) & (v <= level)
     if (flying := log.flying_mask(t)) is not None:
         under &= flying
-    return float(t[under][-1]) if under.any() else since
+    low = np.array([since, *t[under]])
+    back = np.flatnonzero(np.diff(low) > RECOVERED_S)
+    return float(low[back[0]] if back.size else low[-1])
 
 
 @register_check
@@ -623,7 +626,7 @@ class PowerCheck(Check):
                         "check the resistance of its cells and connectors. Set BATT_LOW_VOLT and BATT_CRT_VOLT for this pack; "
                         "BATT_FS_VOLTSRC 1 makes the failsafe judge the sag-compensated voltage.",
                         time_start_s=t_start,
-                        time_end_s=t_at_min,
+                        time_end_s=_last_under(log, times, volts, float(crt), t_at_min),
                         message_types=[src],
                         samples={
                             "min_volt": round(vmin, 2),

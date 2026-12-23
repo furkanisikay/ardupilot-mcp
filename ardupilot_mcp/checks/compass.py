@@ -88,16 +88,17 @@ class CompassCheck(Check):
                         f" {_COMPASS_USE[inst]} is 0, so the autopilot does not use this compass."
                     )
                 elif used and inst not in used:
-                    f.evidence.samples["ekf_unused"] = 1.0
-                    f.evidence.time_start_s = None  # a backup steered nothing, so it does not lead the report
-                if used and inst not in used and f.severity == Severity.CRITICAL:
                     # A backup the EKF never selected did not steer the heading in this flight.
-                    f.severity = Severity.WARN
+                    f.evidence.samples["ekf_unused"] = 1.0
+                    f.evidence.time_start_s = None  # so it does not lead the report
+                    f.severity = min(f.severity, Severity.WARN, key=lambda s: s.rank)
                     in_use = ", ".join(str(i + 1) for i in sorted(used))
                     f.explanation += (
                         f" The EKF never used this compass in this log: it selected only compass {in_use} (MI in XKFS, XKF2 or NKF2, MSG). "
                         "It is a backup that would corrupt the heading if the EKF switched to it."
                     )
+                elif f.title.startswith(INTERFERENCE_TITLE):
+                    f.explanation += " The heading the EKF takes from this compass swings with the throttle."
                 findings.append(f)
         return findings
 
@@ -159,8 +160,7 @@ class CompassCheck(Check):
                 f"({source}). The craft's own rotation, from the gyro, is taken out first; the load explains {r2 * 100:.0f}% "
                 f"of what is left. ArduPilot's CompassMot guidance: under {INTERFERENCE_GREY_PCT:.0f}% is acceptable, "
                 f"{INTERFERENCE_GREY_PCT:.0f}-{INTERFERENCE_BAD_PCT:.0f}% is a grey zone, above "
-                f"{INTERFERENCE_BAD_PCT:.0f}% is unacceptable. The heading the EKF takes from this compass swings with the "
-                "throttle.",
+                f"{INTERFERENCE_BAD_PCT:.0f}% is unacceptable.",
                 recommendation=(
                     "Move the compass away from the battery, power wiring and ESCs (an external GPS/compass mast helps), "
                     "twist the battery leads, and then run the CompassMot calibration with a current sensor."

@@ -293,6 +293,28 @@ def test_an_accelerometer_that_does_not_average_one_g_in_flight():
     assert not found(seconds=25)  # too short to judge
 
 
+def test_a_flight_that_ends_in_a_fall_does_not_make_its_accelerometer_faulty():
+    def found(offset=0.0):
+        level, fall = 230, 28  # 22 s at 40 m, then 2.8 s upside down in free fall
+        n = 100 + level + fall
+        z = [-9.8] * (100 + level) + [0.0] * fall
+        height = [0.0] * 110 + [40.0] * (level - 10) + [40.0 - 4.9 * (i / 10.0) ** 2 for i in range(fall)]
+        roll = [0.0] * (100 + level) + [180.0] * fall
+        log = make_flight_log(
+            {
+                "IMU": build_series(0.0, 10.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=[a - offset for a in z]),
+                "ATT": build_series(0.0, 10.0, Roll=roll, Pitch=[0.0] * n),
+                "BARO": build_series(0.0, 10.0, Alt=height),
+                "EV": [{"TimeUS": 10_000_000, "Id": 10}],
+            },
+            vehicle_kind="copter",
+        )
+        return [f for f in SensorsCheck().run(log) if f.title.startswith("Accelerometer of IMU")]
+
+    assert not found()
+    assert found(offset=2.0)
+
+
 def test_an_acrobatic_flight_averages_one_g_only_over_all_its_attitudes():
     az, roll = [], []
     for i in range(60 * 25):  # 4 s: 2.5 g upwards level, 0.5 g on its back, then a hover

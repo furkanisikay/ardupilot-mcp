@@ -196,7 +196,8 @@ def ended_after_landing(log: FlightLog) -> bool:
 def stopped_under_control(log: FlightLog, shaking: bool = False) -> bool:
     """The recording stopped armed, in recorded flight, with the attitude on target and nothing that looks like an impact.
 
-    ``shaking`` asks for the same stop with roll or pitch turning past UNDER_CONTROL_RATE_DPS off the asked rate instead.
+    ``shaking`` asks for the same stop with roll or pitch turning past UNDER_CONTROL_RATE_DPS off the asked rate instead,
+    to both sides.
     """
     end, armed = log.meta.duration_s, log.armed_intervals()
     if end is None or log.is_telemetry or log.meta.vehicle_kind not in ("copter", "heli", "plane"):
@@ -210,8 +211,9 @@ def stopped_under_control(log: FlightLog, shaking: bool = False) -> bool:
     des_roll, roll, des_pitch, pitch = (c[last] for c in cols)
     off = max(np.abs((roll - des_roll + 180.0) % 360.0 - 180.0).max(), np.abs(pitch - des_pitch).max())
     tr, (want_roll, roll_rate, want_pitch, pitch_rate) = log.series_many("RATE", ["RDes", "R", "PDes", "P"])
-    turned = np.maximum(np.abs(roll_rate - want_roll), np.abs(pitch_rate - want_pitch))
-    if bool((turned[tr > end - UNDER_CONTROL_S] > UNDER_CONTROL_RATE_DPS).any()) != shaking:
+    turned = np.array([roll_rate - want_roll, pitch_rate - want_pitch])[:, tr > end - UNDER_CONTROL_S]
+    one_way, other_way = ((side > UNDER_CONTROL_RATE_DPS).any(axis=1) for side in (turned, -turned))
+    if not (one_way & other_way).any() if shaking else (one_way | other_way).any():
         return False
     flying = log.flying_mask(t)
     took_off = log.series("STAT", "isFlying")[1].size > 0 or any(
