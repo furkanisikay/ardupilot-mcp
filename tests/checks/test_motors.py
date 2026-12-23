@@ -466,7 +466,7 @@ def test_lift_motors_working_hard_outside_a_hover_say_nothing_about_the_margin()
     assert not _quadplane_hover(0.85, n=20)
 
 
-def _lift_motors(at_max_s, *, others=1530.0, mode=17, function=36, roll=0.0):
+def _lift_motors(at_max_s, *, others=1530.0, mode=17, function=36, roll=0.0, climb=0.0):
     # Forum log 140119_0: a tricopter QuadPlane whose centre of gravity sits over the rear motor.
     n = 400
     high = int(at_max_s * 20)
@@ -476,6 +476,7 @@ def _lift_motors(at_max_s, *, others=1530.0, mode=17, function=36, roll=0.0):
         "EV": [{"TimeUS": 0, "Id": 10}],
         "RCOU": build_series(0.0, 20.0, C3=[others] * n, C4=rear, C5=[others] * n, C6=[1900.0] * n),
         "ATT": build_series(0.0, 20.0, Roll=[roll] * n, Pitch=[0.0] * n),
+        "BARO": build_series(0.0, 20.0, Alt=[0.1 * (i % 2) + climb * i / 20 for i in range(n)]),
     }
     params = {
         "Q_ENABLE": 1.0,
@@ -500,6 +501,16 @@ def test_one_lift_motor_held_at_its_maximum_is_reported():
     assert not _lift_motors(12.0, others=1850.0)  # all of them near the top: no margin, not one corner
     assert not _lift_motors(12.0, mode=5)
     assert _lift_motors(12.0, roll=20.0) and not _lift_motors(12.0, roll=179.0)  # 145153_0: on its back
+
+
+def test_a_lift_motor_at_its_maximum_in_a_climb_brought_nothing_down():
+    # Forum log 89325_0: 8 m up in 6 s with the rear motor at its maximum; the crash came with the next transition.
+    (f,) = _lift_motors(6.2, climb=1.3)
+    assert f.severity == Severity.WARN and "still climbed 8 m" in f.explanation
+    assert "lets it drop" not in f.explanation
+    for rate in (0.1, -1.0):  # it stays where it is, or sinks
+        (f,) = _lift_motors(6.2, climb=rate)
+        assert f.severity == Severity.CRITICAL and "lets it drop" in f.explanation
 
 
 def test_a_climb_that_a_closed_throttle_does_not_stop_is_lifted_by_the_minimum_output():

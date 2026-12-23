@@ -1354,6 +1354,30 @@ def test_a_quadplane_standing_on_the_ground_does_not_fail_to_track():
     assert losses([float(i % 50) / 5 for i in range(250)])  # it moves, so it is in the air
 
 
+def test_a_tailsitter_that_stands_up_from_its_belly_does_not_fail_to_track():
+    # Forum log 87408_0: its VTOL attitude reads -86 deg of pitch at rest and swings to 0 as the motors stand it up.
+    def losses(height, frame=10.0):
+        n = 250
+        pitch = [-86.0] * 100 + [-86.0 + 0.9 * i for i in range(96)] + [0.0] * 54
+        messages = {
+            "MODE": [{"TimeUS": 0, "ModeNum": 17}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 50.0, isFlying=[1] * n),
+            "GPS": build_series(0.0, 50.0, Spd=[0.05] * n),
+            "BARO": build_series(0.0, 50.0, Alt=[height * i / n for i in range(n)]),
+            "ATT": build_series(
+                0.0, 50.0, DesRoll=[0.0] * n, Roll=[0.0] * n, DesPitch=[0.0] * n, Pitch=pitch
+            ),
+        }
+        params = {"Q_ENABLE": 1.0, "Q_FRAME_CLASS": frame}
+        log = make_flight_log(messages, params=params, vehicle_kind="plane")
+        return [f for f in AttitudeTrackingCheck().run(log) if f.severity == Severity.CRITICAL]
+
+    assert not losses(1.0)
+    assert losses(20.0)  # it is in the air: that is a real loss
+    assert losses(1.0, frame=1.0)  # a level QuadPlane that turns through 86 deg has tipped over
+
+
 def test_roll_demand_jumps_inside_the_loiter_circle_are_the_l1_controller():
     # Forum log 143791_0: WP_LOITER_RAD 300, Loiter entered from near the centre.
     def found(blips, *, cross=-200.0, mode=12, width=4):

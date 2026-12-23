@@ -906,7 +906,9 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
                 if f.check_id == "motors"
                 else min(m1 + SLACK_S, m.evidence.samples.get("message_s", m0) + THRUST_LOSS_ATTITUDE_S)
             )
-            if not m0 - THRUST_LOSS_LEAD_S <= t <= last or m.title in f.explained_by:
+            # Held level against the weak motor to the end, and lost as that ended (83521_0, 72610_0): one failure.
+            held_to_the_end = abs(t - m1) <= SLACK_S and t > m0
+            if not (m0 - THRUST_LOSS_LEAD_S <= t <= last or held_to_the_end) or m.title in f.explained_by:
                 continue
             f.explained_by.append(m.title)
             what = "the heading" if f.check_id == "motors" else "the attitude"

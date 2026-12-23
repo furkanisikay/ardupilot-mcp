@@ -660,6 +660,11 @@ class AttitudeTrackingCheck(Check):
         vtol = log.mode_mask(times, PLANE_Q_MODES)
         tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
         armed = [a for a, _ in log.armed_intervals()]
+        # A tailsitter's VTOL attitude is logged from a view turned 90 deg in pitch (ArduPlane/quadplane.cpp, ahrs_view), so one
+        # that lies on its belly is 90 deg off its target until its motors have stood it up.
+        tailsitter = (
+            log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS
+        )
         for iv in intervals_above(times, np.where(vtol, abs_err, 0.0), WARN_DEG, STANDING_MIN_S):
             during = (t >= iv.start_s) & (t <= iv.end_s)
             moving = speed[(tg >= iv.start_s) & (tg <= iv.end_s)]
@@ -676,6 +681,13 @@ class AttitudeTrackingCheck(Check):
                 np.hypot(roll[during] - roll[during][0], pitch[during] - pitch[during][0]) > STANDING_MAX_DEG
             )
             until = float(t[during][int(np.argmax(turned))]) if turned.any() else iv.end_s
+            if (
+                tailsitter
+                and arm is not None
+                and tb.size
+                and np.interp(iv.end_s, tb, alt) - np.interp(arm, tb, alt) < STALL_MIN_HEIGHT_M
+            ):
+                until = iv.end_s  # still at its takeoff height: it was standing up
             if until - iv.start_s >= STANDING_MIN_S:
                 abs_err = np.where((times >= iv.start_s) & (times <= until), 0.0, abs_err)
         return abs_err

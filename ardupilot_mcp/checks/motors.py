@@ -30,7 +30,7 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..profile import HOVER_UNDERPOWERED, _hover_throttle
-from .attitude import PLANE_Q_MODES
+from .attitude import PLANE_Q_MODES, height_over_takeoff
 from .base import Check, register_check
 from .util import Interval, fraction_at_or_above, intervals_above, make_finding
 
@@ -723,6 +723,7 @@ QHOVER_MIN_HEIGHT_M, QHOVER_MAX_SPEED_MS = 1.5, 4.0
 # A lift motor is at its maximum within LIFT_MAX_SLACK of Q_M_SPIN_MAX, the most output the mixer gives. Design choice: one
 # motor alone there for LIFT_ALONE_S, the others all under LIFT_OTHERS_MAX, is a standing load and no correction. Of the
 # 27 forum QuadPlane logs with such data 140119_0 (centre of gravity over the rear motor) held it 24 s, no other over 2.7 s.
+# Critical only when the craft did not gain QHOVER_MIN_HEIGHT_M meanwhile: 140119_0 never left the ground, 89325_0 (6 s) climbed 8 m.
 LIFT_MAX_SLACK, LIFT_OTHERS_MAX, LIFT_ALONE_S = 0.02, 0.75, 5.0
 # Past this lean it has already fallen, and the outputs only fight the ground (145153_0, on its back); design choice.
 LIFT_LEAN_DEG = 60.0
@@ -806,17 +807,26 @@ def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
     if worst is None:
         return None
     a, b, others, i = worst
+    height = height_over_takeoff(log, np.array([a, b]))
+    rise = float(height[1] - height[0]) if height is not None else 0.0
+    climbed = rise >= QHOVER_MIN_HEIGHT_M
     channel = list(motors)[i]
     function = motors[channel]
     number = function - 32 if function < 82 else function - 73  # k_motor1 = 33, k_motor9 = 82
     return make_finding(
         "motors",
-        Severity.CRITICAL,
+        Severity.WARN if climbed else Severity.CRITICAL,
         f"Lift motor {number} held at its maximum while the others had power left",
         f"For {b - a:.0f} s in a VTOL mode, not moving fast, motor {number} (output {channel}) ran at its maximum while "
         f"the other lift motors averaged {others * 100:.0f}% of their range. The controller asks that corner for all it "
-        "has, so it carries more than its share or gives less thrust than the others. It has nothing left to lift or "
-        "to level the aircraft with, which keeps it from taking off or lets it drop on that side.",
+        "has, so it carries more than its share or gives less thrust than the others. "
+        + (
+            f"The aircraft still climbed {rise:.0f} m in that time, so this alone did not bring it down, but that corner "
+            "had nothing left for a correction."
+            if climbed
+            else "It has nothing left to lift or to level the aircraft with, which keeps it from taking off or lets it "
+            "drop on that side."
+        ),
         recommendation=f"Weigh the aircraft on its lift motors: the centre of gravity has to sit where their thrust "
         f"balances, so move weight away from motor {number} (or move the motors). Then check that motor's propeller, "
         "direction, tilt angle and ESC.",

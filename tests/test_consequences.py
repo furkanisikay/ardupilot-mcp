@@ -368,6 +368,13 @@ def test_an_attitude_loss_during_a_thrust_loss_names_it():
     late = _att(816.4, 820.0)
     link_attitude_loss_to_thrust_loss([late, long_loss])
     assert late.explained_by == []
+    # Held level against the weak motor until that was lost: one failure (forum logs 83521_0, 72610_0).
+    at_its_end = _att(831.5, 834.0)
+    link_attitude_loss_to_thrust_loss([at_its_end, long_loss])
+    assert at_its_end.explained_by == [long_loss.title]
+    after = _att(832.5, 835.0)
+    link_attitude_loss_to_thrust_loss([after, long_loss])
+    assert after.explained_by == []
 
 
 def test_an_attitude_loss_one_sample_before_the_motor_saturates_names_the_thrust_loss():

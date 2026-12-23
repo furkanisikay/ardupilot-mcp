@@ -352,6 +352,8 @@ def _failed_gyro_finding(log: FlightLog) -> Finding | None:
     """One gyro reads a fast turn, or a constant value, for seconds while another one contradicts it."""
     gyros: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for inst in log.instances("IMU"):
+        if log.params.get(f"INS_USE{inst + 1 if inst else ''}", 1.0) == 0.0:
+            continue  # switched off: neither the attitude estimate nor the rate controllers read it, and often for a reason
         t, axes = log.series_many("IMU", ["GyrX", "GyrY", "GyrZ"], inst)
         raw = np.array(axes)
         ok = np.isfinite(raw).all(axis=0) if t.size else np.zeros(0, dtype=bool)
