@@ -243,16 +243,20 @@ def test_the_telemetry_of_all_escs_stopping_before_the_tumble_makes_the_power_lo
     assert run(142).severity == Severity.WARN  # a single ESC reports
 
 
-def _glide_log(*, sink=2.5, throttle=80.0, des_pitch=10.0, roll=10.0, climbed=60.0, curr=None):
-    """60 s of climb at 80% throttle, then 20 s with the throttle at ``throttle`` in which the plane sinks (121573_0)."""
-    n, on = 800, 600
+def _glide_log(*, sink=2.5, throttle=80.0, des_pitch=10.0, roll=10.0, climbed=60.0, curr=None, regain=False):
+    """20 s of climb, 40 s of cruise, then 20 s with the throttle at ``throttle`` in which the plane sinks (121573_0)."""
+    n, on = 1000 if regain else 800, 600
+    after = [climbed - sink * k / 10 for k in range(200)]
+    after += [after[-1] + 2.0 * k / 10 for k in range(n - on - 200)]
     alt = [climbed * k / 200 for k in range(200)] + [climbed] * (on - 200)
     msgs = {
         "MODE": [{"TimeUS": 0, "ModeNum": 10}],
         "CTUN": build_series(0.0, 10.0, ThO=[80.0] * 200 + [50.0] * 400 + [throttle] * (n - on), As=[15.0] * n),
-        "BARO": build_series(0.0, 10.0, Alt=alt + [climbed - sink * k / 10 for k in range(n - on)]),
+        "BARO": build_series(0.0, 10.0, Alt=alt + after),
         "GPS": build_series(0.0, 10.0, Spd=[14.0] * n),
-        "ATT": build_series(0.0, 10.0, Roll=[roll] * n, DesRoll=[roll] * n, Pitch=[0.0] * n, DesPitch=[des_pitch] * n),
+        "ATT": build_series(0.0, 10.0, Roll=[roll] * n, DesRoll=[roll] * n, Pitch=[0.0] * n, DesPitch=[des_pitch] * n)
+        if des_pitch is not None
+        else build_series(0.0, 10.0, Roll=[roll] * n, Pitch=[0.0] * n),
         "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
         "EV": [{"TimeUS": 0, "Id": 10}],
     }  # fmt: skip
@@ -264,12 +268,14 @@ def _glide_log(*, sink=2.5, throttle=80.0, des_pitch=10.0, roll=10.0, climbed=60
 def test_a_plane_that_glides_down_with_the_throttle_open_lost_its_motor():
     (f,) = EscCheck().run(_glide_log())
     assert f.severity == Severity.CRITICAL and f.title == "Forward motor lost power while still commanded"
-    assert f.evidence.samples["energy_height_loss_ms"] >= 1.5 and f.evidence.time_start_s >= 55.0
+    assert f.evidence.samples["energy_height_loss_ms"] >= 1.0 and f.evidence.time_start_s >= 55.0
     assert not EscCheck().run(_glide_log(sink=0.5))  # it nearly held its height
     assert not EscCheck().run(_glide_log(throttle=30.0))  # a descent on a closed throttle
     assert not EscCheck().run(_glide_log(des_pitch=-15.0))  # a commanded dive
     assert not EscCheck().run(_glide_log(roll=80.0))  # a spiral
     assert not EscCheck().run(_glide_log(climbed=5.0))  # it had never climbed on that throttle
+    assert not EscCheck().run(_glide_log(regain=True))  # it climbed again: a gust or a hard turn (145690_12)
+    assert not EscCheck().run(_glide_log(des_pitch=None))  # the demand is not logged
     assert not EscCheck().run(_glide_log(curr=40.0))  # the motor still drew its current
 
 

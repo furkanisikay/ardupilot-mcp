@@ -1305,7 +1305,7 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
     first = float(t[mask][0])
     tf = log.times("ATT")
     before = log.flying_mask(tf[(tf >= first - CORNER_FLYING_S) & (tf < first)])
-    if before is None or before.size == 0 or not bool(before.all()):
+    if before is None or before.size == 0 or tf[0] > first - CORNER_FLYING_S or not bool(before.all()):
         return None
     opp_txt = "/".join(str(j + 1) for j in opposite_side(geo, k))
     held = float(mask.sum() * step)

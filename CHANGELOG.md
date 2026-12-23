@@ -511,6 +511,8 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 - `thrust_loss`, `motors`: with `MOT_PWM_TYPE` 8 or 9 (PWMRange, PWMAngle) full motor output is read from `SERVOn_MIN`/`SERVOn_MAX`, not from
   1000-2000 us, which hid a motor at its maximum (129529).
+- `thrust_loss`, `attitude`: a motor is named from its corner only when the log covers the 3 s of flight before; a log that began just
+  before a tip-over skipped that condition.
 - **Parameters that newer firmware renamed are read again**: `config` reports disabled arming checks from ARMING_SKIPCHK (4.7), `param_audit`
   a disabled acceleration limit from ATC_ACC_R/P/Y_MAX (4.7, in deg/s/s) and unused custom mounting angles from CUST_ROT1_* and
   CUST_ROT2_* (4.2). The check for a copter that was never tuned counts the acceleration limits on 4.7 too.

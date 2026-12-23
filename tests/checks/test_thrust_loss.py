@@ -497,10 +497,15 @@ def test_a_thrust_loss_message_starts_when_the_named_motor_was_pinned():
 
 
 def _unanswered(
-    tilt=(6.0, 15.0, 27.0, 40.0, 53.0, 60.0), rate=(40.0, 100.0, 130.0, 130.0, 80.0, 40.0), **changes
+    tilt=(6.0, 15.0, 27.0, 40.0, 53.0, 60.0),
+    rate=(40.0, 100.0, 130.0, 130.0, 80.0, 40.0),
+    fall=80,
+    held=0.0,
+    drop=(),
+    **changes,
 ):
     """Quad X at 10 Hz: hover to 8.0 s, then motor 2 at maximum and motor 1 at minimum while the nose rises onto motor 2."""
-    n, fall = 100, 80
+    n = 100
     out = {"C1": 1120.0, "C2": 1950.0, "C3": 1380.0, "C4": 1900.0} | changes.pop("outputs", {})
 
     def col(before, during):
@@ -510,7 +515,7 @@ def _unanswered(
     msgs = {
         # Motor 2 (rear left) has factors +roll, -pitch: without it the craft rolls left and pitches up.
         "ATT": build_series(
-            0.0, 10.0, DesRoll=[0.0] * n, Roll=col(0.0, [-0.7 * x for x in tilt]), DesPitch=[0.0] * n,
+            0.0, 10.0, DesRoll=[0.0] * n, Roll=col(-held, [-0.7 * x for x in tilt]), DesPitch=[0.0] * n,
             Pitch=col(0.0, [0.7 * x for x in tilt]),
         ),
         "RATE": build_series(
@@ -521,6 +526,7 @@ def _unanswered(
         "EV": [{"TimeUS": 0, "Id": 10}],
         "CTUN": build_series(0.0, 10.0, ThO=[0.4] * n),
     }  # fmt: skip
+    msgs = {m: rows for m, rows in msgs.items() if m not in drop}
     params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0} | changes
     return make_flight_log(msgs, params=params, vehicle_kind="copter")
 
@@ -536,6 +542,15 @@ def test_a_full_correction_that_never_turns_the_craft_back_names_the_motor():
     assert ThrustLossCheck().run(_unanswered(outputs={"C1": 1800.0})) == []
     # The motor was not at its maximum.
     assert ThrustLossCheck().run(_unanswered(outputs={"C2": 1850.0})) == []
+    # It tipped over at takeoff (122589_0), the log began just before, or it lay on its side already.
+    takeoff = _unanswered()
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 0, "Id": 18}, {"TimeUS": 7_000_000, "Id": 28}]
+    msgs = {m: takeoff.get(m) for m in ("ATT", "RATE", "RCOU", "CTUN")} | {"EV": ev}
+    assert ThrustLossCheck().run(make_flight_log(msgs, params=takeoff.params, vehicle_kind="copter")) == []
+    assert ThrustLossCheck().run(_unanswered(fall=20)) == []
+    assert ThrustLossCheck().run(_unanswered(held=45.0)) == []
+    for message in ("RATE", "ATT", "RCOU"):
+        assert ThrustLossCheck().run(_unanswered(drop=(message,))) == []
     # The outputs of a frame without a known geometry name no motor.
     assert ThrustLossCheck().run(_unanswered(FRAME_CLASS=15.0)) == []
 

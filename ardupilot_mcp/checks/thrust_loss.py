@@ -310,7 +310,12 @@ def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, floa
     t0 = float(t[tipped[0]])
     before = (t >= t0 - CORNER_FLYING_S) & (t < t0)
     calm = (t > t0 - CALM_FROM_S) & (t < t0 - CALM_TO_S)
-    if not calm.any() or not flying[before].all() or float(np.max(size[calm])) > CALM_ERR_DEG:
+    if (
+        t[0] > t0 - CORNER_FLYING_S
+        or not calm.any()
+        or not flying[before].all()
+        or float(np.max(size[calm])) > CALM_ERR_DEG
+    ):
         return None
     fall = err[:, tipped[0]] / size[tipped[0]]
     away = [-float(np.dot(fall, g)) / max(float(np.hypot(*g)), 1e-6) for g in geo]
@@ -412,6 +417,7 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
                 or not before.any()
                 or not during.any()
                 or full[held].mean() < UNANSWERED_FULL
+                or ta[0] > a - CORNER_FLYING_S
                 or not flying[flown].all()
                 or size[before].max() >= CRASH_CHECK_ANGLE_DEVIATION_DEG
             ):

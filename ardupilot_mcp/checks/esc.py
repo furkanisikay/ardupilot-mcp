@@ -97,11 +97,11 @@ FORWARD_GRID_S = 0.5
 # Without a current sensor the energy alone shows it. Design choice: over GLIDE_S with the throttle at GLIDE_THROTTLE or
 # more on average, asked to hold or raise the nose and never banked past GLIDE_BANK_DEG, the plane lost height plus
 # speed^2/2g at GLIDE_LOSS_MS or more, by the ground speed and by the airspeed, though GLIDE_REFERENCE_S of windows with
-# no more throttle had gained GLIDE_GAIN_MS before. A glide does that, a pulling motor does not. Of the forum plane logs
-# 121573_0 (-1.6 against +3.4 m/s) is the only one; without the nose and bank limits a dive (134099_0) and a tumble
-# (116493_0) pass too.
+# no more throttle had gained GLIDE_GAIN_MS before, and no later window gained GLIDE_REGAIN_MS again. Of the forum plane
+# logs only 121573_0 (first window -1.2, before +3.8 m/s) does that, also at half these limits. Without the last condition a healthy
+# plane that slows down in a hard turn passes (145690_12), without the nose and bank limits a tumble (116493_0).
 GLIDE_S, GLIDE_THROTTLE, GLIDE_BANK_DEG, GLIDE_REFERENCE_S = 10.0, 70.0, 60.0, 5.0
-GLIDE_LOSS_MS, GLIDE_GAIN_MS = 1.5, 2.0
+GLIDE_LOSS_MS, GLIDE_GAIN_MS, GLIDE_REGAIN_MS = 1.0, 2.0, 0.5
 FORWARD_POWER_LOSS_TITLE = "Forward motor lost power while still commanded"
 
 # --- temperature -----------------------------------------------------------------
@@ -762,11 +762,11 @@ def _forward_motor_glide(log: FlightLog) -> Finding | None:
         gained = float(np.median(rates.min(axis=0)[best]))
         if gained < GLIDE_GAIN_MS:
             continue
-        end = k
-        while end + 1 < down.size and down[end + 1]:
-            end += 1
-        a, b = k, end + n - 1
-        lost = -float(rates.max(axis=0)[k])
+        # A stopped motor stays stopped: no later window gains energy again.
+        if np.any(flown[k:] & (rates.min(axis=0)[k:] >= GLIDE_REGAIN_MS)):
+            continue
+        a, b = k, int(np.flatnonzero(down)[-1]) + n - 1
+        lost = min(float(e[a] - e[b]) for e in energy) / float(t[b] - t[a])
         return make_finding(
             "esc",
             Severity.CRITICAL,

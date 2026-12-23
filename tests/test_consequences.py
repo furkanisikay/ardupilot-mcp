@@ -827,6 +827,7 @@ def test_a_thrust_loss_with_the_pack_collapsed_names_the_pack_not_the_weight():
     thrust = _crit("thrust_loss", "Thrust loss", 112.9, 114.0)  # forum log 57299_0
     pack = _crit("power", "Battery reached critical voltage", 112.5, 115.0)
     link_thrust_loss_to_underpowered([weight, thrust, pack])
+    link_thrust_loss_to_underpowered([weight, thrust, pack])  # already linked: not named twice
     assert thrust.explained_by == [pack.title]
 
 
