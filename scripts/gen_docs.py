@@ -186,7 +186,13 @@ def render_bench() -> str:
         f"{s['logs_with_false_critical']} / {s['logs']} | {total} |\n\n"
         f"False criticals by check: {by_check}. {s['false_criticals_before_impact']} of the "
         f"{total} start before the impact, so they reach the top of the report rather than "
-        "the after-impact tail.\n"
+        "the after-impact tail."
+        + (
+            f" In {s['false_criticals_explained']} of them the report itself names another finding as the cause."
+            if "false_criticals_explained" in s
+            else ""
+        )
+        + "\n"
         + (
             f"\nStrict score: the finding that states the labelled cause itself is first on "
             f"{s['cause_top1']} of the {s['cause_scored']} logs with a cause pattern and in the first "

@@ -7,7 +7,7 @@ impact, most severe first) comes from one of those checks; *top-3* counts a hit 
 first three. A CRITICAL finding from any other check is a *false critical*: on a flight
 whose cause was something else, it would send the reader down the wrong path. Findings
 that only record the crash itself (ERR CRASH_CHECK, the crash-check disarm) name no
-cause and are never false. For ``not_a_fault`` flights every other CRITICAL is false. ``pilot_error`` and ``firmware_bug``
+cause and are never false; nor is one that states the labelled cause itself (``cause``). For ``not_a_fault`` flights every other CRITICAL is false. ``pilot_error`` and ``firmware_bug``
 have no check that could name them; they only count towards false criticals.
 """
 
@@ -101,6 +101,7 @@ class Score:
     onset_check: str | None
     false_criticals: list[str] = field(default_factory=list)
     false_criticals_before_impact: int = 0
+    false_criticals_explained: int = 0  # the report itself names another finding as their cause
     cause_top1: bool | None = None  # None = no cause pattern for this entry
     cause_top3: bool | None = None
 
@@ -131,6 +132,7 @@ def score_report(entry: dict, report: DiagnosisReport) -> Score:
         if f.severity == Severity.CRITICAL
         and not (finding_categories(f.check_id, f.title) & accepted)
         and not is_impact_marker(f.check_id, f.title)
+        and not names_cause(entry, f.check_id, f.title)
     ]
     false_crit = [f.check_id for f in false_findings]
     primary = CATEGORY_CHECKS.get(cat, set())
@@ -145,6 +147,7 @@ def score_report(entry: dict, report: DiagnosisReport) -> Score:
         onset_check=onset,
         false_criticals=false_crit,
         false_criticals_before_impact=sum(1 for f in false_findings if not f.after_impact),
+        false_criticals_explained=sum(1 for f in false_findings if f.explained_by),
         cause_top1=names_cause(entry, ranked[0].check_id, ranked[0].title)
         if "cause" in entry and ranked
         else (False if "cause" in entry else None),
@@ -166,6 +169,7 @@ def summarize(scores: list[Score]) -> dict:
         "false_criticals_total": sum(len(s.false_criticals) for s in scores),
         "false_criticals_by_check": dict(fc.most_common()),
         "false_criticals_before_impact": sum(s.false_criticals_before_impact for s in scores),
+        "false_criticals_explained": sum(s.false_criticals_explained for s in scores),
         "cause_scored": sum(1 for s in scores if s.cause_top1 is not None),
         "cause_top1": sum(1 for s in scores if s.cause_top1),
         "cause_top3": sum(1 for s in scores if s.cause_top3),

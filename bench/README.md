@@ -39,10 +39,11 @@ moved in front of it.
 - **top-3**: one of the first three does.
 - **false critical**: a CRITICAL finding that points at neither the cause nor a listed
   secondary cause. Findings that only record the crash itself (ERR `CRASH_CHECK`, the
-  crash-check disarm, a crash-failsafe mode change) name no cause and are never false. On a
+  crash-check disarm, a crash-failsafe mode change) name no cause and are never false, and neither
+  is a finding that states the labelled cause itself (the entry's `cause`, below). On a
   `not_a_fault` flight, every other CRITICAL finding is false.
-- `pilot_error`, `firmware_bug` and `not_a_fault` have no check that could name them, so they
-  count only towards false criticals.
+- `pilot_error`, `firmware_bug` and `not_a_fault` have no check of their own, so they count only
+  towards false criticals and, when a finding can state the cause, the strict score.
 - **strict (cause)**: an entry's `cause` lists the findings that state its labelled cause
   itself, as `[check, title pattern]` pairs written from the label (the check id may be an
   alternation, the pattern is a case-insensitive regex). The category score credits any finding

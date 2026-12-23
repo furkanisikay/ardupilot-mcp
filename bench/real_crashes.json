@@ -321,7 +321,13 @@
    "confidence": "expert",
    "labelled_by": "Rolf",
    "label_post": "https://discuss.ardupilot.org/t/141884/6",
-   "rationale": "The hand launch was thrown far too steeply (pitch above 75 degrees at low speed), so the wing could not accelerate and stalled and rolled left into the ground; the OP accepted this."
+   "rationale": "The hand launch was thrown far too steeply (pitch above 75 degrees at low speed), so the wing could not accelerate and stalled and rolled left into the ground; the OP accepted this.",
+   "cause": [
+    [
+     "launch",
+     "steep"
+    ]
+   ]
   },
   {
    "id": "142129_0",
@@ -529,7 +535,13 @@
    "confidence": "expert",
    "labelled_by": "Allister",
    "label_post": "https://discuss.ardupilot.org/t/143223/4",
-   "rationale": "The wing was thrown far too nose-high and launched with arming checks off and no GPS fix, so it stalled in TAKEOFF with no useful speed data; the OP confirmed there were zero satellites at launch."
+   "rationale": "The wing was thrown far too nose-high and launched with arming checks off and no GPS fix, so it stalled in TAKEOFF with no useful speed data; the OP confirmed there were zero satellites at launch.",
+   "cause": [
+    [
+     "launch",
+     "steep"
+    ]
+   ]
   },
   {
    "id": "143837_0",

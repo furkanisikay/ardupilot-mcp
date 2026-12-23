@@ -77,6 +77,16 @@ def test_secondary_cause_is_not_a_false_critical():
     assert not s.hit and s.false_criticals == []
 
 
+def test_a_finding_that_states_the_labelled_cause_is_not_a_false_critical():
+    entry = {"id": "x", "category": "pilot_error", "secondary": [], "cause": [["launch", "steep"]]}
+    stall = _f("attitude", Severity.CRITICAL)
+    stall.explained_by.append("Launched too steeply to fly")
+    launch = _f("launch", Severity.CRITICAL, "Launched too steeply to fly")
+    s = score_report(entry, _report(launch, stall))
+    assert s.hit is None and s.cause_top1
+    assert s.false_criticals == ["attitude"] and s.false_criticals_explained == 1
+
+
 def test_not_a_fault_counts_every_critical_and_is_not_scored():
     entry = {"id": "x", "category": "not_a_fault", "secondary": []}
     s = score_report(entry, _report(_f("compass", Severity.CRITICAL), _f("gps", Severity.WARN)))

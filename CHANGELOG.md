@@ -654,6 +654,11 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `bench`: a CRITICAL finding that states an entry's labelled cause itself is no longer counted as a
+  false critical, and the results say how many false criticals the report itself traces to another
+  finding. The same reports score 35 false criticals under the old rule and 30 under the new one.
+  The two steep launches (141884_0, 143223_0) gain a cause pattern, so the strict score covers 69
+  logs. `python -m bench.run --jobs N` analyses N logs at a time.
 - `bench`: **seven more labelled flights** from forum crash threads whose cause a developer or
   experienced helper stated: two motor failures (138534_0, 146546_0), an overheated 4-in-1 ESC
   (142142_0), an RC link that dropped out with no receiver failsafe (145881_0), an arm/disarm

@@ -23,13 +23,14 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 
 from ardupilot_mcp import __version__
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.parser import parse_bin
 
-from .scoring import score_report, summarize
+from .scoring import Score, score_report, summarize
 
 MANIFEST = os.path.join(os.path.dirname(__file__), "real_crashes.json")
 
@@ -57,11 +58,34 @@ def _revision() -> str | None:
     return out.stdout.strip() or None
 
 
+def _score_file(entry: dict, logs: str) -> Score | str:
+    """The entry's score, or why its log was skipped."""
+    path = os.path.join(logs, f"{entry['id']}.bin")
+    if not os.path.exists(path):
+        return "missing"
+    if _sha256(path) != entry["sha256"]:
+        return "sha256 mismatch"
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):  # pymavlink prints on corrupt bytes
+            return score_report(entry, diagnose(parse_bin(path)))
+    except Exception as exc:  # noqa: BLE001 - one unreadable log must not abort the run
+        return f"could not analyse: {exc}"
+
+
+def _score_all(entries: list[dict], logs: str, jobs: int) -> list[Score | str]:
+    dirs = [logs] * len(entries)
+    if jobs <= 1:
+        return list(map(_score_file, entries, dirs))
+    with ProcessPoolExecutor(jobs) as pool:
+        return list(pool.map(_score_file, entries, dirs))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--logs", required=True, help="directory with <id>.bin files")
     ap.add_argument("--json", help="write per-log scores and the summary here")
     ap.add_argument("--allow-partial", action="store_true", help="write --json even when logs were skipped")
+    ap.add_argument("--jobs", type=int, default=1, help="logs to analyse at the same time (default 1)")
     args = ap.parse_args(argv)
     if not os.path.isdir(args.logs):
         ap.error(f"--logs {args.logs!r} is not a directory")
@@ -71,21 +95,10 @@ def main(argv: list[str] | None = None) -> int:
     scores, skipped = [], []
     unavailable = [e["id"] for e in entries if e.get("unavailable")]
     entries = [e for e in entries if not e.get("unavailable")]
-    for e in entries:
-        path = os.path.join(args.logs, f"{e['id']}.bin")
-        if not os.path.exists(path):
-            skipped.append((e["id"], "missing"))
+    for e, s in zip(entries, _score_all(entries, args.logs, args.jobs), strict=True):
+        if isinstance(s, str):
+            skipped.append((e["id"], s))
             continue
-        if _sha256(path) != e["sha256"]:
-            skipped.append((e["id"], "sha256 mismatch"))
-            continue
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):  # pymavlink prints on corrupt bytes
-                report = diagnose(parse_bin(path))
-        except Exception as exc:  # noqa: BLE001 - one unreadable log must not abort the run
-            skipped.append((e["id"], f"could not analyse: {exc}"))
-            continue
-        s = score_report(e, report)
         scores.append(s)
         mark = {True: "HIT ", False: "miss", None: "  - "}[s.hit]
         fc = f" false-critical: {', '.join(s.false_criticals)}" if s.false_criticals else ""
