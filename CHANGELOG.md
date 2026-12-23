@@ -111,6 +111,9 @@ All notable changes to this project are documented here. The format is based on
 - `events`: **a disarm in flight is found without the ARM message** (Copter up to 4.0) when it dropped a craft that was under control. A
   disarm soon after a battery failsafe names the failsafe and a BATT_LOW_MAH set as the charge used (forum log 120807).
 - An attitude loss while the throttle input is cut off names the cut (forum log 141437).
+- **An EKF velocity or position rejection that begins or peaks as the receiver's own data go wrong names the GPS finding**, which then comes
+  first: a position step its own velocity does not cover, or a speed accuracy worse than 1 m/s, while the GPS altitude runs away or the
+  fix is lost (forum logs 33955, 103657, 108252, 137589).
 - An EKF rejection while the GPS altitude is wrong also names GPS as the EKF's height source, which is then a warning (forum log 141345).
 - Order of findings: an attitude loss in which the recording ended comes before sensor warnings and settings it does not name (145571), and a
   recording that stopped in the air names the voltage drop before it (97012, 120700).

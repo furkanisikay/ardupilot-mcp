@@ -969,6 +969,36 @@ def test_a_rejection_at_its_worst_as_the_gps_fix_is_lost_names_the_gps():
     assert not explained("EKF height variance (SH)", 349.0)
 
 
+def test_rejections_of_a_receiver_that_was_wrong_itself_name_the_gps():
+    # Forum log 33955_0: a GPS altitude that ran away, only a warning, as the EKF rejected the stepping position.
+    from ardupilot_mcp.consequences import explanations_first, link_rejections_to_wrong_gps
+
+    def linked(*others, gps_title="GPS altitude ran away from the barometer", known=(), **samples):
+        gps = make_finding("gps", Severity.WARN, gps_title, "x", time_start_s=233.6, time_end_s=256.3)
+        ekf = make_finding(
+            "ekf", Severity.CRITICAL, "EKF position variance (SP)", "x.", time_start_s=233.8, samples=samples
+        )
+        ekf.explained_by = list(known)
+        link_rejections_to_wrong_gps([ekf, gps, *others])
+        return ekf, gps
+
+    wrong = {"gps_doubtful_at_s": 233.8, "gps_position_step_m": 17.8}
+    ekf, gps = linked(**wrong)
+    assert ekf.explained_by == [gps.title] and "stepped 18 m" in ekf.explanation
+    assert ekf.severity == Severity.CRITICAL and gps.severity == Severity.WARN
+    assert explanations_first([ekf, gps]) == [gps, ekf]
+    # A receiver whose own data were fine (the barometer or the EKF may be wrong), another receiver, a GPS finding
+    # that says nothing about the solution, a rejection already explained, or one inside a loss of control.
+    assert linked()[0].explained_by == []
+    assert (
+        linked(gps_receiver=2, gps_title="GPS1 altitude ran away from the barometer", **wrong)[0].explained_by
+        == []
+    )
+    assert linked(gps_title="High GPS HDOP, peak 2.3", **wrong)[0].explained_by == []
+    assert linked(known=["Elevated VibeZ vibration"], **wrong)[0].explained_by == ["Elevated VibeZ vibration"]
+    assert linked(_att(230.0, 240.0), **wrong)[0].explained_by == []
+
+
 def test_height_rejections_in_barometer_lane_switches_name_the_barometer():
     # Forum logs 146571_0, 145480_0 and 145480_1.
     from ardupilot_mcp.checks.ekf import LANE_BARO_TITLE

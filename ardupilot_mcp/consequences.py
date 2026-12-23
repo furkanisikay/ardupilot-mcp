@@ -1594,6 +1594,50 @@ def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Findin
     return findings
 
 
+def link_rejections_to_wrong_gps(findings: list[Finding]) -> list[Finding]:
+    """EKF velocity/position rejections nothing else explains, that begin or are at their worst while the receiver's own
+    data are wrong and its altitude runs away or its fix is lost, name that GPS finding."""
+    upsets = [(a, b) for a, b, _, _ in _loss_of_control(findings)]
+    for f in findings:
+        seen = f.evidence.samples
+        t = seen.get("gps_doubtful_at_s")
+        # An antenna that no longer sees the sky goes wrong too.
+        if f.check_id != "ekf" or t is None or f.explained_by or any(a <= t <= b for a, b in upsets):
+            continue
+        receiver = f"GPS{seen['gps_receiver']:.0f} " if "gps_receiver" in seen else "GPS "
+        causes = [
+            g.title
+            for g in findings
+            if g.check_id == "gps"
+            and g.title.startswith(receiver)
+            and (
+                (ALT_RUNAWAY_TITLE in g.title and g.severity != Severity.INFO)
+                or ("lost 3D fix" in g.title and g.severity == Severity.CRITICAL)
+            )
+            and g.evidence.time_start_s is not None
+            and g.evidence.time_start_s - GPS_LEAD_S
+            <= t
+            <= (g.evidence.time_end_s or g.evidence.time_start_s)
+        ]
+        if not causes:
+            continue
+        f.explained_by.extend(causes)
+        wrong = []
+        if "gps_position_step_m" in seen:
+            wrong.append(
+                f"its position stepped {seen['gps_position_step_m']:.0f} m further than its own speed allows"
+            )
+        if "gps_speed_accuracy_mps" in seen:
+            wrong.append(
+                f"it rated its own speed accuracy at {seen['gps_speed_accuracy_mps']:.1f} m/s (GPA.SAcc)"
+            )
+        f.explanation += (
+            f" Around t={t:.1f}s the {receiver.strip()} itself was wrong: {' and '.join(wrong)}. The EKF was rejecting bad GPS "
+            "data, so look at the receiver, its antenna and what disturbs it first (see the GPS finding)."
+        )
+    return findings
+
+
 def link_height_rejections_to_barometer(findings: list[Finding]) -> list[Finding]:
     """EKF height rejections during lane switches that the barometer height set off name that finding."""
     baro = next((f for f in findings if f.check_id == "ekf" and f.title == LANE_BARO_TITLE), None)

@@ -54,6 +54,7 @@ from .consequences import (
     link_rejections_to_turned_external_nav,
     link_rejections_to_vibration,
     link_rejections_to_vibration_trigger,
+    link_rejections_to_wrong_gps,
     link_shaking_stop_to_oscillation,
     link_thrust_loss_to_oscillation,
     link_thrust_loss_to_underpowered,
@@ -178,6 +179,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_compass_rejection_to_interference(findings)
     # A velocity/position rejection inside an earlier compass rejection on the same core names it.
     findings = link_rejections_to_earlier_compass(findings)
+    # One that still has no explanation, while the receiver's own data are wrong, names the GPS finding.
+    findings = link_rejections_to_wrong_gps(findings)
     # An attitude loss during a yaw imbalance that was already running names it.
     findings = link_attitude_loss_to_yaw_imbalance(findings)
     # A thrust-loss finding on a copter that hovers high in its throttle range names that.
