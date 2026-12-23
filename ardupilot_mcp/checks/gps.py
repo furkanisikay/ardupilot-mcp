@@ -50,6 +50,8 @@ from .ekf import EKF_CHECK_LAG_S, EKF_CHECK_SUBSYS, FALLBACK_MSG, PREFERRED_MSG,
 from .rcin import FLEW_ON_S, flew_on_after
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
 
+# LogErrorSubsystem: a radio, battery or ground station failsafe and a refused flight mode (AP_Logger.h).
+GPS_WANTED_ERR = {5, 6, 8, 10}
 # Fix-type thresholds (ArduPilot GPS Status enum).
 FIX_3D = 3  # Status >= 3 is a usable 3D fix.
 # GPS instance id used for the blended solution (GPS_AUTO_SWITCH=2): it is derived
@@ -792,6 +794,13 @@ class GpsCheck(Check):
                 log.meta.vehicle_kind in ("copter", "heli")
                 and bool(log.get("MODE"))
                 and not log.mode_mask(times, needs_gps).any()
+                # Nor one that asked for such a mode, or had a failsafe that would have used it.
+                and not any(
+                    r.get("Subsys") in GPS_WANTED_ERR
+                    and r.get("ECode")
+                    and times[0] <= float(r["timestamp"]) <= times[-1]
+                    for r in log.get("ERR")
+                )
             )
             return make_finding(
                 self.id,

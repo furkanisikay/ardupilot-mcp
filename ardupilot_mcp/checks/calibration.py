@@ -300,7 +300,7 @@ class CalibrationCheck(Check):
                         f"Compass {n} offsets are large ({mag:.0f} mGauss)",
                         f"Compass {n} hard-iron offsets are large: magnitude {mag:.0f} mGauss "
                         f"({ofs_prefix}X/Y/Z = {ox:.0f}/{oy:.0f}/{oz:.0f}), above the "
-                        f"{limit:.0f} mGauss the firmware arms with. A healthy compass calibrates "
+                        f"{limit:.0f} mGauss the firmware arms with by default. A healthy compass calibrates "
                         "to roughly under 300 mGauss; offsets this large indicate a poor calibration "
                         "or strong onboard magnetic interference, which degrades the EKF yaw estimate.",
                         recommendation="Re-run compass calibration and/or relocate the compass away from "

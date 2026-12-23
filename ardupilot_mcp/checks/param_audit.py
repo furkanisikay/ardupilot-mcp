@@ -224,7 +224,7 @@ MIXED_ELEVATOR_FUNCTIONS = {77, 78, 79, 80}
 
 def _p(params: dict[str, float], name: str) -> float | None:
     v = params.get(name)
-    return float(v) if v is not None else None
+    return float(v) if v is not None and np.isfinite(v) else None
 
 
 def _tilt_deg(roll: float, pitch: float) -> float:
@@ -557,9 +557,9 @@ def _rotor_runup(p: dict[str, float]) -> list[Finding]:
             "param_audit",
             Severity.INFO,
             f"Rotor run-up time too short: H_RSC_RUNUP_TIME is {runup:.0f} s, H_RSC_RAMP_TIME {ramp:.0f} s",
-            "The firmware takes the rotor for up to speed H_RSC_RUNUP_TIME after the motor interlock goes on, and then lets the "
-            "helicopter lift off. The throttle is still ramping up at that moment, or has only just finished, so the rotor can be too "
-            "slow to hold the helicopter. Current firmware refuses to arm like this.",
+            "The firmware lets the helicopter lift off once H_RSC_RUNUP_TIME has passed. Set no longer than the throttle ramp, it "
+            "counts the rotor as up to speed about when the throttle has finished rising. The rotor follows the throttle with a "
+            "delay, so it can still be too slow to hold the helicopter. Current firmware refuses to arm like this.",
             recommendation="Time the rotor from interlock on to full speed and set H_RSC_RUNUP_TIME to that, at least one second longer "
             "than H_RSC_RAMP_TIME.",
             message_types=["PARM"],

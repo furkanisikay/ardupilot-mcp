@@ -151,7 +151,8 @@ def _is_condition(f: Finding, armed: list[tuple[float, float]], total: float) ->
     if f.check_id in _CONDITION_CHECKS or f.title.startswith(_CONDITION_TITLES):
         return True
     t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
-    if total <= 0 or t0 is None or t1 is None:
+    # Separate events, however far apart, are no lasting condition.
+    if total <= 0 or t0 is None or t1 is None or f._repeats_s:
         return False
     first = armed[0][0] if armed else 0.0
     return t0 <= first + CONDITION_START_SHARE * total and (t1 - t0) >= CONDITION_SHARE * total
@@ -367,10 +368,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         if f.check_id != "integrity" and _is_condition(f, armed, armed_total):
             conditions.append(f.title)
             continue
-        events.append(
+        events.extend(
             TimelineEvent(
-                time_s=t, source=f"finding:{f.check_id}", label=f.title, severity=f.severity, phase=""
+                time_s=at, source=f"finding:{f.check_id}", label=f.title, severity=f.severity, phase=""
             )
+            for at in (t, *f._repeats_s)
         )
         if (
             not f.after_impact

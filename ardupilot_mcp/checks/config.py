@@ -99,6 +99,10 @@ MODE_CHANNEL_TITLE = "Flight mode channel shared with another switch function"
 # AP_Arming::rc_arm_checks ("Duplicate Aux Switch Options"), AP_Arming_Copter::parameter_checks ("Check FS_THR_VALUE") and
 # AP_Arming_Plane::quadplane_checks ("Q_ASSIST_SPEED is not set", tailsitters excepted), read in Copter-4.6.3.
 RC_CHANNELS = 16  # NUM_RC_CHANNELS
+UNCHECKED_OPTION = 256  # the scripting functions from here on are refused only since 4.6
+INPUT_OPTIONS = range(
+    201, 220
+)  # roll to transmitter tuning: read through find_channel_for_option, the first channel
 FS_THR_MARGIN_US = 10  # RCn_MIN of the throttle channel must be more than this above FS_THR_VALUE
 FS_THR_LOWEST_US = (
     910  # under it, FS_THR_VALUE is too close to the 900 us a PPM encoder sends for a lost signal
@@ -444,7 +448,7 @@ class ConfigSafetyCheck(Check):
         label = {k: f for k, (f, _) in DISARMING_AUX.items()} | ARM_DISARM_AUX
         out = []
         for option, on in channels.items():
-            if len(on) < 2 or mode_channel in on:
+            if len(on) < 2 or mode_channel in on or option >= UNCHECKED_OPTION:
                 continue
             names = " and ".join(f"RC{c}_OPTION" for c in on)
             func = f"{option} ({label[option]})" if option in label else f"{option}"
@@ -453,8 +457,14 @@ class ConfigSafetyCheck(Check):
                     self.id,
                     Severity.INFO,
                     f"One switch function on {len(on)} channels ({names} {func})",
-                    f"{names} are all {func}. The firmware acts on whichever of the channels moved last, so one switch can undo "
-                    "what the other was set to. Its arming checks refuse this (Duplicate Aux Switch Options).",
+                    f"{names} are all {func}. "
+                    + (
+                        "The firmware reads such an input from one channel only, so the other does nothing. "
+                        if option in INPUT_OPTIONS
+                        else "The firmware acts on whichever of the channels moved last, so one switch can undo what the "
+                        "other was set to. "
+                    )
+                    + "Its arming checks refuse this (Duplicate Aux Switch Options).",
                     recommendation="Keep the function on one switch and set the other RCn_OPTION to 0.",
                     message_types=["PARM"],
                     samples={"option": option, **{f"channel_{i + 1}": c for i, c in enumerate(on)}},
@@ -492,7 +502,12 @@ class ConfigSafetyCheck(Check):
                 Severity.INFO,
                 f"Throttle failsafe level set wrong: FS_THR_VALUE is {level:.0f}",
                 f"The radio failsafe starts when the throttle channel falls below FS_THR_VALUE, {level:.0f} us. {why} The firmware "
-                "refuses to arm like this (Check FS_THR_VALUE), so its parameter check was off or the arming was forced.",
+                "refuses to arm like this (Check FS_THR_VALUE)"
+                + (
+                    ", so its parameter check was off or the arming was forced."
+                    if log.armed_intervals()
+                    else "."
+                ),
                 recommendation="Set the receiver to send no pulses, or a throttle well under the lowest stick, when the link is lost, "
                 "repeat the radio calibration, and put FS_THR_VALUE at least 10 us above the lost-link value and more than "
                 "10 us under the lowest stick.",

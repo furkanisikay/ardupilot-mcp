@@ -145,18 +145,24 @@ METRES_PER_DEG = 1.1132e5
 
 def _note_wrong_gps(log: FlightLog, f: Finding) -> None:
     """Record what a receiver's own data show as the rejection is at its worst, or else begins, if they show it wrong."""
-    if log.params.get("EK3_SRC1_POSXY", 3) != 3:
-        return  # the EKF does not take its position from the GPS
     receivers: list[int | None] = [*log.instances("GPS")] or [None]
     accuracy = log.instances("GPA")
+    t_set, source_set = log.series("XKFS", "SS", min(log.instances("XKFS"), default=None))
     for at in (f.evidence.samples.get("peak_at_s"), f.evidence.time_start_s):
         if at is None:
             continue
+        before = int(np.searchsorted(t_set, at, "right")) - 1
+        active = int(source_set[before]) if before >= 0 and np.isfinite(source_set[before]) else 0
+        if log.params.get(f"EK3_SRC{active + 1}_POSXY", 3) != 3:
+            continue  # the EKF does not take its position from the GPS then
         for inst in receivers:
             t, (status, lat, lng, speed, course) = log.series_many(
                 "GPS", ["Status", "Lat", "Lng", "Spd", "GCrs"], inst
             )
             near = (t >= at - GPS_WRONG_BEFORE_S) & (t <= at + GPS_WRONG_AFTER_S)
+            tu, used = log.series("GPS", "U", inst)
+            if (tu.size == t.size and near.any()) and not used[near].any():
+                continue  # another receiver flew the vehicle
             fixed = near & (status >= FIX_3D)
             pair, dt = fixed[1:] & fixed[:-1], np.diff(t)
             k = np.flatnonzero(pair & (dt > 0) & (dt < GPS_STEP_MAX_GAP_S))

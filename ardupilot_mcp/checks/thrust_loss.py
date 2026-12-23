@@ -155,6 +155,8 @@ UNANSWERED_LAG_S = 0.1
 # without a number and 132566_0 at motor 2 where the forum suspected motor 1. The next is 72610_0, 22 deg in a windy descent.
 # A hard gust can do the same once, so this is WARN.
 DROP_CALM_DEG, DROP_ASKED_DEG, DROP_COS, DROP_LEAD, DROP_BACK_S = 5.0, 3.0, 0.85, 0.1, 3.0
+DROPPED_CORNER_TITLE = "The corner of motor"
+TUMBLING_MODES = (14, 18)  # Copter FLIP and THROW
 DROP_START_DEG, DROP_BEFORE_S = 10.0, (1.2, 0.4)
 # What clears the motor of a falling corner (not_that_motor). Design choices: a craft that came down by LANDING_DROP_M
 # in LANDING_S (Copter's LAND_SPEED makes 2.5 m of it) to under CORNER_HEIGHT_M is landing: 42527_0, 134912_0 and
@@ -894,7 +896,7 @@ class ThrustLossCheck(Check):
         flying = log.flying_mask(t)
         if flying is None:
             return []
-        flying = flying & ~log.mode_mask(t, {COPTER_AUTOTUNE})
+        flying = flying & ~log.mode_mask(t, {COPTER_AUTOTUNE, *TUMBLING_MODES})
         err, asked = np.vstack([wrap_180(r - dr), p - dp]), np.vstack([dr, dp])
         size = np.hypot(*err)
         to, pwm = log.series_many("RCOU", chans)
@@ -954,7 +956,7 @@ class ThrustLossCheck(Check):
             make_finding(
                 self.id,
                 Severity.WARN,
-                f"The corner of motor {name} dropped for a moment and came back",
+                f"{DROPPED_CORNER_TITLE} {name} dropped for a moment and came back",
                 f"At t={t0:.1f}s the craft, which had held its target attitude, fell toward motor {name}, up to {peak:.0f} deg "
                 f"off that target, while that motor went from {was_k * 100:.0f}% to {top * 100:.0f}% output, its maximum and more than "
                 f"any other motor rose; {level - t0:.1f} s later it was back on its target (ATT, RCOU)."

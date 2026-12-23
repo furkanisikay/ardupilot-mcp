@@ -334,6 +334,12 @@ def test_a_thrust_loss_on_an_underpowered_copter_names_it():
     link_thrust_loss_to_underpowered([loss, under])
     assert loss.explained_by == [under.title] and "hovers near the top" in loss.explanation
     assert explanations_first([loss, under])[0] is under
+    lift = make_finding(
+        "motors", Severity.WARN, "No thrust headroom in the hover: lift motor 2 at its maximum", "x"
+    )
+    weak = make_finding("thrust_loss", Severity.CRITICAL, "Thrust loss on motor 2", "x.", time_start_s=50.0)
+    link_thrust_loss_to_underpowered([weak, lift])
+    assert weak.explained_by == [lift.title] and "The copter" not in weak.explanation
     alone = make_finding("thrust_loss", Severity.CRITICAL, "Thrust loss on motor 4", "x.")
     link_thrust_loss_to_underpowered([alone])
     assert alone.explained_by == []
@@ -357,6 +363,17 @@ def test_an_attitude_loss_during_a_thrust_loss_names_it():
     att = _att(645.8, 650.0)
     link_attitude_loss_to_thrust_loss([att, loss])
     assert att.explained_by == [loss.title] and "thrust loss had begun 0.3 s" in att.explanation
+    corner = make_finding(
+        "thrust_loss",
+        Severity.WARN,
+        "The corner of motor 2 dropped for a moment",
+        "x.",
+        time_start_s=20.0,
+        time_end_s=21.0,
+    )
+    fell = _att(20.2, 21.0)
+    link_attitude_loss_to_thrust_loss([fell, corner])
+    assert fell.explained_by == [corner.title] and "check that motor first" in fell.explanation
     early = _att(640.0, 650.0)  # lost before the motor did: not its consequence
     link_attitude_loss_to_thrust_loss([early, loss])
     assert early.explained_by == []

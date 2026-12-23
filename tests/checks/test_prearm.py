@@ -233,7 +233,7 @@ def test_how_the_vehicle_was_put_away_after_the_flight_is_a_note():
     )
     for text in lines:
         (f,) = StartupMessagesCheck().run(_armed_after([(9_000_000, text)], 5_000_000))
-        assert f.severity == Severity.INFO and "nothing about the flight" in f.explanation
+        assert f.severity == Severity.INFO and "stood on the ground" in f.explanation
         # Without a flight before it, the refusal is why the vehicle would not arm.
         (f,) = StartupMessagesCheck().run(make_flight_log({"MSG": [{"TimeUS": 9_000_000, "Message": text}]}))
         assert f.severity == Severity.WARN

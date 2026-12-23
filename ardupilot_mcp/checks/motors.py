@@ -738,6 +738,7 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
 
 
 UNDERPOWERED_TITLE = "Underpowered: hovers at"
+NO_HEADROOM_TITLE = "No thrust headroom in the hover"
 # The least hover throttle the firmware uses (AP_MotorsMulticopter.h AP_MOTORS_THST_HOVER_MIN), the one every altitude-holding
 # mode adds its corrections to.
 THST_HOVER_MIN = 0.125
@@ -932,25 +933,42 @@ def _lift_headroom_finding(log: FlightLog) -> Finding | None:
     i = int(np.argmax(share))
     if share[i] <= SATURATION_WARN_FRACTION:
         return None
-    others = float(np.delete(level, i, 0)[:, steady].mean())
-    channel, number = list(motors.items())[i]
+    at_top = np.flatnonzero(share > SATURATION_WARN_FRACTION)
+    rest = np.delete(level, at_top, 0)
+    others = float(rest[:, steady].mean()) if rest.size else 1.0
+    named = [list(motors.items())[k] for k in at_top]
+    s, (outputs, numbers) = (
+        "s" if len(named) > 1 else "",
+        (" and ".join(map(str, x)) for x in zip(*named, strict=True)),
+    )
     return make_finding(
         "motors",
         Severity.WARN,
-        f"No thrust headroom in the hover: lift motor {number} at its maximum {share[i] * 100:.0f}% of the time",
+        f"{NO_HEADROOM_TITLE}: lift motor{s} {numbers} at {'their' if s else 'its'} maximum {share[i] * 100:.0f}% of the time",
         f"While the QuadPlane hovered (a VTOL mode, under {QHOVER_MAX_SPEED_MS:.0f} m/s over the ground, not climbing or "
-        f"sinking) lift motor {number} (output {channel}) was at its maximum {share[i] * 100:.0f}% of the time and the other "
-        f"lift motors averaged {others * 100:.0f}% of their range (RCOU). A motor at its maximum cannot answer a gust, a yaw "
-        "command or a climb, so that corner drops or the height is lost. The aircraft is too heavy for its lift motors, or it "
-        "is out of balance and this corner carries more than its share, or this motor gives less than the others.",
-        recommendation=f"Weigh the aircraft on its lift motors and move the balance away from motor {number}. If the others "
-        "also run above 60%, reduce the weight or fit more lift (props, motors, battery cell count). Check that motor's "
-        "propeller, ESC and supply wires.",
+        f"sinking) lift motor{s} {numbers} (output{s} {outputs}) reached the maximum, for up to {share[i] * 100:.0f}% of the time"
+        + (f", and the other lift motors averaged {others * 100:.0f}% of their range" if rest.size else "")
+        + " (RCOU). A motor at its maximum cannot answer a gust, a yaw command or a climb, so that corner drops or the height is "
+        "lost. "
+        + (
+            "The aircraft is too heavy for its lift motors, or it is out of balance and this side carries more than its share, or "
+            "these motors give less than they should."
+            if s
+            else "The aircraft is too heavy for its lift motors, or it is out of balance and this corner carries more than its "
+            "share, or this motor gives less than the others."
+        ),
+        recommendation=(
+            f"Weigh the aircraft on its lift motors and move the balance away from motor{s} {numbers}. If the others also run "
+            "above 60%, reduce the weight or fit more lift (props, motors, battery cell count). "
+            if rest.size
+            else "Reduce the weight or fit more lift (props, motors, battery cell count). "
+        )
+        + f"Check the propeller{s}, ESC{s} and supply wires of motor{s} {numbers}.",
         time_start_s=float(t[steady][0]),
         time_end_s=float(t[steady][-1]),
         message_types=["RCOU", "QTUN"],
         samples={
-            "motor": float(number),
+            "motor": float(list(motors.values())[i]),
             "frac_at_max": round(float(share[i]), 2),
             "others_level": round(others, 2),
             "threshold": SATURATION_WARN_FRACTION,

@@ -601,6 +601,10 @@ def test_a_lift_motor_at_its_maximum_for_much_of_the_hover_has_no_headroom():
     assert f.severity == Severity.WARN
     assert f.title == "No thrust headroom in the hover: lift motor 2 at its maximum 50% of the time"
     assert f.evidence.samples["motor"] == 2.0 and "output C6" in f.explanation
+    # All four at the limit: none of them is the odd one out.
+    (f,) = _lift_headroom(1.0, others=1950.0)
+    assert "lift motors 1 and 2 and 3 and 4 at their maximum" in f.title
+    assert "move the balance" not in (f.recommendation or "")
 
 
 def test_a_lift_motor_at_its_maximum_now_and_then_or_outside_a_hover_is_no_missing_headroom():

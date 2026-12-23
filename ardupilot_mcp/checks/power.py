@@ -419,6 +419,11 @@ class PowerCheck(Check):
                 )
             ]
         if spread > VCC_MAX_SPREAD_V:
+
+            def first_moved(v: np.ndarray) -> int:
+                return int(np.argmax(np.maximum.accumulate(v) - np.minimum.accumulate(v) > VCC_MAX_SPREAD_V))
+
+            moved = (float(times[first_moved(vcc)]), float(times[-1 - first_moved(vcc[::-1])]))
             return [
                 make_finding(
                     self.id,
@@ -429,9 +434,9 @@ class PowerCheck(Check):
                     "suggests other devices sharing the autopilot's supply are dragging it down. "
                     f"The lowest point came at t={t_min:.1f}s.",
                     recommendation="Give the autopilot a dedicated, adequately rated 5 V supply (power module/BEC).",
-                    # The spread is a figure of the whole flight; the dip is when it happened.
-                    time_start_s=t_min,
-                    time_end_s=t_min,
+                    # From when the rail had moved that far to when it last did.
+                    time_start_s=min(moved),
+                    time_end_s=max(moved),
                     message_types=["POWR"],
                     samples={**samples, "spread_threshold_v": VCC_MAX_SPREAD_V},
                 )

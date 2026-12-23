@@ -9,6 +9,7 @@ from ardupilot_mcp.checks.firmware import FAILSAFE_REASONS, VERDICTS
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.dedupe import MERGE_SLACK_S, VERDICT_TOPICS, join_repeats, merge_duplicates, topic
 from ardupilot_mcp.model import Severity
+from tests.helpers import make_flight_log
 
 _SUBSYS = {name: n for n, name in ERR_SUBSYSTEMS.items()}
 _REASON = {label: n for n, label in FAILSAFE_REASONS.items()}
@@ -188,8 +189,22 @@ def test_a_repeated_warning_is_one_finding():
     late = _f("events", Severity.WARN, "Error: FLIGHT_MODE (ECode 5)", 90.0)
     late.after_impact = True
     crit = [_f("events", Severity.CRITICAL, "Motors stopped in flight", t) for t in (20.0, 30.0)]
-    out = join_repeats([*errs, other, late, *crit])
+    # Whatever order the check lists them in.
+    out = join_repeats([errs[1], errs[0], errs[2], other, late, *crit])
     assert out == [errs[0], other, late, *crit]
-    assert errs[0].evidence.time_end_s == 83.7 and "3 times" in errs[0].explanation
+    assert errs[0].evidence.time_end_s == 83.7 and "the last time at t=83.7s" in errs[0].explanation
     assert [r.rsplit("t=", 1)[1] for r in errs[0].related] == ["45.5s", "83.7s"]
-    assert not other.related and "times" not in other.explanation
+    assert not other.related and "again" not in other.explanation
+
+
+def test_many_repeats_are_not_all_listed_but_stay_in_the_timeline():
+    from ardupilot_mcp.timeline import build_timeline
+
+    (f,) = join_repeats(
+        [_f("events", Severity.WARN, "Error: RADIO (ECode 1)", 10.0 * k) for k in range(1, 31)]
+    )
+    assert len(f.related) == 11 and f.related[-1] == "and 19 more"
+    log = make_flight_log({"EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": int(400e6), "Id": 11}]})
+    assert [e.time_s for e in build_timeline(log, [f]).events if e.source == "finding:events"] == [
+        10.0 * k for k in range(1, 31)
+    ]

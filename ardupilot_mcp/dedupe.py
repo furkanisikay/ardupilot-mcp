@@ -249,27 +249,30 @@ def merge_duplicates(findings: list[Finding], params: dict[str, float] | None = 
     return [f for f in findings if id(f) not in absorbed]
 
 
+MAX_REPEATS_LISTED = 10  # design choice: the forum report prints every line
+
+
 def join_repeats(findings: list[Finding]) -> list[Finding]:
     """Findings with each repeated warning (the same ERR record again, another logging gap) joined to its first one."""
     seen: dict[tuple, list[Finding]] = {}
-    out: list[Finding] = []
-    for f in findings:
+    joined: set[int] = set()
+    # Checks may list their findings by size, not by time.
+    for f in sorted(findings, key=lambda f: f.evidence.time_start_s or 0.0):
         if f.severity == Severity.WARN and f.evidence.time_start_s is not None:
-            same = seen.setdefault((f.check_id, f.title, f.after_impact, tuple(f.explained_by)), [])
-            same.append(f)
-            if len(same) > 1:
-                continue
-        out.append(f)
+            seen.setdefault((f.check_id, f.title, f.after_impact, tuple(f.explained_by)), []).append(f)
     for host, *repeats in seen.values():
         if not repeats:
             continue
-        repeats.sort(key=lambda f: f.evidence.time_start_s or 0.0)
-        for f in repeats:
-            host.related.append(f"{f.check_id}: {f.title} at t={f.evidence.time_start_s:.1f}s")
-            host.related.extend(f.related)
-        last = repeats[-1].evidence
-        host.evidence.time_end_s = last.time_end_s or last.time_start_s
-        host.explanation += (
-            f" It came {len(repeats) + 1} times in all, the last at t={last.time_start_s:.1f}s."
-        )
-    return out
+        joined |= {id(f) for f in repeats}
+        host._repeats_s = [f.evidence.time_start_s or 0.0 for f in repeats]
+        lines = [
+            line
+            for f in repeats
+            for line in (f"{f.check_id}: {f.title} at t={f.evidence.time_start_s:.1f}s", *f.related)
+        ]
+        host.related += lines[:MAX_REPEATS_LISTED]
+        if len(lines) > MAX_REPEATS_LISTED:
+            host.related.append(f"and {len(lines) - MAX_REPEATS_LISTED} more")
+        host.evidence.time_end_s = max(_window(f)[1] for f in (host, *repeats))  # type: ignore[index]
+        host.explanation += f" The same came again later, the last time at t={host._repeats_s[-1]:.1f}s."
+    return [f for f in findings if id(f) not in joined]

@@ -231,7 +231,7 @@ def test_a_rejection_records_a_receiver_that_was_wrong_itself():
     sp = [0.1] * 50 + [1.6] * 20 + [0.1] * 30
     ekf = build_series(0.0, 10.0, SV=[0.1] * n, SP=sp, SH=[0.1] * n, SM=[0.1] * n)
 
-    def noted(step_m=0.0, sacc=0.3, **params):
+    def noted(step_m=0.0, sacc=0.3, used=1, source_set=0, **params):
         north = [20.0 * i / 10 + (step_m if i >= 50 else 0.0) for i in range(n)]
         gps = build_series(
             0.0,
@@ -241,9 +241,11 @@ def test_a_rejection_records_a_receiver_that_was_wrong_itself():
             Lng=[8.0] * n,
             Spd=[20.0] * n,
             GCrs=[0.0] * n,
+            U=[used] * n,
         )
+        sets = build_series(0.0, 10.0, SS=[source_set] * n)
         gpa = build_series(0.0, 10.0, SAcc=[0.3] * 45 + [sacc] * 20 + [0.3] * 35)
-        log = make_flight_log({"XKF4": ekf, "GPS": gps, "GPA": gpa}, params=params)
+        log = make_flight_log({"XKF4": ekf, "GPS": gps, "GPA": gpa, "XKFS": sets}, params=params)
         samples = next(f for f in EKFCheck().run(log) if "(SP)" in f.title).evidence.samples
         return {k: v for k, v in samples.items() if k.startswith("gps_")}
 
@@ -252,6 +254,8 @@ def test_a_rejection_records_a_receiver_that_was_wrong_itself():
     assert noted(step_m=17.8) == {"gps_doubtful_at_s": 5.0, "gps_position_step_m": 17.8}
     assert noted(sacc=4.6) == {"gps_doubtful_at_s": 5.0, "gps_speed_accuracy_mps": 4.6}
     assert noted(step_m=17.8, EK3_SRC1_POSXY=6) == {}  # the EKF flew on an external position
+    assert noted(step_m=17.8, source_set=1, EK3_SRC2_POSXY=6) == {}
+    assert noted(step_m=17.8, used=0) == {}  # the other receiver was in use
     # Forum log 108252_0: poor accuracy as the rejection began, the worst of it long after. The worst moment counts.
     sp[60] = 2.5
     ekf = build_series(0.0, 10.0, SV=[0.1] * n, SP=sp, SH=[0.1] * n, SM=[0.1] * n)

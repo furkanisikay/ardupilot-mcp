@@ -489,6 +489,11 @@ def test_no_fix_matters_only_to_a_mode_that_uses_a_position():
         }
         (f,) = GpsCheck().run(make_flight_log(msgs, vehicle_kind=kind))
         assert f.title == "GPS never achieved a 3D fix" and f.severity == severity
+    # 143837_0: in AltHold, but the battery failsafe wanted SmartRTL and had to land instead.
+    msgs["MODE"] = [{"TimeUS": 0, "ModeNum": 2}]
+    msgs["ERR"] = [{"TimeUS": 6_000_000, "Subsys": 6, "ECode": 1}]
+    (f,) = GpsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+    assert f.severity == Severity.WARN
 
 
 def test_no_fix_on_a_vehicle_navigating_on_optical_flow_is_info():

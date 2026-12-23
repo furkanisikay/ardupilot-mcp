@@ -58,7 +58,7 @@ from .checks.gps import (
     VZ_LAG_TITLE,
 )
 from .checks.health import FROZEN_TITLE
-from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE, ZERO_CLIMB_TITLE
+from .checks.motors import NO_HEADROOM_TITLE, SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE, ZERO_CLIMB_TITLE
 from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
     DEAD_INTEGRATOR_TITLE,
@@ -72,7 +72,7 @@ from .checks.param_audit import (
 from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE
 from .checks.rcin import DROP_TITLE, IDLE_IN_AIR_TITLE, PLANE_FAILSAFE_TITLE, THROTTLE_CUT_TITLE
 from .checks.sensors import GYRO_TITLE
-from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG
+from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG, DROPPED_CORNER_TITLE
 from .checks.util import flown_after, wrap_180
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .flight_log import FlightLog
@@ -929,7 +929,12 @@ def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding
 
 def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
     """An attitude or yaw loss that starts during a thrust loss already under way names it."""
-    losses = [f for f in findings if f.check_id == "thrust_loss" and f.severity == Severity.CRITICAL]
+    losses = [
+        f
+        for f in findings
+        if f.check_id == "thrust_loss"
+        and (f.severity == Severity.CRITICAL or f.title.startswith(DROPPED_CORNER_TITLE))
+    ]
     for f in findings:
         t = f.evidence.time_start_s
         lost = f.check_id == "attitude" or f.title == SPIN_IN_FLIGHT_TITLE
@@ -959,6 +964,9 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             if not during and not same_motor:
                 continue
             f.explained_by.append(m.title)
+            if m.title.startswith(DROPPED_CORNER_TITLE):
+                f.explanation += " It fell toward the motor of that finding, which went to its maximum: check that motor first."
+                continue
             if not during:
                 f.explanation += (
                     f" It is the motor of the thrust loss that began {abs(t - m0):.1f} s {'before' if m0 < t else 'after'} "
@@ -1343,7 +1351,11 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
     A thrust loss found from a loss of attitude toward one motor (``peak_err_deg``) or from a yaw spin
     (``peak_yaw_rate_dps``) is a failed motor, not weight, and is left alone.
     """
-    under = [f for f in findings if f.check_id == "motors" and f.title.startswith(UNDERPOWERED_TITLE)]
+    under = [
+        f
+        for f in findings
+        if f.check_id == "motors" and f.title.startswith((UNDERPOWERED_TITLE, NO_HEADROOM_TITLE))
+    ]
     if not under:
         return findings
     for f in findings:
@@ -1375,7 +1387,9 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
             continue
         f.explained_by.append(under[0].title)
         f.explanation += (
-            " The copter hovers near the top of its throttle range (see the underpowered finding), so "
+            " A lift motor was at its maximum in the hover already (see that finding), so it had nothing left to give: start there."
+            if under[0].title.startswith(NO_HEADROOM_TITLE)
+            else " The copter hovers near the top of its throttle range (see the underpowered finding), so "
             "running out of thrust is expected from its weight before any motor fault; fix that first."
         )
     return findings

@@ -340,6 +340,9 @@ def test_one_function_on_two_switches():
     (f,) = _run(pair)
     assert f.severity == Severity.INFO and "RC6_OPTION and RC10_OPTION 153 (ArmDisarm)" in f.title
     assert _run({**pair, "RC10_OPTION": 154}) == []
+    assert _run({"RC6_OPTION": 300, "RC10_OPTION": 300}) == []  # 123223_0: 4.5 arms with it
+    (f,) = _run({"RC6_OPTION": 213, "RC10_OPTION": 213})
+    assert "moved last" not in f.explanation and "from one channel" in f.explanation
     # On the flight mode channel the conflict has its own finding, which names the twin.
     assert not any("One switch function" in x.title for x in _run({**pair, "FLTMODE_CH": 6}))
 

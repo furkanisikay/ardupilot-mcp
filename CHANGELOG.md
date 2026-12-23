@@ -1211,8 +1211,8 @@ All notable changes to this project are documented here. The format is based on
   - `gps` (Copter, heli): "never achieved a 3D fix" is a note when no mode of the flight uses a position (forum log 79441).
   - `prearm`: an arming refusal that first comes after the last flight and names the safety switch, an emergency stop or disarm switch, a lost
     radio or ground station, or a mode that cannot arm is a note. Refusals about a sensor or the battery stay warnings (forum log 126100).
-- A warning that repeats (the same ERR record, another logging gap) is one finding with the time of each repeat (forum log 65365).
-- `power`: an unstable board supply is dated at its lowest point instead of at arming, so it no longer opens a report about something that
+- A warning that repeats (the same ERR record, another logging gap) is one finding with the times of its repeats; the incident timeline keeps each (forum log 65365).
+- `power`: an unstable board supply is dated from when the voltage had moved past the limit instead of from arming, so it no longer opens a report about something that
   came before it (forum log 110081).
 - Five limits that sat right at the values of the one log they came from now lie midway to the nearest other forum log, so that a milder case
   of the same fault is found too: toilet bowling from 1.6 turns (was 2; adds forum log 134514, a faulty compass), a mirrored plane attitude

@@ -180,7 +180,7 @@ class StartupMessagesCheck(Check):
                 "passes, so the condition had cleared; it says nothing about the flight that followed."
                 if cleared is not None
                 else "It first came after the last flight in this log and reports a switch, a link or a mode as the vehicle "
-                "stood on the ground; it says nothing about the flight before it."
+                "stood on the ground. If that switch or failsafe ended the flight, look at the finding about it."
                 if put_away
                 else "It came in flight: look at what the vehicle did then."
                 if in_flight

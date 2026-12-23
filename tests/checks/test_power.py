@@ -498,7 +498,11 @@ def test_an_unstable_rail_is_dated_at_its_dip():
         for x in PowerCheck().run(make_flight_log(_armed({"POWR": build_series(0.0, 10.0, Vcc=vcc)})))
         if "unstable" in x.title
     ]
-    assert f.evidence.time_start_s == f.evidence.time_end_s == 8.0
+    assert (f.evidence.time_start_s, f.evidence.time_end_s) == (8.0, 8.2)
+    # 42576_0: a rail that moved again later was not over at its first dip.
+    vcc[50] = 4.7
+    (f,) = PowerCheck().run(make_flight_log(_armed({"POWR": build_series(0.0, 10.0, Vcc=vcc)})))
+    assert (f.evidence.time_start_s, f.evidence.time_end_s) == (5.0, 8.2)
 
 
 def test_low_vcc_then_the_log_stops_armed_is_a_brownout():

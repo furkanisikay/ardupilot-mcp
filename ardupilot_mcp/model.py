@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 class Severity(str, Enum):
@@ -89,6 +89,8 @@ class Finding(BaseModel):
         "(a loss of control that began where a configuration finding says the aircraft was flying). "
         "The report lists each of those before this one.",
     )
+    # When the same warning came again (dedupe.join_repeats), for the timeline.
+    _repeats_s: list[float] = PrivateAttr(default_factory=list)
 
 
 class CheckStatus(str, Enum):
