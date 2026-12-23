@@ -76,13 +76,12 @@ _SAME_EVENTS = 3
 _INSTRUCTIONS = """\
 Diagnoses ArduPilot flight logs (.bin DataFlash logs and .tlog telemetry logs) from local files.
 Start with analyze_log: its findings come from deterministic checks and carry official ArduPilot
-doc links, so ground every claim in them. For a crash, incident_timeline tells what failed first
-and which findings came after the impact. vehicle_profile gives the airframe's power margin.
-query_timeseries, list_events and get_params drill into a finding; recommend_tuning is advice
-only and is never applied. The findings do not name every cause. When none explains what the user saw,
-read the seconds before it (list_events for commands, switches and messages, then query_timeseries for
-the demanded and actual attitude, altitude, motor outputs, sticks, battery) and say plainly that the
-conclusion is your own reading, with the records it rests on; never present it as a finding."""
+doc links, so ground every claim in them. Its flights say how each one ended. For a crash,
+incident_timeline puts every event in order around the impact. vehicle_profile gives the airframe's
+power margin. query_timeseries, list_events and get_params drill into a finding; recommend_tuning is advice only and is never applied. The findings do not name every cause. When none explains what the user saw,
+read the seconds before it (event_snapshot for attitude, altitude, sticks, motor outputs and battery in
+one table, list_events for commands, switches and messages) and say plainly that the conclusion is
+your own reading, with the records it rests on; never present it as a finding."""
 
 mcp = MCPServer(
     "ardupilot-mcp",
@@ -378,7 +377,7 @@ def event_snapshot(
     with the events logged in the same seconds. The first call to make when the findings do not explain an event:
     it shows whether the craft followed what it was told, and which output was at its limit before it stopped to.
 
-    Without ``time_s`` it takes the impact, else the first critical finding, else the onset. Widen ``before_s`` for a
+    Without ``time_s`` it takes the impact, else a disarm in the air, else the first critical finding, else the onset. Widen ``before_s`` for a
     slow change; ``query_timeseries`` gives every sample of one message.
     """
     entry = _entry(path)
@@ -403,6 +402,8 @@ def _key_moment(entry: _Entry) -> tuple[float | None, str]:
     incident = report.incident
     if incident is not None and incident.impact_s is not None:
         return incident.impact_s, f"impact: {incident.impact_basis}"
+    if report.flights and report.flights[-1].ended_badly:
+        return report.flights[-1].disarmed_s, f"last flight: {report.flights[-1].ended}"
     for f in report.findings:
         if f.severity == Severity.CRITICAL and f.evidence.time_start_s is not None:
             return f.evidence.time_start_s, f"finding: {f.title}"

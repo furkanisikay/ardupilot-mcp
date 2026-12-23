@@ -202,6 +202,17 @@ class LoggingAdvice(BaseModel):
     bitmask_bit: int | None = None
 
 
+class Flight(BaseModel):
+    """One armed stretch of the log."""
+
+    armed_s: float
+    disarmed_s: float = Field(description="The end of the log when it stops armed.")
+    in_the_air_s: float
+    max_height_m: float | None = Field(default=None, description="Above where it armed (barometer).")
+    ended: str = Field(description="How it ended, as far as the log shows.")
+    ended_badly: bool = Field(description="It hit the ground, or was disarmed or cut off in the air.")
+
+
 class DiagnosisReport(BaseModel):
     """Top-level structured output of ``analyze_log`` — the reliable backbone."""
 
@@ -227,6 +238,9 @@ class DiagnosisReport(BaseModel):
     logging_advice: list[LoggingAdvice] = Field(
         default_factory=list,
         description="Copter/Heli: LOG_BITMASK bits that are off and whose data a check needed.",
+    )
+    flights: list[Flight] = Field(
+        default_factory=list, description="Every armed stretch: how long, how high and how it ended."
     )
     incident: IncidentTimeline | None = Field(
         default=None,

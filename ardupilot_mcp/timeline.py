@@ -84,7 +84,17 @@ END_DIVE_WINDOW_S = 1.0
 # own crash check says so only after 2 s of motionless lying (CRASH_CHECK_TRIGGER_SEC, crash_check.cpp).
 HIT_DOWN_S, UPSET_DEG = 15.0, 30.0
 HIT_LABEL = "hard hit that ended the flight"
-END_DIVE_LABEL = "log ended in a dive at flying speed"
+# A fall that ends in stillness: a GPS sink of STOP_SINK_MS or more, FALL_REST_S or less before the craft lies as still as
+# REST_* for LIE_S, with a jolt of FALL_JOLT_MS2 in between, which is the impact. A landing touches down far slower; a
+# copter that brakes a fast descent into a calm hover, or a glider in smooth air, has no such jolt.
+FALL_REST_S, LIE_S, FALL_JOLT_MS2 = 3.0, 3.0, STOP_JOLT_MS2 / 2
+FALL_LABEL = "fell and then lay still"
+# An onset this long before the impact was flown on from: the anomaly nearest to the impact is named beside it.
+FLOWN_ON_S = 30.0
+# Falling at the end of the log, whatever the ground speed: no ArduPilot mode sinks a copter this fast by default.
+END_FALL_SINK_MS = 8.0
+END_ARMED_LABEL = "log ended while armed"
+END_DIVE_LABEL = "log ended in a dive or a fall"
 # A log that ends armed is the impact only when the last armed stretch shows flight: Copter's
 # NOT_LANDED event, or a barometric altitude range or GPS ground speed of at least these. Design
 # choice: forum log 145787_1 (armed on the bench for 4 s, never took off) reads 0.2 m and 0.1 m/s;
@@ -197,24 +207,31 @@ def log_ended_armed(log: FlightLog, armed: list[tuple[float, float]] | None = No
     return not any(t is not None and t >= start for t in disarms)
 
 
-def ended_after_landing(log: FlightLog) -> bool:
-    """The recording stopped armed, but the vehicle had landed REST_END_S or more before, without a jolt like an impact."""
+def _touchdown_before_end(log: FlightLog) -> tuple[float, float, bool] | None:
+    """(time of the largest jolt, its size, whether the craft stood upright after) of the landing REST_END_S or more before
+    a recording stopped armed; None when it had not landed by then."""
     end, armed = log.meta.duration_s, log.armed_intervals()
     imu = log.instances("IMU")
     t, (x, y, z) = log.series_many("IMU", ["AccX", "AccY", "AccZ"], imu[0] if imu else None)
     flying = log.flying_mask(t)
     if end is None or not armed or not t.size or flying is None or not log.flight_state_logged:
-        return False
+        return None
     flying &= t >= armed[-1][0]
-    if not flying.any():
-        return False
+    if not flying.any() or end - t[flying][-1] < REST_END_S:
+        return None
     landed = float(t[flying][-1])
-    touch = np.abs(t - landed) <= LANDED_JOLT_S
-    jolt = np.abs(np.sqrt(x**2 + y**2 + z**2) - GRAVITY)[touch].max()
+    touch = np.flatnonzero(np.abs(t - landed) <= LANDED_JOLT_S)
+    jolt = np.abs(np.sqrt(x**2 + y**2 + z**2) - GRAVITY)[touch]
     ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
     lean = np.hypot(roll, pitch)[ta >= landed + 1.0]
     upright = lean.size == 0 or float(np.median(lean)) < FELL_OVER_DEG
-    return upright and end - landed >= REST_END_S and float(jolt) < STOP_JOLT_MS2
+    return float(t[touch[np.argmax(jolt)]]), float(jolt.max()), upright
+
+
+def ended_after_landing(log: FlightLog) -> bool:
+    """The recording stopped armed, but the vehicle had landed REST_END_S or more before, without a jolt like an impact."""
+    down = _touchdown_before_end(log)
+    return down is not None and down[2] and down[1] < STOP_JOLT_MS2
 
 
 def stopped_under_control(log: FlightLog, shaking: bool = False) -> bool:
@@ -359,8 +376,14 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         and log.meta.duration_s is not None
         and not ended_after_landing(log)
     ):
-        impacts.append((float(log.meta.duration_s), "log ended while armed"))
-    elif (dive := _plane_ended_in_dive(log, armed, never_armed)) is not None:
+        down = _touchdown_before_end(log)
+        if down is not None and down[1] >= STOP_JOLT_MS2:
+            # It was down long before the recording stopped: the impact is the jolt it came down with.
+            impacts.append((down[0], HIT_LABEL))
+        else:
+            falling = _ended_in_dive(log, armed, never_armed) is not None
+            impacts.append((float(log.meta.duration_s), END_DIVE_LABEL if falling else END_ARMED_LABEL))
+    elif (dive := _ended_in_dive(log, armed, never_armed)) is not None:
         impacts.append((dive, END_DIVE_LABEL))
     elif (fall := _ended_falling_after_disarm(log)) is not None:
         impacts.append((fall, END_FALL_LABEL))
@@ -375,6 +398,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     if stop is not None:
         impacts.append((stop, "abrupt stop from flying speed"))
     impacts += [(h, HIT_LABEL) for h in hard_hits(log) if _ended_the_flight(log, h)]
+    impacts += [(h, FALL_LABEL) for h in _falls_to_rest(log)]
     # The first impact of the last flight that had one: what a log is sent in for is at its end.
     crashed = max((a for a, _ in armed if a <= max(t for t, _ in impacts)), default=0.0) if impacts else 0.0
     impact = min((i for i in impacts if i[0] >= crashed), default=None)
@@ -430,7 +454,14 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             e.phase = "onset"
         else:
             e.phase = "after_onset"
-    if impact_label in ("log ended while armed", END_DIVE_LABEL, END_FALL_LABEL, REST_LABEL, HIT_LABEL):
+    if impact_label in (
+        "log ended while armed",
+        END_DIVE_LABEL,
+        END_FALL_LABEL,
+        REST_LABEL,
+        HIT_LABEL,
+        FALL_LABEL,
+    ):
         events.append(TimelineEvent(time_s=impact_s, source="log", label=impact_label, phase="impact"))
     order = {"before_onset": 0, "onset": 1, "after_onset": 2, "impact": 3, "after_impact": 4, "unknown": 5}
     events.sort(key=lambda e: (e.time_s if e.time_s is not None else float("inf"), order[e.phase]))
@@ -449,7 +480,17 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             f"{len(earlier)} anomaly event(s) from an earlier flight, before a disarm, are listed but not "
             f"taken as the onset of this crash; the first was {earlier[0][2]} @ {earlier[0][0]:.0f}s."
         )
-    if impact is not None and impact[1] == "log ended while armed":
+    if onset is not None and impact_s is not None and impact_s - onset[0] >= FLOWN_ON_S:
+        last = max(pre)
+        caveats.append(
+            f"The vehicle flew on for {impact_s - onset[0]:.0f} s after the onset, so it need not have led to the impact"
+            + (
+                f"; the last anomaly before the impact was {last[2]} @ {last[0]:.0f}s."
+                if last != onset
+                else "."
+            )
+        )
+    if impact is not None and impact[1] == END_ARMED_LABEL:
         caveats.append("The impact time is the end of the recording; the real event may be slightly earlier.")
     if impact is not None and impact[1] == END_FALL_LABEL:
         caveats.append(
@@ -458,9 +499,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         )
     if impact is not None and impact[1] == END_DIVE_LABEL:
         caveats.append(
-            "The recording stopped while the plane was still flying fast and descending, so the impact "
-            "time is the end of the recording; the plane hit the ground within a fraction of a second "
-            "of it, before or after."
+            "The recording stopped while the vehicle was still descending fast, so the impact time is the end "
+            "of the recording; the real one is at or after it."
         )
     if rest is not None:
         caveats.append(
@@ -497,12 +537,10 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     )
 
 
-def _plane_ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never_armed: bool) -> float | None:
-    """The end of the log when an armed plane's recording stopped at flying speed while sinking."""
+def _ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never_armed: bool) -> float | None:
+    """The end of the log when the recording stopped while the armed vehicle was diving or falling."""
     end = log.meta.duration_s
-    if log.meta.vehicle_kind != "plane" or log.is_telemetry or log.meta.end_unread or end is None:
-        return None
-    if not log.has("GPS"):
+    if log.is_telemetry or log.meta.end_unread or end is None or not log.has("GPS"):
         return None
     gps = log.instances("GPS")
     t, (spd, vz, fix) = log.series_many("GPS", ["Spd", "VZ", "Status"], gps[0] if gps else None)
@@ -510,9 +548,8 @@ def _plane_ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never
     # The armed check is on the log's end: the last GPS stamp can fall a little after it.
     if not last.any() or not _in_armed(float(end), armed, never_armed):
         return None
-    if float(np.max(spd[last])) >= STOP_FROM_MS and float(np.max(vz[last])) >= STOP_SINK_MS:
-        return float(end)
-    return None
+    fast = log.meta.vehicle_kind == "plane" and float(np.max(spd[last])) >= STOP_FROM_MS
+    return float(end) if float(np.max(vz[last])) >= (STOP_SINK_MS if fast else END_FALL_SINK_MS) else None
 
 
 def _jolts(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -571,6 +608,30 @@ def _ended_the_flight(log: FlightLog, hit: float) -> bool:
     lean = np.hypot(roll, pitch)
     lay = after.any() and float(np.median(lean[after])) >= FELL_OVER_DEG
     return bool((off[before] >= UPSET_DEG).any() or lay)
+
+
+def _falls_to_rest(log: FlightLog) -> list[float]:
+    """When a fast descent of the armed vehicle ended in stillness: its largest jolt before lying still."""
+    gps, imu = log.instances("GPS"), log.instances("IMU")
+    tg, (vz, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
+    t, axes = log.series_many(
+        "IMU", ["GyrX", "GyrY", "GyrZ", "AccX", "AccY", "AccZ"], imu[0] if imu else None
+    )
+    armed = log.armed_mask(tg)
+    if armed is None or t.size < 2:
+        return []
+    sinking = tg[(vz >= STOP_SINK_MS) & (fix >= FIX_3D) & armed]
+    jolt = np.abs(np.linalg.norm(axes[3:], axis=0) - GRAVITY)
+    moving = t[(np.linalg.norm(axes[:3], axis=0) >= REST_GYRO_RADS) | (jolt >= REST_ACC_MS2)]
+    # The last movement before each stillness; the end of the log bounds the last one.
+    still = moving[np.diff(moving, append=t[-1]) >= LIE_S]
+    out = []
+    for at in still:
+        fell = sinking[(sinking <= at) & (sinking >= at - FALL_REST_S)]
+        near = np.flatnonzero((t >= at - FALL_REST_S) & (t <= at))
+        if fell.size and (hit := near[np.argmax(jolt[near])]).size and jolt[hit] >= FALL_JOLT_MS2:
+            out.append(float(t[hit]))
+    return out
 
 
 def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> float | None:

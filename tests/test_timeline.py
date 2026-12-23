@@ -263,7 +263,7 @@ def test_plane_log_ending_in_a_dive_is_the_impact():
     assert tl.impact_s is not None and abs(tl.impact_s - 29.9) < 1e-6
     assert not tl.log_ended_armed  # no arm records: arming at the end is not known
     assert any(e.label == END_DIVE_LABEL and e.phase == "impact" for e in tl.events)
-    assert any("still flying fast and descending" in c for c in tl.caveats)
+    assert any("still descending fast" in c for c in tl.caveats)
 
 
 def test_plane_log_ending_at_rest_or_level_has_no_dive_impact():

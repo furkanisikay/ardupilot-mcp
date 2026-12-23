@@ -223,6 +223,8 @@ def build_forum_report(
         out.append("- _Order in time is not proof of cause._")
     else:
         out.append("- No in-flight anomaly or crash was found in this log.")
+    if report.flights:
+        out.append(f"- **Last flight:** {report.flights[-1].ended}")
     out.append("")
 
     ranked = [f for f in report.findings if f.severity != Severity.INFO and not f.after_impact]

@@ -7,9 +7,14 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- **How each flight ended**: `analyze_log` lists every armed stretch with its height and end (landed, hit the ground, disarmed in the air, cut
+  off at a height, never left the ground), so a report full of findings no longer reads like a crash when the vehicle landed.
+- **The impact is found without a crash check too**: a hard hit after which the craft lay over, or that came fast or out of control, and a
+  fall that ends in stillness (forum logs 138573, 40649, 70766). With several flights, the last one that ended in an impact counts.
+- The timeline says when the vehicle flew on for 30 s or more after the onset, and names the last anomaly before the impact.
 - **`event_snapshot`**, a new tool: the seconds around one moment in a table of 20 rows, with the mode, altitude, asked and actual attitude,
   sticks, every motor and control surface by name, battery and shake, and the events of the same seconds. Without a time it takes the
-  impact, else the first critical finding, else the onset.
+  impact, else a disarm in the air, else the first critical finding, else the onset.
 - `list_events` shows three records that say the same and counts the rest (one forum log went from 3346 records to 162), filters by text
   (`contains`) and says what an error code means, such as which fence was breached.
 - `vehicle_profile` names what each output drives and where each lift motor sits, QuadPlanes included.

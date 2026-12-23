@@ -77,7 +77,7 @@ Decoded ERR/MODE/EV/MSG timeline. ``kinds`` filters families (ERR, MODE, EV, MSG
 
 The seconds around one moment in a single table of 20 rows: mode, altitude (barometer, EKF, asked), sink and speed, asked and actual roll/pitch/yaw, sticks, every motor and control surface by name, battery and shake, with the events logged in the same seconds. The first call to make when the findings do not explain an event: it shows whether the craft followed what it was told, and which output was at its limit before it stopped to.
 
-Without ``time_s`` it takes the impact, else the first critical finding, else the onset. Widen ``before_s`` for a slow change; ``query_timeseries`` gives every sample of one message.
+Without ``time_s`` it takes the impact, else a disarm in the air, else the first critical finding, else the onset. Widen ``before_s`` for a slow change; ``query_timeseries`` gives every sample of one message.
 
 | Argument | Type | Default |
 |---|---|---|

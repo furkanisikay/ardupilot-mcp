@@ -1,0 +1,104 @@
+import pytest
+
+from ardupilot_mcp.flights import flights
+from ardupilot_mcp.orchestrator import diagnose
+from ardupilot_mcp.timeline import END_ARMED_LABEL, END_DIVE_LABEL, HIT_LABEL, build_timeline
+from tests.helpers import build_series, make_flight_log
+
+
+def _log(alt, sink, speed, disarm_s: float | None = 20.0, kind="copter", **more):
+    # Armed from 0 s; barometer and GPS at 5 Hz.
+    n = len(alt)
+    ev = [{"TimeUS": 0, "Id": 10}] + ([{"TimeUS": int(disarm_s * 1e6), "Id": 11}] if disarm_s else [])
+    msgs = {
+        "EV": ev,
+        "BARO": build_series(0.0, 5.0, Alt=alt),
+        "GPS": build_series(0.0, 5.0, Spd=speed, VZ=sink, Status=[3] * n),
+        **more,
+    }
+    return make_flight_log(msgs, vehicle_kind=kind)
+
+
+UP = [0.0] * 10 + [20.0] * 80
+
+
+@pytest.mark.parametrize(
+    ("alt", "sink", "speed", "ended", "bad"),
+    [
+        ([0.0, 0.1] * 60, 0.0, 0.0, "never left the ground", False),
+        (UP + [0.0] * 30, 0.5, 1.0, "landed and disarmed", False),
+        (UP + [20.0] * 11 + [5.0] * 19, 9.0, 1.0, "disarmed in the air and fell, 20 m above where it armed", True),
+        (UP + [20.0] * 11 + [0.0] * 19, 0.0, 26.0, "disarmed at 26 m/s, 20 m above where it armed", True),
+        # The barometer jumps with the props' wash at the disarm, the GPS stands still.
+        (UP + [5.0] * 10 + [0.0] * 20, 0.0, 0.0, "landed and disarmed", False),
+    ],
+)  # fmt: skip
+def test_how_a_flight_ended(alt, sink, speed, ended, bad):
+    (flight,) = flights(_log(alt, [sink] * 120, [speed] * 120), None, None)
+    assert (flight.ended, flight.ended_badly) == (ended, bad)
+
+
+def test_a_flight_with_an_impact_or_cut_off():
+    log = _log(UP + [20.0] * 10, [0.0] * 100, [1.0] * 100, disarm_s=None)
+    (hit,) = flights(log, 12.0, HIT_LABEL)
+    assert hit.ended == "hit the ground at 12.0 s" and hit.ended_badly
+    (cut,) = flights(log, log.meta.duration_s, END_ARMED_LABEL)
+    assert cut.ended == "the recording stops, 20 m above where it armed" and cut.ended_badly
+    (landed,) = flights(log, None, None)  # the timeline saw no impact in it
+    assert landed.ended.startswith("the recording stops") and not landed.ended_badly
+
+
+def test_the_report_and_its_summary_say_how_the_flight_ended():
+    report = diagnose(_log(UP + [0.0] * 30, [0.5] * 120, [1.0] * 120))
+    assert [f.ended for f in report.flights] == ["landed and disarmed"]
+    assert "Flight 1 of 1 (armed 0-20s, up to 20 m): landed and disarmed." in report.summary_text
+
+
+def _imu(hit_s: float, size: float, still_from: float, n: int):
+    acc = [-9.8] * n
+    acc[int(hit_s * 50)] = -9.8 - size
+    turn = [0.5 if i < still_from * 50 else 0.0 for i in range(n)]
+    zero = [0.0] * n
+    return build_series(0.0, 50.0, GyrX=turn, GyrY=zero, GyrZ=zero, AccX=zero, AccY=zero, AccZ=acc)
+
+
+@pytest.mark.parametrize(
+    ("size", "sink", "found"), [(30.0, 15.0, True), (8.0, 15.0, False), (30.0, 1.0, False)]
+)
+def test_a_fall_that_ends_in_stillness_is_the_impact(size, sink, found):
+    # Falls from 10 to 12 s, one jolt, then lies still; a copter that brakes into a calm hover has no jolt.
+    vz = [0.0] * 50 + [sink] * 10 + [0.0] * 60
+    log = _log(UP + [0.0] * 30, vz, [1.0] * 120, IMU=_imu(12.0, size, 12.1, 1200))
+    assert (build_timeline(log, []).impact_s == pytest.approx(12.0)) is found
+
+
+@pytest.mark.parametrize(("roll", "found"), [(60.0, True), (3.0, False)])
+def test_a_hard_hit_ends_the_flight_when_the_craft_was_upset_before_it_or_lay_over_after(roll, found):
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=[0.0] * 200,
+        Roll=[0.0] * 100 + [roll] * 100,
+        DesPitch=[0.0] * 200,
+        Pitch=[0.0] * 200,
+    )
+    log = _log(UP + [0.0] * 30, [0.5] * 120, [1.0] * 120, IMU=_imu(12.0, 60.0, 0.0, 1200), ATT=att)
+    assert (build_timeline(log, []).impact_basis == HIT_LABEL) is found
+
+
+def test_a_copter_log_that_stops_in_a_fall_ends_in_an_impact():
+    log = _log(UP + [20.0] * 10, [0.0] * 90 + [12.0] * 10, [1.0] * 100, disarm_s=None)
+    tl = build_timeline(log, [])
+    assert tl.impact_basis == END_DIVE_LABEL
+    assert (
+        flights(log, tl.impact_s, tl.impact_basis)[0].ended
+        == "the recording stops in a fast descent, 20 m above where it armed"
+    )
+
+
+def test_an_onset_the_vehicle_flew_on_from_is_said_so():
+    err = [{"TimeUS": 2_000_000, "Subsys": 6, "ECode": 1}, {"TimeUS": 58_000_000, "Subsys": 16, "ECode": 2}]
+    err.append({"TimeUS": 60_000_000, "Subsys": 12, "ECode": 1})
+    tl = build_timeline(make_flight_log({"EV": [{"TimeUS": 0, "Id": 10}], "ERR": err}), [])
+    assert tl.onset_s == 2.0
+    assert any("flew on for 58 s after the onset" in c and "@ 58s" in c for c in tl.caveats)

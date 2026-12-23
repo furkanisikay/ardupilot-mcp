@@ -70,11 +70,13 @@ from .consequences import (
 )
 from .dedupe import join_repeats, merge_duplicates
 from .flight_log import FlightLog
+from .flights import flights
 from .logging_advice import logging_advice
 from .model import (
     CheckStatus,
     DiagnosisReport,
     Finding,
+    Flight,
     IncidentTimeline,
     Reference,
     Severity,
@@ -88,8 +90,10 @@ _GUIDANCE = (
     "the airframe's physical configuration (frame, motor count, battery cells, hover throttle, power "
     "margin) and weave in any real-world details the user gives (weight, prop/motor size, wind). "
     "Report only what the deterministic findings show; cite the doc links rather than inventing causes. "
-    "When `incident` is set, start from its onset (what went wrong first) and treat findings flagged "
-    "after_impact as consequences of the crash; say what preceded what, not what caused what. "
+    "Start from how each flight ended (`flights`): a landing is not a crash, whatever the findings say. "
+    "When `incident` has an impact, read back from it. Its onset is only the earliest anomaly of that flight, which the "
+    "vehicle may have flown on from for minutes. Findings flagged after_impact are consequences of the crash; say what "
+    "preceded what, not what caused what. "
     "A finding's `related` list names the other log records of the same event (ERR, failsafe mode "
     "change, firmware message): they corroborate it, they are not separate problems."
 )
@@ -300,6 +304,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     warn = sum(1 for f in findings if f.severity == Severity.WARN)
     info = sum(1 for f in findings if f.severity == Severity.INFO)
 
+    flown_stretches = flights(log, timeline.impact_s, timeline.impact_basis)
     return DiagnosisReport(
         log_summary=log.summary(),
         findings=findings,
@@ -308,9 +313,12 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
         critical_count=crit,
         warn_count=warn,
         info_count=info,
-        summary_text=_build_summary(log, findings, results, crit, warn, info, len(skipped), incident),
+        summary_text=_build_summary(
+            log, findings, results, crit, warn, info, len(skipped), incident, flown_stretches
+        ),
         references=report_refs,
         guidance=_GUIDANCE,
+        flights=flown_stretches,
         incident=incident,
         logging_advice=logging_advice(log),
     )
@@ -334,7 +342,8 @@ def _build_summary(
     warn: int,
     info: int,
     n_skipped: int,
-    incident: IncidentTimeline | None = None,
+    incident: IncidentTimeline | None,
+    stretches: list[Flight],
 ) -> str:
     s = log.summary()
     lines: list[str] = []
@@ -347,6 +356,12 @@ def _build_summary(
     if s.integrity.value != "ok":
         lines.append(
             f"Log integrity: {s.integrity.value} ({s.integrity_detail or 'see log_integrity finding'})."
+        )
+
+    for n, x in list(enumerate(stretches, 1))[-3:]:
+        top_m = f", up to {x.max_height_m:.0f} m" if x.max_height_m is not None else ""
+        lines.append(
+            f"Flight {n} of {len(stretches)} (armed {x.armed_s:.0f}-{x.disarmed_s:.0f}s{top_m}): {x.ended}."
         )
 
     if incident is not None:
