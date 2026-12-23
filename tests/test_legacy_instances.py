@@ -141,3 +141,25 @@ def test_a_heli_built_before_frame_class_is_a_heli(tmp_path):
     ]
     log = parse_bin(build_bin(str(tmp_path / "heli.bin"), msgs, firmware="APM:Copter V3.4.6 (synthetic)"))
     assert log.meta.vehicle_kind == "heli"
+
+
+def test_plane_4_0_and_older_throttle_and_airspeed_get_the_later_names():
+    n = 5
+    ctun = build_series(0.0, 10.0, NavRoll=[0.0] * n, ThrOut=[45] * n, ThrDem=[50] * n, Aspd=[18.0] * n)
+    qtun = build_series(0.0, 10.0, AngBst=[0.1] * n, ThrOut=[0.4] * n)
+    log = make_flight_log({"CTUN": ctun, "QTUN": qtun}, vehicle_kind="plane")
+    assert [log.series("CTUN", k)[1][0] for k in ("ThO", "ThD", "As")] == [45.0, 50.0, 18.0]
+    assert log.series("QTUN", "ThO")[1][0] == 0.4
+    # An early QuadPlane's 0-1000 must not be read as a share.
+    log = make_flight_log({"QTUN": build_series(0.0, 10.0, ThrOut=[400.0] * n)}, vehicle_kind="plane")
+    assert "ThO" not in log.fields("QTUN")
+
+
+def test_only_the_int16_battery_record_is_in_hundredths():
+    n = 5
+    solo = build_series(0.0, 10.0, Volt=[1650] * n, Curr=[97] * n, Vcc=[5000] * n)
+    log = make_flight_log({"CURR": solo})
+    assert (log.series("CURR", "Volt")[1][0], log.series("CURR", "Curr")[1][0]) == (16.5, 0.97)
+    later = build_series(0.0, 10.0, Volt=[16.5] * n, Curr=[12.0] * n)
+    log = make_flight_log({"CURR": later})
+    assert (log.series("CURR", "Volt")[1][0], log.series("CURR", "Curr")[1][0]) == (16.5, 12.0)

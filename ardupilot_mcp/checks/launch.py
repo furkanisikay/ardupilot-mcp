@@ -84,7 +84,8 @@ def _on_ground_until(
 
 def _throttle_and_current(log: FlightLog) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray]]:
     """(times, (throttle in percent, battery current)) at the battery samples; empty without both."""
-    t, amps = log.series("BAT", "Curr", min(log.instances("BAT"), default=None))
+    src = "BAT" if log.has("BAT") else "CURR"  # CURR up to Plane 3.8
+    t, amps = log.series(src, "Curr", min(log.instances(src), default=None))
     tc, throttle = log.series("CTUN", "ThO")
     if not t.size or not tc.size:
         return np.array([]), (np.array([]), np.array([]))

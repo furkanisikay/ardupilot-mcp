@@ -218,3 +218,23 @@ def test_an_unstable_compass_xkfs_never_selected_is_a_warning():
         f = [x for x in CompassCheck().run(log) if "compass 2" in x.title]
         assert [x.severity for x in f] == [severity]
         assert (f[0].evidence.time_start_s is None) == (selected == 0)  # a backup does not lead the report
+
+
+def test_before_xkfs_the_ekf_record_names_the_compass_in_use():
+    for ekf_type, severity in ((2.0, Severity.WARN), (3.0, Severity.CRITICAL)):
+        ekf2 = build_series(0.0, 10.0, C=[0] * 50, MI=[0] * 50)
+        ekf3 = build_series(0.0, 10.0, C=[0] * 50, MI=[1] * 50)  # both ran, one steered
+        log = make_flight_log(
+            {"MAG": _two_compasses([]).get("MAG"), "NKF2": ekf2, "XKF2": ekf3},
+            params={"AHRS_EKF_TYPE": ekf_type},
+        )
+        f = [x for x in CompassCheck().run(log) if "compass 2" in x.title]
+        assert [x.severity for x in f] == [severity]
+
+
+def test_the_motor_current_is_also_read_from_the_older_battery_record():
+    from ardupilot_mcp.checks.compass import _motor_load
+
+    log = make_flight_log({"CURR": build_series(0.0, 10.0, Curr=[1.0] * 25 + [40.0] * 25)})
+    load = _motor_load(log)
+    assert load is not None and load[:2] == ("CURR.Curr", "A")

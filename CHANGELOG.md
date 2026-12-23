@@ -592,6 +592,14 @@ All notable changes to this project are documented here. The format is based on
   GCS, a failsafe, ...). An autopilot-initiated one (a failsafe or termination) is a WARN; a
   commanded one is INFO, since it is most often the pilot's emergency stop after control was
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
+- `circling` runs on logs from before 4.1: the position controller's older records (NTUN of Copter 3.5 and older, PSC of 3.6 and 4.0) are
+  read as PSCN and PSCE, in metres. It could not run on any of them before.
+- Plane 4.0 and older: the throttle and airspeed fields of that time (CTUN.ThrOut and Aspd, QTUN.ThrOut) are known to every check, so that
+  flying above ARSPD_FBW_MAX is found there too (forum logs 42576, 70227, 73058).
+- Copter 3.2 and 3DR Solo logs: battery voltage and current are read in volts and amperes, not in hundredths. The battery checks skipped
+  such logs, and one reported 96 A on a disarmed craft that drew 1 A (forum log 37003).
+- `compass`: a compass the EKF never used is known as a backup on 4.0 and older too, and the motor current is also read from the CURR record
+  of Copter 3.5 and Plane 3.8.
 
 ### Fixed
 - A hard touchdown a plane went around from is no longer taken for the impact, which turned every later critical into a warning.
