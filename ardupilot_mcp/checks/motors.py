@@ -146,7 +146,7 @@ class MotorsCheck(Check):
     vehicles = {"copter", "plane"}
     description = (
         "Per-motor PWM output balance and saturation from RCOU, a constant yaw correction, a yaw loop "
-        "reversed at takeoff, a tip-over at takeoff against the full correction, and a hover throttle above the usual range (multirotors; of these a QuadPlane gets the yaw and tip-over tests)."
+        "reversed at takeoff, a tip-over at takeoff against the full correction, and a hover throttle above the usual range (multirotors; of these a QuadPlane gets the yaw, tip-over, lift-motor and hover-headroom tests)."
     )
 
     @staticmethod
@@ -172,13 +172,14 @@ class MotorsCheck(Check):
         yaw = _yaw_reversed_finding(log) or _yaw_spin_in_flight_finding(log)
         if log.meta.vehicle_kind == "plane":
             tip = _tip_over_finding(log) if log.params.get("Q_ENABLE") else None
+            standing = _lift_motor_at_maximum_finding(log)
             lift = (
                 tip,
                 yaw,
                 _yaw_bias_finding(log),
-                _lift_motor_at_maximum_finding(log),
+                standing,
                 _diagonal_at_maximum_finding(log),
-                _quadplane_hover_finding(log),
+                _quadplane_hover_finding(log) or (None if standing else _lift_headroom_finding(log)),
             )
             return [f for f in lift if f is not None]
         # Collect aligned (times, values) for every motor channel that is logged and active.
@@ -770,6 +771,10 @@ QHOVER_MIN_HEIGHT_M, QHOVER_MAX_SPEED_MS = 1.5, 4.0
 # 27 forum QuadPlane logs with such data 140119_0 (centre of gravity over the rear motor) held it 24 s, no other over 2.7 s.
 # Critical only when the craft did not gain QHOVER_MIN_HEIGHT_M meanwhile: 140119_0 never left the ground, 89325_0 (6 s) climbed 8 m.
 LIFT_MAX_SLACK, LIFT_OTHERS_MAX, LIFT_ALONE_S = 0.02, 0.75, 5.0
+# One at its maximum for more than SATURATION_WARN_FRACTION of a steady hover has no headroom, whatever the others do. Of the 54
+# forum QuadPlane logs with such a hover three pass (136346_0 0.70, 91975_0 0.49, 102519_3 0.30), each said to lack lift; next are the
+# unbalanced 140119_0 at 0.18 and 144992_0 at 0.10. Design choice: an average output over LIFT_TURNING is a running hover.
+LIFT_TURNING = 0.2
 # Past this lean it has already fallen, and the outputs only fight the ground (145153_0, on its back); design choice.
 LIFT_LEAN_DEG = 60.0
 # A quad's two motors of one spin direction (a diagonal) at Q_M_SPIN_MAX/MOT_SPIN_MAX less DIAGONAL_SLACK, both others at most
@@ -877,8 +882,8 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
     )
 
 
-def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
-    """QuadPlane: one lift motor held at its maximum in a VTOL mode while the others have plenty left."""
+def _lift_outputs(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, int]] | None:
+    """(times, output share per lift motor, slow and level in a VTOL mode?, {channel: motor number}) of a QuadPlane."""
     params = log.params
     low, high = params.get("Q_M_PWM_MIN", 0.0), params.get("Q_M_PWM_MAX", 0.0)
     if not params.get("Q_ENABLE") or not high > low > 0:
@@ -905,11 +910,64 @@ def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
     if ta.size:
         roll, pitch = (np.interp(t, ta, np.radians(a)) for a in angles)
         vtol = vtol & (np.cos(roll) * np.cos(pitch) >= np.cos(np.radians(LIFT_LEAN_DEG)))
-    level = (np.array(pwm) - low) / (high - low)
-    top = params.get("Q_M_SPIN_MAX", 0.95) - LIFT_MAX_SLACK
+    # k_motor1 = 33, k_motor9 = 82
+    numbers = {c: f - 32 if f < 82 else f - 73 for c, f in motors.items()}
+    return t, (np.array(pwm) - low) / (high - low), armed & vtol, numbers
+
+
+def _lift_headroom_finding(log: FlightLog) -> Finding | None:
+    """QuadPlane: a lift motor at its maximum for much of a steady hover."""
+    lift = _lift_outputs(log)
+    if lift is None or not log.has("QTUN"):
+        return None
+    t, level, vtol, motors = lift
+    tq, climb = log.series("QTUN", "CRt")
+    flying = log.flying_mask(t)
+    if flying is None or not tq.size:
+        return None
+    steady = flying & vtol & (np.abs(np.interp(t, tq, climb)) < 0.5) & (level.mean(axis=0) > LIFT_TURNING)
+    if np.count_nonzero(steady) < HOVER_MIN_SAMPLES:
+        return None
+    share = (level[:, steady] >= log.params.get("Q_M_SPIN_MAX", 0.95) - LIFT_MAX_SLACK).mean(axis=1)
+    i = int(np.argmax(share))
+    if share[i] <= SATURATION_WARN_FRACTION:
+        return None
+    others = float(np.delete(level, i, 0)[:, steady].mean())
+    channel, number = list(motors.items())[i]
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        f"No thrust headroom in the hover: lift motor {number} at its maximum {share[i] * 100:.0f}% of the time",
+        f"While the QuadPlane hovered (a VTOL mode, under {QHOVER_MAX_SPEED_MS:.0f} m/s over the ground, not climbing or "
+        f"sinking) lift motor {number} (output {channel}) was at its maximum {share[i] * 100:.0f}% of the time and the other "
+        f"lift motors averaged {others * 100:.0f}% of their range (RCOU). A motor at its maximum cannot answer a gust, a yaw "
+        "command or a climb, so that corner drops or the height is lost. The aircraft is too heavy for its lift motors, or it "
+        "is out of balance and this corner carries more than its share, or this motor gives less than the others.",
+        recommendation=f"Weigh the aircraft on its lift motors and move the balance away from motor {number}. If the others "
+        "also run above 60%, reduce the weight or fit more lift (props, motors, battery cell count). Check that motor's "
+        "propeller, ESC and supply wires.",
+        time_start_s=float(t[steady][0]),
+        time_end_s=float(t[steady][-1]),
+        message_types=["RCOU", "QTUN"],
+        samples={
+            "motor": float(number),
+            "frac_at_max": round(float(share[i]), 2),
+            "others_level": round(others, 2),
+            "threshold": SATURATION_WARN_FRACTION,
+        },
+    )
+
+
+def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
+    """QuadPlane: one lift motor held at its maximum in a VTOL mode while the others have plenty left."""
+    lift = _lift_outputs(log)
+    if lift is None:
+        return None
+    t, level, vtol, motors = lift
+    top = log.params.get("Q_M_SPIN_MAX", 0.95) - LIFT_MAX_SLACK
     worst: tuple[float, float, float, int] | None = None
     for i in range(len(motors)):
-        alone = armed & vtol & (level[i] >= top) & (np.delete(level, i, 0).max(axis=0) < LIFT_OTHERS_MAX)
+        alone = vtol & (level[i] >= top) & (np.delete(level, i, 0).max(axis=0) < LIFT_OTHERS_MAX)
         for run in intervals_above(t, alone.astype(float), 0.5):
             a, b = run.start_s, run.end_s
             if b - a >= LIFT_ALONE_S and (worst is None or b - a > worst[1] - worst[0]):
@@ -921,9 +979,7 @@ def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
     height = height_over_takeoff(log, np.array([a, b]))
     rise = float(height[1] - height[0]) if height is not None else 0.0
     climbed = rise >= QHOVER_MIN_HEIGHT_M
-    channel = list(motors)[i]
-    function = motors[channel]
-    number = function - 32 if function < 82 else function - 73  # k_motor1 = 33, k_motor9 = 82
+    channel, number = list(motors.items())[i]
     return make_finding(
         "motors",
         Severity.WARN if climbed else Severity.CRITICAL,

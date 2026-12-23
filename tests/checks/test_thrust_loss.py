@@ -850,3 +850,64 @@ def test_two_spin_directions_that_take_turns_at_the_limit_are_not_called_a_stead
     )
     assert spin_pairs_at_limit(log, [1.5]) == [(3, 4)]
     assert spin_pairs_at_limit(log, [1.5, 3.5]) == [(3, 4), (1, 2)]
+
+
+def _dropped_corner(
+    *, lean=1.0, asked=0.0, peak=1950.0, all_rise=False, back=True, mode=5, alt=10.0, other_corner_too=False
+):
+    """Quad X at 10 Hz: at 12.0 s the corner of motor 2 (rear left) falls 33 deg and the craft is level again at 13.2 s."""
+    n, at = 200, 120
+    fall = [lean * x for x in (12.0, 24.0, 33.0, 32.0, 28.0, 20.0, 14.0, 10.0, 7.0, 5.5)]
+    tilt, wish = np.zeros(n), np.zeros(n)
+    tilt[at : at + 10] = fall
+    if not back:
+        tilt[at + 10 :] = 33.0
+    wish[at - 2 : at + 10] = asked
+    side = np.ones(n)
+    out = {c: np.full(n, 1500.0) for c in ("C1", "C2", "C3", "C4")}
+    out["C2"][at : at + 5] = peak
+    if all_rise:
+        for c in ("C1", "C3", "C4"):
+            out[c][at : at + 5] = 1930.0
+    if other_corner_too:  # the opposite corner, front left, six seconds later
+        tilt[at + 60 : at + 70], side[at + 60 : at + 70] = fall, -1.0
+        out["C3"][at + 60 : at + 65] = peak
+    r = 0.7071
+    messages = {
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "ATT": build_series(
+            0.0, 10.0, DesRoll=list(-r * wish), Roll=list(-r * tilt), DesPitch=list(r * wish), Pitch=list(r * side * tilt)
+        ),
+        "RCOU": build_series(0.0, 10.0, **{c: list(v) for c, v in out.items()}),
+        "CTUN": build_series(0.0, 10.0, ThO=[0.4] * n),
+        "BARO": build_series(0.0, 10.0, Alt=[0.0] * 5 + [alt] * (n - 5)),
+    }  # fmt: skip
+    params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+    return ThrustLossCheck().run(make_flight_log(messages, params=params, vehicle_kind="copter"))
+
+
+def test_a_corner_that_drops_and_comes_back_names_its_motor_as_a_warning():
+    # Forum log 100508_0: 33 deg toward motor 2 with that motor at its maximum, back in 1.2 s.
+    (f,) = _dropped_corner()
+    assert (f.severity, f.title) == (
+        Severity.WARN,
+        "The corner of motor 2 dropped for a moment and came back",
+    )
+    assert f.evidence.samples["peak_err_deg"] == 33.0 and "One hard gust" in f.explanation
+
+
+def test_a_lean_with_another_reason_is_no_dropped_corner():
+    assert not _dropped_corner(
+        peak=1880.0
+    )  # 137474_0, 97877_1: not at its maximum, and the label names another motor
+    assert not _dropped_corner(all_rise=True)  # every motor pushed: a climb or a gust
+    assert not _dropped_corner(asked=-10.0)  # the target jumped to the other side, the craft only lags
+    assert not _dropped_corner(lean=0.7)  # 72610_0: 22 deg in a windy descent
+    assert not _dropped_corner(mode=15)  # AutoTune twitches the craft itself
+    assert not _dropped_corner(alt=0.3)  # a leg that catches the ground
+    assert not _dropped_corner(other_corner_too=True)  # two corners in turn
+
+
+def test_a_corner_that_never_comes_back_is_left_to_the_loss_of_attitude():
+    assert not any("came back" in f.title for f in _dropped_corner(back=False))

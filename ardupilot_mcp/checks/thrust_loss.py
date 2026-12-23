@@ -147,6 +147,15 @@ UNANSWERED_ASKED_DEG = (
 )
 # The rates of the first UNANSWERED_LAG_S belong to what came before the correction.
 UNANSWERED_LAG_S = 0.1
+# A corner that drops and comes back: a motor or ESC that cuts out for a moment (a broken wire in its sleeve, a desync) lets
+# its side fall until it pulls again. Design choice: a craft that held its target (tilt error under DROP_CALM_DEG) went more
+# than CRASH_CHECK_ANGLE_DEVIATION_DEG past it, straight at one motor (DROP_COS), and not because the target moved away
+# (DROP_ASKED_DEG at most); that motor went to its maximum and rose DROP_LEAD more than any other, and the craft was back on
+# its target within DROP_BACK_S. Of the forum copters three do: 105190_1 at the motor its label names, 100508_0 on a label
+# without a number and 132566_0 at motor 2 where the forum suspected motor 1. The next is 72610_0, 22 deg in a windy descent.
+# A hard gust can do the same once, so this is WARN.
+DROP_CALM_DEG, DROP_ASKED_DEG, DROP_COS, DROP_LEAD, DROP_BACK_S = 5.0, 3.0, 0.85, 0.1, 3.0
+DROP_START_DEG, DROP_BEFORE_S = 10.0, (1.2, 0.4)
 # What clears the motor of a falling corner (not_that_motor). Design choices: a craft that came down by LANDING_DROP_M
 # in LANDING_S (Copter's LAND_SPEED makes 2.5 m of it) to under CORNER_HEIGHT_M is landing: 42527_0, 134912_0 and
 # 138968_0 lost a motor that low, in a hover. One within LEVEL_ERR_DEG of its demand from LEVEL_FROM_S to LEVEL_TO_S later has recovered.
@@ -679,7 +688,7 @@ class ThrustLossCheck(Check):
     description = (
         "Firmware thrust-loss detection (message, ERR, MOTB thrust boost) and the same signature in the "
         "motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle, or "
-        "the same outputs on a controlled vehicle that then tips toward that motor outside the firmware's gates."
+        "the same outputs on a controlled vehicle that then tips toward that motor outside the firmware's gates. Also a corner that drops with its motor at maximum and comes back."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -729,7 +738,11 @@ class ThrustLossCheck(Check):
             lost = [e for e in lost if _hovering(log, e["run_start"])]
         if not lost:
             return self._fallen_corner_findings(log) or (
-                [] if plane else self._yaw_spin_findings(log) or self._carried_motor_findings(log)
+                []
+                if plane
+                else self._yaw_spin_findings(log)
+                or self._carried_motor_findings(log)
+                or self._dropped_corner_findings(log)
             )
         return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
 
@@ -863,6 +876,103 @@ class ThrustLossCheck(Check):
                     **s,
                     "motor": s["corner_motor"],
                     "peak_err_deg": round(peak, 1),
+                },
+            )
+        ]
+
+    def _dropped_corner_findings(self, log: FlightLog) -> list[Finding]:
+        """Copter: a corner fell with its motor at maximum, and the craft caught itself."""
+        from .attitude import COPTER_AUTOTUNE, CORNER_FLYING_S, height_over_takeoff, oscillation_note
+
+        geo = frame_geometry(log)
+        if geo is None or not log.has_all("RCOU", "ATT"):
+            return []
+        chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+        if not set(chans) <= set(log.fields("RCOU")):
+            return []
+        t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+        flying = log.flying_mask(t)
+        if flying is None:
+            return []
+        flying = flying & ~log.mode_mask(t, {COPTER_AUTOTUNE})
+        err, asked = np.vstack([wrap_180(r - dr), p - dp]), np.vstack([dr, dp])
+        size = np.hypot(*err)
+        to, pwm = log.series_many("RCOU", chans)
+        low, high = pwm_range(log)
+        out = np.vstack(
+            [(on_motor_range(log, c, v) - low) / (high - low) for c, v in zip(chans, pwm, strict=True)]
+        )
+        spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
+        drops: list[tuple[int, float, float, float, float, float]] = []
+        for i in np.flatnonzero((size[1:] >= DROP_START_DEG) & (size[:-1] < DROP_START_DEG)) + 1:
+            t0 = float(t[i])
+            calm = (t >= t0 - DROP_BEFORE_S[0]) & (t < t0 - DROP_BEFORE_S[1])
+            flown = (t >= t0 - CORNER_FLYING_S) & (t <= t0)
+            back = np.flatnonzero((t > t0) & (t <= t0 + DROP_BACK_S) & (size < DROP_CALM_DEG))
+            if (
+                t[0] > t0 - CORNER_FLYING_S
+                or not calm.any()
+                or not flying[flown].all()
+                or size[calm].max() >= DROP_CALM_DEG
+                or not back.size
+                or not flying[back[0]]
+            ):
+                continue
+            level = float(t[back[0]])
+            peak = float(size[i : back[0]].max())
+            fall = err[:, i] / size[i]
+            away = [-float(np.dot(fall, g)) / max(float(np.hypot(*g)), 1e-6) for g in geo]
+            k = int(np.argmax(away))
+            before, during = (
+                (to >= t0 - DROP_BEFORE_S[0]) & (to < t0 - DROP_BEFORE_S[1]),
+                (to >= t0 - 0.3) & (to <= level),
+            )
+            height = height_over_takeoff(log, np.array([t0]))
+            if (
+                peak <= CRASH_CHECK_ANGLE_DEVIATION_DEG
+                or away[k] < DROP_COS
+                or float(fall @ (np.median(asked[:, calm], axis=1) - asked[:, i])) > DROP_ASKED_DEG
+                or not before.any()
+                or not during.any()
+                or (height is not None and height[0] < CORNER_HEIGHT_M)
+                or oscillation_note(log, t0) is not None
+            ):
+                continue
+            was = np.median(out[:, before], axis=1)
+            rise = out[:, during].max(axis=1) - was
+            rest = [j for j in range(len(geo)) if j not in same_side(geo, k)]
+            if (
+                out[k, during].max() >= spin_max - SATURATED_MARGIN
+                and rise[k] - max(rise[j] for j in rest) >= DROP_LEAD
+            ):
+                drops.append((k, t0, level, peak, float(was[k]), float(out[k, during].max())))
+        if not drops or len({d[0] for d in drops}) != 1:
+            return []  # two corners in turn is no one motor
+        k, t0, level, peak, was_k, top = max(drops, key=lambda d: d[3])
+        name = same_side_txt(geo, k)
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"The corner of motor {name} dropped for a moment and came back",
+                f"At t={t0:.1f}s the craft, which had held its target attitude, fell toward motor {name}, up to {peak:.0f} deg "
+                f"off that target, while that motor went from {was_k * 100:.0f}% to {top * 100:.0f}% output, its maximum and more than "
+                f"any other motor rose; {level - t0:.1f} s later it was back on its target (ATT, RCOU)."
+                + (f" It happened {len(drops)} times, always at this corner." if len(drops) > 1 else "")
+                + " A motor or ESC that cuts out for a moment does this, and the next cut may not end in time. One hard gust or "
+                "a hit from below on the far side looks the same.",
+                recommendation=f"Before the next flight check motor {name}: pull on its wires and connectors, look for a broken "
+                "strand inside the sleeve and a dry solder joint, turn the bearing by hand, and compare its ESC's temperature "
+                "with the others after a hover.",
+                time_start_s=t0,
+                time_end_s=level,
+                message_types=["ATT", "RCOU"],
+                samples={
+                    "motor": float(k + 1),
+                    "peak_err_deg": round(peak, 1),
+                    "output_before": round(was_k, 2),
+                    "output_peak": round(top, 2),
+                    "times": float(len(drops)),
                 },
             )
         ]
