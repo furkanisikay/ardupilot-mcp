@@ -1629,6 +1629,15 @@ def test_a_yaw_oscillation_needs_more_output_than_a_roll_oscillation():
     assert found(0.05) == ["Uncommanded yaw oscillation"] and found(0.021) == []
 
 
+def test_an_oscillation_in_a_short_hop_is_found_when_the_output_swings_hard():
+    # QuadPlane 95644_1: 13 s of hover, 15 deg/s of roll with 30% of the output. Fixed windows of 5 s hold only two of them.
+    (f,) = _tone_log(seconds=20, on=(6.0, 14.0), out=0.3)
+    assert f.title == "Uncommanded roll oscillation" and "For about 1" in f.explanation
+    assert _tone_log(seconds=20, on=(6.0, 14.0), out=0.05) == []  # a gust may do that
+    assert _tone_log(seconds=20, on=(3.0, 7.0), out=0.3) == []  # four seconds: a landing leg that rocks
+    assert _tone_log(seconds=60, on=(6.0, 14.0), out=0.3) == []  # a long flight is judged as before
+
+
 def test_a_slow_oscillation_lowers_the_angle_gain_and_not_the_rate_p():
     # Simulated loops: an oscillation under 1.2 Hz for each 1/s of angle P grows when the rate P is halved.
     def advice(hz, full=False, **more):

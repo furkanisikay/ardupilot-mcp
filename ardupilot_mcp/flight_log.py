@@ -98,6 +98,7 @@ CENTIDEGREE_RATIO = 10.0
 #: ArduCopter/Log.pde of ArduCopter-3.2.1 and Copter-3.3). Its RATE outputs are not shares either: roll and pitch reach
 #: +/-5000 and yaw +/-4500 (AC_ATTITUDE_RATE_RP/YAW_CONTROLLER_OUT_MAX, AC_AttitudeControl.h), the throttle 1000.
 OLD_OUTPUT_FIELD = re.compile(r"Ch(?:an)?(\d+)")
+#: Plane's CTUN.As was called Aspd up to 4.0 (ArduPlane/Log.cpp).
 OLD_CTUN_THROTTLE = {"ThrIn": "ThI", "ThrOut": "ThO"}
 OLD_RATE_FULL = {"ROut": 5000.0, "POut": 5000.0, "YOut": 4500.0, "AOut": 1000.0}
 #: A share of full output passes 1 by a little when its terms add up; design choice, far from both scales.
@@ -274,7 +275,7 @@ class FlightLog:
         #: Base names whose instances were folded in from pre-4.1 per-instance messages.
         self.merged_legacy: dict[str, list[str]] = self._merge_legacy_instances()
         self._scale_centidegree_rates()
-        self._modernise_old_copter_fields()
+        self._modernise_old_fields()
         self._rebase_times()
 
     # -- construction helpers ------------------------------------------------
@@ -346,8 +347,8 @@ class FlightLog:
             if k in rate.cols and rate.cols[k].dtype != object:
                 rate.scale(k, 1.0 / 100.0)
 
-    def _modernise_old_copter_fields(self) -> None:
-        """Give the outputs and throttle of a Copter 3.3 or older log their later names and 0-1 scale."""
+    def _modernise_old_fields(self) -> None:
+        """Give the outputs and throttle of a Copter 3.3 or older log, and Plane's airspeed before 4.1, their later names."""
         for name in ("RCOU", "RCIN"):
             table = self._tables.get(name)
             if table is not None and "C1" not in table.cols:
@@ -357,6 +358,8 @@ class FlightLog:
             for old in OLD_CTUN_THROTTLE:
                 ctun.scale(old, 1.0 / 1000.0)
             ctun.rename(OLD_CTUN_THROTTLE)
+        if ctun is not None and "Aspd" in ctun.cols and "As" not in ctun.cols:
+            ctun.rename({"Aspd": "As"})
         if rate is not None and set(OLD_RATE_FULL) <= set(rate.cols):
             peak = max(float(np.nanmax(np.abs(rate.cols[k]), initial=0.0)) for k in ("ROut", "POut", "YOut"))
             # One damaged record does not make a log an old one.

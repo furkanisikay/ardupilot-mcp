@@ -7,6 +7,7 @@ import pytest
 
 from ardupilot_mcp.checks.calibration import (
     LARGE_OFFSET_MGAUSS,
+    NOSE_FALLS_TITLE,
     NOSE_RISES_TITLE,
     ROLLS_AGAINST_TITLE,
     RUDDER_REVERSED_TITLE,
@@ -568,7 +569,95 @@ def test_a_nose_the_elevator_slows_or_the_lift_motors_move_is_not_a_reversed_ele
     assert _transition(22) == []  # the rate does not grow
     assert _transition(120, elevator=4500) == []  # the elevator asks for it
     assert _transition(120, lift=0.6) == []  # the lift motors run: a failed motor does this (100406_0)
-    assert _transition(120, quad=0) == []
+
+
+def test_a_plane_without_lift_motors_can_be_tail_heavy_too():
+    [f] = _transition(
+        120, quad=0
+    )  # 89643_0: centre of gravity too far back, the elevator held down for minutes
+    assert "QTUN" not in f.evidence.message_types and "QHOVER" not in (f.recommendation or "")
+    assert "hover" not in f.explanation
+    assert _transition(22, quad=0) == [] and _transition(120, quad=0, elevator=4500) == []
+
+
+# -- a nose that falls against the elevator ------------------------------------------
+
+
+def _dive(*, elevator=4500, speed=30.0, rate=-20.0, demand=10.0, lift=None, wind=-1.0, mode=5):
+    """A plane that flies level for 10 s, then drops its nose for 1.5 s at ``rate`` deg/s with the elevator up."""
+    n, k = 600, 75
+    q = np.concatenate([np.zeros(500), np.full(k, rate), np.zeros(n - 500 - k)])
+    zero = np.zeros(n)
+    msgs = {
+        "AETR": build_series(0.0, 50.0, Ail=zero, Elev=np.where(q != 0, elevator, 0), Rudd=zero),
+        "IMU": build_series(0.0, 50.0, GyrX=zero, GyrY=np.radians(q), GyrZ=zero),
+        "ATT": build_series(
+            0.0, 50.0, Roll=zero, DesRoll=zero, Pitch=np.cumsum(q) / 50, DesPitch=zero + demand
+        ),
+        "GPS": build_series(0.0, 50.0, Spd=[speed] * n, GCrs=zero),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+    }
+    if wind is not None:
+        msgs["XKF2"] = build_series(0.0, 50.0, VWN=[wind] * n, VWE=zero)
+    if lift is not None:
+        msgs["QTUN"] = build_series(0.0, 50.0, ThO=[lift] * n)
+    log = make_flight_log(msgs, params={"AIRSPEED_MIN": 12.0}, vehicle_kind="plane")
+    return [f for f in CalibrationCheck().run(log) if f.title == NOSE_FALLS_TITLE]
+
+
+def test_a_nose_that_falls_against_the_elevator_far_above_the_stall_is_critical():
+    [f] = _dive()  # 120353_0: 31 m/s, the elevator fully up, -19 to -57 deg
+    assert f.severity == Severity.CRITICAL and "far too fast for a stall" in f.explanation
+    [f] = _dive(wind=None)
+    assert f.severity == Severity.WARN and "tailwind" in f.explanation
+
+
+def test_a_stall_or_a_nose_that_was_told_to_drop_is_no_elevator_fault():
+    assert _dive(speed=15.0) == []  # 106039_0, 73868_0: at the edge of the stall
+    assert _dive(elevator=-4500) == []  # the elevator asks for it
+    assert _dive(demand=-40.0) == []  # so does the pitch target
+    assert _dive(rate=-6.0) == []  # 135787_0: a few degrees in a gust
+    assert _dive(lift=0.4) == [] and _dive(mode=0) == []
+
+
+# -- the airspeed sensor against GPS -------------------------------------------------
+
+
+def _circles(factor=1.0, *, wind=(4.0, -3.0), seconds=240, turning=True, density=1.0, **params):
+    """A plane that circles at 18 m/s in a steady wind, with a sensor that reads ``factor`` times its speed."""
+    n = seconds * 5
+    yaw = np.arange(n) * (0.06 if turning else 0.0)
+    north, east = 18 * np.cos(yaw) + wind[0], 18 * np.sin(yaw) + wind[1]
+    zero = np.zeros(n)
+    msgs = {
+        "ARSP": build_series(0.0, 5.0, Airspeed=np.full(n, 18.0 * factor / density)),
+        "CTUN": build_series(0.0, 5.0, E2T=np.full(n, density)),
+        "GPS": build_series(
+            0.0, 5.0, Spd=np.hypot(north, east), GCrs=np.degrees(np.arctan2(east, north)) % 360
+        ),
+        "ATT": build_series(0.0, 5.0, Roll=zero, DesRoll=zero, Pitch=zero, Yaw=np.degrees(yaw) % 360),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "STAT": build_series(0.0, 1.0, isFlying=[1] * seconds, Armed=[1] * seconds),
+    }
+    log = make_flight_log(msgs, params={"ARSPD_RATIO": 2.0, **params}, vehicle_kind="plane")
+    return [f for f in CalibrationCheck().run(log) if f.title.startswith("Airspeed sensor")]
+
+
+def test_an_airspeed_sensor_off_by_a_constant_factor_is_a_warning():
+    [f] = _circles(0.85)  # 120562_0
+    assert f.severity == Severity.WARN and f.title == "Airspeed sensor 1 reads about 15% too low"
+    assert "asks for about 2.77" in (f.recommendation or "") and "did not use this sensor" in f.explanation
+    [f] = _circles(1.25, ARSPD_USE=1.0)  # 139620_0
+    assert f.title.endswith("25% too high") and "flew by this reading" in f.explanation
+
+
+def test_wind_height_or_a_flight_one_way_say_nothing_about_the_airspeed_sensor():
+    assert _circles(1.0, wind=(9.0, 6.0)) == []
+    assert _circles(1.0, density=1.15) == []  # thin air: the indicated airspeed is lower by right
+    assert _circles(0.95) == []
+    assert _circles(0.8, turning=False) == []  # a headwind would look the same
+    assert _circles(0.8, seconds=100) == []
 
 
 def test_a_trim_at_the_end_of_the_stick_travel_is_a_warning():
@@ -630,6 +719,7 @@ def _runaway(
     *,
     aileron=4500,
     speed=15.0,
+    scaler=None,
     bank=-20.0,
     lift=None,
     wind=-1.0,
@@ -651,6 +741,9 @@ def _runaway(
         "GPS": build_series(0.0, 50.0, Spd=[speed] * n, GCrs=zero),
         "EV": [{"TimeUS": 0, "Id": 10}],
     }
+    if scaler is not None:
+        for r in msgs["AETR"]:
+            r["SS"] = scaler
     if recovers:
         for k, r in enumerate(msgs["ATT"][560:]):
             r["Roll"] = min(r["Roll"] + 4.0 * k, 0.0)
@@ -677,6 +770,16 @@ def test_a_roll_that_grows_with_the_ailerons_held_against_it_is_critical():
     assert f.severity == Severity.CRITICAL and "AIRSPEED_MIN is 12 m/s" in f.explanation
     assert f.evidence.samples["roll_rate_end_dps"] > f.evidence.samples["roll_rate_start_dps"] + 20
     assert len(_runaway(110, lift=0.0)) == 1
+
+
+def test_small_ailerons_at_speed_are_all_the_autopilot_may_give():
+    [f] = _runaway(110, aileron=1500, speed=35.0, scaler=0.36)  # 122950_0: 30% of the travel at 37 m/s
+    assert "of what the speed scaler, AETR.SS 0.36, leaves them" in f.explanation
+    assert _runaway(110, aileron=1500, scaler=1.0) == []
+    assert _runaway(110, aileron=1500) == []  # no scaler logged
+    # 122289_0, 123223_0: at a scaler of 0.1 the first tenth is all they may give, before the roll has grown.
+    assert len(_runaway(110, scaler=0.1)) == 1
+    assert _runaway(22, aileron=1500, speed=35.0, scaler=0.36) == []
 
 
 def test_a_roll_the_ailerons_slow_or_ask_for_or_a_slow_plane_is_no_runaway():
