@@ -95,3 +95,10 @@ def test_sources_name_code_without_line_numbers():
 
     stale = re.findall(r"` · line \d", _read("docs/SOURCES.md"))
     assert not stale, f"{len(stale)} SOURCES.md rows cite a line number instead of a name"
+
+
+def test_the_checks_run_in_the_listed_order_whatever_imports_what():
+    """Of two findings that sort alike the earlier check's comes first, so an import must not move a check (116994_0)."""
+    from ardupilot_mcp import checks
+
+    assert [c.id for c in checks.get_checks()] == checks._CHECK_MODULES

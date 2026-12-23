@@ -115,6 +115,14 @@ def get_check(check_id: str) -> Check | None:
     return _REGISTRY.get(check_id)
 
 
+def order_registry(ids: list[str]) -> None:
+    """Put the registered checks in the order of ``ids``; any other check stays behind them."""
+    rank = {check_id: i for i, check_id in enumerate(ids)}
+    checks = sorted(_REGISTRY.items(), key=lambda item: rank.get(item[0], len(ids)))
+    _REGISTRY.clear()
+    _REGISTRY.update(checks)
+
+
 def clear_registry() -> None:
     """Test-only: empty the registry."""
     _REGISTRY.clear()

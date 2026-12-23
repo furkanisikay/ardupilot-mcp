@@ -46,6 +46,7 @@ from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import low_battery_failsafe, vtol_climbed
 from .rcin import continued_auto, radio_failsafe_on_ground, radio_failsafe_recovered
+from .thrust_loss import H_RSC_RUNUP_DEFAULT_S
 from .util import make_finding
 from .vibration import trigger_note
 
@@ -203,8 +204,6 @@ class EventsCheck(Check):
 
     def _inflight_interlock(self, log: FlightLog) -> list[Finding]:
         """The motor interlock switched off in the air: a helicopter's rotor (or a copter's motors) loses its drive."""
-        from .thrust_loss import H_RSC_RUNUP_DEFAULT_S  # imported late: the import order sets the check order
-
         stops = [(a, b) for a, b in log.interlock_stops() if _airborne_at(log, a)]
         if not stops:
             return []

@@ -57,6 +57,7 @@ from .ekf import (
     gps_position_step,
 )
 from .rcin import FLEW_ON_S, flew_on_after
+from .sensors import GPS_MODES
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
 
 # LogErrorSubsystem: a radio, battery or ground station failsafe and a refused flight mode (AP_Logger.h).
@@ -834,8 +835,6 @@ class GpsCheck(Check):
         achieved = np.flatnonzero(status >= FIX_3D)
         if achieved.size == 0:
             # Never reached a 3D fix at all.
-            from .sensors import GPS_MODES  # local: the import order is the order of the checks
-
             worst = safe_max(status) or 0.0
             # A copter flight in none of the modes that need a position does not use the GPS.
             needs_gps = {num for num, name in COPTER_MODES.items() if name in GPS_MODES}
