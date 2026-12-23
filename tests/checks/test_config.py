@@ -329,3 +329,43 @@ def test_arming_skipchk_is_the_inverse_of_arming_check():
         assert f.evidence.samples == {"ARMING_SKIPCHK": value} and "ARMING_CHECK" not in f.explanation
     assert _run({"ARMING_SKIPCHK": 0}) == []
     assert _run({"ARMING_SKIPCHK": 1081856}) == []
+
+
+# -- settings the arming checks refuse -----------------------------------------
+
+
+def test_one_function_on_two_switches():
+    # Forum 144295_0: RC6_OPTION and RC10_OPTION are both ArmDisarm.
+    pair = {"RC6_OPTION": 153, "RC10_OPTION": 153, "RC7_OPTION": 9, "RC8_OPTION": 0, "RC9_OPTION": 0}
+    (f,) = _run(pair)
+    assert f.severity == Severity.INFO and "RC6_OPTION and RC10_OPTION 153 (ArmDisarm)" in f.title
+    assert _run({**pair, "RC10_OPTION": 154}) == []
+    # On the flight mode channel the conflict has its own finding, which names the twin.
+    assert not any("One switch function" in x.title for x in _run({**pair, "FLTMODE_CH": 6}))
+
+
+def test_throttle_failsafe_level_at_the_lowest_stick():
+    level = {"FS_THR_ENABLE": 1, "FS_THR_VALUE": 975, "RC3_MIN": 982}
+    (f,) = _run(level)
+    assert (
+        f.severity == Severity.INFO
+        and "lowering the stick" in f.explanation
+        and "at most 10 us above" in f.explanation
+    )
+    assert "below it" in _run({**level, "RC3_MIN": 960})[0].explanation
+    assert "lost link can go unseen" in _run({**level, "FS_THR_VALUE": 905, "RC3_MIN": 1100})[0].explanation
+    assert _run({**level, "RC3_MIN": 986}) == []
+    assert not any("level" in x.title for x in _run({**level, "FS_THR_ENABLE": 0}))
+    assert _run(level, "plane") == []  # THR_FAILSAFE and THR_FS_VALUE there
+    assert _run({**level, "RCMAP_THROTTLE": 1, "RC1_MIN": 1100}) == []
+    assert _run({**level, "RC3_REVERSED": 1}) == []
+
+
+def test_quadplane_assistance_left_at_its_default():
+    quad = {"Q_ENABLE": 1, "Q_ASSIST_SPEED": 0}
+    (f,) = _run(quad, "plane")
+    assert f.severity == Severity.INFO and "Q_ASSIST_SPEED is 0" in f.title
+    assert _run({**quad, "Q_ASSIST_SPEED": -1}, "plane") == []  # left out on purpose
+    assert _run({**quad, "Q_TAILSIT_ENABLE": 1}, "plane") == []
+    assert _run({**quad, "Q_FRAME_CLASS": 10}, "plane") == []
+    assert _run({"Q_ENABLE": 0, "Q_ASSIST_SPEED": 0}, "plane") == []

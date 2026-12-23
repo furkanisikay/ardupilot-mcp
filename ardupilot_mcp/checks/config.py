@@ -95,6 +95,15 @@ MODE_CHANNEL_PARAMS = ("FLTMODE_CH", "MODE_CH")  # Copter and Plane; Rover
 # RC_Channel::read_6pos_switch: the upper ends of the first five of the six mode positions.
 MODE_SWITCH_PWM = (1231.0, 1361.0, 1491.0, 1621.0, 1750.0)
 MODE_CHANNEL_TITLE = "Flight mode channel shared with another switch function"
+# Settings the firmware's own arming checks refuse:
+# AP_Arming::rc_arm_checks ("Duplicate Aux Switch Options"), AP_Arming_Copter::parameter_checks ("Check FS_THR_VALUE") and
+# AP_Arming_Plane::quadplane_checks ("Q_ASSIST_SPEED is not set", tailsitters excepted), read in Copter-4.6.3.
+RC_CHANNELS = 16  # NUM_RC_CHANNELS
+FS_THR_MARGIN_US = 10  # RCn_MIN of the throttle channel must be more than this above FS_THR_VALUE
+FS_THR_LOWEST_US = (
+    910  # under it, FS_THR_VALUE is too close to the 900 us a PPM encoder sends for a lost signal
+)
+Q_FRAME_TAILSITTER = 10  # AP_Motors::MOTOR_FRAME_TAILSITTER
 RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
 
 
@@ -158,7 +167,7 @@ class ConfigSafetyCheck(Check):
     requires: set[str] = set()  # reads params; always runs, guards each param inside run()
     description = (
         "Risky safety configuration in parameters (ARMING_CHECK or ARMING_SKIPCHK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
-        "switch on a stick channel, a switch function on the flight mode channel, an arm/disarm switch that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low)."
+        "switch on a stick channel, a switch function on the flight mode channel, one function on two switches, a throttle failsafe level at the lowest stick, a QuadPlane without Q_ASSIST_SPEED, an arm/disarm switch that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low)."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -168,6 +177,9 @@ class ConfigSafetyCheck(Check):
         findings.extend(self._fs_thr_enable(log))
         findings.extend(self._stick_arm_switch(log))
         findings.extend(self._shared_mode_channel(log))
+        findings.extend(self._duplicate_switches(log))
+        findings.extend(self._throttle_failsafe_level(log))
+        findings.extend(self._assist_not_set(log))
         findings.extend(self._disarm_as_rc_returned(log))
         findings.extend(self._reversed_flap_input(log))
         findings.extend(self._low_return(log))
@@ -419,6 +431,94 @@ class ConfigSafetyCheck(Check):
                 "switch. Keep the arming checks on: from 4.1 the firmware refuses to arm with this conflict.",
                 message_types=["PARM"] + (["RCIN", "MODE"] if stuck else []),
                 samples={"channel": ch, "option": option, "mode_switch_moves": moves},
+            )
+        ]
+
+    def _duplicate_switches(self, log: FlightLog) -> list[Finding]:
+        """One RCn_OPTION function on two channels. The mode channel's conflict has its own finding, which names both."""
+        mode_channel = int(log.param(*MODE_CHANNEL_PARAMS) or 0)
+        channels: dict[int, list[int]] = {}
+        for c in range(1, RC_CHANNELS + 1):
+            if option := int(log.params.get(f"RC{c}_OPTION", 0) or 0):
+                channels.setdefault(option, []).append(c)
+        label = {k: f for k, (f, _) in DISARMING_AUX.items()} | ARM_DISARM_AUX
+        out = []
+        for option, on in channels.items():
+            if len(on) < 2 or mode_channel in on:
+                continue
+            names = " and ".join(f"RC{c}_OPTION" for c in on)
+            func = f"{option} ({label[option]})" if option in label else f"{option}"
+            out.append(
+                make_finding(
+                    self.id,
+                    Severity.INFO,
+                    f"One switch function on {len(on)} channels ({names} {func})",
+                    f"{names} are all {func}. The firmware acts on whichever of the channels moved last, so one switch can undo "
+                    "what the other was set to. Its arming checks refuse this (Duplicate Aux Switch Options).",
+                    recommendation="Keep the function on one switch and set the other RCn_OPTION to 0.",
+                    message_types=["PARM"],
+                    samples={"option": option, **{f"channel_{i + 1}": c for i, c in enumerate(on)}},
+                )
+            )
+        return out
+
+    def _throttle_failsafe_level(self, log: FlightLog) -> list[Finding]:
+        """FS_THR_VALUE that the throttle stick reaches at its lowest, or that a lost signal does not reach."""
+        p = log.params
+        level = p.get("FS_THR_VALUE")
+        ch = int(p.get("RCMAP_THROTTLE", 3) or 3)
+        lowest = p.get(f"RC{ch}_MIN")
+        if p.get(f"RC{ch}_REVERSED"):
+            return []  # the lowest stick is then RCn_MAX
+        if (
+            log.meta.vehicle_kind not in FS_THR_VEHICLES
+            or not p.get("FS_THR_ENABLE")
+            or level is None
+            or lowest is None
+        ):
+            return []
+        if level >= FS_THR_LOWEST_US and lowest > level + FS_THR_MARGIN_US:
+            return []
+        why = (
+            f"The throttle stick at its lowest gives {lowest:.0f} us, "
+            + (f"at most {FS_THR_MARGIN_US} us above it" if lowest >= level else "below it")
+            + ", so lowering the stick can start the radio failsafe with the link up."
+            if level >= FS_THR_LOWEST_US
+            else f"Under {FS_THR_LOWEST_US} us it is too close to the pulse a receiver sends for a lost signal, so a lost link can go unseen."
+        )
+        return [
+            make_finding(
+                self.id,
+                Severity.INFO,
+                f"Throttle failsafe level set wrong: FS_THR_VALUE is {level:.0f}",
+                f"The radio failsafe starts when the throttle channel falls below FS_THR_VALUE, {level:.0f} us. {why} The firmware "
+                "refuses to arm like this (Check FS_THR_VALUE), so its parameter check was off or the arming was forced.",
+                recommendation="Set the receiver to send no pulses, or a throttle well under the lowest stick, when the link is lost, "
+                "repeat the radio calibration, and put FS_THR_VALUE at least 10 us above the lost-link value and more than "
+                "10 us under the lowest stick.",
+                message_types=["PARM"],
+                samples={"FS_THR_VALUE": level, "throttle_min_us": lowest},
+            )
+        ]
+
+    def _assist_not_set(self, log: FlightLog) -> list[Finding]:
+        """A QuadPlane left without lift motor assistance by the default Q_ASSIST_SPEED, 0 (-1 is a choice)."""
+        p = log.params
+        tailsitter = p.get("Q_TAILSIT_ENABLE", 0) > 0 or p.get("Q_FRAME_CLASS") == Q_FRAME_TAILSITTER
+        if not p.get("Q_ENABLE") or p.get("Q_ASSIST_SPEED") != 0 or tailsitter:
+            return []
+        return [
+            make_finding(
+                self.id,
+                Severity.INFO,
+                "QuadPlane assistance not set: Q_ASSIST_SPEED is 0",
+                "With Q_ASSIST_SPEED 0, its default, the lift motors do not help in the fixed-wing modes once a transition is "
+                "done: not when the plane gets too slow, loses its attitude (Q_ASSIST_ANGLE) or sinks (Q_ASSIST_ALT). "
+                "Current firmware refuses to arm until it is set.",
+                recommendation="Set Q_ASSIST_SPEED about 3 m/s below AIRSPEED_MIN and above the stall speed, or to -1 when the "
+                "assistance is left out on purpose.",
+                message_types=["PARM"],
+                samples={"Q_ASSIST_SPEED": 0.0},
             )
         ]
 

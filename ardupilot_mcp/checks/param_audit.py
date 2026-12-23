@@ -16,6 +16,8 @@ means "disabled" (not a contradiction), so those are not flagged.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
@@ -86,6 +88,14 @@ INITIAL_TUNE_PARAMS = (
 UNTUNED_MIN_PRESENT = 12
 # INS_HNTCH_MODE 1: the notch follows the throttle (HarmonicNotchDynamicMode::UpdateThrottle).
 NOTCH_MODE_THROTTLE = 1
+NOTCH_MODE_ESC = 3
+# INS_HNTCH_OPTS bit 1, a notch on every motor (HarmonicNotchFilterParams::Options::DynamicHarmonic). The bandwidth "should not
+# be half the frequency" then but start at a quarter, "else oscillation and a poorer tune will result" (ArduPilot wiki,
+# Throttle Based and ESC Telemetry Based Harmonic Notch Setup). Only half of FREQ and more is reported.
+NOTCH_OPT_PER_MOTOR = 1 << 1
+# In throttle mode the option does nothing before 4.6 (AP_Vehicle::update_throttle_notch; its release notes: "Harmonic notch
+# supports per-motor throttle-based harmonic notch").
+NOTCH_THROTTLE_PER_MOTOR = (4, 6)
 # Design choice: a throttle notch's REF at this many times MOT_THST_HOVER or more does not follow the
 # motors through ordinary flight. On the real copter logs with a throttle notch REF is 0.7-1.4 times
 # the hover throttle, except forum 139585_0 (1.0 against 0.31), whose helper named the reference.
@@ -260,6 +270,47 @@ def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
                 "measured at hover (see recommend_tuning).",
                 message_types=["PARM"],
                 samples={"reference": round(ref, 3), "hover_throttle": round(hover, 3)},
+            )
+        )
+    return out
+
+
+def _wide_motor_notches(log: FlightLog) -> list[Finding]:
+    """A harmonic notch on every motor with the bandwidth meant for a single one."""
+    p = log.params
+    escs = sum(bool(np.any(log.series("ESC", "RPM", i)[1] > 0)) for i in log.instances("ESC"))
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    throttle_per_motor = m is not None and (int(m[1]), int(m[2])) >= NOTCH_THROTTLE_PER_MOTOR
+    out: list[Finding] = []
+    for pre in ("INS_HNTCH_", "INS_HNTC2_"):
+        freq, width, mode = _p(p, pre + "FREQ"), _p(p, pre + "BW"), _p(p, pre + "MODE")
+        per_motor = int(_p(p, pre + "OPTS") or 0) & NOTCH_OPT_PER_MOTOR
+        follows = (mode == NOTCH_MODE_THROTTLE and throttle_per_motor) or (
+            mode == NOTCH_MODE_ESC and escs > 1
+        )
+        if (
+            not _p(p, pre + "ENABLE")
+            or not _p(p, pre + "REF")
+            or not per_motor
+            or not follows
+            or not freq
+            or not width
+        ):
+            continue
+        if width < freq // 2:  # half of an odd FREQ is entered as a whole number
+            continue
+        out.append(
+            make_finding(
+                "param_audit",
+                Severity.INFO,
+                f"Notch on every motor too wide: {pre}BW is {width:.0f} at {pre}FREQ {freq:.0f}",
+                f"{pre}OPTS puts a notch on each motor, and {pre}BW is half of {pre}FREQ or more, the width for a single notch. Every "
+                "notch delays the gyro signal, a wide one more, so together they take away the margin the rate controller needs: "
+                "the craft can wobble or oscillate on gains that were fine before.",
+                recommendation=f"Set {pre}BW to a quarter of {pre}FREQ ({freq / 4:.0f}) and check the noise and the delay again with a "
+                "post-filter log in the ArduPilot Filter Tool.",
+                message_types=["PARM"],
+                samples={"bandwidth_hz": width, "frequency_hz": freq},
             )
         )
     return out
@@ -496,6 +547,27 @@ def _flybar_gains(p: dict[str, float]) -> list[Finding]:
     ]
 
 
+def _rotor_runup(p: dict[str, float]) -> list[Finding]:
+    """AP_MotorsHeli::arming_checks ("H_RUNUP_TIME too small"): the run-up must outlast the throttle ramp."""
+    runup, ramp = _p(p, "H_RSC_RUNUP_TIME"), _p(p, "H_RSC_RAMP_TIME")
+    if runup is None or ramp is None or runup > ramp:
+        return []
+    return [
+        make_finding(
+            "param_audit",
+            Severity.INFO,
+            f"Rotor run-up time too short: H_RSC_RUNUP_TIME is {runup:.0f} s, H_RSC_RAMP_TIME {ramp:.0f} s",
+            "The firmware takes the rotor for up to speed H_RSC_RUNUP_TIME after the motor interlock goes on, and then lets the "
+            "helicopter lift off. The throttle is still ramping up at that moment, or has only just finished, so the rotor can be too "
+            "slow to hold the helicopter. Current firmware refuses to arm like this.",
+            recommendation="Time the rotor from interlock on to full speed and set H_RSC_RUNUP_TIME to that, at least one second longer "
+            "than H_RSC_RAMP_TIME.",
+            message_types=["PARM"],
+            samples={"runup_s": runup, "ramp_s": ramp},
+        )
+    ]
+
+
 def _collective_angles(log: FlightLog) -> list[Finding]:
     """Helicopter: H_COL_ANG_MIN and H_COL_ANG_MAX are not blade angles, so the lowest collective in flight is wrong (COL_ANG_*)."""
     p = log.params
@@ -579,6 +651,8 @@ class ParamAuditCheck(Check):
                 out.extend(self._rate_gains(log))
         out.extend(self._contradictions(p, multirotor))
         out.extend(_throttle_notch_reference(log) if multirotor else [])
+        if log.meta.vehicle_kind in ("copter", "plane"):
+            out.extend(_wide_motor_notches(log))
         if log.meta.vehicle_kind in ("copter", None):
             out.extend(self._voltage_compensation(log))
         if log.meta.vehicle_kind == "copter":
@@ -595,6 +669,7 @@ class ParamAuditCheck(Check):
             out.extend(_flown_below_airspeed_min(log))
         out.extend(self._dead_integrators(log))
         if log.meta.vehicle_kind == "heli":
+            out.extend(_rotor_runup(p))
             out.extend(self._collective_range(p))
             out.extend(_flybar_gains(p))
             out.extend(_collective_angles(log))
