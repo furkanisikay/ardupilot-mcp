@@ -565,3 +565,36 @@ def test_velocity_rejections_name_a_late_receiver_only_when_it_was_in_use():
 
     assert run(1.0) == ["GPS2 vertical velocity lags its altitude by 0.4 s"]
     assert run(0.1) == []
+
+
+def test_a_stall_explains_the_attitude_loss_and_comes_before_a_compass_rejection():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault, survived_faults_last
+
+    mag = _crit("ekf", "EKF magnetometer variance (SM) (core 0)", 168.8, 180.6)  # forum log 57706_0
+    speed = _crit("ekf", "EKF velocity variance (SV) (core 0)", 168.8, 180.6)
+    stall = _crit("attitude", "Stalled: too slow to stay in the air", 171.4, 176.0)
+    loss = _att(172.4, 176.0)
+    link_attitude_loss_to_running_fault([mag, speed, stall, loss])
+    assert loss.explained_by == [stall.title] and stall.explained_by == []
+    assert survived_faults_last([mag, speed, stall, loss]) == [speed, stall, loss, mag]
+    assert survived_faults_last([mag, loss]) == [mag, loss]
+
+
+def test_a_stall_after_the_forward_motor_stopped_is_its_effect():
+    from ardupilot_mcp.consequences import (
+        downgrade_rejections_after_loss_of_control,
+        link_attitude_loss_to_running_fault,
+    )
+
+    motor = _crit(
+        "esc", "Forward motor lost power while still commanded", 1110.6, 1262.6
+    )  # forum log 99302_0
+    stall = _crit("attitude", "Stalled: too slow to stay in the air", 1153.3, 1156.7)
+    loss = _att(1154.3, 1156.7)
+    link_attitude_loss_to_running_fault([motor, stall, loss])
+    assert stall.severity == Severity.WARN and stall.explained_by == [motor.title]
+    assert loss.severity == Severity.CRITICAL and motor.title in loss.explained_by
+    # A gliding plane is still under control: an EKF rejection meanwhile stands on its own.
+    ekf = _crit("ekf", "EKF velocity variance (SV)", 1200.0, 1210.0)
+    downgrade_rejections_after_loss_of_control([motor, ekf])
+    assert ekf.severity == Severity.CRITICAL

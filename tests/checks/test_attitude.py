@@ -965,3 +965,66 @@ def test_a_quiet_or_short_or_fixed_wing_output_is_not():
     assert _output_log(0.013) == []
     assert _output_log(0.07, seconds=15) == []
     assert _output_log(0.07, vehicle="plane") == []
+
+
+def _stall_log(
+    *, slow=7.0, cruise=14.0, bank=30.0, alt=40.0, mode=5, sensor=True, wind=0.0, qtun=None, params=None
+):
+    """60 s of level flight, 5 s at ``slow`` m/s, then the plane rolls off its target for 3 s (forum log 82892_0)."""
+    n = 680
+    fast, slow_n, lost = 600, 50, 30
+    speed = [cruise] * fast + [slow] * (slow_n + lost)
+    roll = [0.0] * fast + [bank] * slow_n + [110.0] * lost
+    zero, des = [0.0] * n, [0.0] * fast + [bank] * (slow_n + lost)
+    messages = {
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        "ATT": build_series(
+            0.0, 10.0, DesRoll=des, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero
+        ),
+        "BARO": build_series(0.0, 10.0, Alt=[alt] * n),
+        "GPS": build_series(0.0, 10.0, Spd=[v + wind for v in speed], GCrs=zero),
+        "XKF2": build_series(0.0, 10.0, VWN=[wind] * n, VWE=zero),
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    if sensor:
+        messages["ARSP"] = build_series(0.0, 10.0, Airspeed=speed)
+    if qtun is not None:
+        messages["QTUN"] = build_series(0.0, 10.0, ThO=[qtun] * n)
+    return make_flight_log(
+        messages,
+        params={"AIRSPEED_MIN": 9.0, "ARSPD_TYPE": 1.0, "ARSPD_USE": float(sensor), **(params or {})},
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+
+
+def _stalls(log):
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Stalled")]
+
+
+def test_a_plane_lost_below_its_minimum_airspeed_stalled():
+    (f,) = _stalls(_stall_log())
+    assert f.severity == Severity.CRITICAL and "ARSP.Airspeed" in f.explanation
+    assert f.evidence.samples["airspeed_mps"] == 7.0
+    assert f.evidence.samples["slowest_for_bank_mps"] == 9.7  # 9 / sqrt(cos 30)
+
+
+def test_the_stall_speed_grows_with_the_bank():
+    assert _stalls(_stall_log(slow=11.0, bank=55.0))  # 9 / sqrt(cos 55) = 11.9
+    assert not _stalls(_stall_log(slow=11.0, bank=10.0))
+
+
+def test_without_a_sensor_the_stall_is_judged_on_gps_speed_less_wind():
+    (f,) = _stalls(_stall_log(sensor=False, wind=6.0))  # 13 m/s over the ground, 7 through the air
+    assert f.evidence.samples["airspeed_mps"] == 7.0 and "XKF2" in f.explanation
+    assert not _stalls(_stall_log(sensor=False, slow=12.0, wind=-6.0))  # slow over the ground only
+
+
+def test_slow_flight_that_is_not_a_stall():
+    assert not _stalls(_stall_log(slow=14.0))  # lost at cruise speed: something else
+    assert not _stalls(_stall_log(alt=2.0))  # the flare
+    assert not _stalls(_stall_log(mode=18))  # QHOVER
+    assert not _stalls(_stall_log(mode=10, qtun=0.5))  # a VTOL phase of AUTO
+    assert not _stalls(_stall_log(cruise=8.0))  # AIRSPEED_MIN does not describe this plane (107732_0)
+    assert not _stalls(_stall_log(params={"AIRSPEED_MIN": 0.0}))

@@ -141,3 +141,41 @@ def test_quadplane_vtol_motors_losing_power():
 def test_plane_without_vtol_motors_is_not_judged_for_a_power_cut():
     findings = EscCheck().run(_quadplane([46.0] * 150 + [0.0] * 150, [22.9] * N, [1850] * N, {"Q_ENABLE": 0}))
     assert findings == []
+
+
+def _forward_log(*, cut_a=5.0, throttle=90.0, volt_after=15.0, alt_end=100.0, before_a=50.0, mode=10):
+    """60 s of powered flight, then 40 s with the throttle open and ``cut_a`` amps (forum log 99302_0)."""
+    n, on = 1000, 600
+    off = n - on
+    sink = [200.0 - (200.0 - alt_end) * k / off for k in range(off)]
+    return make_flight_log(
+        {
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "BAT": build_series(
+                0.0, 10.0, Volt=[15.0] * on + [volt_after] * off, Curr=[before_a] * on + [cut_a] * off
+            ),
+            "CTUN": build_series(0.0, 10.0, ThO=[90.0] * on + [throttle] * off),
+            "BARO": build_series(0.0, 10.0, Alt=[200.0] * on + sink),
+            "GPS": build_series(0.0, 10.0, Spd=[18.0] * n),
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        },
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+
+
+def test_a_plane_whose_forward_motor_stopped_at_open_throttle():
+    (f,) = EscCheck().run(_forward_log())
+    assert f.severity == Severity.CRITICAL and f.title == "Forward motor lost power while still commanded"
+    assert f.evidence.time_start_s == 60.0
+    assert f.evidence.samples["current_same_throttle_earlier_a"] == 50.0
+
+
+def test_a_low_current_that_is_not_a_stopped_forward_motor():
+    assert not EscCheck().run(_forward_log(throttle=10.0))  # the throttle was cut
+    assert not EscCheck().run(_forward_log(cut_a=25.0))  # half the current: a dive or a lighter load
+    assert not EscCheck().run(_forward_log(volt_after=9.0))  # the battery failed
+    assert not EscCheck().run(_forward_log(alt_end=200.0))  # only the sensor died: the plane kept its height
+    assert not EscCheck().run(_forward_log(before_a=0.5, cut_a=0.0))  # the sensor never read
+    assert not EscCheck().run(_forward_log(mode=18))  # QHOVER: the pusher is not flying the plane

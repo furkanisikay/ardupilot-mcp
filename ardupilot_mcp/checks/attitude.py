@@ -234,6 +234,22 @@ VEL_MIN_FRACTION = 0.5
 VEL_GAP_S = 0.5
 VEL_SETTLE_S = 2.0
 GRAVITY_MSS = 9.80665
+# A plane that stalled: it lost its attitude while flying slower than its bank needs. ArduPlane takes AIRSPEED_MIN
+# ("20% higher than level flight stall speed") for the level stall speed when AIRSPEED_STALL is 0, and multiplies it
+# by the load factor 1/sqrt(cos(bank)) in a turn (Plane::update_load_factor, Attitude.cpp; AP_TECS). The speed is the
+# median of the last STALL_WINDOW_S before the error passed its limit, so the fall itself does not count, and only the
+# first loss is judged. Design choices: STALL_MIN_HEIGHT_M above the arming point leaves out the flare and the
+# landing, and the flight before must have spent STALL_PRIOR_S above AIRSPEED_MIN and more time above it than below,
+# or AIRSPEED_MIN does not describe this plane (forum 107732_0 flew 70% of its time below it) or it is a launch or a
+# hover. In the 51 forum plane logs, 30 of them with an attitude CRITICAL, that leaves 57706_0 and 82892_0, both
+# labelled stalls, and 99302_0, which slowed down without its motor. The angle of attack (pitch less the flight-path
+# angle) is not used: it reads the same 20-40 deg when the attitude estimate is wrong (98076_0, 33501_0).
+STALL_WINDOW_S = 1.0
+STALL_MIN_HEIGHT_M = 5.0
+STALL_PRIOR_S = 10.0
+STALL_GRID_S = 0.2
+STALL_MAX_BANK_DEG = 85.0  # update_load_factor's own limit
+STALL_TITLE = "Stalled: too slow to stay in the air"
 
 # (desired field, actual field, axis label, is-yaw-circular).
 _AXES = (
@@ -268,6 +284,10 @@ class AttitudeTrackingCheck(Check):
             finding = self._axis_finding(log, des_field, act_field, axis, is_yaw)
             if finding is not None:
                 findings.append(finding)
+        if log.meta.vehicle_kind == "plane":
+            stall = _stall_finding(log, findings)
+            if stall is not None:
+                findings.append(stall)
         return findings
 
     def _multirotor_findings(self, log: FlightLog) -> list[Finding]:
@@ -1115,4 +1135,91 @@ def _velocity_loop_finding(log: FlightLog, check_id: str) -> Finding | None:
             "windows_swinging": float(len(hits)),
             "windows_total": float(len(windows)),
         },
+    )
+
+
+def _stall_finding(log: FlightLog, losses: list[Finding]) -> Finding | None:
+    """Plane: the first attitude CRITICAL began below the slowest speed its bank allows."""
+    vmin = log.params.get("AIRSPEED_MIN", log.params.get("ARSPD_FBW_MIN"))
+    first = min(
+        (f for f in losses if f.severity == Severity.CRITICAL and f.evidence.time_start_s is not None),
+        key=lambda f: f.evidence.time_start_s or 0.0,
+        default=None,
+    )
+    if first is None or not vmin or not log.has("BARO"):
+        return None
+    t0 = float(first.evidence.time_start_s or 0.0)
+    grid = np.arange(max(t0 % STALL_GRID_S, float(log.times("ATT")[0])), t0 + 1e-6, STALL_GRID_S)
+    speed, source, mtype = _plane_speed(log, grid)
+    flying = log.flying_mask(grid)
+    wing = ~log.mode_mask(grid, PLANE_Q_MODES)
+    if flying is not None:
+        wing &= flying
+    # QTUN.ThO above 0: the VTOL motors carry the plane (a VTOL phase of AUTO, or Q_ASSIST).
+    vtol = np.nan_to_num(_held(log, "QTUN", "ThO", grid)) > 0
+    at, qtun = grid > t0 - STALL_WINDOW_S, log.times("QTUN")
+    hovering = bool(vtol[at].any()) and bool(((qtun > t0 - 2 * STALL_WINDOW_S) & (qtun <= t0)).any())
+    before = speed[wing & ~at & np.isfinite(speed)]
+    if hovering or not wing[at].all() or not np.isfinite(speed[at]).any():
+        return None
+    if np.sum(before > vmin) * STALL_GRID_S < STALL_PRIOR_S or np.median(before) <= vmin:
+        return None
+    height = np.nanmedian(_held(log, "BARO", "Alt", grid[at], min(log.instances("BARO"), default=None)))
+    v = float(np.nanmedian(speed[at]))
+    bank = float(np.nanmedian(np.abs(_held(log, "ATT", "Roll", grid[at]))))
+    slowest = vmin / float(np.sqrt(np.cos(np.radians(min(bank, STALL_MAX_BANK_DEG)))))
+    if not (height > STALL_MIN_HEIGHT_M and v < slowest):
+        return None
+    pitch = float(np.nanmedian(_held(log, "ATT", "Pitch", grid[at])))
+    return make_finding(
+        "attitude",
+        Severity.CRITICAL,
+        STALL_TITLE,
+        f"In the last second before control was lost at {t0:.1f} s the plane flew at {v:.1f} m/s, banked {bank:.0f} deg "
+        f"with its nose at {pitch:+.0f} deg, {height:.0f} m up. The slowest it was set up to fly at that bank is "
+        f"{slowest:.1f} m/s (AIRSPEED_MIN {vmin:.0f} m/s times the load factor of the turn); earlier it had flown at "
+        f"{np.median(before):.0f} m/s. Below that speed the wing stalls: a wing drops, the nose follows, and the ailerons "
+        f"and elevator cannot stop it until the plane is fast again. The speed is {source}.",
+        recommendation="Keep the speed up, above all in turns: more throttle or less bank and climb (ROLL_LIMIT_DEG, "
+        "PTCH_LIM_MAX_DEG; STALL_PREVENTION limits the bank only as far as the airspeed it reads is right). In FBWA and "
+        "AUTOTUNE the pilot's throttle sets the speed; FBWB, CRUISE and AUTO manage it. Fit and enable an airspeed sensor, "
+        "tune with height to spare, and on a QuadPlane set Q_ASSIST_SPEED so the VTOL motors catch a stall.",
+        time_start_s=t0 - STALL_WINDOW_S,
+        time_end_s=first.evidence.time_end_s,
+        message_types=["ATT", "BARO", *mtype],
+        samples={
+            "airspeed_mps": round(v, 1),
+            "slowest_for_bank_mps": round(slowest, 1),
+            "bank_deg": round(bank, 1),
+            "earlier_airspeed_mps": round(float(np.median(before)), 1),
+        },
+    )
+
+
+def _plane_speed(log: FlightLog, times: np.ndarray) -> tuple[np.ndarray, str, list[str]]:
+    """(airspeed at ``times``, what it is, message types): the sensor when it is in use, else GPS less wind.
+
+    CTUN.As is not used: without a sensor it is an estimate that one forum log holds at 0 in flight (146120_0).
+    """
+    sensor = log.params.get("ARSPD_TYPE", 0) > 0 and log.params.get("ARSPD_USE", 0) == 1
+    if sensor and log.has("ARSP"):
+        measured = _held(log, "ARSP", "Airspeed", times, min(log.instances("ARSP"), default=None))
+        if np.isfinite(measured).any():
+            return measured, "the airspeed sensor's (ARSP.Airspeed)", ["ARSP"]
+    gps = min(log.instances("GPS"), default=None)
+    ground = _held(log, "GPS", "Spd", times, gps)
+    course = np.radians(_held(log, "GPS", "GCrs", times, gps))
+    wind = next((m for m in ("XKF2", "NKF2") if log.has(m)), None)
+    if wind is None:
+        return ground, "the GPS ground speed (no airspeed sensor in use and no wind estimate logged)", ["GPS"]
+    core = min(log.instances(wind), default=None)
+    north, east = (np.nan_to_num(_held(log, wind, f, times, core)) for f in ("VWN", "VWE"))
+    air = np.hypot(ground * np.cos(course) - north, ground * np.sin(course) - east)
+    return (
+        air,
+        f"the GPS ground speed less the EKF's wind estimate ({wind}.VWN, VWE): no airspeed sensor was in use",
+        [
+            "GPS",
+            wind,
+        ],
     )
