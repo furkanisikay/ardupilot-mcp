@@ -235,6 +235,17 @@ def test_both_receivers_losing_fix_stays_critical():
     assert all(f.severity == Severity.CRITICAL for f in loss)
 
 
+def test_a_receiver_that_goes_silent_points_at_its_wiring():
+    # Forum logs 113381_0, 49427_0: Status 0 is "No GPS connected/detected", 1 is messages without a fix.
+    def lost(status):
+        recs = build_series(0.0, 10.0, Status=[3] * 40 + [status] * 20 + [3] * 40, NSats=[12] * 100)
+        (f,) = [f for f in GpsCheck().run(make_flight_log({"GPS": recs})) if "lost 3D fix" in f.title]
+        assert "check the receiver's cable, connector and supply" in f.recommendation
+        return "no GPS messages" in f.explanation
+
+    assert lost(0) and not lost(1)
+
+
 def test_primary_loss_stays_critical_when_auto_switch_disabled():
     status = [3] * 40 + [1] * 20 + [3] * 40
     recs = _dual({"Status": status}, {})
@@ -801,6 +812,12 @@ def test_a_receiver_that_doubted_itself_is_named_for_an_altitude_that_ran_away()
     assert "its own speed accuracy at 5.0 m/s" in f.explanation
     assert _apart(5.0, gps_step=80.0, params={"EK3_SRC1_POSZ": 3})[0].severity == Severity.CRITICAL
     assert _apart(5.0, gps_step=20.0) == []
+
+
+def test_a_receiver_that_jumps_is_named_even_when_it_rates_itself_good():
+    [f] = _apart(0.4, gps_step=80.0, jump_deg=3e-3, params={"EK3_SRC1_POSZ": 3})
+    assert (f.severity, f.title) == (Severity.CRITICAL, "GPS altitude ran away from the barometer")
+    assert "its position stepped" in f.explanation and f.evidence.samples["position_step_m"] > 300
 
 
 def test_a_barometer_that_moves_away_from_a_good_receiver_does_not_blame_the_gps():

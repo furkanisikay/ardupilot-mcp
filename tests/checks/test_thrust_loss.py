@@ -155,6 +155,7 @@ def test_a_pinned_motor_that_ends_in_lost_attitude_is_a_critical_thrust_loss():
     assert f.severity == Severity.CRITICAL
     assert f.title == "Thrust loss on motor 2"
     assert "tilting toward that motor's side" in f.explanation
+    assert "three phase wires, connectors and solder joints" in f.recommendation
     assert f.evidence.time_start_s == 10.0  # when the motor first reached maximum
 
 

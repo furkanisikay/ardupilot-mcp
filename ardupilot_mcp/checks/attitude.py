@@ -213,6 +213,15 @@ OSC_LOOKBACK_S = 10.0
 # WARN_DEG away, and that does not move over the ground, stands on it until it turns: nothing in the air holds that still (140119_0,
 # which never lifted off, has a 25 deg pitch demand at a quarter of the lift throttle).
 STANDING_MIN_S, STANDING_MAX_DEG, STANDING_MAX_MS = 1.0, 2.0, 1.0
+# A copter that stands on the ground with a tilt demand is not reported landed: the land detector waits while the demand is over
+# 15 deg or the error over 30 deg (LAND_CHECK_LARGE_ANGLE_CD, LAND_CHECK_ANGLE_ERROR_DEG). The rest of its test is used here:
+# throttle near its minimum and acceleration within LAND_DETECTOR_ACCEL_MAX of gravity for LAND_DETECTOR_TRIGGER_SEC (1 s). A
+# craft that lies over 15 deg off level has crashed (CRASH_CHECK_ANGLE_MIN_DEG), unless it was armed like that.
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/ArduCopter/land_detector.cpp (config.h, crash_check.cpp)
+RESTING_ACCEL_MSS, RESTING_LEAN_DEG = 1.0, 15.0
+# Design choice: under half the least hover throttle the firmware uses (AP_MOTORS_THST_HOVER_MIN 0.125, AP_MotorsMulticopter.h) the
+# propellers carry no craft, so one that does not fall stands on something.
+RESTING_THROTTLE = 0.0625
 # AP_L1_Control::update_loiter, inside the circle: the outward demand (crosstrack error x gain) is limited to MAX(.., 0) while
 # the plane moves outwards and around the centre against the loiter direction, so it switches between nothing and the roll
 # limit as that direction changes sign. Design choice: a jump from under BLIP_LEVEL_DEG to BLIP_DEG or more and back within
@@ -628,7 +637,60 @@ class AttitudeTrackingCheck(Check):
             "roll": self._in_flight(log, times, np.abs(wrap_180(r - dr))),
             "pitch": self._in_flight(log, times, np.abs(p - dp)),
         }
-        return times, self._in_flight(log, times, lean), self._in_flight(log, times, heading), axis_errs
+        lean = self._in_flight(log, times, lean)
+        heading = self._in_flight(log, times, heading)
+        resting = self._resting(log, times, r, p, lean)
+        if resting.any():
+            lean, heading = np.where(resting, 0.0, lean), np.where(resting, 0.0, heading)
+            axis_errs = {axis: np.where(resting, 0.0, err) for axis, err in axis_errs.items()}
+        return times, lean, heading, axis_errs
+
+    def _resting(
+        self, log: FlightLog, times: np.ndarray, roll: np.ndarray, pitch: np.ndarray, lean_err: np.ndarray
+    ) -> np.ndarray:
+        """Copter: where a lean error is only a demand the craft could not follow because it stood on the ground."""
+        resting = np.zeros(times.shape, dtype=bool)
+        tc, throttle = log.series("CTUN", "ThO")
+        if log.meta.vehicle_kind != "copter" or not tc.size:
+            return resting
+        idle = np.interp(times, tc, throttle) <= RESTING_THROTTLE
+        upright = np.cos(np.radians(roll)) * np.cos(np.radians(pitch)) >= math.cos(
+            math.radians(RESTING_LEAN_DEG)
+        )
+        for armed, _ in log.armed_intervals():
+            tilt = [np.abs(a - np.interp(armed, times, a)) for a in (roll, pitch)]
+            moved = (times >= armed) & (np.hypot(*tilt) > STANDING_MAX_DEG)
+            upright |= (times >= armed) & (np.cumsum(moved) == 0)  # it lies as it was armed
+        ti, acc = log.series_many("IMU", ["AccX", "AccY", "AccZ"])
+        tb, height = log.series("BARO", "Alt", next(iter(log.instances("BARO")), None))
+        for iv in intervals_above(times, lean_err, WARN_DEG, STANDING_MIN_S):
+            at = np.flatnonzero((times >= iv.start_s) & (times <= iv.end_s) & idle & upright)
+            first = 0
+            for k in range(1, at.size + 1):
+                if (
+                    k < at.size
+                    and at[k] == at[k - 1] + 1
+                    and math.hypot(roll[at[k]] - roll[at[first]], pitch[at[k]] - pitch[at[first]])
+                    <= STANDING_MAX_DEG
+                ):
+                    continue
+                still, first = at[first:k], k
+                if times[still[-1]] - times[still[0]] < STANDING_MIN_S:
+                    continue
+                # Falling at a steady speed feels like standing: the land detector asks for under 1 m/s too.
+                ends = times[still[[0, -1]]]
+                if tb.size and abs(np.diff(np.interp(ends, tb, height))[0]) > STANDING_MAX_MS * np.ptp(ends):
+                    continue
+                during = (ti >= times[still[0]]) & (ti <= times[still[-1]])
+                felt = math.sqrt(sum(float(a[during].mean()) ** 2 for a in acc)) if during.any() else None
+                if felt is None or abs(felt - GRAVITY_MSS) <= RESTING_ACCEL_MSS:
+                    resting[still] = True
+        # Between two such stretches it rocked or was turned by hand: with that throttle it did not fly in between.
+        for run in np.split(np.arange(times.size), np.flatnonzero(np.diff(idle & upright)) + 1):
+            on_ground = run[resting[run]]
+            if on_ground.size:
+                resting[on_ground[0] : on_ground[-1] + 1] = True
+        return resting
 
     def _in_flight(self, log: FlightLog, times: np.ndarray, abs_err: np.ndarray) -> np.ndarray:
         # Judge flight only: on the ground (before take-off, after landing, a crashed
@@ -1571,7 +1633,7 @@ def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None)
     t, rate = log.series(
         "IMU", {"roll": "GyrX", "pitch": "GyrY"}[axis], primary_imu(log, log.instances("IMU"))
     )
-    if min(tr.size, ta.size, t.size) < TONE_MIN_SAMPLES:
+    if min(tr.size, ta.size, t.size) < TONE_MIN_SAMPLES or np.median(np.diff(tr)) <= 0:
         return None
     rate, source = np.degrees(rate), "IMU"
     if np.median(np.diff(tr)) <= np.median(np.diff(t)):
@@ -1710,6 +1772,8 @@ def _tone_report(
             if slow
             else f"Halve {shown[lead]} and fly again; "
             if lead is not None and wing
+            else f"Halve {shown[lead]} first; if it still oscillates, halve {' and '.join(shown[k] for k in 'PID' if k != lead)} too; "
+            if lead is not None
             else f"Halve {shown['P']}, {shown['I']} and {shown['D']}; "
         )
         + "repeat until it stops. "
@@ -1720,10 +1784,10 @@ def _tone_report(
             else ""
         )
         + (
-            "Check the control surfaces, horns and linkages for play first: a loose surface flutters at any gain."
+            "Before the next flight check the control surfaces, horns and linkages for play: a loose surface flutters at any gain."
             if wing
-            else "Check for a loose battery, arm, mount or linkage first, and set up the harmonic notch filter: both let "
-            "you keep more gain."
+            else "Before the next flight check for a loose battery, arm, mount or linkage. Once it hovers quietly, set up the harmonic "
+            "notch filter: both let you keep more gain."
         ),
         time_start_s=run[0][0],
         time_end_s=run[-1][0] + win_s,
@@ -1771,7 +1835,7 @@ def _unfolded_hz(
 
 def _jump_level(t: np.ndarray, out: np.ndarray, min_s: float = NOISE_MIN_S) -> float | None:
     """Rms jump of an output from one NOISE_STEP_S to the next, median over its windows (NOISE_*); None if too short."""
-    if t.size < 2:
+    if t.size < 2 or t[-1] <= t[0]:
         return None
     t, out = _every_step(t, out)
     close = np.diff(t) < 3 * NOISE_STEP_S
@@ -1791,6 +1855,8 @@ def _every_step(t: np.ndarray, out: np.ndarray) -> tuple[np.ndarray, np.ndarray]
 
 def _short_jump_level(t: np.ndarray, out: np.ndarray) -> float | None:
     """The same jump over a few seconds: from the median jump, so that one step or a take-off does not count."""
+    if t.size < 2 or t[-1] <= t[0]:
+        return None
     t, out = _every_step(t, out)
     jumps = np.abs(np.diff(out))[np.diff(t) < 3 * NOISE_STEP_S]
     if jumps.size * NOISE_STEP_S < THROTTLE_SHORT_S:
@@ -2020,10 +2086,19 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         )
         + d_text,
         recommendation=(
-            (f"Halve {' and '.join(d_names.values())} first. " if d_names else "")
-            + f"Set up the harmonic notch filter{'' if d_names else ' first'}. If the output still oscillates in a hover, halve {gains}RLL_P/I/D "
-            f"and {gains}PIT_P/I/D and repeat until it is quiet, then tune up again. Feel the motors after a short "
-            "flight: they must not be hot."
+            (
+                f"Halve {' and '.join(d_names.values())} first. If the output still oscillates in a short hover, halve "
+                if d_names
+                else "Halve "
+            )
+            + f"{gains}RLL_P/I/D and {gains}PIT_P/I/D{'' if d_names else ' first, hover briefly,'} and repeat until the output is "
+            "quiet. Then "
+            + (
+                "check that the harmonic notch filter removes the motor noise"
+                if log.params.get("INS_HNTCH_ENABLE")
+                else "set up the harmonic notch filter from the log of that hover"
+            )
+            + ", and tune up again. Feel the motors after each short flight: they must not be hot."
         ),
         time_start_s=span[0],
         time_end_s=span[1],

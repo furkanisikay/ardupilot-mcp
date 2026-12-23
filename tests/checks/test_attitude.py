@@ -1186,7 +1186,7 @@ def test_an_output_that_oscillates_all_flight_is_a_warning():
     ]  # same at a high logging rate
 
 
-def _quadplane_noise(*, out=0.0, d=0.0, p=0.0, lift=0.5, seconds=60):
+def _quadplane_noise(*, out=0.0, d=0.0, p=0.0, lift=0.5, seconds=60, **params):
     """A QuadPlane whose pitch output, D term and P term jump by the given amounts from sample to sample."""
     n = seconds * 10
     flip = [1 if i % 2 else -1 for i in range(n)]
@@ -1202,7 +1202,9 @@ def _quadplane_noise(*, out=0.0, d=0.0, p=0.0, lift=0.5, seconds=60):
             0.0, 10.0, **dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), zero)
         ),
     }
-    log = make_flight_log(msgs, vehicle_kind="plane", params={"Q_ENABLE": 1.0, "Q_A_RAT_PIT_D": 0.04})
+    log = make_flight_log(
+        msgs, vehicle_kind="plane", params={"Q_ENABLE": 1.0, "Q_A_RAT_PIT_D": 0.04, **params}
+    )
     return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith(NOISE_TITLE)]
 
 
@@ -1211,6 +1213,16 @@ def test_quadplane_output_noise_is_judged_on_the_lift_motors_only():
     assert f.title == f"{NOISE_TITLE} (pitch)" and "Q_A_RAT_PIT_P/I/D" in f.recommendation
     assert _quadplane_noise(out=0.1, lift=0.0) == []  # the wing carries it
     assert _quadplane_noise(out=0.02) == []
+
+
+def test_the_rate_gains_come_down_before_the_notch_filter_is_set_up():
+    # Initial tuning flight (Copter wiki): halve the gains to a quiet hover first, then the notch. Forum logs 142783_0, 130951_0.
+    (f,) = _quadplane_noise(out=0.1)
+    rec = f.recommendation
+    assert rec.startswith("Halve Q_A_RAT_RLL_P/I/D and Q_A_RAT_PIT_P/I/D first")
+    assert rec.index("until the output is quiet") < rec.index("set up the harmonic notch filter")
+    (f,) = _quadplane_noise(out=0.1, INS_HNTCH_ENABLE=1.0)  # one that is on is checked, not set up
+    assert "check that the harmonic notch filter" in f.recommendation and "set up" not in f.recommendation
 
 
 def test_quadplane_d_term_noise_names_the_d_gain():
@@ -1699,6 +1711,11 @@ def test_a_rate_loop_that_oscillates_by_itself_names_the_gain():
     (f,) = _tone_log()
     assert f.title == "Uncommanded roll oscillation" and f.severity == Severity.WARN
     assert "ATC_RAT_RLL_D (0.001) is the first gain to lower" in f.explanation
+    # Forum log 134167_1: the term that makes the output leads the advice; without one all three come down together.
+    assert f.recommendation.startswith(
+        "Halve ATC_RAT_RLL_D (0.001) first; if it still oscillates, halve ATC_RAT_RLL_P and ATC_RAT_RLL_I too; "
+    )
+    assert _tone_log(p=0.9, d=1.0)[0].recommendation.startswith("Halve ATC_RAT_RLL_P, ATC_RAT_RLL_I and ")
     assert "or faster" in f.explanation  # logged at 10 Hz: the true frequency may be higher
     assert "ATC_RAT_RLL_P" in _tone_log(p=0.9, d=1.0)[0].recommendation  # no term leads
     assert _tone_log(SIDD=build_series(0.0, 10.0, Targ=[0.0] * 400)) == []  # system identification
@@ -1750,7 +1767,7 @@ def test_a_slow_oscillation_lowers_the_angle_gain_and_not_the_rate_p():
     assert "at about 4 Hz" in text
     # Forum log 95759_1: without the terms in the log, less rate P and D cured what looked like a slow one.
     assert "if that does not help, halve ATC_RAT_RLL_P" in advice(4.0, full=True, PIDR=[])
-    assert advice(4.0, p=0.2, d=1.0)[0].startswith("Halve ATC_RAT_RLL_P")  # the D term keeps it going
+    assert advice(4.0, p=0.2, d=1.0)[0] == "Halve ATC_RAT_RLL_D (0.001) first"  # the D term keeps it going
     rec, text = advice(
         14.0, p=1.0, d=0.2
     )  # folded down to 4 Hz by the logging, seen from the size of the angle
@@ -2091,3 +2108,54 @@ def test_a_slow_plane_off_the_ground_or_leaning_is_judged():
     for case in ({"alt": 20.0}, {"speed": 15.0}, {"roll": -30.0}, {"air": 14.0}):  # 68125_0; a headwind
         found = [f for f in AttitudeTrackingCheck().run(_plane_on_wheels(**case)) if "roll" in f.title]
         assert found and found[0].severity != Severity.INFO, case
+
+
+def _copter_on_the_ground(*, roll=1.0, throttle=0.0, acc_z=-9.8, since=20.0, rock=0.0, sink=0.0):
+    """30 s at 10 Hz: level and hovering until ``since``, then ``roll`` while the demand stands at 34 deg the other way."""
+    time = np.arange(0, 30, 0.1)
+    down = time >= since
+    level = [0.0] * time.size
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=np.where(down, -34.0, 0.0).tolist(),
+        Roll=np.where(
+            down, roll + rock * np.where((time > 23) & (time < 26), np.sin(12 * time), 0.0), 0.0
+        ).tolist(),
+        DesPitch=level,
+        Pitch=level,
+        DesYaw=level,
+        Yaw=level,
+    )
+    ctun = build_series(
+        0.0, 10.0, ThO=np.where(down, throttle, 0.25).tolist(), Alt=np.where(down, 0.1, 9.0).tolist()
+    )
+    imu = build_series(0.0, 10.0, AccX=level, AccY=level, AccZ=np.where(down, acc_z, -9.8).tolist())
+    baro = build_series(0.0, 10.0, Alt=(200 - sink * np.maximum(time - since, 0.0)).tolist())
+    log = make_flight_log(
+        {"ATT": att, "CTUN": ctun, "IMU": imu, "BARO": baro, "EV": build_series(0.0, 10.0, Id=[10])},
+        vehicle_kind="copter",
+    )
+    return [f.severity for f in AttitudeTrackingCheck().run(log) if "Attitude tracking failure" in f.title]
+
+
+def test_a_copter_that_stands_on_the_ground_is_not_out_of_control():
+    # The land detector does not report a landing while the demand is over 15 deg, so the log says "flying" (63746_0).
+    assert _copter_on_the_ground() == []
+    # Armed leaning on something and still lying like that (116067_0).
+    assert _copter_on_the_ground(roll=30.0, since=0.0) == []
+    # Rocked on the ground for 3 s between two still stretches (116994_0).
+    assert _copter_on_the_ground(rock=4.0) == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"roll": 40.0},  # it lies on its side after a crash
+        {"throttle": 0.25},  # it hovers and does not follow
+        {"acc_z": -1.0},  # it falls with the motors at idle
+        {"sink": 15.0},  # it falls at a steady speed
+    ],
+)
+def test_a_copter_that_flies_falls_or_lies_on_its_side_is_judged(case):
+    assert _copter_on_the_ground(**case) == [Severity.CRITICAL]

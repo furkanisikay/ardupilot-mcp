@@ -126,6 +126,7 @@ def _take_off(
     climb: float = 1.0,
     ground_drift: float = 0.0,
     start: float = 0.0,
+    gps_lag: float = 0.0,
 ):
     """On the ground until 10 s, then a hover; the barometer reads ``baro_jump`` off from the spin-up for 5 s."""
     n = 300  # 30 s at 10 Hz
@@ -134,7 +135,10 @@ def _take_off(
     jump = np.where((t >= 10.0) & (t < 15.0), baro_jump, 0.0)
     msgs = {
         "GPS": build_series(
-            0.0, 10.0, Alt=list(100 + height + ground_drift * np.minimum(t, 10.0)), Status=[3] * n
+            0.0,
+            10.0,
+            Alt=list(100 + np.interp(t - gps_lag, t, height) + ground_drift * np.minimum(t, 10.0)),
+            Status=[3] * n,
         ),
         "BARO": build_series(0.0, 10.0, Alt=list(height + jump)),
         "CTUN": build_series(
@@ -164,5 +168,6 @@ def test_a_barometer_that_jumps_at_take_off_warns_when_the_height_follows():
 def test_a_usual_take_off_or_a_drifting_gps_is_no_barometer_jump():
     assert _take_off(-4.0) == []  # the ground effect EKF3 allows for
     assert _take_off(0.0, climb=30.0) == []  # a fast climb moves both
+    assert _take_off(0.0, climb=20.0, gps_lag=1.2) == []  # the GPS altitude shows it 1.2 s later
     assert _take_off(8.0, ground_drift=1.0) == []  # the GPS altitude was not steady before take-off
     assert _take_off(8.0, start=8.5) == []  # half a second of ground is no reference (126872_5)

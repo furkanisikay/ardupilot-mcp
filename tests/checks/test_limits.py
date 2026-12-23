@@ -64,22 +64,6 @@ def test_a_firmware_older_than_the_bundled_ranges_is_read_with_the_oldest():
     assert "0.35 degrees" in f.explanation
 
 
-def _plane(limit_cd, demand):
-    n = 600
-    messages = {
-        "ATT": build_series(0, RATE, DesRoll=np.full(n, demand), Roll=np.zeros(n)),
-        "STAT": build_series(0, RATE, isFlying=np.ones(n)),
-    }
-    return _log(messages, {"LIM_ROLL_CD": limit_cd}, mode=5, kind="ArduPlane")
-
-
-def test_a_roll_limit_in_degrees_leaves_the_plane_unable_to_turn():
-    (f,) = _titles(_plane(35.0, 0.35), "Roll limit")
-    assert f.severity is Severity.CRITICAL and "LIM_ROLL_CD" in f.title
-    assert not _titles(_plane(35.0, 0.0), "Roll limit")  # nothing asked for a bank
-    assert not _titles(_plane(2000.0, 20.0), "Roll limit")  # a low limit that still turns
-
-
 def _stick_and_target(tc, reached):
     n = 200
     stick = np.where((np.arange(n) > 50) & (np.arange(n) < 100), 1700.0, 1500.0)
@@ -149,26 +133,6 @@ def test_climb_stopped_by_the_height_limit_of_optical_flow():
     low = {**params, "RNGFND1_MAX_CM": 200.0}  # a limit of 1 m, and the rangefinder reads 2.5 m
     above = {"RFND": build_series(0, RATE, Dist=np.full(600, 2.5))}
     assert not _titles(_climb(low, top=2.5, extra=above), "Climb stopped")
-
-
-def _mission(lean, actual_speed, limit_cd=1500.0):
-    n = 1000
-    zero = np.zeros(n)
-    messages = {
-        "ATT": build_series(
-            0, RATE, DesRoll=zero, Roll=zero, DesPitch=np.full(n, -lean), Pitch=np.full(n, -lean)
-        ),
-        "PSCN": build_series(0, RATE, TVN=np.full(n, 16.0), VN=np.full(n, actual_speed)),
-        "PSCE": build_series(0, RATE, TVE=zero, VE=zero),
-    }
-    return _log(messages, {"ANGLE_MAX": limit_cd}, mode=3)
-
-
-def test_speed_held_down_by_the_lean_limit():
-    (f,) = _titles(_mission(15.0, 13.0), "Speed held down")
-    assert f.severity is Severity.WARN and "ANGLE_MAX" in f.title
-    assert not _titles(_mission(15.0, 15.8), "Speed held down")  # at the limit and as fast as asked
-    assert not _titles(_mission(15.0, 13.0, limit_cd=3000.0), "Speed held down")  # slow for another reason
 
 
 def test_a_stick_input_ends_the_precision_landing():

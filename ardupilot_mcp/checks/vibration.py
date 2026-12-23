@@ -309,7 +309,8 @@ class VibrationCheck(Check):
                 "Vibration this high corrupts the accelerometers and can trigger EKF failures."
             )
             rec: str | None = (
-                "Improve flight-controller isolation/balance; check prop/motor condition before flying again."
+                "Find what shakes before flying again: a loose arm, motor or frame screw, a damaged or unbalanced prop, a worn "
+                "motor bearing, a wire that pulls on the flight controller or a part that touches it. Then improve its damping."
             )
         elif frac_warn >= SUSTAINED_FRACTION:
             sev = Severity.WARN
@@ -317,7 +318,11 @@ class VibrationCheck(Check):
                 f"{axis} vibration{where} is elevated: peak {vmax:.0f} m/s^2, "
                 f"{frac_warn * 100:.0f}% of the flight above {WARN_MS2:.0f} m/s^2."
             )
-            rec = "Inspect mounting/balance; consider the harmonic notch filter (see recommend_tuning)."
+            rec = (
+                "Tighten the arms, motors and frame, balance the props and free the flight controller of wires that pull on it; "
+                "then improve its damping. The harmonic notch filter does not lower this: it filters the gyros, not the "
+                "accelerometers."
+            )
         elif typical > VIBE_NORMAL_MS2:
             sev = Severity.INFO
             msg = (
@@ -443,7 +448,8 @@ class VibrationCheck(Check):
                     sev,
                     f"Accelerometer clipping (IMU{imu})",
                     f"IMU{imu} recorded {int(total)} accelerometer clipping event(s). " + meaning,
-                    recommendation="Reduce vibration at the source (balance props, soft-mount the FC) before the next flight."
+                    recommendation="Reduce vibration at the source before the next flight: tighten the arms, motors and "
+                    "frame, balance the props, keep wires and parts from pulling on or touching the flight controller, and soft-mount it."
                     if sev == Severity.CRITICAL
                     else "Look at what happened just before the clips; balance the props and check the mounting if they come "
                     "back in calm flight.",

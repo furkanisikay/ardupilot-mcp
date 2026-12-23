@@ -33,11 +33,6 @@ FLIGHT_SETTING = re.compile(
 # purpose: a trim that turns the other way, the floor AutoTune may take the D gains to.
 FAR_EXEMPT = re.compile(r"VEL._IMAX$|_TRM$|AUTOTUNE_MIN_D$")
 
-# --- Roll limit under ROLL_LIMIT_USABLE_DEG that the demand sat at for ROLL_LIMIT_HELD_S: the plane cannot turn. Design
-# choice: of 184 forum logs of planes only 18167_0 (LIM_ROLL_CD 35) has one under 12 deg.
-ROLL_LIMIT_USABLE_DEG = 5.0
-ROLL_LIMIT_HELD_S = 10.0
-
 # --- Input shaping: the lean target closes on the stick with the time constant ATC_INPUT_TC (input_shaping_angle,
 # AC_AttitudeControl.cpp, Copter-4.0.7), documented 0 to 1 s. The stick asks for STICK_LEAN_DEG or more for STICK_HELD_S
 # and the target reaches under TARGET_SHARE of it. On 199 forum logs flown in STABILIZE or ALT_HOLD the median target
@@ -61,15 +56,6 @@ AVOID_AT_FENCE = 1
 FLOW_RANGE_SHARE, FLOW_RANGE_MARGIN_M = 0.7, 1.0
 GPS_TYPE_NONE = 3  # EK2_GPS_TYPE, EK3_GPS_TYPE before 4.1: no GPS, use optical flow
 SRC_VELXY_FLOW = 5
-
-# --- Speed held down by the lean limit: the position controller caps its lean at PSC_ANGLE_MAX, or ANGLE_MAX when that is 0
-# (get_lean_angle_max_cd, AC_PosControl.cpp, Copter-4.6.3). Design choice: target and vehicle both at the limit, SLOW_MS and
-# SLOW_SHARE under the target speed, for LIMIT_HELD_S and LIMIT_HELD_SHARE of the flight in AUTO, GUIDED or RTL. Of 446
-# forum logs three match: 132302_0 (labelled so) and both logs of 146624.
-SPEED_MODES = {3, 4, 6}
-LIMIT_NEAR, VEHICLE_NEAR = 0.03, 0.2
-SLOW_MS, SLOW_SHARE = 1.0, 0.1
-LIMIT_HELD_S, LIMIT_HELD_SHARE = 20.0, 0.05
 
 # --- Mission corners: the waypoint controller turns at a waypoint with no more than WPNAV_ACCEL (AC_WPNav.cpp, Copter-4.0.7 and
 # 4.6.3), so a high WPNAV_SPEED on a low WPNAV_ACCEL needs WPNAV_SPEED^2 / (2 x WPNAV_ACCEL) to stop and swings as wide at a
@@ -194,40 +180,6 @@ def far_outside_range(log: FlightLog, reported: str = "") -> list[Finding]:
             "it, or keep it if you set it on purpose.",
             message_types=["PARM"],
             samples={f[1].lower(): f[2] for f in top},
-        )
-    ]
-
-
-def roll_limit_unusable(log: FlightLog) -> list[Finding]:
-    """Plane: the roll demand sat at a roll limit of a few degrees or less."""
-    name = log.param_name("ROLL_LIMIT_DEG", "LIM_ROLL_CD")
-    value = float(log.params.get(name, 0.0))
-    limit = value / 100.0 if name == "LIM_ROLL_CD" else value
-    if not 0.0 < limit < ROLL_LIMIT_USABLE_DEG:
-        return []
-    t, demand = log.series("ATT", "DesRoll")
-    flying = log.flying_mask(t)
-    if t.size < 2 or flying is None:
-        return []
-    held = flying & (np.abs(np.abs(demand) - limit) <= max(0.02, 0.1 * limit))
-    seconds = float(held.sum()) * _step(t)
-    if seconds < ROLL_LIMIT_HELD_S:
-        return []
-    right = "4500 (centidegrees, 45 degrees)" if name == "LIM_ROLL_CD" else "45"
-    return [
-        make_finding(
-            CHECK_ID,
-            Severity.CRITICAL,
-            f"Roll limit leaves the plane unable to turn ({name} {value:g})",
-            f"{name} is {value:g}, a roll limit of {limit:.2g} degrees. The roll demand sat at that limit for {seconds:.0f} s "
-            "of the flight (ATT.DesRoll): the stick or the navigation asked for a bank and got no more than this. In "
-            "FBWA, CRUISE, AUTO, LOITER and RTL the plane cannot turn.",
-            recommendation=f"Set {name} to the bank the airframe can hold, for example {right}, and check on the ground in "
-            "FBWA that full stick moves the ailerons.",
-            time_start_s=float(t[held][0]),
-            time_end_s=float(t[held][-1]),
-            message_types=["ATT", "PARM"],
-            samples={name.lower(): value, "seconds_at_limit": round(seconds, 1)},
         )
     ]
 
@@ -388,59 +340,6 @@ def climb_stopped_at_ceiling(log: FlightLog) -> list[Finding]:
                 )
             ]
     return []
-
-
-def _lean(roll: np.ndarray, pitch: np.ndarray) -> np.ndarray:
-    return np.degrees(np.arccos(np.clip(np.cos(np.radians(roll)) * np.cos(np.radians(pitch)), -1.0, 1.0)))
-
-
-def speed_held_by_lean_limit(log: FlightLog) -> list[Finding]:
-    """Copter, heli: in AUTO, GUIDED or RTL the vehicle leaned as far as allowed and still flew under its target speed."""
-    name = "PSC_ANGLE_MAX"
-    limit = float(log.params.get(name, 0.0))
-    if limit <= 0.0:
-        name = log.param_name("ATC_ANGLE_MAX", "ANGLE_MAX")
-        limit = float(log.params.get(name, 0.0)) / (100.0 if name == "ANGLE_MAX" else 1.0)
-    t, (dr, r, dp, pt) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
-    tn, (tvn, vn) = log.series_many("PSCN", ["TVN", "VN"])
-    te, (tve, ve) = log.series_many("PSCE", ["TVE", "VE"])
-    if limit <= 0.0 or min(t.size, tn.size, te.size) < 2:
-        return []
-    target = np.hypot(np.interp(t, tn, tvn), np.interp(t, te, tve))
-    speed = np.hypot(np.interp(t, tn, vn), np.interp(t, te, ve))
-    flown = _in_flight(log, t, SPEED_MODES)
-    held = (
-        flown
-        & (np.abs(_lean(dr, dp) - limit) <= max(0.3, LIMIT_NEAR * limit))
-        & (np.abs(_lean(r, pt) - limit) <= VEHICLE_NEAR * limit)
-        & (target - speed > np.maximum(SLOW_MS, SLOW_SHARE * target))
-    )
-    seconds, total = float(held.sum()) * _step(t), float(flown.sum()) * _step(t)
-    if seconds < LIMIT_HELD_S or seconds < LIMIT_HELD_SHARE * total:
-        return []
-    want, got = float(np.median(target[held])), float(np.median(speed[held]))
-    return [
-        make_finding(
-            CHECK_ID,
-            Severity.WARN,
-            f"Speed held down by the lean angle limit ({name}, {limit:.0f} degrees)",
-            f"For {seconds:.0f} s of the {total:.0f} s in AUTO, GUIDED or RTL the vehicle leaned as far as {name} allows "
-            f"({limit:.0f} degrees) and still flew {got:.1f} m/s where the position controller asked for {want:.1f} m/s (ATT, "
-            "PSCN, PSCE). The drag at that speed, or the wind, needs more lean than the limit gives, and in stronger wind "
-            "the vehicle cannot hold its position either.",
-            recommendation=f"Raise {name} in steps of a few degrees if the vehicle has thrust to spare (30 degrees is the "
-            "default of ANGLE_MAX), or lower the mission speed to what it reaches now.",
-            time_start_s=float(t[held][0]),
-            time_end_s=float(t[held][-1]),
-            message_types=["ATT", "PSCN", "PSCE", "PARM"],
-            samples={
-                "limit_deg": round(limit, 1),
-                "target_speed_ms": round(want, 1),
-                "speed_ms": round(got, 1),
-                "seconds_at_limit": round(seconds, 1),
-            },
-        )
-    ]
 
 
 def _off_path(log: FlightLog, t: np.ndarray, lat: np.ndarray, lng: np.ndarray) -> np.ndarray | None:

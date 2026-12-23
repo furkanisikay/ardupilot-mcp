@@ -60,6 +60,7 @@ from .attitude import (
     vtol_motors_on,
 )
 from .base import Check, register_check
+from .param_audit import HAND_MODES
 from .util import intervals_above, make_finding, wrap_180
 
 # Hard-iron offset magnitude (mGauss) above which calibration is "large": poor
@@ -140,9 +141,12 @@ RUDDER_AGAINST_ALONE = -0.1
 RUDDER_OWN_SHARE = 0.1
 RUDDER_FUNCTIONS = {21, 79, 80}  # SRV_Channel: rudder, V-tail left and right
 RUDDER_REVERSED_TITLE = "Rudder works backwards"
-# A helicopter that climbs on less collective than it stood on the ground with has it reversed. Design choice: the
-# median output over the last 20 s within half a metre of the ground against the median while it climbed at 1 m/s or
-# more above 2 m for at least 5 s, 0.1 of the range apart (94127_0: 0.59 and 0.39).
+# A helicopter that climbs on less collective than it stood on the ground with has it reversed. Only flight by hand tells:
+# in Stabilize and Acro CTUN.ThO is what the swashplate gets, while in every other mode it is what the height controller
+# asks for before the landing floor holds it up (Copter::should_use_landing_swash, AP_MotorsHeli_Single::move_actuators).
+# Design choice: the median output since arming within half a metre of the ground, so that pulling the collective up for the
+# lift-off does not count as rest, against the median while it climbed at 1 m/s or more above 2 m for at least 5 s, 0.1 of
+# the range apart (94127_0: 0.59 and 0.37, the only one of 62 forum logs of helicopters).
 COLLECTIVE_REVERSED_TITLE = "Collective works backwards"
 # A helicopter that hovers off its commanded lean angle. Below "dynamic flight" the rate integrator leaks down to ATC_RAT_xxx_ILMI
 # (AC_HELI_PID::update_leaky_i), so what a swashplate out of level, the centre of gravity or a wrong trim needs beyond it stays as
@@ -150,10 +154,11 @@ COLLECTIVE_REVERSED_TITLE = "Collective works backwards"
 # https://ardupilot.org/copter/docs/traditional-helicopter-tuning-other-topics.html). Design choice: the median of target less
 # actual angle over HOVER_OFFSET_S of hover is HOVER_OFFSET_DEG or more, and four fifths of the samples lie on that side. Of 18
 # forum helicopters with such a hover five have it (4.3 to 14 deg), four with ILMI at 0 and one at 0.05; the next is at 3.1 deg.
+# With the I gain and ILMI both 0 there is no integrator to leak, so the whole flight counts (81252_0: 6 deg of roll).
 HOVER_OFFSET_DEG, HOVER_OFFSET_S, HOVER_OFFSET_SIDE = 4.0, 20.0, 0.8
 HOVER_OFFSET_HEIGHT_M, HOVER_OFFSET_SPEED_MS = 0.7, 2.0
 ILMI_LARGEST = 0.1  # the same page: "recommended that this value is no larger than 0.1"
-COLLECTIVE_GROUND_S, COLLECTIVE_GROUND_M, COLLECTIVE_ALOFT_M = 20.0, 0.5, 2.0
+COLLECTIVE_GROUND_M, COLLECTIVE_ALOFT_M = 0.5, 2.0
 COLLECTIVE_CLIMB_S, COLLECTIVE_CLIMB_MS, COLLECTIVE_MIN_S, COLLECTIVE_DROP = 1.0, 1.0, 5.0, 0.1
 # Plane aileron and elevator direction. A stabilised plane with either reversed is lost within seconds. It takes
 # both that loss (SURFACE_ERR_DEG off the demand, turning away against SURFACE_OUT of full travel) and, in the flight
@@ -183,6 +188,7 @@ ELEV_FULL = 4500.0  # AETR.Elev in centidegrees, held to +/- 4500 (AP_PitchContr
 # more off 1 (an ARSPD_RATIO a quarter off), over SCALE_MIN_S on the wing with SCALE_SIDES of the 12 sides of 30 deg, and at most
 # SCALE_SPREAD_MS left over. Of 25 forum planes with that much flight five have it: 101680_0, 120562_0 and 139620_0 (airspeed
 # named as the fault), 82892_0 and 107732_0 (lost to something else, their sensors 15% low); the next ones are 10% off.
+RATIO_NORMAL = 1.5, 3.0  # where ARSPD_RATIO normally lands after a calibration (Plane wiki)
 SCALE_OFF, SCALE_MIN_S, SCALE_SIDES, SCALE_SPREAD_MS, SCALE_MIN_AIR_MS = 0.12, 180.0, 10, 2.5, 4.0
 # AP_Baro::get_EAS2TAS (ArduPlane-3.9.11), for logs without CTUN.E2T: the density from the pressure and the ground temperature less the ISA
 # lapse. A sensor that warms itself is held to 35 deg C (INTERNAL_TEMPERATURE_CLAMP). Under BARO_MIN_PA it is no pressure in Pa.
@@ -477,7 +483,7 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
 
 
 def _trim_at_end_finding(log: FlightLog) -> Finding | None:
-    """A Copter, heli or plane whose roll, pitch or yaw trim is the channel's minimum or maximum, with the stick resting elsewhere."""
+    """A craft whose roll, pitch or yaw trim is the channel's minimum or maximum, with the stick resting elsewhere."""
     if log.meta.vehicle_kind not in ("copter", "heli", "plane") or not log.has("RCIN"):
         return None
     p = log.params
@@ -524,8 +530,12 @@ def _trim_at_end_finding(log: FlightLog) -> Finding | None:
         + ". RCn_TRIM is where the firmware takes the stick as released, so with the stick let go it reads "
         f"{max(v for k, v in samples.items() if k.endswith('_rest_input')) * 100:.0f}% of full travel to one side."
         + (f" The median demand while armed was {' and '.join(leans)} (ATT)." if leans else "")
-        + " In every mode that takes the sticks the vehicle leans or turns that way as soon as it can. The arming check "
-        "does not catch it: it refuses only a trim beyond the minimum or maximum.",
+        + (
+            " In every mode that takes the sticks the plane banks or pitches that way, or moves its rudder. The arming check "
+            if log.meta.vehicle_kind == "plane"
+            else " In every mode that takes the sticks the copter leans or turns that way as soon as it has thrust. The arming check "
+        )
+        + "does not catch it: it refuses only a trim beyond the minimum or maximum.",
         recommendation="Recalibrate the radio in the ground station and leave all sticks centred (throttle down) when it "
         "stores the trims. Then check that the roll, pitch and yaw bars sit in the middle with the sticks released.",
         message_types=["PARM", "RCIN"],
@@ -701,6 +711,7 @@ def _collective_reversed_finding(log: FlightLog) -> Finding | None:
     tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
     if t.size < 2 or tb.size < 2:
         return None
+    by_hand = log.mode_mask(t, HAND_MODES)
     for start, end in log.armed_intervals():
         here = (t >= start) & (t <= end)
         height = np.interp(t[here], tb, alt)
@@ -713,8 +724,9 @@ def _collective_reversed_finding(log: FlightLog) -> Finding | None:
             continue
         lift = float(t[here][aloft[0]])
         ground = (np.arange(height.size) < aloft[0]) & (np.abs(height) < COLLECTIVE_GROUND_M)
-        ground &= t[here] > lift - COLLECTIVE_GROUND_S
+        ground &= by_hand[here]
         climb = (height > COLLECTIVE_ALOFT_M) & (climbed > COLLECTIVE_CLIMB_S * COLLECTIVE_CLIMB_MS)
+        climb &= by_hand[here]
         span = float(np.median(np.diff(t[here]))) * climb.sum()
         if ground.sum() < 2 or span < COLLECTIVE_MIN_S:
             continue
@@ -727,7 +739,7 @@ def _collective_reversed_finding(log: FlightLog) -> Finding | None:
             Severity.CRITICAL,
             COLLECTIVE_REVERSED_TITLE,
             f"Before lifting off at t={lift:.0f}s the helicopter sat on the ground with the collective at {high:.2f}, and it "
-            f"then climbed for {span:.0f} s with {low:.2f} (CTUN.ThO, BARO.Alt). More collective must give more lift, so "
+            f"then climbed by hand for {span:.0f} s with {low:.2f} (CTUN.ThO, BARO.Alt). More collective must give more lift, so "
             "here the autopilot's up is the swashplate's down. In Stabilize the pilot flies around it; in AltHold, "
             "Loiter, AUTO, RTL and LAND the height controller adds collective the wrong way and runs off up or down.",
             recommendation="Do not fly. With the rotor stopped, raise the throttle stick and check that the blade pitch goes "
@@ -736,7 +748,7 @@ def _collective_reversed_finding(log: FlightLog) -> Finding | None:
             + ", or the throttle channel's reversal (RCx_REVERSED), then redo the collective range (H_COL_MIN, H_COL_MAX).",
             time_start_s=lift,
             time_end_s=end,
-            message_types=["CTUN", "BARO", "PARM"],
+            message_types=["CTUN", "BARO", "MODE", "PARM"],
             samples={"ground_collective": round(high, 2), "climb_collective": round(low, 2)},
         )
     return None
@@ -757,17 +769,21 @@ def _hover_offset_finding(log: FlightLog) -> Finding | None:
     if not tg.size:
         return None  # it may have been flying forward all the time
     hover &= np.interp(t, tg, speed) < HOVER_OFFSET_SPEED_MS
-    if np.count_nonzero(hover) * float(np.median(np.diff(t))) < HOVER_OFFSET_S:
-        return None
     found = []
     for axis, param in (("Pitch", "PIT"), ("Roll", "RLL")):
-        error = wrap_180(angles[f"Des{axis}"] - angles[axis])[hover]
+        # With no integrator at all nothing takes the error up in forward flight either.
+        none = all(log.params.get(f"ATC_RAT_{param}_{gain}") == 0 for gain in ("I", "ILMI"))
+        counted, phase = (flying, "flight") if none else (hover, "hover")
+        span = np.count_nonzero(counted) * float(np.median(np.diff(t)))
+        if span < HOVER_OFFSET_S:
+            continue
+        error = wrap_180(angles[f"Des{axis}"] - angles[axis])[counted]
         offset = float(np.median(error))
         if abs(offset) >= HOVER_OFFSET_DEG and np.mean(error * offset > 0) >= HOVER_OFFSET_SIDE:
-            found.append((abs(offset), offset, axis, param))
+            found.append((abs(offset), offset, axis, param, span, phase))
     if not found:
         return None
-    size, offset, axis, param = max(found)
+    size, offset, axis, param, span, phase = max(found)
     lies = {
         ("Pitch", False): "nose higher than asked, which makes it drift backwards",
         ("Pitch", True): "nose lower than asked, which makes it drift forwards",
@@ -782,20 +798,24 @@ def _hover_offset_finding(log: FlightLog) -> Finding | None:
     return make_finding(
         "calibration",
         Severity.WARN,
-        f"Constant {axis.lower()} offset in hover ({size:.0f} deg off the target)",
-        f"In {np.count_nonzero(hover) * float(np.median(np.diff(t))):.0f} s of hover the {axis.lower()} angle stood {size:.1f} deg "
+        f"Constant {axis.lower()} offset in {phase} ({size:.0f} deg off the target)",
+        f"In {span:.0f} s of {phase} the {axis.lower()} angle stood {size:.1f} deg "
         f"off its target (median of ATT.Des{axis} less {axis}): {lies}. A constant error means the swashplate has to stay tilted to "
         "hold the hover, because it is not level, the centre of gravity is off the mast, or the level calibration does not match "
         "the mast"
         + (
-            f", and the rate integrator, which would take it up, keeps only {ilmi} ({limit:.2g} here) in a hover."
+            f", and with ATC_RAT_{param}_I and {ilmi} both 0 the rate controller has no integrator to take it up."
+            if phase == "flight"
+            else f", and the rate integrator, which would take it up, keeps only {ilmi} ({limit:.2g} here) in a hover."
             if limit is not None
             else "."
         ),
         recommendation="Level the swashplate with the servos at their centre (H_SV_MAN), check the centre of gravity under the mast, and "
         "calibrate the accelerometers and level with the mast upright. Then set the hover trim (ATC_HOVR_ROL_TRM, AHRS_TRIM_Y)"
         + (
-            f", and raise {ilmi} towards {ILMI_LARGEST:.2g} if the error remains."
+            f", set ATC_RAT_{param}_I (the guide sets it equal to the feed-forward) and raise {ilmi} towards {ILMI_LARGEST:.2g} if the error remains."
+            if phase == "flight"
+            else f", and raise {ilmi} towards {ILMI_LARGEST:.2g} if the error remains."
             if limit is not None and limit < ILMI_LARGEST
             else "."
         ),
@@ -1211,6 +1231,7 @@ def _airspeed_scale_finding(log: FlightLog) -> Finding | None:
         number = (sensor or 0) + 1
         name = "ARSPD_RATIO" if number == 1 else f"ARSPD{number}_RATIO"
         ratio = log.params.get(name)
+        odd = ratio is not None and not RATIO_NORMAL[0] <= ratio * factor**2 <= RATIO_NORMAL[1]
         # USE 2 is "only when throttle = 0", and the autopilot flies by the primary sensor alone.
         used = (
             number == primary + 1
@@ -1230,14 +1251,23 @@ def _airspeed_scale_finding(log: FlightLog) -> Finding | None:
                 else "This was not the airspeed the autopilot flew by. With it in use it would fly at the wrong speed, and TECS and "
                 "the surface scaling would act on it."
             ),
-            recommendation="Calibrate the sensor before relying on it: "
+            recommendation=(
+                f"An ARSPD_RATIO is normally between {RATIO_NORMAL[0]:g} and {RATIO_NORMAL[1]:g}, so look for a leaking "
+                "hose or a tube in disturbed air first, then calibrate the sensor: "
+                if odd
+                else "Calibrate the sensor before relying on it: "
+            )
             + (
                 f"{name} is {ratio:.2f} and the flight asks for about {ratio * factor**2:.2f}. "
                 if ratio
                 else ""
             )
-            + "Set the zero offset on the ground with the tube covered from the wind, then fly circles with ARSPD_AUTOCAL=1. If the "
-            "ratio lands far from 2, look for a leaking hose or a tube in disturbed air first.",
+            + "Set the zero offset on the ground with the tube covered from the wind, then fly circles with ARSPD_AUTOCAL=1."
+            + (
+                ""
+                if odd
+                else " If the ratio lands far from 2, look for a leaking hose or a tube in disturbed air first."
+            ),
             time_start_s=float(t[use][0]),
             time_end_s=float(t[use][-1]),
             message_types=["ARSP", "GPS", "ATT"],

@@ -174,7 +174,7 @@ ALT_APART_TITLE = "altitude and the barometer moved apart"
 ALT_RUNAWAY_M, ALT_RUNAWAY_WINDOW_S = 40.0, 10.0
 # The receiver is named as the wrong one only when it doubted itself then: EKF3 stops calling the GPS speed accuracy
 # good above this (m/s, sAccFilterState2 in NavEKF3_core::calcGpsGoodForFlight, AP_NavEKF3_VehicleStatus.cpp,
-# Copter-4.6.3), or, when it logs no accuracy, when its position stepped GPS_STEP_M past its own speed. https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_NavEKF3/AP_NavEKF3_VehicleStatus.cpp
+# Copter-4.6.3), or when its position stepped GPS_STEP_M past its own speed. https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_NavEKF3/AP_NavEKF3_VehicleStatus.cpp
 ALT_DOUBT_SACC = 1.5
 
 
@@ -203,7 +203,7 @@ def _vz_lag_windows(log: FlightLog, inst: int) -> list[tuple[float, float, float
     t, (status, alt, vz) = log.series_many("GPS", ["Status", "Alt", "VZ"], inst)
     fix = status >= FIX_3D
     t, alt, vz = t[fix], alt[fix], vz[fix]
-    if t.size < 50 or float(np.median(np.diff(t))) > VZ_LAG_MAX_SPACING_S:
+    if t.size < 50 or t[-1] <= t[0] or float(np.median(np.diff(t))) > VZ_LAG_MAX_SPACING_S:
         return []
     dt = 1.0 / VZ_LAG_GRID_HZ
     grid = np.arange(t[0], t[-1], dt)
@@ -671,7 +671,8 @@ class GpsCheck(Check):
         near = acc[(ta >= t[k] - ALT_RUNAWAY_WINDOW_S) & (ta <= end) & (acc > 0)]
         worst = float(near.max()) if near.size else None
         stepped = gps_position_step(log, inst, float(t[k]) - ALT_RUNAWAY_WINDOW_S, end) or 0.0
-        doubted = stepped >= GPS_STEP_M if worst is None else worst > ALT_DOUBT_SACC
+        rated_bad = worst is not None and worst > ALT_DOUBT_SACC
+        doubted = rated_bad or stepped >= GPS_STEP_M
         # A receiver began to go wrong when its speed accuracy was last good for a whole second.
         good = intervals_above(ta[ta <= t[k]], -acc[ta <= t[k]], -SPEED_ACC_BAD, LOSS_MIN_DURATION_S)
         if doubted and good:
@@ -682,9 +683,9 @@ class GpsCheck(Check):
             "window_s": ALT_RUNAWAY_WINDOW_S,
             "height_source": int(fused),
         }
-        if worst is None:
+        if worst is None or stepped >= GPS_STEP_M:
             samples["position_step_m"] = round(stepped, 1)
-        else:
+        if worst is not None:
             samples["worst_speed_accuracy_mps"] = round(worst, 2)
         return make_finding(
             self.id,
@@ -698,7 +699,7 @@ class GpsCheck(Check):
                 + (
                     f"it rated its own speed accuracy at {worst:.1f} m/s (GPA.SAcc; EKF3 calls it bad above "
                     f"{ALT_DOUBT_SACC:.1f})"
-                    if worst is not None
+                    if rated_bad
                     else f"its position stepped {stepped:.0f} m further than its own speed allows"
                 )
                 + ", as with jamming, a blocked antenna or a failing receiver. "
@@ -954,6 +955,11 @@ class GpsCheck(Check):
             f"t={t0:.1f}s and t={t1:.1f}s, the longest {longest:.1f} s. "
             + silence
             + (
+                "Status 0 means that the autopilot received no GPS messages, which a poor view of the sky does not cause. "
+                if min_after == 0 and not silence
+                else ""
+            )
+            + (
                 "A mid-flight fix loss removes GPS position aiding and can trigger EKF failsafes or position drift."
                 if lasting
                 else f"No dropout lasted {LOSS_MIN_DURATION_S:.0f} s; the EKF rides through a missing sample or "
@@ -961,7 +967,9 @@ class GpsCheck(Check):
             )
             + (FLEW_ON_TXT if survived else "")
             + off_note,
-            recommendation="Investigate GPS dropout cause (interference, antenna, power) before relying on GPS modes again.",
+            recommendation="Before relying on GPS modes again, check the receiver's cable, connector and supply: move them while "
+            "you watch the GPS status on the ground. Then look for interference near it (power wiring, ESCs, video transmitters, "
+            "radar or other radio modules) and at the antenna's view of the sky.",
             time_start_s=t0,
             time_end_s=t1,
             message_types=["GPS"],
@@ -1002,7 +1010,10 @@ class GpsCheck(Check):
                 f"satellites the receiver cannot hold a 3D fix. Min across {nsats.size} samples "
                 f"was {int(nmin)}." + (FLEW_ON_TXT if survived else "")
             )
-            rec = "Treat GPS position as unreliable; check antenna/sky view and interference before GPS-dependent flight."
+            rec = (
+                "Treat GPS position as unreliable. Before GPS-dependent flight check the receiver's cable and supply, the electronics "
+                "near it (video transmitters, radar or other radio modules, ESCs) and the antenna's view of the sky."
+            )
         elif nmin < SATS_CRIT:
             sev = Severity.WARN
             msg = (
@@ -1016,7 +1027,10 @@ class GpsCheck(Check):
                 f"{label} satellite count fell to a low of {int(nmin)} (below {SATS_WARN}); the "
                 f"position solution is marginal. Min across {nsats.size} samples was {int(nmin)}."
             )
-            rec = "Prefer 6+ satellites before arming in GPS modes; improve antenna placement/sky view."
+            rec = (
+                "Wait for 6 or more satellites before arming in GPS modes. If the count stays low under an open sky, move the receiver "
+                "away from the other electronics (video transmitters, radar or other radio modules, ESCs, power wiring)."
+            )
 
         return make_finding(
             self.id,

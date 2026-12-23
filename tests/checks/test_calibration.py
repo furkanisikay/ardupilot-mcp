@@ -545,11 +545,12 @@ def test_a_plane_rolled_over_with_working_ailerons_is_not_reversed():
 
 def test_a_helicopter_that_climbs_on_less_collective_has_it_reversed():
     # Forum log 94127_0: 0.59 on the ground, 0.39 while it climbed.
-    def titles(ground, climb, kind="heli"):
+    def titles(ground, climb, kind="heli", mode=0, pull=None):
         alt = [0.0] * 200 + [i * 0.2 for i in range(200)]  # 10 Hz: 20 s on the ground, then up at 2 m/s
         msgs = {
-            "CTUN": build_series(0.0, 10.0, ThO=[ground] * 200 + [climb] * 200),
+            "CTUN": build_series(0.0, 10.0, ThO=[ground] * 100 + [pull or ground] * 100 + [climb] * 200),
             "BARO": build_series(0.0, 10.0, Alt=alt),
+            "MODE": [{"TimeUS": 0, "ModeNum": 0}, {"TimeUS": 20e6, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
         log = make_flight_log(msgs, params={"H_SW_COL_DIR": 1.0}, vehicle_kind=kind)
@@ -557,6 +558,10 @@ def test_a_helicopter_that_climbs_on_less_collective_has_it_reversed():
 
     assert titles(0.59, 0.39) == [("Collective works backwards", Severity.CRITICAL)]
     assert titles(0.2, 0.6) == [] and titles(0.45, 0.4) == [] and titles(0.59, 0.39, "copter") == []
+    # Forum log 68137_0: in Loiter CTUN.ThO is what the controller asks for, not what the landing floor leaves of it.
+    assert titles(0.59, 0.0, mode=5) == []
+    # Forum log 132302_0: the collective was pulled up for the lift-off, then lowered to climb on.
+    assert titles(0.3, 0.6, pull=0.8) == []
 
 
 # -- a nose that rises against the elevator ------------------------------------------
@@ -675,6 +680,16 @@ def test_an_airspeed_sensor_off_by_a_constant_factor_is_a_warning():
     assert f.title.endswith("25% too high") and "flew by this reading" in f.explanation
 
 
+def test_an_airspeed_ratio_outside_the_normal_range_sends_to_the_tube_first():
+    # Forum log 101680_0: ratio 4.0, "a sure sign of an extremely bad airspeed setup".
+    [f] = _circles(0.85, ARSPD_RATIO=4.0)
+    assert f.recommendation.startswith("An ARSPD_RATIO is normally between 1.5 and 3")
+    [f] = _circles(0.85, ARSPD_RATIO=1.4)  # 77959_1: the setting is off, the 1.94 asked for is not
+    assert f.recommendation.startswith("Calibrate the sensor before relying on it")
+    [f] = _circles(0.85)  # 2.0 now, 2.77 asked for
+    assert f.recommendation.startswith("Calibrate the sensor before relying on it")
+
+
 def test_wind_height_or_a_flight_one_way_say_nothing_about_the_airspeed_sensor():
     assert _circles(1.0, wind=(9.0, 6.0)) == []
     assert _circles(1.0, density=1.15) == []  # thin air: the indicated airspeed is lower by right
@@ -704,7 +719,9 @@ def test_a_trim_at_the_end_of_the_stick_travel_is_a_warning():
     assert found() == [] and found(RC2_TRIM=1040) == []
     assert found(RC2_TRIM=1000, stick=1005.0) == []  # the stick does rest there
     assert found(RC2_TRIM=1000, stick=0.0) == []  # no receiver
-    assert len(found(kind="plane", RC2_TRIM=1990)) == 1  # forum log 119353_0
+    assert (
+        "the plane banks or pitches that way" in found(kind="plane", RC2_TRIM=1000)[0].explanation
+    )  # 119353_0
     assert found(kind="rover", RC2_TRIM=1000) == []
     assert found(RC2_TRIM=1000, RC2_MIN=1000, RC2_MAX=1000) == []  # never calibrated: no range
 
@@ -867,6 +884,11 @@ def test_a_helicopter_that_hovers_off_its_target_angle():
     assert not found(speed=8.0)  # forward flight
     assert not found(height=0.2) and not found(seconds=15)
     assert not found(kind="copter")
+    # Forum log 81252_0: without any integrator it stands off its target in forward flight too.
+    (f,) = found(offset=6.0, axis="Roll", speed=8.0, ATC_RAT_RLL_I=0.0, ATC_RAT_RLL_ILMI=0.0)
+    assert f.title == "Constant roll offset in flight (6 deg off the target)"
+    assert "ATC_RAT_RLL_I and ATC_RAT_RLL_ILMI both 0" in f.explanation
+    assert not found(offset=6.0, axis="Roll", speed=8.0, ATC_RAT_RLL_I=0.1, ATC_RAT_RLL_ILMI=0.0)
 
 
 # -- faults these rules must not make up ----------------------------------------------

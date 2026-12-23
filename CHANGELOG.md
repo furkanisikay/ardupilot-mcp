@@ -10,17 +10,33 @@ All notable changes to this project are documented here. The format is based on
 - `param_audit` (Copter): **a climb that stops because a height limit cuts it**, with the setting that does: the altitude fence (FENCE_ALT_MAX
   less FENCE_MARGIN) or the height limit of optical flow navigation (0.7 times the rangefinder's maximum less 1 m). A warning when the
   throttle stick asked for a climb and the height stood still at that limit (forum logs 71734, 26834, 133582).
-- `param_audit` (Copter, heli): **a mission speed the lean limit does not let the vehicle reach** (ANGLE_MAX or PSC_ANGLE_MAX; forum log 132302).
 - `param_audit` (Copter, heli): **mission corners flown wide** because WPNAV_ACCEL is far too low for WPNAV_SPEED (forum log 48069).
 - `param_audit` (Copter): **a stick input in LAND that switched precision landing off** (LAND_REPOSITION; forum log 61267).
 - `param_audit` (Copter): **a tumble in Stabilize with the throttle closed**, where the mixer has next to nothing to steer with
   (ATC_THR_MIX_MAN; forum log 118260).
 - `param_audit` (Copter): **a lean target that hardly follows the stick** because ATC_INPUT_TC is far too long, critical (forum log 56806).
-- `param_audit` (Plane): **a roll limit of a few degrees that the plane sat at**, critical (LIM_ROLL_CD, ROLL_LIMIT_DEG; forum log 18167).
 - `param_audit` (Plane): **one half of a servo pair without an output** (tilt servos, elevons, V-tail, twin throttles): a note, and a warning when the
   other half moved (forum log 70796).
 - `param_audit`: one note names up to three **flight settings far outside their documented range**, most often a slip of the unit or the decimal point.
-- `calibration` (Plane): **a stick centre set at the end of its travel** is reported for planes too (forum log 119353).
+- `param_audit` (heli): **a lowest collective above the one the helicopter hovers on** (H_COL_LAND_MIN, in 4.0 and 4.1 H_COL_MID, up to 3.6
+  H_LAND_COL_MIN), measured in flight. In Loiter and the other modes that hold the height such a helicopter cannot come down and takes
+  itself for landed (forum logs 68137, 75270).
+- `param_audit` (heli): **a landing detected in the air**, with the collective limits behind it (forum log 143468).
+- `param_audit` (heli): **a rotor speed that is not held in flight**: a warning when it stays below the
+  governor's setpoint because the throttle curve never takes it there, a note when it falls by 10% or more as the collective rises
+  (forum logs 111928, 129104, 132302).
+- `param_audit` (heli): **an AutoTune that ran out of its frequency range** names AUTOTUNE_FRQ_MIN and AUTOTUNE_FRQ_MAX (forum log 91915).
+- `param_audit` (Copter, heli): **a lean angle limit that holds the speed down** in AUTO, GUIDED and RTL (ANGLE_MAX, ATC_ANGLE_MAX,
+  PSC_ANGLE_MAX; forum log 132302).
+- `calibration` (heli): the constant roll or pitch offset is also found over the whole flight when the rate controller has no integrator at
+  all (ATC_RAT_xxx_I and _ILMI 0; forum log 81252).
+- `param_audit` (Plane, QuadPlane): **settings the flight shows to be wrong**. Warnings, each with the effect measured in the log: lift motors that
+  keep helping because Q_ASSIST_SPEED is above the speed flown; a VTOL landing that overshoots because the plane brakes less than Q_TRANS_DECEL
+  assumes; a roll limit given in degrees where the parameter takes centidegrees; STALL_PREVENTION that holds the bank down in a long turn; a loiter
+  radius the roll limit cannot fly; a tilt-rotor with Q_TILT_TYPE 2 and no Q_TILT_YAW_ANGLE; yaw left out of AUTOTUNE by ACRO_YAW_RATE 0.
+  A note: Q_ASSIST_SPEED above AIRSPEED_MIN (forum logs 103296, 94698, 135525, 29581, 79479, 18167,
+  28875, 56689, 104226, 141417, 138468).
+- `calibration`: **a stick centre stored at the end of its travel** is found on planes too (forum log 119353).
 - `baro` (Copter): **a barometer altitude that jumps as the propellers spin up**: at take-off it moves 6 m or more while the GPS altitude
   stays. A warning when the height the autopilot flies on follows, else a note (forum logs 133891, 133889, 142695).
 - `config`: **settings the firmware's own arming checks refuse, found on a craft that flew with them**, as notes: one switch function on two
@@ -696,6 +712,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 - `motors`: **a tip-over at takeoff against the controller** is also found in a slow log whose last sample comes after the tumble (forum log 9118).
+- `calibration` (heli): "Collective works backwards" is judged on flight by hand alone, against the collective since arming. In Loiter the
+  log holds what the controller asks for, not what the swashplate gets, and a collective pulled up for the lift-off is not at rest
+  (forum logs 68137, 132302, whose collective works the right way).
 - `gps`: **a GPS altitude and a barometer that move apart no longer put the blame on the GPS** unless the receiver doubted itself in that
   time (speed accuracy worse than 1.5 m/s, EKF3's limit) or, without that figure in the log, its position jumped. Otherwise the finding is called "altitude and the barometer moved apart", says
   that the log does not tell which one was wrong, and sends you to the barometer first (forum logs 85880, 134825). It is critical only when
@@ -713,6 +732,24 @@ All notable changes to this project are documented here. The format is based on
   an empty pack that caused it (forum log 95901).
 - `.tlog`, `attitude`: a tumble is timed from its start also when the link lost the target attitude for up to 3 s, so the navigation errors it
   causes are no longer listed as the cause (forum log 142533).
+- `attitude` (Copter): **a copter that stands on the ground is no longer called out of control.** The firmware reports no landing while the
+  demanded lean is over 15 degrees, so a demand that winds up on the ground looked like a loss of attitude in flight. A craft that holds still,
+  upright or as it was armed, with the throttle near zero is now left out (forum logs 63746, 116067, 116994).
+- **A tool that fails now says why.** A wrong path, a folder, an empty file, a file without read permission or a file that is no log only gave the
+  client "Error executing tool analyze_log"; the reason stayed in the server's own log. Pipes and devices are refused instead of opened.
+- **Corrupt timestamps no longer upset the diagnosis.** One damaged time in a log put a sample years ahead: checks then failed with a request
+  for terabytes, or ran for minutes. Records whose time does not fit the ones around them (corrupt data, blocks out of order or written twice, the
+  end of another log) are left out, and the log integrity finding says how many. Two of 524 forum logs have such records (146712, 104106);
+  their findings are the same, and 146712 is now timed from its real start.
+- A damaged format record that turns a number into text, or takes a sensor's instance number away, no longer makes every tool fail on the log, and
+  a log whose clock stands still or repeats a time no longer breaks the `gps`, `attitude` and `baro` checks.
+- Two logs analysed at the same moment could leave the server without its error output and book one log's corruption on the other; logs are now read
+  one at a time. What the decoder prints for each unreadable record no longer fills the client's server log.
+- `query_timeseries`: one answer holds at most 5000 numbers, and each is as short as it was logged (0.02, not 0.019999999552965164), which halves the
+  answer. `max_points=0` on a 270 MB log tried to send every sample.
+- A log that is replaced by one of the same size and modification time is read again.
+- **Large logs open faster**: reading a log of 200 to 450 MB takes a quarter to a third less time, and a 50 MB log whose card left long runs of
+  zeros opens in 12 s instead of 28. The results are the same.
 - `motors`: a yaw spin the craft came back from and flew on for a minute or more is a warning and names no motor (forum log 54786).
 - `vibration`: a log with tens of thousands of messages is read in seconds instead of minutes (forum log 96429).
 - An attitude loss is no longer blamed on a thrust loss that began minutes before it and had stopped in between (forum log 144361).
@@ -1232,6 +1269,20 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- **The advice of the most common findings starts at the step that solves the problem**, measured against what the owners and experts of 69 forum logs
+  did. Titles, severities and order stay as they were.
+  - `attitude`: an output that oscillates all flight asks for lower rate gains until the hover is quiet, and only then for the harmonic notch
+    filter, as the wiki's initial tuning flight has it. An uncommanded oscillation names the gain that makes most of the output first.
+  - `vibration`: the advice starts at loose arms, motors and frame screws, propellers and wires that pull on the flight controller. It no longer
+    offers the harmonic notch filter, which filters the gyros and not the accelerometers.
+  - `gps`: a lost fix or few satellites starts at the receiver's cable, connector and supply, then at the electronics near it. A Status of 0 is
+    explained as no GPS messages at all.
+  - `ekf`: a rejected velocity, position, height or compass measurement says what to check on that sensor.
+  - `events`: an in-flight disarm or interlock stop carries its step as advice: the switch to move, the mission item to remove, ARMING_RUDDER, or
+    a test of what the receiver outputs when the link drops.
+  - `thrust_loss`, `esc`: the motor's phase wires, connectors and solder joints are named; an ESC that cut out without a reason is to be replaced.
+  - `power`: a critical voltage that was never configured is given for the pack's cell count, with the actions to set.
+  - `calibration`: an ARSPD_RATIO outside 1.5 to 3.0 sends to the hose and the tube before the calibration.
 - `motors`: **a yaw spin in flight names the motor that alone stood at its maximum**, with its wires, ESC and propeller to check first: a
   yaw correction drives all motors of a spin direction together, so a turned mount or arm raises them all. A thrust loss on the same motor is
   listed before the spin, also when it was recognised seconds later (forum logs 98067, 88144).
