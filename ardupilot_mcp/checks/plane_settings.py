@@ -1,0 +1,442 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Plane and QuadPlane settings whose effect is measured in the flight (findings of the param_audit check).
+
+Each rule rests on what the firmware does at that value and speaks as a warning only when the log shows it doing so.
+"""
+
+from __future__ import annotations
+
+import re
+
+import numpy as np
+
+from ..flight_log import FlightLog
+from ..model import Finding, Severity
+from .util import make_finding
+
+CHECK_ID = "param_audit"
+MANUAL, ACRO, AUTOTUNE = 0, 4, 8
+# Design choice: a transition or a landing approach has the lift motors on below Q_ASSIST_SPEED for at most 10 s in 226 forum
+# plane logs; 25 s and more is assistance that does not end.
+ASSIST_RUN_S = 20.0
+# Design choice: at AIRSPEED_MIN and above the wing should carry the plane alone. Two QuadPlanes were helped there for over 100 s,
+# one for 6 s, the others for less than half a second.
+ASSIST_ABOVE_MIN_S = 3.0
+# Design choice: slower than this share of AIRSPEED_MIN it is a hover or the start of a transition, not slow flight.
+ASSIST_MIN_SHARE = 0.5
+# Design choice: over the landing point (OVERSHOOT_NEAR_M) at this speed and then OVERSHOOT_M past it. The nearest other
+# landing of 226 forum plane logs passed at 8.5 m/s and went 10 m past.
+OVERSHOOT_NEAR_M, OVERSHOOT_SPEED, OVERSHOOT_M = 10.0, 8.0, 15.0
+# QPOS.State (QuadPlane::position_control_state): the plane brakes from AIRBRAKE to POSITION2.
+QPOS_AIRBRAKE, QPOS_POSITION2 = 2, 4
+QPOS_GAP_S = 5.0
+# Design choice: no plane log has a roll limit between the 0.35 deg of a unit mistake and 15 deg.
+ROLL_LIMIT_TINY, ROLL_LIMIT_HELD_S = 10.0, 10.0
+# ArduPlane never limits the bank below this for its load factor (Plane::update_load_factor, Attitude.cpp).
+STALL_BANK_MIN = 25.0
+# It reckons from AIRSPEED_STALL, when that is set, from 4.7 on (the same function; 4.6.3 uses AIRSPEED_MIN alone).
+STALL_SPEED_FROM = (4, 7)
+# Design choice: how close the demand must lie to the computed limit, and how far that must be under the set roll limit.
+STALL_BANK_TOL, STALL_BANK_CLEAR = 1.0, 3.0
+# Design choice: five of 226 plane logs stay at this limit for 20 s or more, the next one for 14 s.
+STALL_BANK_HELD_S = 20.0
+# Design choice: an airspeed under half the minimum is no speed a plane turns at (79903_1: 2.6 m/s, the sensor was not connected).
+AIRSPEED_REAL_SHARE = 0.5
+# Design choice: a plane joins a circle or turns home at its roll limit for up to 16 s; longer in one of these modes is a circle it
+# cannot hold.
+CIRCLE_LIMIT_S = 20.0
+RTL, LOITER, GUIDED = 11, 12, 15
+GRAVITY = 9.81
+# Q_TILT_TYPE of tilting motors that also yaw the craft (Tiltrotor::TILT_TYPE_VECTORED_YAW).
+TILT_VECTORED_YAW = 2
+# The motors give up their own yaw torque for it from 4.1 on (disable_yaw_torque in the QuadPlane setup; not in 4.0.9).
+TILT_YAW_ONLY_FROM = (4, 1)
+# Design choice: the yaw controller asks for nearly all it has (RATE.YOut) for this share of the hover.
+YAW_FULL, YAW_FULL_SHARE = 0.95, 0.05
+# ATRP.Axis and the AUTOTUNE_AXES bit of the yaw axis.
+AUTOTUNE_YAW_AXIS, AUTOTUNE_YAW_BIT = 2, 4
+AUTOTUNE_MIN_S = 10.0
+
+
+def plane_settings(log: FlightLog) -> list[Finding]:
+    """Every rule of this module for one plane log."""
+    return [
+        *_assist_speed_too_high(log),
+        *_transition_decel_too_high(log),
+        *_roll_limit_tiny(log),
+        *_circle_tighter_than_bank(log),
+        *_stall_prevention_holds_bank(log),
+        *_no_tilt_yaw(log),
+        *_yaw_autotune_idle(log),
+    ]
+
+
+def _since(log: FlightLog, release: tuple[int, int]) -> bool:
+    """Whether the log's firmware is known to be ``release`` or later."""
+    version = re.search(r"(\d+)\.(\d+)\.", log.meta.firmware_version or "")
+    return version is not None and (int(version[1]), int(version[2])) >= release
+
+
+def _airspeed(log: FlightLog, times: np.ndarray) -> np.ndarray:
+    """The autopilot's own airspeed (CTUN.As, Aspd in old logs) at ``times``: the one its limits and assistance use."""
+    from .attitude import _held
+
+    return _held(log, "CTUN", "As" if "As" in log.fields("CTUN") else "Aspd", times)
+
+
+def _runs(times: np.ndarray, on: np.ndarray, gap_s: float) -> list[np.ndarray]:
+    """Index runs of ``on``, the longest first; a break of up to ``gap_s`` does not end a run."""
+    i = np.flatnonzero(on)
+    if not i.size:
+        return []
+    parts = np.split(i, np.flatnonzero(np.diff(times[i]) > gap_s) + 1)
+    return sorted(parts, key=lambda g: times[g[0]] - times[g[-1]])
+
+
+def _flying(log: FlightLog, times: np.ndarray) -> np.ndarray:
+    mask = log.flying_mask(times)
+    return np.ones(times.shape, dtype=bool) if mask is None else mask
+
+
+def _assist_speed_too_high(log: FlightLog) -> list[Finding]:
+    """QuadPlane: Q_ASSIST_SPEED lies above the speed flown, so the lift motors never stop helping."""
+    from .attitude import PLANE_Q_MODES, _held, vtol_motors_on
+    from .config import Q_FRAME_TAILSITTER
+
+    p = log.params
+    assist = p.get("Q_ASSIST_SPEED", 0.0)
+    name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    vmin = p.get(name, 0.0)
+    tailsitter = p.get("Q_TAILSIT_ENABLE", 0) > 0 or p.get("Q_FRAME_CLASS") == Q_FRAME_TAILSITTER
+    if not p.get("Q_ENABLE") or assist <= 0 or vmin <= 0 or tailsitter:
+        return []
+    advice = (
+        f"Set Q_ASSIST_SPEED about 3 m/s below {name} (5 m/s without an airspeed sensor) and still above the stall speed. "
+        f"If {name} itself is wrong for this wing, correct that first."
+    )
+    t = log.times("CTUN")
+    v = _airspeed(log, t)
+    ground = _held(log, "GPS", "Spd", t, min(log.instances("GPS"), default=None))
+    moving = ~(ground < ASSIST_MIN_SHARE * vmin)  # a hover in wind has airspeed too
+    helped = (
+        _flying(log, t)
+        & ~log.mode_mask(t, PLANE_Q_MODES | {MANUAL, ACRO})
+        & vtol_motors_on(log, t)
+        & moving
+        & (v > ASSIST_MIN_SHARE * vmin)
+        & (v < assist)
+    )
+    step = np.minimum(np.diff(t, append=t[-1:]), 1.0)
+    runs = _runs(t, helped, 2.0)
+    longest = float(t[runs[0][-1]] - t[runs[0][0]]) if runs else 0.0
+    above_min = float(step[helped & (v >= vmin)].sum())
+    if longest >= ASSIST_RUN_S or above_min >= ASSIST_ABOVE_MIN_S:
+        run = runs[0]
+        speed = float(np.median(v[run]))
+        return [
+            make_finding(
+                CHECK_ID,
+                Severity.WARN,
+                "Q_ASSIST_SPEED above the speed flown: the lift motors kept helping",
+                f"In the fixed-wing modes the lift motors ran below Q_ASSIST_SPEED ({assist:.0f} m/s) for {step[helped].sum():.0f} s, "
+                f"at most {longest:.0f} s at a stretch, at a median airspeed of {speed:.1f} m/s (QTUN, CTUN). Under that speed a "
+                "QuadPlane switches the lift motors on to hold it up, and a transition does not end while they help. The plane then "
+                "flies on both sets of motors, uses far more battery and does not become a clean fixed wing. "
+                f"{name} is {vmin:.0f} m/s, and {above_min:.0f} s of the assistance came at or above it.",
+                recommendation=advice + " If the values are right, find out why the plane flew this slowly.",
+                time_start_s=float(t[run[0]]),
+                time_end_s=float(t[run[-1]]),
+                message_types=["QTUN", "CTUN", "PARM"],
+                samples={
+                    "Q_ASSIST_SPEED": assist,
+                    name: vmin,
+                    "longest_assist_s": round(longest, 1),
+                    "assist_above_min_s": round(above_min, 1),
+                    "median_airspeed": round(speed, 1),
+                },
+            )
+        ]
+    if assist <= vmin:
+        return []
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.INFO,
+            f"Q_ASSIST_SPEED above {name}",
+            f"Q_ASSIST_SPEED ({assist:.0f} m/s) lies above {name} ({vmin:.0f} m/s). Between the two the autopilot may fly on the "
+            "wing and still has the lift motors help, and a transition does not end before the plane is faster than "
+            "Q_ASSIST_SPEED. This log does not show the lift motors helping there for long.",
+            recommendation=advice,
+            message_types=["PARM"],
+            samples={"Q_ASSIST_SPEED": assist, name: vmin},
+        )
+    ]
+
+
+def _transition_decel_too_high(log: FlightLog) -> list[Finding]:
+    """QuadPlane: it reached the VTOL landing point still fast because it brakes less than Q_TRANS_DECEL assumes."""
+    from .attitude import _held
+
+    decel = log.params.get("Q_TRANS_DECEL", 0.0)
+    t, (state, dist) = log.series_many("QPOS", ["State", "Dist"])
+    if decel <= 0 or not t.size:
+        return []
+    v = _held(log, "GPS", "Spd", t, min(log.instances("GPS"), default=None))
+    for run in np.split(np.arange(t.size), np.flatnonzero(np.diff(t) > QPOS_GAP_S) + 1):
+        s, d, speed = state[run], dist[run], v[run]
+        braking = np.flatnonzero((s >= QPOS_AIRBRAKE) & (s <= QPOS_POSITION2))
+        if not braking.size:
+            continue
+        start = braking[0]
+        near = np.flatnonzero((d <= OVERSHOOT_NEAR_M) & (speed >= OVERSHOOT_SPEED))
+        near = near[near > start]
+        if not near.size:
+            continue
+        over = near[0]
+        past = float(d[over:].max() - d[over:].min())
+        way = float(d[start] - d[over])
+        if past < OVERSHOOT_M or way <= 0:
+            continue
+        reached = float((speed[start] ** 2 - speed[over] ** 2) / (2.0 * way))
+        if not reached < decel:
+            continue
+        return [
+            make_finding(
+                CHECK_ID,
+                Severity.WARN,
+                "Overshot the VTOL landing point: Q_TRANS_DECEL too high",
+                f"The QuadPlane began to brake {d[start]:.0f} m from its landing point at {speed[start]:.0f} m/s and was still at "
+                f"{speed[over]:.0f} m/s {d[over]:.0f} m from it, then went {past:.0f} m past (QPOS.Dist, GPS.Spd). ArduPlane starts "
+                f"braking at speed^2 / (2 x Q_TRANS_DECEL) from the point, and Q_TRANS_DECEL is {decel:.1f} m/s/s, but this plane "
+                f"slowed down at only {max(reached, 0.0):.1f} m/s/s, so it started too late.",
+                recommendation="Lower Q_TRANS_DECEL to what the plane reaches"
+                + (f" (about {reached:.1f} m/s/s here, less with a tailwind)" if reached >= 0.2 else "")
+                + ", so that it starts to brake further out.",
+                time_start_s=float(t[run[start]]),
+                time_end_s=float(t[run[-1]]),
+                message_types=["QPOS", "GPS", "PARM"],
+                samples={
+                    "Q_TRANS_DECEL": round(decel, 2),
+                    "measured_decel": round(reached, 2),
+                    "speed_at_point": round(float(speed[over]), 1),
+                    "overshoot_m": round(past, 1),
+                },
+            )
+        ]
+    return []
+
+
+def _roll_limit(log: FlightLog) -> tuple[str, float]:
+    """(parameter name, limit in deg); LIM_ROLL_CD held centidegrees until ROLL_LIMIT_DEG replaced it in 4.5."""
+    name = log.param_name("ROLL_LIMIT_DEG", "LIM_ROLL_CD")
+    value = log.params.get(name, 0.0)
+    return name, value / 100.0 if name == "LIM_ROLL_CD" else value
+
+
+def _roll_demand(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(times, size of the roll demand, where the wing carries the plane in a mode with a roll demand)."""
+    from .attitude import PLANE_NO_TARGET_MODES, PLANE_Q_MODES, vtol_motors_on
+
+    t, demand = log.series("ATT", "DesRoll")
+    wing = (
+        _flying(log, t)
+        & ~log.mode_mask(t, PLANE_NO_TARGET_MODES | PLANE_Q_MODES | {ACRO})
+        & ~vtol_motors_on(log, t)
+    )
+    return t, np.abs(demand), wing
+
+
+def _roll_limit_tiny(log: FlightLog) -> list[Finding]:
+    """Plane: a roll limit so small that it cannot turn, as when degrees are entered for LIM_ROLL_CD."""
+    name, limit = _roll_limit(log)
+    if not 0 < limit < ROLL_LIMIT_TINY:
+        return []
+    t, demand, wing = _roll_demand(log)
+    step = np.minimum(np.diff(t, append=t[-1:]), 1.0)
+    held = wing & (demand >= 0.9 * limit)
+    seconds = float(step[held].sum())
+    if seconds < ROLL_LIMIT_HELD_S:
+        return []
+    value = log.params[name]
+    unit = (
+        f" {name} is in centidegrees: {value:.0f} deg is {value * 100:.0f}." if name == "LIM_ROLL_CD" else ""
+    )
+    first = float(t[np.flatnonzero(held)[0]])
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.WARN,
+            f"Roll limit of {limit:.2g} deg: the plane cannot turn",
+            f"{name} = {value:.0f} limits the bank to {limit:.2g} deg in every mode that holds a bank. The roll demand stood at "
+            f"that limit for {seconds:.0f} of {step[wing].sum():.0f} s (ATT.DesRoll), so the plane was asked to turn and could not.",
+            recommendation=f"Set the roll limit to a normal bank angle, 45 deg by default.{unit}",
+            time_start_s=first,
+            message_types=["ATT", "PARM"],
+            samples={name: value, "roll_limit_deg": round(limit, 2), "at_limit_s": round(seconds, 1)},
+        )
+    ]
+
+
+def _stall_prevention_holds_bank(log: FlightLog) -> list[Finding]:
+    """Plane: STALL_PREVENTION, not the roll limit, held the bank in a long turn."""
+    p = log.params
+    name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    vmin = p.get(name, 0.0)
+    if _since(log, STALL_SPEED_FROM) and p.get("AIRSPEED_STALL", 0.0) > 0:
+        name, vmin = "AIRSPEED_STALL", p["AIRSPEED_STALL"]
+    if not p.get("STALL_PREVENTION") or vmin <= 0:
+        return []
+    limit_name, roll_limit = _roll_limit(log)
+    t, demand, wing = _roll_demand(log)
+    v = _airspeed(log, t)
+    # Plane::update_load_factor: the bank whose load factor stalls the wing at this speed, 25 deg at the least.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        bank = np.degrees(np.arccos(np.clip((vmin / v) ** 2, 0.0, 1.0)))
+    bank = np.where(v <= vmin, STALL_BANK_MIN, np.maximum(bank, STALL_BANK_MIN))
+    held = wing & (np.abs(demand - bank) < STALL_BANK_TOL) & (bank < roll_limit - STALL_BANK_CLEAR)
+    runs = _runs(t, held, 1.0)
+    if not runs:
+        return []
+    run = runs[0]
+    longest = float(t[run[-1]] - t[run[0]])
+    if longest < STALL_BANK_HELD_S:
+        return []
+    total = float(np.minimum(np.diff(t, append=t[-1:]), 1.0)[held].sum())
+    speed, angle = float(np.median(v[run])), float(np.median(bank[run]))
+    doubt = (
+        " No plane flies that far below its minimum: the airspeed itself is wrong, so look at the sensor first."
+        if speed < AIRSPEED_REAL_SHARE * vmin
+        else ""
+    )
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.WARN,
+            "Stall prevention limited the bank: the plane turns wide",
+            f"STALL_PREVENTION held the roll demand at about {angle:.0f} deg for {longest:.0f} s at a stretch and {total:.0f} s in all, "
+            f"although {limit_name} allows {roll_limit:.0f} deg (ATT.DesRoll). It limits the bank to what the wing can carry at "
+            f"the present speed, reckoned from {name} ({vmin:.0f} m/s): 25 deg at or below it, more only with speed to spare. "
+            f"The plane flew that turn at {speed:.1f} m/s (CTUN), so its turns came out wider than asked for.{doubt}",
+            recommendation=f"Fly faster (AIRSPEED_CRUISE, TRIM_ARSPD_CM before 4.5), or lower {name} if it lies well above the "
+            "real stall speed; keep it about 20-30% above that. Check that the airspeed is right. Turn STALL_PREVENTION off only "
+            "when the airspeed cannot be trusted: it guards against a stall in a turn.",
+            time_start_s=float(t[run[0]]),
+            time_end_s=float(t[run[-1]]),
+            message_types=["ATT", "CTUN", "PARM"],
+            samples={
+                name: vmin,
+                "bank_limit_deg": round(angle, 1),
+                "longest_held_s": round(longest, 1),
+                "held_s": round(total, 1),
+                "median_airspeed": round(speed, 1),
+            },
+        )
+    ]
+
+
+def _circle_tighter_than_bank(log: FlightLog) -> list[Finding]:
+    """Plane: the loiter radius is smaller than the roll limit allows at the speed flown."""
+    from .attitude import _held
+
+    name, limit = _roll_limit(log)
+    if limit < ROLL_LIMIT_TINY:  # a finding of its own
+        return []
+    t, demand, wing = _roll_demand(log)
+    circling = log.mode_mask(t, {RTL, LOITER, GUIDED})
+    runs = _runs(t, wing & circling & (demand >= limit - 0.3), 1.0)
+    if not runs or t[runs[0][-1]] - t[runs[0][0]] < CIRCLE_LIMIT_S:
+        return []
+    run = runs[0]
+    rtl = bool(log.mode_mask(t[run[:1]], {RTL})[0]) and log.params.get("RTL_RADIUS", 0.0) != 0
+    radius_name = "RTL_RADIUS" if rtl else "WP_LOITER_RAD"
+    radius = abs(log.params.get(radius_name, 0.0))
+    # Over a full circle the ground speed averages out the wind.
+    speed = float(np.nanmedian(_held(log, "GPS", "Spd", t[run], min(log.instances("GPS"), default=None))))
+    tightest = speed**2 / (GRAVITY * float(np.tan(np.radians(limit))))
+    if not 0 < radius < tightest:
+        return []
+    seconds = float(t[run[-1]] - t[run[0]])
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.WARN,
+            f"{radius_name} tighter than the roll limit allows",
+            f"The roll demand stood at the limit of {limit:.0f} deg ({name}) for {seconds:.0f} s while the plane circled at "
+            f"{speed:.0f} m/s (ATT.DesRoll, GPS.Spd). At that speed and bank the tightest circle is about {tightest:.0f} m in radius, and "
+            f"{radius_name} is {radius:.0f} m, so the plane flew a wider circle than it was told to.",
+            recommendation=f"Set {radius_name} to at least {np.ceil(tightest * 1.3 / 5) * 5:.0f} m, with some bank to spare for wind, or raise "
+            f"{name} if the airframe can bank further without stalling, or fly slower.",
+            time_start_s=float(t[run[0]]),
+            time_end_s=float(t[run[-1]]),
+            message_types=["ATT", "GPS", "PARM"],
+            samples={
+                radius_name: radius,
+                "roll_limit_deg": round(limit, 1),
+                "tightest_radius_m": round(tightest, 1),
+                "at_limit_s": round(seconds, 1),
+            },
+        )
+    ]
+
+
+def _no_tilt_yaw(log: FlightLog) -> list[Finding]:
+    """Tilt-rotor QuadPlane set to yaw by tilting its motors, with no angle to tilt them by."""
+    from .attitude import PLANE_Q_MODES
+
+    p = log.params
+    tilts = p.get("Q_ENABLE") and p.get("Q_TILT_ENABLE", 1) and p.get("Q_TILT_MASK")
+    if not tilts or p.get("Q_TILT_TYPE") != TILT_VECTORED_YAW or p.get("Q_TILT_YAW_ANGLE") != 0:
+        return []
+    if not _since(log, TILT_YAW_ONLY_FROM):
+        return []
+    t, out = log.series("RATE", "YOut")
+    hover = _flying(log, t) & log.mode_mask(t, PLANE_Q_MODES)
+    full = float(np.mean(np.abs(out[hover]) >= YAW_FULL)) if hover.any() else 0.0
+    measured = full >= YAW_FULL_SHARE
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.WARN if measured else Severity.INFO,
+            "Tilt-rotor without yaw control in the hover: Q_TILT_YAW_ANGLE is 0",
+            "Q_TILT_TYPE 2 yaws the QuadPlane by tilting its motors apart, and the firmware then takes yaw away from the motor speeds. "
+            "Q_TILT_YAW_ANGLE is how far they may tilt for it, and it is 0, so nothing turns the craft in the hover."
+            + (
+                f" The yaw controller asked for all it had {full:.0%} of the hover (RATE.YOut)."
+                if measured
+                else ""
+            ),
+            recommendation="Measure how far the motors can tilt back past vertical and set Q_TILT_YAW_ANGLE to that angle, or set "
+            "Q_TILT_TYPE to what the tilt mechanism is. Check the yaw direction with the propellers off.",
+            message_types=["PARM", "RATE"] if measured else ["PARM"],
+            samples={"Q_TILT_TYPE": 2.0, "Q_TILT_YAW_ANGLE": 0.0, "yaw_output_full_share": round(full, 2)},
+        )
+    ]
+
+
+def _yaw_autotune_idle(log: FlightLog) -> list[Finding]:
+    """Plane: AUTOTUNE tuned roll and pitch but never yaw, because ACRO_YAW_RATE is 0."""
+    p = log.params
+    if p.get("YAW_RATE_ENABLE") != 1 or p.get("ACRO_YAW_RATE") != 0:
+        return []
+    t, axis = log.series("ATRP", "Axis")
+    if not int(p.get("AUTOTUNE_AXES", 7)) & AUTOTUNE_YAW_BIT or AUTOTUNE_YAW_AXIS in axis:
+        return []
+    t = t[log.mode_mask(t, {AUTOTUNE})]
+    if not t.size or t[-1] - t[0] < AUTOTUNE_MIN_S:
+        return []
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.WARN,
+            "Yaw autotune never started: ACRO_YAW_RATE is 0",
+            f"The plane flew AUTOTUNE between {t[0]:.0f} and {t[-1]:.0f} s with the yaw rate controller on (YAW_RATE_ENABLE 1) and yaw "
+            "among AUTOTUNE_AXES, and the log has autotune records for the other axes but none for yaw (ATRP). ArduPlane tunes "
+            "yaw only when ACRO_YAW_RATE is above 0, the rate the rudder stick then asks for.",
+            recommendation="Set ACRO_YAW_RATE to the yaw rate the plane can reach, 90 deg/s for a typical one, and fly AUTOTUNE "
+            "again with full rudder inputs.",
+            time_start_s=float(t[0]),
+            time_end_s=float(t[-1]),
+            message_types=["ATRP", "PARM"],
+            samples={"ACRO_YAW_RATE": 0.0, "YAW_RATE_ENABLE": 1.0},
+        )
+    ]

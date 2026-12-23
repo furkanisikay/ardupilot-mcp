@@ -483,8 +483,8 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
 
 
 def _trim_at_end_finding(log: FlightLog) -> Finding | None:
-    """A Copter or heli whose roll, pitch or yaw trim is the channel's minimum or maximum, with the stick resting elsewhere."""
-    if log.meta.vehicle_kind not in ("copter", "heli") or not log.has("RCIN"):
+    """A craft whose roll, pitch or yaw trim is the channel's minimum or maximum, with the stick resting elsewhere."""
+    if log.meta.vehicle_kind not in ("copter", "heli", "plane") or not log.has("RCIN"):
         return None
     p = log.params
     bad: list[str] = []
@@ -530,8 +530,12 @@ def _trim_at_end_finding(log: FlightLog) -> Finding | None:
         + ". RCn_TRIM is where the firmware takes the stick as released, so with the stick let go it reads "
         f"{max(v for k, v in samples.items() if k.endswith('_rest_input')) * 100:.0f}% of full travel to one side."
         + (f" The median demand while armed was {' and '.join(leans)} (ATT)." if leans else "")
-        + " In every mode that takes the sticks the copter leans or turns that way as soon as it has thrust. The arming check "
-        "does not catch it: it refuses only a trim beyond the minimum or maximum.",
+        + (
+            " In every mode that takes the sticks the plane banks or pitches that way, or moves its rudder. The arming check "
+            if log.meta.vehicle_kind == "plane"
+            else " In every mode that takes the sticks the copter leans or turns that way as soon as it has thrust. The arming check "
+        )
+        + "does not catch it: it refuses only a trim beyond the minimum or maximum.",
         recommendation="Recalibrate the radio in the ground station and leave all sticks centred (throttle down) when it "
         "stores the trims. Then check that the roll, pitch and yaw bars sit in the middle with the sticks released.",
         message_types=["PARM", "RCIN"],

@@ -1,0 +1,189 @@
+"""Tests for the Plane settings whose effect the flight shows (param_audit findings)."""
+
+from __future__ import annotations
+
+import math
+
+from ardupilot_mcp.checks.param_audit import ParamAuditCheck
+from ardupilot_mcp.model import Severity
+from tests.helpers import build_series, make_flight_log
+
+FBWA, AUTOTUNE, AUTO, RTL, LOITER, QLOITER = 5, 8, 10, 11, 12, 19
+
+
+def _found(messages, params, mode, title, version="ArduPlane V4.6.3"):
+    n = max(len(v) for v in messages.values())
+    log = make_flight_log(
+        {
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n, Armed=[1] * n),
+            "ARM": [{"TimeUS": 0, "ArmState": 1}],
+            **messages,
+        },
+        params=params,
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+        firmware_version=version,
+    )
+    return [f for f in ParamAuditCheck().run(log) if title in f.title]
+
+
+def _assisted(aspd, throttle, mode=AUTO, **params):
+    n = len(aspd)
+    messages = {
+        "CTUN": build_series(0.0, 10.0, As=aspd),
+        "GPS": build_series(0.0, 10.0, Spd=aspd),
+        "QTUN": build_series(0.0, 10.0, ThO=throttle if isinstance(throttle, list) else [throttle] * n),
+    }
+    p = {"Q_ENABLE": 1.0, "Q_ASSIST_SPEED": 14.0, "AIRSPEED_MIN": 12.0, **params}
+    return _found(messages, p, mode, "Q_ASSIST_SPEED above")
+
+
+def test_assist_speed_above_the_speed_flown():
+    [f] = _assisted([12.5] * 600, 0.3)  # 103296_1: helped for the whole flight
+    assert f.severity == Severity.WARN and "the lift motors kept helping" in f.title
+    assert f.evidence.samples["longest_assist_s"] > 55
+    [f] = _assisted([14.0] * 300, 0.3, Q_ASSIST_SPEED=18.0, AIRSPEED_MIN=21.0)  # 94698_0: slow for 25 s
+    assert f.severity == Severity.WARN
+
+
+def test_assist_speed_only_a_note_or_nothing_without_the_effect():
+    [f] = _assisted([18.0] * 600, 0.0)  # above AIRSPEED_MIN, but the plane was faster
+    assert f.severity == Severity.INFO
+    [f] = _assisted([12.5] * 600, 0.3, mode=QLOITER)  # a hover in wind
+    assert f.severity == Severity.INFO
+    low = {"Q_ASSIST_SPEED": 9.0}
+    assert _assisted([8.0] * 100 + [16.0] * 500, [0.3] * 100 + [0.0] * 500, **low) == []  # one transition
+    assert _assisted([12.5] * 600, 0.3, Q_TAILSIT_ENABLE=1.0) == []
+
+
+def _landing(speeds, decel):
+    """QPOS and GPS of a landing approach that starts to brake 70 m out, flown at ``speeds`` (10 Hz)."""
+    pos, dist = -70.0, []
+    for v in speeds:
+        dist.append(abs(pos))
+        pos += v * 0.1
+    n = len(speeds)
+    messages = {
+        "QPOS": build_series(0.0, 10.0, State=[3] * n, Dist=dist),
+        "GPS": build_series(0.0, 10.0, Spd=speeds),
+    }
+    return _found(
+        messages, {"Q_ENABLE": 1.0, "Q_TRANS_DECEL": decel}, AUTO, "Overshot the VTOL landing point"
+    )
+
+
+def test_overshoot_of_the_vtol_landing_point():
+    late = [max(18.0 - 0.12 * i, 0.0) for i in range(200)]  # brakes at 1.2 m/s/s
+    [f] = _landing(late, 3.0)
+    assert f.severity == Severity.WARN
+    assert abs(f.evidence.samples["measured_decel"] - 1.2) < 0.1
+    assert "about 1.2 m/s/s" in f.recommendation
+    assert _landing(late, 1.0) == []  # it braked harder than set: something else carried it past
+    good = [max(18.0 - 0.25 * i, 1.0) for i in range(100)]  # at walking pace over the point
+    assert _landing(good, 2.5) == []
+
+
+def _turn(demand, aspd, params, seconds=30, version="ArduPlane V4.6.3", title="Stall prevention"):
+    n = seconds * 10
+    messages = {
+        "ATT": build_series(0.0, 10.0, DesRoll=[demand] * n, Roll=[demand] * n),
+        "CTUN": build_series(0.0, 10.0, As=[aspd] * n),
+    }
+    p = {"STALL_PREVENTION": 1.0, "AIRSPEED_MIN": 15.0, "ROLL_LIMIT_DEG": 45.0, **params}
+    return _found(messages, p, FBWA, title, version)
+
+
+def test_stall_prevention_limits_the_bank():
+    [f] = _turn(25.0, 14.0, {})  # 28875_1: below the minimum, 25 of 45 deg
+    assert f.severity == Severity.WARN and "sensor first" not in f.explanation
+    faster = math.degrees(math.acos((15.0 / 17.0) ** 2))
+    assert _turn(-faster, 17.0, {})  # above it: the bank whose load factor the wing can carry
+    assert "sensor first" in _turn(25.0, 2.6, {})[0].explanation
+
+
+def test_stall_prevention_not_blamed():
+    assert _turn(25.0, 14.0, {}, seconds=15) == []  # a normal slow turn
+    assert _turn(25.0, 25.0, {}) == []  # a gentle turn with speed to spare
+    assert _turn(25.0, 14.0, {"ROLL_LIMIT_DEG": 25.0}) == []  # the roll limit is the same
+    assert _turn(25.0, 14.0, {"STALL_PREVENTION": 0.0}) == []
+    stall = {"AIRSPEED_STALL": 10.0}
+    assert _turn(25.0, 14.0, stall, version="ArduPlane V4.7.0") == []  # 4.7 reckons from the stall speed
+    assert _turn(25.0, 14.0, stall)
+
+
+def test_roll_limit_in_the_wrong_unit():
+    old = {"ROLL_LIMIT_DEG": None, "STALL_PREVENTION": 0.0}
+
+    def found(demand, **params):
+        p = {k: v for k, v in {**old, **params}.items() if v is not None}
+        n = 300
+        messages = {"ATT": build_series(0.0, 10.0, DesRoll=[demand] * n, Roll=[demand] * n)}
+        return _found(messages, p, FBWA, "Roll limit of", "ArduPlane V3.7.1")
+
+    [f] = found(0.35, LIM_ROLL_CD=35.0)  # 18167_0
+    assert f.severity == Severity.WARN and "35 deg is 3500" in f.recommendation
+    assert found(0.0, LIM_ROLL_CD=35.0) == []  # nobody asked for a turn
+    assert found(35.0, LIM_ROLL_CD=3500.0) == []
+    assert found(35.0, ROLL_LIMIT_DEG=35.0) == []
+
+
+def _autotune(axes, **params):
+    records = sorted(
+        (r for a in axes for r in build_series(1.0, 10.0, Axis=[a] * 300, State=[1] * 300)),
+        key=lambda r: r["TimeUS"],
+    )
+    p = {"YAW_RATE_ENABLE": 1.0, "ACRO_YAW_RATE": 0.0, **params}
+    return _found({"ATRP": records}, p, AUTOTUNE, "Yaw autotune never started")
+
+
+def test_yaw_autotune_needs_a_yaw_rate():
+    [f] = _autotune([0, 1])  # 138468_0
+    assert f.severity == Severity.WARN
+    assert _autotune([0, 1, 2]) == []
+    assert _autotune([0, 1], YAW_RATE_ENABLE=0.0) == []  # no yaw rate controller to tune
+    assert _autotune([0, 1], ACRO_YAW_RATE=90.0) == []
+    assert _autotune([0, 1], AUTOTUNE_AXES=3.0) == []  # yaw left out on purpose
+
+
+def _circle(mode, seconds=30, demand=30.0, **params):
+    n = seconds * 10
+    messages = {
+        "ATT": build_series(0.0, 10.0, DesRoll=[demand] * n, Roll=[demand] * n),
+        "GPS": build_series(0.0, 10.0, Spd=[18.0] * n),
+    }
+    p = {"LIM_ROLL_CD": 3000.0, "WP_LOITER_RAD": 15.0, "RTL_RADIUS": 0.0, **params}
+    return _found(messages, p, mode, "tighter than the roll limit allows")
+
+
+def test_loiter_radius_tighter_than_the_roll_limit_allows():
+    [f] = _circle(LOITER)  # 104226_0: 18 m/s at 30 deg is a 57 m circle
+    assert f.severity == Severity.WARN and f.title.startswith("WP_LOITER_RAD")
+    assert f.evidence.samples["tightest_radius_m"] == 57.2
+    assert _circle(RTL, RTL_RADIUS=20.0)[0].title.startswith("RTL_RADIUS")
+    assert _circle(LOITER, WP_LOITER_RAD=80.0) == []  # wide enough: something else holds the bank
+    assert _circle(LOITER, seconds=15) == []  # turning onto the circle
+    assert _circle(LOITER, demand=22.0) == []
+    assert _circle(FBWA) == []  # the pilot's own turn
+
+
+def _tilt(yaw_out, version="ArduPlane V4.6.3", **params):
+    p = {
+        "Q_ENABLE": 1.0,
+        "Q_TILT_ENABLE": 1.0,
+        "Q_TILT_MASK": 5.0,
+        "Q_TILT_TYPE": 2.0,
+        "Q_TILT_YAW_ANGLE": 0.0,
+        **params,
+    }
+    rate = {"RATE": build_series(0.0, 10.0, YOut=yaw_out)}
+    return _found(rate, p, QLOITER, "Tilt-rotor without yaw control", version)
+
+
+def test_vectored_tilt_without_a_yaw_angle():
+    [f] = _tilt([1.0] * 100 + [0.2] * 500)  # 141417_0
+    assert f.severity == Severity.WARN
+    assert _tilt([0.1] * 600)[0].severity == Severity.INFO  # not seen to matter
+    assert _tilt([1.0] * 600, Q_TILT_YAW_ANGLE=12.0) == []
+    assert _tilt([1.0] * 600, Q_TILT_TYPE=0.0) == []  # yaws with the motor speeds
+    assert _tilt([1.0] * 600, "ArduPlane V4.0.9") == []  # there the motor speeds yaw it as well

@@ -24,6 +24,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .motors import OVERPOWERED_HOVER, THST_HOVER_MIN, measured_hover
+from .plane_settings import plane_settings
 from .util import intervals_above, make_finding, wrap_180
 
 # Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
@@ -928,7 +929,10 @@ class ParamAuditCheck(Check):
     title = "Parameter audit"
     category = "config"
     requires = set()
-    description = "Flags self-contradictory, disabled or implausible parameter settings."
+    description = (
+        "Flags self-contradictory, disabled or implausible parameter settings, and Plane and QuadPlane settings the flight shows to be "
+        "wrong (Q_ASSIST_SPEED, Q_TRANS_DECEL, the roll limit, STALL_PREVENTION, the loiter radius, Q_TILT_YAW_ANGLE, ACRO_YAW_RATE in AUTOTUNE)."
+    )
 
     def run(self, log: FlightLog) -> list[Finding]:
         p = log.params
@@ -956,6 +960,7 @@ class ParamAuditCheck(Check):
             out.extend(_weak_pitch_control(log))
             out.extend(_weak_roll_control(log))
             out.extend(_flown_below_airspeed_min(log))
+            out.extend(plane_settings(log))
         out.extend(self._dead_integrators(log))
         if log.meta.vehicle_kind == "heli":
             out.extend(_rotor_runup(p))
