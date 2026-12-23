@@ -354,3 +354,15 @@ def test_a_collective_range_past_the_servo_travel_leaves_no_cyclic():
     assert titles(1000.0, 1700.0)[0][1] == Severity.WARN
     assert titles(1250.0, 1750.0) == []
     assert titles(1300.0, 2100.0, swash=1.0) == []  # H1: the collective has its own servo
+
+
+def test_custom_mounting_angle_that_the_firmware_ignores():
+    # Forum log 42009_0: AHRS_CUSTOM_YAW 180 with AHRS_ORIENTATION left at 0; it flipped at takeoff.
+    def run(orient, yaw):
+        return [
+            t for t in _titles(_run({"AHRS_ORIENTATION": orient, "AHRS_CUSTOM_YAW": yaw})) if "mounting" in t
+        ]
+
+    assert run(0, 180) == ["Custom board mounting angle is set but not used"]
+    assert run(100, 180) == []
+    assert run(0, 0) == []

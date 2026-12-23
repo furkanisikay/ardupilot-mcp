@@ -91,6 +91,8 @@ YAW_JUMP_WINDOW_S = 1.0
 
 DEAD_INTEGRATOR_TITLE = "Rate integrator switched off"
 UNTUNED_TITLE = "Initial tuning parameters never set"
+# AHRS_ORIENTATION value that makes the firmware use AHRS_CUSTOM_ROLL/PIT/YAW (AP_AHRS.cpp, Copter-3.6.8).
+ORIENTATION_CUSTOM = 100
 COLLECTIVE_RANGE_TITLE = "Collective range leaves the swashplate no cyclic travel"
 # AP_MotorsHeli scales the collective from H_COL_MIN..H_COL_MAX onto the servos' 1000-2000 us, adds the
 # cyclic on top and holds the sum inside that travel. H_SW_TYPE 1 (H1) drives the collective on its own servo.
@@ -175,6 +177,7 @@ class ParamAuditCheck(Check):
         if log.meta.vehicle_kind == "heli":
             out.extend(self._collective_range(p))
         out.extend(self._height_source(p))
+        out.extend(self._unused_custom_mounting(p))
         if log.meta.vehicle_kind in ("copter", "heli"):
             out.extend(self._compassless_yaw_source(p, log))
         return out
@@ -402,6 +405,29 @@ class ParamAuditCheck(Check):
                 recommendation="Set it back to the firmware's default for this vehicle (0.5 on multicopters and "
                 "QuadPlanes) and check how it came to be 0 (a parameter file, a slip while editing) before flying.",
                 samples={"integrators_off": float(len(dead))},
+            )
+        ]
+
+    def _unused_custom_mounting(self, p: dict[str, float]) -> list[Finding]:
+        """Custom mounting angles that the firmware ignores because AHRS_ORIENTATION is not Custom."""
+        orient = p.get("AHRS_ORIENTATION")
+        angles = {k: p[k] for k in ("AHRS_CUSTOM_ROLL", "AHRS_CUSTOM_PIT", "AHRS_CUSTOM_YAW") if p.get(k)}
+        if orient is None or orient == ORIENTATION_CUSTOM or not angles:
+            return []
+        given = ", ".join(f"{k} {v:g}" for k, v in angles.items())
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                "Custom board mounting angle is set but not used",
+                f"{given} is set while AHRS_ORIENTATION is {orient:.0f}. The firmware reads the AHRS_CUSTOM angles only "
+                f"when AHRS_ORIENTATION is {ORIENTATION_CUSTOM} (Custom), so the board is flown as if mounted by "
+                "AHRS_ORIENTATION alone. If it is really turned by that angle, the controller corrects on the wrong "
+                "axes and the vehicle flips or spins at takeoff.",
+                recommendation="If the board is turned, choose the matching AHRS_ORIENTATION (4 is Yaw180), or set "
+                f"{ORIENTATION_CUSTOM} to use the custom angles, reboot, redo the accelerometer and compass "
+                "calibration, and check that the horizon follows the vehicle by hand. If it is not, set the angles to 0.",
+                samples={"ahrs_orientation": orient, **{k.lower(): v for k, v in angles.items()}},
             )
         ]
 

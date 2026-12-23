@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format is based on
 - `attitude`: **a rate controller output that oscillates all flight long** (WARN), whatever the attitude
   looks like: it heats the motors and ESCs. 11 of 89 forum copters have it. When ESCs cut out later in
   such a flight (forum logs 132194, 136727 and 143061), that finding says so.
+- `param_audit`: **a custom board mounting angle that the firmware ignores** (WARN): AHRS_CUSTOM_ROLL, PIT or
+  YAW set while AHRS_ORIENTATION is not 100, as in forum log 42009.
 - `power`: **a current sensor that reads a load while the vehicle is disarmed** (WARN), as in forum log
   143210 (50 A before arming).
 - `motors`: **a yaw spin against the controller in flight** (CRITICAL): the craft is level and still turns
