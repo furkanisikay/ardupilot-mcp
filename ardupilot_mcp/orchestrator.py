@@ -52,6 +52,7 @@ from .consequences import (
     link_rejections_to_turned_external_nav,
     link_rejections_to_vibration,
     link_rejections_to_vibration_trigger,
+    link_shaking_stop_to_oscillation,
     link_thrust_loss_to_oscillation,
     link_thrust_loss_to_underpowered,
     link_to_running_cause,
@@ -210,6 +211,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_rc_loss_before_return_disarm(findings)
     # A recording that ended armed at the end of a loss of control names it.
     findings = link_recording_end_to_loss_of_control(findings)
+    # One that stopped while the craft shook names the oscillation before it.
+    findings = link_shaking_stop_to_oscillation(findings)
     # An RC link that failed during a loss of control did not start it.
     findings = downgrade_rc_loss_after_loss_of_control(findings, log)
     # A supply, GPS or RC link lost with a hard hit was knocked out by it.

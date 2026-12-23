@@ -663,6 +663,24 @@ def test_a_fault_measured_at_one_moment_explains_the_loss_on_its_axis_at_that_mo
     rises = _crit("calibration", NOSE_RISES_TITLE, 921.5, 922.1)
     link_attitude_loss_to_control_setup([early, running, rises])
     assert early.explained_by == [] and running.explained_by == [rises.title]
+    # Without a loss on its own axis, the roll that began during it is its effect (65883_0); one before it is not.
+    before, during = _att(58.6, 60.4), _att(382.7, 384.2)
+    rises = _crit("calibration", NOSE_RISES_TITLE, 382.4, 383.2)
+    link_attitude_loss_to_control_setup([before, during, rises])
+    assert before.explained_by == [] and during.explained_by == [rises.title]
+
+
+def test_a_recording_that_stopped_while_the_craft_shook_names_the_oscillation():
+    from ardupilot_mcp.consequences import link_shaking_stop_to_oscillation
+
+    osc = _crit("attitude", "Uncommanded roll oscillation", 20.0, 40.0)
+    stop = _crit("integrity", "Recording ended while armed, in the air and shaking", 5.0, 41.0)
+    plain = _crit("integrity", "Recording ended while armed", 5.0, 41.0)
+    link_shaking_stop_to_oscillation([stop, plain, osc])
+    assert stop.explained_by == [osc.title] and plain.explained_by == []
+    alone = _crit("integrity", "Recording ended while armed, in the air and shaking", 5.0, 41.0)
+    link_shaking_stop_to_oscillation([alone])
+    assert alone.explained_by == []
 
 
 def test_a_navigation_fault_the_vehicle_flew_through_is_listed_after_the_loss_of_control():

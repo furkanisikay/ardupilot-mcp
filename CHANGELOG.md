@@ -630,6 +630,7 @@ All notable changes to this project are documented here. The format is based on
   came before it (forum log 103657). Until now only one that began with the loss did.
 - EKF height rejections in a flight whose lane switches came from the barometer height name that finding: all cores share the barometer
   (forum logs 146571, 145480).
+- A recording that stopped in the air while the craft shook names the oscillation measured before it (forum log 45544).
 - `sensors`: a copter or helicopter log that never armed, with one IMU, no longer loses every sensor finding to an error.
 - `esc` (Plane): a forward motor that cut out, came back and then stopped for good is reported by its last cut, as critical; the first one
   hid it.

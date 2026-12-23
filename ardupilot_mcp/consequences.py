@@ -31,6 +31,7 @@ from .checks.attitude import (
     NOISE_TITLE,
     OSC_AT_LOSS,
     STALL_TITLE,
+    TONE_TITLE,
     flew_on_level,
 )
 from .checks.calibration import (
@@ -814,6 +815,27 @@ def link_recording_end_to_loss_of_control(findings: list[Finding]) -> list[Findi
     return findings
 
 
+def link_shaking_stop_to_oscillation(findings: list[Finding]) -> list[Finding]:
+    """A recording that stopped in the air while the craft shook names the oscillation measured before it."""
+    osc = next(
+        (
+            f
+            for f in findings
+            if f.check_id == "attitude" and f.title in (TONE_TITLE.format(a) for a in ("roll", "pitch"))
+        ),
+        None,
+    )
+    for f in findings:
+        if osc is None or f.check_id != "integrity" or not f.title.endswith("in the air and shaking"):
+            continue
+        f.explained_by.append(osc.title)
+        f.explanation += (
+            f" An oscillation was already measured from t={osc.evidence.time_start_s or 0.0:.0f}s on (see that finding), so "
+            "start there."
+        )
+    return findings
+
+
 def link_attitude_loss_to_plane_failsafe(findings: list[Finding]) -> list[Finding]:
     """A plane lost while its radio failsafe was still on: nobody could take over, and it was flying where the failsafe sent it."""
     off = next((f for f in findings if f.check_id == "rcin" and f.title == PLANE_FAILSAFE_TITLE), None)
@@ -1084,16 +1106,22 @@ def _attitude_losses(findings: list[Finding]) -> list[Finding]:
 
 
 def _loss_it_explains(title: str, fault: Finding, losses: list[Finding]) -> Finding | None:
-    """The first loss; for a MOMENTARY_FAULTS finding the first one on its axis that was under way with it."""
+    """The first loss; for a MOMENTARY_FAULTS finding the first one on its axis that was under way with it, else one on the
+    other axis that began during it (a plane whose nose ran away rolls over next)."""
     c0, c1 = fault.evidence.time_start_s, fault.evidence.time_end_s
     if title not in MOMENTARY_FAULTS or c0 is None:
         return losses[0] if losses else None
+    other = None
     for f in losses:
         t0 = f.evidence.time_start_s or 0.0
         t1 = f.evidence.time_end_s or t0
-        if MOMENTARY_FAULTS[title] in f.title and t0 <= (c1 or c0) + SLACK_S and t1 + SLACK_S >= c0:
+        if t0 > (c1 or c0) + SLACK_S or t1 + SLACK_S < c0:
+            continue
+        if MOMENTARY_FAULTS[title] in f.title:
             return f
-    return None
+        if other is None and t0 >= c0:
+            other = f
+    return other
 
 
 def link_attitude_loss_to_missing_tune(findings: list[Finding]) -> list[Finding]:
