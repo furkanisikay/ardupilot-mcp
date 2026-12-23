@@ -477,7 +477,8 @@ All notable changes to this project are documented here. The format is based on
   that a setting explains advises on that setting instead of the airframe.
 - `vehicle_profile`: a helicopter gets no power margin (its throttle output is collective), and with several batteries the
   cell count says which one it is.
-- `calibration`: a stick that rests on its trim is not reported when the deadzone is 0 (94127, 137257, 145232).
+- `calibration`: a stick is reported only when its rest itself is outside the trim deadzone (94127, 137257). Yaw still counts from
+  the edge of the band, where its jitter gives Auto a yaw input, and the text says so (145232).
 - Plane reports link to the Plane wiki's parameter, failsafe and autotune pages.
 - `gps`: a fix that never comes back counts to the end of the flight; a gap in the log itself is no silent receiver.
 - `ekf`: the compass-only downgrade counts like the firmware's own EKF check.
