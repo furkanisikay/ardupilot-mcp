@@ -299,10 +299,32 @@ class GpsCheck(Check):
                 self._vz_lag_finding(log, inst, label),
                 self._altitude_runaway_finding(log, inst, label, receivers),
                 self._stopped_with_compass_finding(log, inst, label, receivers),
+                self._no_date_finding(log, inst, label),
             ):
                 if extra is not None:
                     findings.append(extra)
         return findings
+
+    def _no_date_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
+        """A receiver that gave a position and the time of week all flight, but never the week."""
+        t, (week, tow, status) = log.series_many("GPS", ["GWk", "GMS", "Status"], inst)
+        t, week, tow, status = _in_flight(log, t, week, tow, status)
+        fixed = status >= FIX_3D
+        if not fixed.any() or np.any(week[fixed] != 0) or not np.all(tow[fixed] > 0):
+            return None
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"{label} gives no date (GPS week 0)",
+            f"{label} held a 3D fix and sent the time of week, but its week number stayed 0 for the whole flight. "
+            "ArduPilot takes no date from such a receiver, so logs carry a wrong date unless another source sets the "
+            "clock. The receiver is not sending the message that holds the week: its configuration did not take, or the "
+            "module is faulty.",
+            recommendation="Let ArduPilot configure the receiver (GPS_AUTO_CONFIG 1), check that both serial wires are "
+            "connected, and update the receiver's firmware. Replace the module if the week stays 0.",
+            message_types=["GPS"],
+            samples={"gps_instance": inst},
+        )
 
     def _stopped_with_compass_finding(
         self, log: FlightLog, inst: int, label: str, receivers: list[int]

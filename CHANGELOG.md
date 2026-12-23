@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `rcin` (Copter): **throttle input cut off in one step**: a failsafe preset or a throttle-cut switch flown as a real
+  command. `motors`: **overpowered**, a hover throttle below what the firmware can learn. `gps`: **no date** (GPS week 0).
 - `gps`: a receiver that **falls silent** is measured from its last frame to its next one. The firmware logs one NO_FIX record
   every 4 s meanwhile, which used to read as a 0.2 s dropout. The firmware's EKF variance during a lost fix names it.
 - `health` (Copter): **motor outputs that froze in flight** (CRITICAL), with the firmware's iomcu_reset or iomcu_fail when it was

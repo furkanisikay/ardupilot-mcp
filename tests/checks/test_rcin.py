@@ -238,3 +238,29 @@ def test_a_flight_the_failsafe_mode_carried_to_its_end_still_ended_on_the_loss()
     assert ev.severity == Severity.CRITICAL
     taken_back = _recovered_loss(90.0, [*rtl, (20.0, 5, 1)])
     assert [x.severity for x in RCInputCheck().run(taken_back)] == [Severity.WARN]
+
+
+def test_a_throttle_that_falls_alone_and_at_once_was_not_the_pilot():
+    # Forum log 141437_0: 1590 to 1155 us in 0.1 s in Loiter, the other sticks untouched, FS_THR_ENABLE 0.
+    def cut(yaw=1500.0, mode=5, back=False):
+        n = 200
+        thr = [1590.0] * 100 + [1155.0] * 100
+        if back:
+            thr[150:] = [1590.0] * 50
+        msgs = {
+            "RCIN": build_series(
+                0.0, 10.0, C1=[1500.0] * n, C2=[1500.0] * n, C3=thr, C4=[1500.0] * 100 + [yaw] * 100
+            ),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 20 + [5.0] * 80 + [2.0] * 100),
+            "MODE": [{"TimeUS": 0, "Mode": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        params = {"RC3_MIN": 1105, "RC3_MAX": 1925, "FS_THR_ENABLE": 0}
+        log = make_flight_log(msgs, params=params, vehicle_kind="copter")
+        return [f for f in RCInputCheck().run(log) if f.title == "Throttle input cut off in one step"]
+
+    (f,) = cut()
+    assert f.severity == Severity.WARN and "FS_THR_ENABLE 0" in f.explanation
+    assert cut(yaw=1520.0) == []  # a thumb
+    assert cut(mode=6) == []  # RTL does not fly the stick
+    assert cut(back=True) == []

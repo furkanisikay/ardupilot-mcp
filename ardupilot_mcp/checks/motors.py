@@ -181,6 +181,7 @@ class MotorsCheck(Check):
             yaw,
             _yaw_bias_finding(log),
             _underpowered_finding(log),
+            _overpowered_finding(log),
         ):
             if extra is not None:
                 findings.append(extra)
@@ -521,6 +522,11 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
 UNDERPOWERED_TITLE = "Underpowered: hovers at"
 # The learned MOT_THST_HOVER is clamped to at most this (AP_MotorsMulticopter.h AP_MOTORS_THST_HOVER_MAX).
 THST_HOVER_MAX = 0.6875
+# ... and to at least this (AP_MOTORS_THST_HOVER_MIN), the throttle every altitude-holding mode adds its corrections to.
+THST_HOVER_MIN = 0.125
+# Design choice: a median hover throttle (at least 1.5 m up, climb rate within 0.5 m/s) a fifth below that floor, over
+# HOVER_MIN_SAMPLES samples.
+OVERPOWERED_HOVER, HOVER_MIN_SAMPLES = 0.1, 50
 
 
 def _underpowered_finding(log: FlightLog) -> Finding | None:
@@ -550,4 +556,39 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
         "hovers at 0.6 or less.",
         message_types=["PARM"] if not estimated else ["CTUN"],
         samples={"hover_throttle": round(hover, 2), "threshold": HOVER_UNDERPOWERED},
+    )
+
+
+def _overpowered_finding(log: FlightLog) -> Finding | None:
+    """Copter: it hovers on less throttle than the firmware can take as its hover throttle."""
+    if log.meta.vehicle_kind != "copter" or not (log.has("CTUN") and log.has("BARO")):
+        return None
+    t, (out, climb) = log.series_many("CTUN", ["ThO", "CRt"])
+    tb, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
+    flying, armed = log.flying_mask(t), log.armed_intervals()
+    if t.size == 0 or tb.size == 0 or flying is None or not armed:
+        return None
+    climb = climb / (100.0 if np.nanmax(np.abs(climb)) > 60 else 1.0)  # cm/s before 4.0
+    up = np.interp(t, tb, alt) - np.interp(armed[0][0], tb, alt) > 1.5
+    hover = flying & up & (np.abs(climb) < 0.5) & (out > 0.02)
+    if (
+        np.count_nonzero(hover) < HOVER_MIN_SAMPLES
+        or (level := float(np.median(out[hover]))) > OVERPOWERED_HOVER
+    ):
+        return None
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        f"Overpowered: hovers at {level * 100:.0f}% throttle",
+        f"The copter hovers at {level * 100:.0f}% throttle (median CTUN.ThO). The firmware takes no hover throttle below "
+        f"{THST_HOVER_MIN * 100:.1f}% (MOT_THST_HOVER), so in every altitude-holding mode it starts from too much thrust "
+        "and may climb away until its integrator has caught up. With so much thrust per output step the default rate and "
+        "vertical gains are also too high, and MOT_SPIN_MIN may leave too little room to descend.",
+        recommendation="Add weight or fit smaller props or a battery with fewer cells. Otherwise lower MOT_SPIN_MIN as "
+        "far as the motors still turn reliably, and lower ATC_RAT_RLL/PIT_P, I and D and PSC_ACCZ_P and I before the first "
+        "AltHold.",
+        time_start_s=float(t[hover][0]),
+        time_end_s=float(t[hover][-1]),
+        message_types=["CTUN", "BARO"],
+        samples={"hover_throttle": round(level, 3), "threshold": OVERPOWERED_HOVER},
     )

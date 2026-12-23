@@ -625,3 +625,14 @@ def test_a_silent_receiver_is_out_until_its_next_frame():
     f = fix(4.0)
     assert f.severity == Severity.CRITICAL and "sent nothing at all from t=19.8s to t=31.2s" in f.explanation
     assert "sent nothing" not in fix(0.2).explanation  # the receiver itself reported the lost fix
+
+
+def test_a_receiver_that_never_gives_the_week_has_no_date():
+    def dated(week, tow=1000):
+        recs = build_series(
+            0.0, 5.0, Status=[3] * 50, NSats=[15] * 50, HDop=[0.6] * 50, GWk=[week] * 50, GMS=[tow] * 50
+        )
+        return [f for f in GpsCheck().run(_log(recs)) if "no date" in f.title]
+
+    assert [f.severity for f in dated(0)] == [Severity.WARN]
+    assert dated(2400) == [] and dated(0, tow=0) == []  # no time of week either: not a satellite receiver
