@@ -7,7 +7,7 @@ import re
 from ardupilot_mcp.ardupilot_meta import ERR_SUBSYSTEMS
 from ardupilot_mcp.checks.firmware import FAILSAFE_REASONS, VERDICTS
 from ardupilot_mcp.checks.util import make_finding
-from ardupilot_mcp.dedupe import MERGE_SLACK_S, VERDICT_TOPICS, merge_duplicates, topic
+from ardupilot_mcp.dedupe import MERGE_SLACK_S, VERDICT_TOPICS, join_repeats, merge_duplicates, topic
 from ardupilot_mcp.model import Severity
 
 _SUBSYS = {name: n for n, name in ERR_SUBSYSTEMS.items()}
@@ -179,3 +179,17 @@ def test_an_internal_error_record_joins_the_finding_that_decodes_it():
     health.evidence.samples["internal_error_mask"] = 1024.0
     assert merge_duplicates([err, health]) == [health]
     assert health.evidence.time_start_s == 10.0 and health.severity == Severity.WARN
+
+
+def test_a_repeated_warning_is_one_finding():
+    # Forum log 65365_4 logs the same refused mode change five times.
+    errs = [_f("events", Severity.WARN, "Error: FLIGHT_MODE (ECode 5)", t) for t in (16.9, 45.5, 83.7)]
+    other = _f("events", Severity.WARN, "Error: FLIGHT_MODE (ECode 6)", 50.0)
+    late = _f("events", Severity.WARN, "Error: FLIGHT_MODE (ECode 5)", 90.0)
+    late.after_impact = True
+    crit = [_f("events", Severity.CRITICAL, "Motors stopped in flight", t) for t in (20.0, 30.0)]
+    out = join_repeats([*errs, other, late, *crit])
+    assert out == [errs[0], other, late, *crit]
+    assert errs[0].evidence.time_end_s == 83.7 and "3 times" in errs[0].explanation
+    assert [r.rsplit("t=", 1)[1] for r in errs[0].related] == ["45.5s", "83.7s"]
+    assert not other.related and "times" not in other.explanation

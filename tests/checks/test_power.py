@@ -490,6 +490,17 @@ def test_dead_monitor_needs_a_flying_copter_and_a_measuring_monitor():
     assert PowerCheck().run(_flown([16.0] * 300, [0.05] * 299 + [6.0])) == []
 
 
+def test_an_unstable_rail_is_dated_at_its_dip():
+    # Forum log 110081_0: the dip came near the end, so it is not the first thing that happened.
+    vcc = [5.2] * 80 + [4.85] * 3 + [5.2] * 17
+    (f,) = [
+        x
+        for x in PowerCheck().run(make_flight_log(_armed({"POWR": build_series(0.0, 10.0, Vcc=vcc)})))
+        if "unstable" in x.title
+    ]
+    assert f.evidence.time_start_s == f.evidence.time_end_s == 8.0
+
+
 def test_low_vcc_then_the_log_stops_armed_is_a_brownout():
     # The 144427_0 benchmark log: Vcc around 4.6 V, under it most of the flight, dipping to
     # 4.42 V, then logging ends in flight.

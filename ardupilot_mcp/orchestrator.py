@@ -62,7 +62,7 @@ from .consequences import (
     recovered_loss_first,
     survived_faults_last,
 )
-from .dedupe import merge_duplicates
+from .dedupe import join_repeats, merge_duplicates
 from .flight_log import FlightLog
 from .logging_advice import logging_advice
 from .model import (
@@ -234,6 +234,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
         f.check_id == "attitude" and f.severity == Severity.CRITICAL for f in findings
     ):
         findings = downgrade_recovered_attitude_loss(findings, AttitudeTrackingCheck().recovered_at(log))
+    # The same warning over and over is one line with its times.
+    findings = join_repeats(findings)
     critical = {f.title for f in findings if f.severity == Severity.CRITICAL}
     # A weak fix or a sagging pack that was over long before the flight was.
     flown = flown_through_warnings(findings, log, timeline.impact_s)

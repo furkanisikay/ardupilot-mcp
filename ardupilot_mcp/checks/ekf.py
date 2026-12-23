@@ -18,8 +18,9 @@ estimator on the bench or after a crash is not navigating anything):
   > 1.0 for 1 s or more -> CRITICAL (sensor was being rejected, as long as the
                                      firmware's own EKF failsafe waits)
   > 1.0 briefly, > 0.8  -> WARN     (variance high, approaching or touching rejection)
-A compass (SM) rejection is a WARN unless velocity or position are bad with it for long enough
-to trip the firmware's EKF check, which never acts on the compass alone (ekf_over_threshold).
+The firmware's EKF check never acts on the compass alone (ekf_over_threshold). A compass (SM) ratio
+that stays under 1.0 is therefore INFO: the EKF used every reading. A compass rejection is a WARN
+unless velocity or position are bad with it for long enough to trip that check.
 We prefer XKF4 and fall back to NKF4; if neither is present the check is a no-op.
 
 Cores: EKF3 runs one core ("lane") per IMU and logs them all under XKF4, told
@@ -271,6 +272,14 @@ class EKFCheck(Check):
                 f"straining to trust {sensor} data even though it did not fully reject it."
             )
             rec = f"Keep an eye on {sensor} estimator health; check the relevant sensor if this recurs."
+            if field == "SM":
+                # magHealth holds while the ratio is under 1 (NavEKF3_core::fuseEulerYaw, FuseMagnetometer).
+                sev = Severity.INFO
+                msg = (
+                    f"EKF {sensor} variance peaked at {vmax:.2f} in {mtype}.{field}, under the {CRIT_RATIO:.1f} rejection "
+                    "boundary: the estimator used every compass reading."
+                )
+                rec = None
 
         # Window when the ratio was above the (warn) line for timing evidence.
         ivs = intervals_above(t_sel, v_sel, WARN_RATIO)

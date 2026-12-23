@@ -139,6 +139,7 @@ DEAD_CURRENT_A = 1.0
 IDLE_CURRENT_A, IDLE_CURRENT_S = 5.0, 5.0
 # ...judged over at least this much flight, so a hop off the ground is not enough.
 DEAD_MONITOR_MIN_FLIGHT_S = 10.0
+VCC_UNSTABLE_TITLE = "Flight-controller board voltage (Vcc) unstable"
 NO_VOLTAGE_TITLE = "Battery monitor reads no pack voltage in flight"
 
 
@@ -422,13 +423,15 @@ class PowerCheck(Check):
                 make_finding(
                     self.id,
                     Severity.WARN,
-                    "Flight-controller board voltage (Vcc) unstable",
+                    VCC_UNSTABLE_TITLE,
                     f"The board supply (POWR.Vcc) varied by {spread:.2f} V while armed ({vmin:.2f}-{vmax:.2f} V), "
                     f"more than {VCC_MAX_SPREAD_V:.1f} V. Variations of 0.10-0.15 V are normal; larger ripple "
-                    "suggests other devices sharing the autopilot's supply are dragging it down.",
+                    "suggests other devices sharing the autopilot's supply are dragging it down. "
+                    f"The lowest point came at t={t_min:.1f}s.",
                     recommendation="Give the autopilot a dedicated, adequately rated 5 V supply (power module/BEC).",
-                    time_start_s=float(times[0]),
-                    time_end_s=float(times[-1]),
+                    # The spread is a figure of the whole flight; the dip is when it happened.
+                    time_start_s=t_min,
+                    time_end_s=t_min,
                     message_types=["POWR"],
                     samples={**samples, "spread_threshold_v": VCC_MAX_SPREAD_V},
                 )

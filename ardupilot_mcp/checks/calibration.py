@@ -13,9 +13,10 @@ correction the calibration solved for. Its magnitude ``sqrt(x^2+y^2+z^2)`` (in
 milligauss) is a direct quality signal:
 
 * A well-sited, well-calibrated compass lands at roughly < 300 mGauss. Magnitudes
-  above :data:`LARGE_OFFSET_MGAUSS` (600) mean either a poor calibration or strong
-  onboard magnetic interference (power wiring / ferrous structure near the mag),
-  and the EKF yaw estimate suffers — flagged WARN.
+  above the limit the firmware arms with (COMPASS_OFFS_MAX) mean either a poor
+  calibration or strong onboard magnetic interference (power wiring / ferrous
+  structure near the mag), flagged WARN. Those between :data:`LARGE_OFFSET_MGAUSS`
+  (600, the limit of old firmware) and that limit are a note.
 * A compass whose three offsets are *all exactly 0.0* was never calibrated. We
   only flag that for the **primary** compass (instance 1) and only when its
   device is actually present (``COMPASS_DEV_ID != 0``): secondary internal mags
@@ -64,6 +65,11 @@ from .util import intervals_above, make_finding, wrap_180
 # Hard-iron offset magnitude (mGauss) above which calibration is "large": poor
 # calibration or strong onboard magnetic interference. A healthy compass is < ~300.
 LARGE_OFFSET_MGAUSS = 600.0
+# The firmware refuses to arm above COMPASS_OFFS_MAX (AP_Arming, "Compass offsets too high"): a fixed 600 up to 3.4, a parameter
+# since 3.5 with the default 850, then 1250 (3.6) and 1800 (4.0 on), as newer sensors sit further from zero. Offsets between
+# LARGE_OFFSET_MGAUSS and that limit are a note. A limit raised above the default is not followed.
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Compass/AP_Compass.cpp
+DEFAULT_OFFS_MAX_MGAUSS = 1800.0
 
 # Accelerometer factory-default sentinels: scale exactly 1.0, offset exactly 0.0.
 ACC_DEFAULT_SCALE = 1.0
@@ -271,6 +277,21 @@ class CalibrationCheck(Check):
             ox, oy, oz = (float(c) if c is not None else 0.0 for c in comps)
             mag = math.sqrt(ox * ox + oy * oy + oz * oz)
 
+            limit = min(params.get("COMPASS_OFFS_MAX", LARGE_OFFSET_MGAUSS), DEFAULT_OFFS_MAX_MGAUSS)
+            if LARGE_OFFSET_MGAUSS < mag <= limit:
+                out.append(
+                    make_finding(
+                        self.id,
+                        Severity.INFO,
+                        f"Compass {n} offsets are large ({mag:.0f} mGauss)",
+                        f"Compass {n} hard-iron offsets have a magnitude of {mag:.0f} mGauss "
+                        f"({ofs_prefix}X/Y/Z = {ox:.0f}/{oy:.0f}/{oz:.0f}). The firmware accepts up to {limit:.0f} mGauss "
+                        "(COMPASS_OFFS_MAX) and takes the offsets out of every reading, so they say little on their own; "
+                        "a compass disturbed in flight shows in the field strength and the heading.",
+                        samples={f"compass{n}_offset_mag": round(mag, 1), "offset_limit": round(limit, 1)},
+                    )
+                )
+                continue
             if mag > LARGE_OFFSET_MGAUSS:
                 out.append(
                     make_finding(
@@ -279,7 +300,7 @@ class CalibrationCheck(Check):
                         f"Compass {n} offsets are large ({mag:.0f} mGauss)",
                         f"Compass {n} hard-iron offsets are large: magnitude {mag:.0f} mGauss "
                         f"({ofs_prefix}X/Y/Z = {ox:.0f}/{oy:.0f}/{oz:.0f}), above the "
-                        f"{LARGE_OFFSET_MGAUSS:.0f} mGauss threshold. A healthy compass calibrates "
+                        f"{limit:.0f} mGauss the firmware arms with. A healthy compass calibrates "
                         "to roughly under 300 mGauss; offsets this large indicate a poor calibration "
                         "or strong onboard magnetic interference, which degrades the EKF yaw estimate.",
                         recommendation="Re-run compass calibration and/or relocate the compass away from "

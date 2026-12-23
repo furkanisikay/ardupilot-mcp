@@ -224,6 +224,24 @@ def test_an_arming_refusal_after_the_last_arm_stays_a_warning():
     assert f.severity == Severity.WARN
 
 
+def test_how_the_vehicle_was_put_away_after_the_flight_is_a_note():
+    lines = (
+        "PreArm: Hardware safety switch",
+        "PreArm: Motors Emergency Stopped",
+        "PreArm: Radio failsafe on",
+        "Arm: RTL mode not armable",
+    )
+    for text in lines:
+        (f,) = StartupMessagesCheck().run(_armed_after([(9_000_000, text)], 5_000_000))
+        assert f.severity == Severity.INFO and "nothing about the flight" in f.explanation
+        # Without a flight before it, the refusal is why the vehicle would not arm.
+        (f,) = StartupMessagesCheck().run(make_flight_log({"MSG": [{"TimeUS": 9_000_000, "Message": text}]}))
+        assert f.severity == Severity.WARN
+    # A sensor that disagrees after the flight may have done so in it (forum log 126100_0).
+    (f,) = StartupMessagesCheck().run(_armed_after([(9_000_000, "PreArm: Gyros inconsistent")], 5_000_000))
+    assert f.severity == Severity.WARN
+
+
 def test_a_message_in_flight_is_no_startup_note():
     # Forum log 123223_0: the radio failsafe that landed the aircraft.
     msgs = {

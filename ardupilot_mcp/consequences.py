@@ -45,7 +45,7 @@ from .checks.calibration import (
 )
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
-from .checks.ekf import EXTNAV_TITLE, LANE_BARO_TITLE
+from .checks.ekf import CRIT_RATIO, EXTNAV_TITLE, LANE_BARO_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, INTERLOCK_TITLE, MOTOR_STOP_TITLE
 from .checks.firmware import BATTERY_FAILSAFE_TITLE
@@ -771,7 +771,13 @@ def link_rejections_to_earlier_compass(findings: list[Finding]) -> list[Finding]
     yaw included; a yaw pulled off by bad magnetometer data makes that prediction disagree with
     the GPS, so the compass rejection that was already running is the cause to look at first.
     """
-    mags = [f for f in findings if f.check_id == "ekf" and "magnetometer variance (SM)" in f.title]
+    mags = [
+        f
+        for f in findings
+        if f.check_id == "ekf"
+        and "magnetometer variance (SM)" in f.title
+        and f.evidence.samples.get("max_SM", np.inf) > CRIT_RATIO  # under it nothing was rejected
+    ]
     for f in findings:
         t = f.evidence.time_start_s
         if f.check_id != "ekf" or not ("(SV)" in f.title or "(SP)" in f.title) or t is None:
