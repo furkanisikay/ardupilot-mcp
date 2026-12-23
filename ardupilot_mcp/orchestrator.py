@@ -25,11 +25,14 @@ from .consequences import (
     link_attitude_loss_to_yaw_imbalance,
     link_compass_rejection_to_interference,
     link_disarm_to_rc_return,
+    link_faults_to_stopped_unit,
     link_position_rejections_to_late_gps,
     link_recording_end_to_loss_of_control,
     link_rejections_to_earlier_compass,
     link_rejections_to_gps_height,
+    link_rejections_to_turned_external_nav,
     link_rejections_to_vibration,
+    link_rejections_to_vibration_trigger,
     link_thrust_loss_to_underpowered,
     link_to_running_cause,
     link_velocity_rejections_to_late_vz,
@@ -91,6 +94,10 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_rejections_after_loss_of_control(findings)
     # So does a pack that sags while the motors fight for the attitude.
     findings = downgrade_voltage_drop_after_loss_of_control(findings)
+    # A GPS and a compass that stopped at one moment explain what the EKF and the firmware did next.
+    findings = link_faults_to_stopped_unit(findings)
+    # Rejections on an external position whose axes do not match the heading are its effect.
+    findings = link_rejections_to_turned_external_nav(findings)
     # An EKF position rejection the GPS rate finding traced to late frames names it as its cause.
     findings = link_position_rejections_to_late_gps(findings)
     # EKF rejections of a GPS that lost its altitude while it was the height source name it.
@@ -101,6 +108,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_rejections_to_vibration(findings)
     # A yaw spin, a failed transition or an in-flight disarm that begins inside the fault behind it names it.
     findings = link_to_running_cause(findings)
+    # So do those on a lane whose vibration set off the firmware's vibration compensation in normal flight.
+    findings = link_rejections_to_vibration_trigger(findings)
     # The EKF rejects a compass that motor current moves.
     findings = link_compass_rejection_to_interference(findings)
     # A velocity/position rejection inside an earlier compass rejection on the same core names it.

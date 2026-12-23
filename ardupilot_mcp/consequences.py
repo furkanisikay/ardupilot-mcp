@@ -25,9 +25,10 @@ from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE, STALL_TITLE
 from .checks.calibration import COLLECTIVE_REVERSED_TITLE, RUDDER_REVERSED_TITLE, SURFACE_TITLES
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
+from .checks.ekf import EXTNAV_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
-from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, VZ_LAG_TITLE
+from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S, STOPPED_TITLE, VZ_LAG_TITLE
 from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE
 from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
@@ -35,6 +36,7 @@ from .checks.param_audit import (
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
 )
+from .checks.vibration import SECONDARY_NOTE
 from .model import Finding, Severity
 
 # Design choice: an EKF rejection up to this long after a loss of control ends still
@@ -313,6 +315,92 @@ def link_rejections_to_vibration(findings: list[Finding]) -> list[Finding]:
                     "accelerometers, so shaken ones make its prediction disagree with the GPS and the barometer. "
                     "Fix the vibration first."
                 )
+    return findings
+
+
+def link_rejections_to_vibration_trigger(findings: list[Finding]) -> list[Finding]:
+    """EKF CRITICALs on a lane the firmware's vibration test caught shaking name the vibration, now CRITICAL.
+
+    ``vibration_trigger_s`` (ekf check) is set only when the vibration came first and the vehicle flew on, so
+    neither a crash nor a loss of control reads as the cause.
+    """
+    for f in findings:
+        t = f.evidence.samples.get("vibration_trigger_s")
+        shakes = [
+            v
+            for v in findings
+            if v.check_id == "vibration" and v.evidence.samples.get("imu") == f.evidence.samples.get("imu")
+        ]
+        if f.check_id != "ekf" or f.severity != Severity.CRITICAL or t is None or not shakes:
+            continue
+        # The firmware's test is vertical, so among equals the vertical axis is named.
+        cause = max(shakes, key=lambda v: (v.severity.rank, "VibeZ" in v.title))
+        if cause.severity != Severity.CRITICAL:
+            cause.severity = Severity.CRITICAL
+            cause.explanation = cause.explanation.replace(SECONDARY_NOTE, "") + (
+                f" The EKF lane flying the vehicle used this IMU. At t={t:.1f}s, with the vibration already high, its "
+                "height and climb rate had run away from the sensors that correct them for over 1 s, the test on which the "
+                "firmware switches on vibration compensation, so this vibration did corrupt the navigation."
+            )
+        if cause.title not in f.explained_by:
+            f.explained_by.append(cause.title)
+            f.explanation += (
+                f" In this flight the firmware switched on vibration compensation (t={t:.1f}s) with high vibration already "
+                f"measured on this lane's IMU ({cause.title.lower()}): the EKF integrates the accelerometers, so shaken "
+                "ones make its prediction disagree with the GPS and the barometer. Fix the vibration first."
+            )
+    return findings
+
+
+def link_rejections_to_turned_external_nav(findings: list[Finding]) -> list[Finding]:
+    """Position and velocity rejections on an external position turned against the heading name it."""
+    if any(f.title == EXTNAV_TITLE for f in findings):
+        for f in findings:
+            if f.check_id == "ekf" and f.title.startswith(("EKF position variance", "EKF velocity variance")):
+                f.explained_by.append(EXTNAV_TITLE)
+                f.explanation += (
+                    " The external navigation position is turned against the heading, so it cannot agree with the "
+                    "accelerometers: fix that first."
+                )
+    return findings
+
+
+def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
+    """What a GPS and compass that stopped together caused names them, unless they stopped in a loss of control.
+
+    Then the fall, the impact or the power loss stopped them, and the finding becomes a WARN that says so.
+    """
+    windows = [(a, b, what) for a, b, what, _ in _loss_of_control(findings)]
+    for cause in findings:
+        a, b = cause.evidence.time_start_s, cause.evidence.time_end_s
+        if cause.check_id != "gps" or not cause.title.endswith(STOPPED_TITLE) or a is None or b is None:
+            continue
+        hit = [(w0, what) for w0, w1, what in windows if w0 < a <= w1 + SLACK_S]
+        if hit:
+            onset, what = min(hit)
+            cause.severity = Severity.WARN
+            cause.explanation += (
+                f" They stopped {a - onset:.1f} s after {what} at t={onset:.1f}s, so this did not cause it."
+            )
+            continue
+        for f in findings:
+            t = f.evidence.time_start_s
+            if f is cause or t is None or not a <= t <= b + SLACK_S:
+                continue
+            if (
+                f.check_id == "ekf"
+                or f.title == "Firmware reported EKF variance"
+                or f.title.startswith(("Error: COMPASS", "Error: GPS", "Error: EKF"))
+                or (f.check_id == "gps" and f.severity != Severity.INFO)
+            ):
+                f.explained_by.append(cause.title)
+                f.explanation += (
+                    f" The GPS and a compass had stopped together at t={a:.1f}s; this followed from it."
+                )
+                if f.check_id == "gps":
+                    f.explanation += (
+                        " The receiver was silent, so the outage is longer than its few records show."
+                    )
     return findings
 
 

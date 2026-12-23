@@ -136,9 +136,9 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 | `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE. |
 | `firmware` | events | all | `.bin`, `.tlog` | — | In-flight conclusions the autopilot logged itself: crash disarm, EKF failsafe, yaw imbalance, vibration compensation, failsafe-driven mode changes (MODE.Rsn) and a battery failsafe the pilot overrode. |
 | `events` | events | all | `.bin`, `.tlog` | — | Errors, failsafes and the flight mode/event timeline from ERR/MODE/EV. |
-| `ekf` | estimator | all | `.bin`, `.tlog` | — | EKF innovation/variance test ratios (XKF4/NKF4) per sensor. |
+| `ekf` | estimator | all | `.bin`, `.tlog` | — | EKF innovation/variance test ratios (XKF4/NKF4) per sensor; an external navigation position turned against the heading. |
 | `power` | power | all | `.bin`, `.tlog` | — | Per-battery voltage vs failsafe thresholds, sudden brown-out drops and sag under load (BAT/CURR), plus flight-controller board voltage (POWR.Vcc). |
-| `gps` | gps | all | `.bin`, `.tlog` | `GPS` | GPS fix quality, satellite count and HDOP; update rate, reported accuracy and a vertical velocity lagging the altitude. |
+| `gps` | gps | all | `.bin`, `.tlog` | `GPS` | GPS fix quality, satellite count and HDOP; update rate, reported accuracy, a vertical velocity lagging the altitude, and a GPS and compass that stop together. |
 | `compass` | compass | all | `.bin`, `.tlog` | `MAG` | Per-compass field-strength stability from MAG, and the field the motor current adds from MAG + IMU + BAT/CTUN (offsets are covered by the calibration check). |
 | `circling` | compass | copter, plane | `.bin`, `.tlog` | `MODE`, `PSCE`, `PSCN` | Toilet bowling: the position error turning the same way, orbit after orbit, in LOITER / POSHOLD / QLOITER, the circling a heading (compass) error causes. |
 | `attitude` | attitude | copter, heli, plane | `.bin`, `.tlog` | `ATT` | Compares demanded vs achieved roll/pitch/yaw from ATT to catch loss of control. |

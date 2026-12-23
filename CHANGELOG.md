@@ -21,6 +21,17 @@ All notable changes to this project are documented here. The format is based on
 - `esc` (Plane): **a forward motor that stopped pulling at open throttle** (CRITICAL): the current fell to a
   fraction of what the same throttle drew earlier in the flight while the voltage held and the plane lost
   height and speed. A stall that follows names it and is a warning. Forum log 99302 now leads with it.
+- `ekf`: **an external navigation position turned against the heading** (CRITICAL): motion capture or visual
+  odometry whose north and east are more than 45 deg from the ones the accelerometers and the heading
+  give. The position and velocity rejections name it (forum log 113798, a frame set up 90 deg off).
+- `gps`: **a GPS and a compass that stop at the same moment** (CRITICAL) point to the unit, the cable or the
+  supply they share; the report says when both are the same CAN node. The EKF variance, compass and GPS
+  errors that follow name it (forum log 91009, a broken CAN cable). In a loss of control it is a warning.
+- **Vibration behind EKF rejections leads the report.** When the firmware switched on vibration
+  compensation in normal flight with the vibration already high on the IMU of the EKF lane in use, that
+  vibration is CRITICAL and the lane's velocity, position and height rejections name it (forum logs
+  94668 and 141295). The vibration measured before such a trigger is now read from that lane's IMU, not
+  always from the primary one.
 - `motors`: **a copter that its own correction tips over at takeoff** (CRITICAL): a motor on the wrong
   output, a motor or propeller turning the wrong way, or a wrong AHRS_ORIENTATION. The craft leans
   away faster the harder the roll or pitch controller pushes back, in a log where it never flew.
