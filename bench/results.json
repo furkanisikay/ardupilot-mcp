@@ -23,11 +23,11 @@
   "false_criticals_before_impact": 47,
   "false_criticals_explained": 32,
   "cause_scored": 98,
-  "cause_top1": 78,
-  "cause_top3": 84,
+  "cause_top1": 81,
+  "cause_top3": 86,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "d76fced"
+   "revision": "bc3a636"
   },
   "unavailable": [
    "144203_1",
@@ -55,8 +55,8 @@
    ],
    "false_criticals_before_impact": 1,
    "false_criticals_explained": 1,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "117787_1",
@@ -78,8 +78,8 @@
    ],
    "false_criticals_before_impact": 1,
    "false_criticals_explained": 1,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "128873_2",
@@ -1673,7 +1673,7 @@
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
