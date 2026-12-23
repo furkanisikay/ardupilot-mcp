@@ -70,6 +70,7 @@ only then did it join the benchmark. These rows are never re-measured.
 | 16 forum flights, 5 of them without a fault, December 2026 | `1fb0e53` | 5 / 9 | 8 / 9 | 1 / 2 | 1 / 2 | 10 |
 | 12 forum crashes picked for their setup errors and motor failures, December 2026 | `ad7c77a` | 2 / 12 | 2 / 12 | 1 / 12 | 1 / 12 | 14 |
 | 20 forum flights, 3 of them without a fault, December 2026 | `77abfbf` | 3 / 15 | 6 / 15 | 3 / 17 | 6 / 17 | 14 |
+| 25 forum flights, 13 of them without a crash, December 2026 | `129494b` | 9 / 22 | 11 / 22 | 8 / 25 | 10 / 25 | 30 |
 
 Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
 
