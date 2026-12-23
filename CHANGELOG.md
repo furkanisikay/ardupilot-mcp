@@ -1282,7 +1282,7 @@ All notable changes to this project are documented here. The format is based on
   (forum logs 100626, 40946, 82913, 65365, 122069, 146212).
 - `vibration`: **a vibration warning that lasted only while the body swung at 5 Hz or faster names that oscillation**, which is listed first:
   VIBE takes such a swing for vibration (forum logs 20039, 58380, 93323).
-- `attitude`: **a lean toward the motor whose thrust loss was found within the same second names it**, and the motor is listed first. The
+- `attitude`: **a lean toward the motor whose thrust loss the firmware reported as the craft came back from it names it**, and the motor is listed first. The
   firmware's check starts to count only once the attitude error is under 30 degrees (forum logs 129381, 61014).
 - A loss of roll or pitch that nothing else explains **names the control that was too weak to follow**: a rate gain far under the default, a
   helicopter that follows its targets late, or an axis without an integrator. That finding is listed first (forum logs 69913, 90253, 135104,

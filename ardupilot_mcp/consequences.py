@@ -1031,13 +1031,14 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding], log: FlightLog | 
                 and f.check_id == "attitude"
                 and motor is not None
                 and t1 is not None
+                and "messages" in m.evidence.samples  # the firmware reported it
                 and m.title == f"Thrust loss on motor {motor:.0f}"
                 and t < m0 <= min(t1 + THRUST_LOSS_LEAD_S, t + THRUST_LOSS_ATTITUDE_S)
                 and _fell_toward(log, int(motor), t, t1)
             ):
                 f.explained_by.append(m.title)
                 f.explanation += (
-                    f" It leaned toward motor {motor:.0f}, the motor of the thrust loss found {m0 - t:.1f} s later (see that "
+                    f" It leaned toward motor {motor:.0f}, the motor of the thrust loss that began {m0 - t:.1f} s later (see that "
                     "finding). The firmware's thrust-loss check waits until the attitude error is under 30 deg and then for "
                     "another second, so it reports a motor that failed this suddenly late: check that motor first."
                 )

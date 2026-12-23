@@ -1695,7 +1695,13 @@ def test_blind_flight_explains_a_loss_in_the_same_flight_only():
 
 def test_a_lean_toward_the_motor_the_thrust_loss_names_a_moment_later_names_it():
     # Forum logs 129381_0 and 61014_1: Copter's check waits until the attitude error is under 30 deg, then for 1 s.
-    def linked(roll: float, pitch: float, title: str = "Thrust loss on motor 2", found: float = 6.0) -> bool:
+    def linked(
+        roll: float,
+        pitch: float,
+        title: str = "Thrust loss on motor 2",
+        found: float = 6.0,
+        reported: bool = True,
+    ) -> bool:
         n = 100
         lean = [0.0] * 50 + [1.0] * 10 + [0.0] * 40  # 10 Hz: leans from 5.0 to 5.9 s
         att = build_series(
@@ -1717,7 +1723,7 @@ def test_a_lean_toward_the_motor_the_thrust_loss_names_a_moment_later_names_it()
             "x.",
             time_start_s=found,
             time_end_s=found + 2.7,
-            samples={"motor": 2.0},
+            samples={"motor": 2.0, **({"messages": 1.0} if reported else {})},
         )
         link_attitude_loss_to_thrust_loss([lost, motor], log)
         assert ("check that motor first" in lost.explanation) == bool(lost.explained_by)
@@ -1727,6 +1733,9 @@ def test_a_lean_toward_the_motor_the_thrust_loss_names_a_moment_later_names_it()
     assert not linked(74.0, -29.0)  # away from it: the motor at its maximum was answering the lean
     assert not linked(74.0, 29.0)  # toward motor 4
     assert not linked(-74.0, 29.0, title="Thrust loss on motor 2, 4")  # no single motor
+    assert not linked(
+        -74.0, 29.0, reported=False
+    )  # read from the outputs: the firmware reported nothing late
     assert not linked(-74.0, 29.0, found=7.4)  # back on its target for longer than the check needs
 
 
