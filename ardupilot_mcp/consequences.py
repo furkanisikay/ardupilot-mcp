@@ -722,7 +722,8 @@ def link_rejections_to_turned_external_nav(findings: list[Finding]) -> list[Find
 def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
     """What a GPS and compass that stopped together caused names them, unless they stopped in a loss of control.
 
-    Then the fall, the impact or the power loss stopped them, and the finding becomes a WARN that says so.
+    Then the fall, the impact or the power loss stopped them, and the finding becomes a WARN that says so, as does the
+    lost fix it left.
     """
     windows = [(a, b, what) for a, b, what, _ in _loss_of_control(findings)]
     for cause in findings:
@@ -732,10 +733,23 @@ def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
         hit = [(w0, what) for w0, w1, what in windows if w0 < a <= w1 + SLACK_S]
         if hit:
             onset, what = min(hit)
+            note = f" stopped {a - onset:.1f} s after {what} at t={onset:.1f}s, so this did not cause it."
             cause.severity = Severity.WARN
-            cause.explanation += (
-                f" They stopped {a - onset:.1f} s after {what} at t={onset:.1f}s, so this did not cause it."
-            )
+            cause.explanation += " They" + note
+            for f in findings:
+                s0, s1 = f.evidence.time_start_s, f.evidence.time_end_s
+                # The same outage, seen from the receiver alone.
+                if (
+                    f.check_id == "gps"
+                    and "lost 3D fix" in f.title
+                    and f.severity == Severity.CRITICAL
+                    and f.evidence.samples.get("loss_windows") == 1.0
+                    and s0 is not None
+                    and s1 is not None
+                    and s0 <= a <= s1
+                ):
+                    f.severity = Severity.WARN
+                    f.explanation += " The receiver" + note
             continue
         for f in findings:
             t = f.evidence.time_start_s
@@ -913,6 +927,8 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             f.explained_by.append(m.title)
             what = "the heading" if f.check_id == "motors" else "the attitude"
             when = f"had begun {t - m0:.1f} s before" if t - m0 >= 0.05 else "began at the same moment"
+            if held_to_the_end and t > last:
+                when += " and ran on until then"
             f.explanation += (
                 f" The thrust loss {when} (see the thrust-loss finding): {what} "
                 "was lost because that motor stopped producing its share of thrust."

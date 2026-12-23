@@ -631,6 +631,8 @@ All notable changes to this project are documented here. The format is based on
 - `motors` (QuadPlane): a lift motor held at its maximum while the aircraft still climbs is a warning; it is critical when the aircraft
   stays down or sinks (forum logs 89325, 140119).
 - `attitude` (Plane): a tailsitter that stands up from its belly is no longer reported as a lost attitude (forum log 87408).
+- A GPS that fell silent together with its compass during a loss of control no longer leaves a critical "lost 3D fix" beside the finding
+  that says it did not cause the loss (forum log 105481).
 - An attitude loss that comes as a long thrust loss ends names that motor (forum logs 83521, 72610).
 - An EKF velocity or position rejection that is at its worst while the GPS has no fix now names the lost fix, also when shorter rejections
   came before it (forum log 103657). Until now only one that began with the loss did.

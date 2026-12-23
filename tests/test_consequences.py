@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
@@ -844,6 +846,39 @@ def test_a_gps_unit_that_stops_in_a_loss_of_control_is_not_the_cause():
     link_faults_to_stopped_unit([_att(10.0, 15.0), unit, ekf])
     assert unit.severity == Severity.WARN and "did not cause it" in unit.explanation
     assert ekf.explained_by == []
+
+
+@pytest.mark.parametrize(
+    ("windows", "start", "expected"),
+    [
+        (
+            1.0,
+            9.0,
+            Severity.WARN,
+        ),  # forum log 105481_2: the firmware's GPS glitch message came just before the fall
+        (2.0, 9.0, Severity.CRITICAL),  # the fix was lost at another time too
+        (1.0, 14.0, Severity.CRITICAL),  # another outage than the one the unit finding measured
+    ],
+)
+def test_the_fix_lost_with_that_gps_unit_is_not_the_cause_either(windows, start, expected):
+    unit = make_finding(
+        "gps", Severity.CRITICAL, "GPS and compass stopped together", "x", time_start_s=11.0, time_end_s=13.0
+    )
+    fix = make_finding(
+        "gps",
+        Severity.CRITICAL,
+        "GPS lost 3D fix during the flight",
+        "x",
+        time_start_s=start,
+        time_end_s=30.0,
+        samples={"loss_windows": windows},
+    )
+    link_faults_to_stopped_unit([_att(10.0, 15.0), unit, fix])
+    assert fix.severity == expected
+    # In controlled flight the unit is the cause, and the lost fix stays critical.
+    calm = fix.model_copy(update={"severity": Severity.CRITICAL}, deep=True)
+    link_faults_to_stopped_unit([unit.model_copy(update={"severity": Severity.CRITICAL}), calm])
+    assert calm.severity == Severity.CRITICAL
 
 
 def test_power_lost_in_a_tumble_names_the_loss_of_control():
