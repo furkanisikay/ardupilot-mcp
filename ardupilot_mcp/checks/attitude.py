@@ -613,6 +613,32 @@ class AttitudeTrackingCheck(Check):
             abs_err = np.where(log.mode_mask(times, PLANE_NO_TARGET_MODES), 0.0, abs_err)
             if log.params.get("Q_ENABLE"):
                 abs_err = self._without_standing(log, times, abs_err)
+            else:
+                abs_err = self._without_taxiing(log, times, abs_err)
+        return abs_err
+
+    def _without_taxiing(self, log: FlightLog, times: np.ndarray, abs_err: np.ndarray) -> np.ndarray:
+        """Plane: STAT.isFlying is also set while it rolls out or settles onto its wheels, too slow to answer the sticks.
+
+        Below its minimum airspeed, within STALL_MIN_HEIGHT_M of where it armed and still upright, nothing was lost.
+        """
+        slowest = log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+        tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+        tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+        t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+        if not slowest or not tg.size or not tb.size:
+            return abs_err
+        armed = [a for a, _ in log.armed_intervals()]
+        for iv in intervals_above(times, abs_err, WARN_DEG, SUSTAINED_S):
+            arm = max((a for a in armed if a <= iv.start_s), default=None)
+            moving = speed[(tg >= iv.start_s) & (tg <= iv.end_s)]
+            during = (t >= iv.start_s) & (t <= iv.end_s)
+            if arm is None or not moving.size or moving.max() >= slowest:
+                continue
+            level = np.abs(np.concatenate((roll[during], pitch[during]))).max(initial=0.0) < WARN_DEG
+            height = np.abs(np.interp([iv.start_s, iv.end_s], tb, alt) - np.interp(arm, tb, alt)).max()
+            if level and height < STALL_MIN_HEIGHT_M:
+                abs_err = np.where((times >= iv.start_s) & (times <= iv.end_s), 0.0, abs_err)
         return abs_err
 
     def _without_standing(self, log: FlightLog, times: np.ndarray, abs_err: np.ndarray) -> np.ndarray:

@@ -1076,6 +1076,18 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `ekf`: a rejection that **ended 30 s or more before the flight did** is a warning when the firmware's own EKF check never tripped on it and
+  no control was lost meanwhile (forum logs 50724, 109650, 142202).
+- `gps` (Copter, heli): a lost fix or satellite count is a warning when the whole loss was flown **in modes that use no position**
+  (Stabilize, Acro, AltHold and the like) and the EKF failsafe did not act (forum logs 144835, 53229).
+- `esc` (Plane): a forward motor that **drew its current again at the same throttle** later in the flight had not failed: a warning that
+  names a propeller turning without load as the other explanation (forum logs 109650, 42576).
+- `attitude` (Plane): the roll-out and the last metres of a landing are not judged: below AIRSPEED_MIN, within 5 m of the arming height and
+  upright, the plane is not flying on its demand (forum log 109650).
+- `motors`: a climb with the throttle at zero **names an output oscillation that was running**, because the mixer raises the average output
+  for those corrections (forum logs 101722, 116280, 140717, 139902, 101196). The oscillation is listed first.
+- A loss of control in the mode the **EKF failsafe** switched to names the GPS, compass or EKF fault behind it (forum logs 49427, 58812,
+  140808, 65365, 88482, 104106).
 - Report order: warnings that show a fault rather than name one (an EKF velocity rejection without an explanation, an ERR
   code, a heading that slipped, spare power, a check or monitor that was off, gaps in the recording) come after the other
   warnings. In 307 labelled forum logs none of them was ever the cause (forum logs 71308, 73403, 126920, 129644, 133017).

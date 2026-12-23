@@ -45,7 +45,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .ekf import FALLBACK_MSG, PREFERRED_MSG, WARN_RATIO
+from .ekf import EKF_CHECK_SUBSYS, FALLBACK_MSG, PREFERRED_MSG, WARN_RATIO
 from .rcin import FLEW_ON_S, flew_on_after
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
 
@@ -268,6 +268,35 @@ GPS_RTK_FLOAT, GPS_RTK_FIXED = 5, 6
 RTK_FLOAT_SHARE = 0.5
 
 
+# Copter modes whose requires_GPS() is false (Copter-4.6.3 ArduCopter/mode.h): STABILIZE, ACRO, ALT_HOLD, SPORT, FLIP,
+# GUIDED_NOGPS, SYSTEMID, AUTOROTATE. LAND, AUTOTUNE and FLOWHOLD are left out: they hold a position when they have one.
+NO_POSITION_MODES = {0, 1, 2, 13, 14, 20, 25, 26}
+
+
+def _not_flown_on(log: FlightLog, f: Finding) -> None:
+    """CRITICAL -> WARN when a copter flew the whole loss in modes that use no position and the EKF failsafe stayed quiet.
+
+    Copter::failsafe_ekf_event itself does nothing in such a mode (ArduCopter/ekf_check.cpp).
+    """
+    t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
+    if log.meta.vehicle_kind not in ("copter", "heli") or t0 is None or t1 is None:
+        return
+    window = np.arange(t0, t1 + 0.1, 0.1)
+    flying = log.flying_mask(window)
+    window = window[flying] if flying is not None else window
+    acted = any(
+        r.get("Subsys") in EKF_CHECK_SUBSYS and r.get("ECode") and t0 <= float(r["timestamp"]) <= t1 + 10.0
+        for r in log.get("ERR")
+    )
+    if acted or not window.size or not log.mode_mask(window, NO_POSITION_MODES).all():
+        return
+    f.severity = Severity.WARN
+    f.explanation += (
+        " The copter was in modes that use no position all that time (Stabilize, AltHold or the like) and the EKF failsafe "
+        "did not act, so the GPS did not steer this flight. Loiter, RTL and Auto would not have worked."
+    )
+
+
 @register_check
 class GpsCheck(Check):
     id = "gps"
@@ -305,6 +334,8 @@ class GpsCheck(Check):
                         f" The EKF navigated on {other} and never reported using the GPS, so the "
                         "GPS was not the position source this flight relied on."
                     )
+                elif f.severity == Severity.CRITICAL:
+                    _not_flown_on(log, f)
                 findings.append(f)
             for extra in (
                 self._rate_finding(log, inst, label),

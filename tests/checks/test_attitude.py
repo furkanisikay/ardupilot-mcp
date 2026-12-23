@@ -1889,3 +1889,30 @@ def test_a_loss_at_another_time_does_not_name_the_transition():
     assert "transition" not in _after_transition(trn=0.0).title  # it still waits for its airspeed
     assert "transition" not in _after_transition(mode=19).title  # still a hover mode
     assert "transition" not in _after_transition(before=-30.0).title  # out of control before
+
+
+def _plane_on_wheels(*, speed=5.0, alt=0.0, roll=3.0):
+    """A plane rolls out with the roll stick held over (forum log 109650_0 at 287 s)."""
+    n = 100
+    return _plane_roll(
+        [0.0] * 40 + [25.0] * 40 + [0.0] * 20,
+        [0.0] * 40 + [roll] * 40 + [0.0] * 20,
+        modes=[5],
+        params={"AIRSPEED_MIN": 9.0},
+        extra={
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+            "GPS": build_series(0.0, 10.0, Spd=[speed] * n, Status=[3] * n),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] + [alt] * (n - 1)),
+        },
+    )
+
+
+def test_a_plane_on_its_wheels_is_not_judged_against_the_roll_demand():
+    assert not [f for f in AttitudeTrackingCheck().run(_plane_on_wheels()) if f.severity != Severity.INFO]
+
+
+def test_a_slow_plane_off_the_ground_or_leaning_is_judged():
+    for case in ({"alt": 20.0}, {"speed": 15.0}, {"roll": -30.0}):  # 68125_0 leaned after its hand launch
+        found = [f for f in AttitudeTrackingCheck().run(_plane_on_wheels(**case)) if "roll" in f.title]
+        assert found and found[0].severity != Severity.INFO, case
