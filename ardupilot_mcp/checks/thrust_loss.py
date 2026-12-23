@@ -247,8 +247,11 @@ def motor_channel(log: FlightLog, motor: int) -> str:
     return configured_channel(log, motor) or f"C{motor}"
 
 
-def _calm_fall_note(log: FlightLog) -> tuple[str, dict[str, float], int] | None:
-    """A craft hovering calmly that falls straight at one motor while that motor is driven to full output."""
+def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, float], int] | None:
+    """A craft hovering calmly that falls straight at one motor while that motor is driven to full output.
+
+    ``lost_at``: when the attitude was lost; an earlier lean that the craft recovered from is another event.
+    """
     from .attitude import CORNER_FLYING_S, CORNER_SLOWED
 
     geo = frame_geometry(log)
@@ -259,6 +262,7 @@ def _calm_fall_note(log: FlightLog) -> tuple[str, dict[str, float], int] | None:
     err = np.vstack([(r - dr + 180.0) % 360.0 - 180.0, p - dp])
     size = np.hypot(*err)
     tipped = np.flatnonzero((size > CALM_TILT_DEG) & (True if flying is None else flying))
+    tipped = tipped[t[tipped] >= lost_at - CALM_AFTER_S]
     if flying is None or not tipped.size:
         return None
     t0 = float(t[tipped[0]])
@@ -393,7 +397,7 @@ class ThrustLossCheck(Check):
         t0 = float(t[lost[0]])
         if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
             return []
-        corner = corner_note(log, t0) or _calm_fall_note(log)
+        corner = corner_note(log, t0) or _calm_fall_note(log, t0)
         if corner is None or oscillation_note(log, t0) is not None:
             return []
         cut = EscCheck().power_cut(log)

@@ -920,9 +920,13 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
         if t1 <= t - SURVIVED_GAP_S or outlasted:
             survived.append(f)
             f.explanation += (
-                f" The vehicle flew on under control until {t:.1f}s, {t - t0:.0f} s after this began, so it is a "
-                f"separate fault to fix and not the first suspect for the loss of control ({loss.title})."
-                + (" Long vibration also wears motors, props and solder joints." if shaking else "")
+                f" The vehicle flew on under control until {t:.1f}s, {t - t0:.0f} s after this began, "
+                + (
+                    f"so look at the failure then first ({loss.title}). Shaking this long can have worn the motor, the "
+                    "propeller or the wiring that failed."
+                    if shaking
+                    else f"so it is a separate fault to fix and not the first suspect for the loss of control ({loss.title})."
+                )
             )
         elif stalled and (f.check_id == "compass" or "magnetometer" in f.title):
             survived.append(f)

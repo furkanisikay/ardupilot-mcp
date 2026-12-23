@@ -449,3 +449,11 @@ def test_a_detection_in_a_descent_that_even_motors_were_ending_is_a_warning():
     assert f.severity == Severity.WARN and "from 5.0 to 2.0 m/s" in f.explanation
     assert run(even, 50.0).severity == Severity.CRITICAL  # still falling: not enough thrust
     assert run(LOST_2, 300.0).severity == Severity.CRITICAL  # one motor far above the rest
+
+
+def test_a_calm_fall_is_judged_at_the_loss_of_attitude():
+    from ardupilot_mcp.checks.thrust_loss import _calm_fall_note
+
+    log = _calm_fall()
+    assert _calm_fall_note(log, 8.2) is not None
+    assert _calm_fall_note(log, 9.5) is None  # another event, later in the flight
