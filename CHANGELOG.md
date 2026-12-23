@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `config`: **settings the firmware's own arming checks refuse, found on a craft that flew with them**, as notes: one switch function on two
+  channels, FS_THR_VALUE at the throttle stick's lowest position or under 910 (Copter, heli), and a QuadPlane with Q_ASSIST_SPEED left at 0,
+  whose lift motors do not help it out of a stall (forum logs 144295, 105481, 57706).
+- `param_audit` (heli): a note on **a rotor run-up time no longer than the throttle ramp** (H_RSC_RUNUP_TIME, H_RSC_RAMP_TIME; forum log 103922).
+- `param_audit`: a note on **a harmonic notch on every motor at the bandwidth of a single one**, which delays the gyro signal enough to make a
+  good tune wobble (INS_HNTCH_OPTS, INS_HNTCH_BW; forum log 104971).
 - `attitude` (Copter): **rate gains too low for the airframe**: the roll and the pitch rate follow their targets 0.22 s late or more, as slow as
   the angle loop around them, on rate P gains under the firmware's default (forum logs 107280, 69999, 98528, 113718).
 - `attitude` (Copter, heli): **a hard shake in roll or pitch that lasts only seconds, or that the rate log folds down to a standstill**, is found
