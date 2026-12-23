@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `rcin`: **RC glitches**, several stick channels that fall to one impossible value for a moment. `power`: a pack that
+  **collapses under load** is critical before the failsafe's timer runs out.
 - `rcin` (Copter): **throttle input cut off in one step**: a failsafe preset or a throttle-cut switch flown as a real
   command. `motors`: **overpowered**, a hover throttle below what the firmware can learn. `gps`: **no date** (GPS week 0).
 - `gps`: a receiver that **falls silent** is measured from its last frame to its next one. The firmware logs one NO_FIX record
@@ -826,6 +828,9 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `power`: a sudden voltage drop with a current surge, or after the vehicle had already tipped past 60 degrees, is a WARN.
+  `events`: so is an EKF failsafe before the takeoff. `motors`: the tip-over test takes the peak rate, and a yaw imbalance
+  counts from 12% of the yaw authority.
 - Report order: a warning that a critical finding already explains, and messages the vehicle took off
   with anyway, now come after the warnings that stand on their own.
 - EKF velocity rejections name a receiver in use whose vertical velocity comes late (forum log 145422).
