@@ -571,6 +571,46 @@ def test_a_lift_motor_at_its_maximum_in_a_climb_brought_nothing_down():
         assert f.severity == Severity.CRITICAL and "lets it drop" in f.explanation
 
 
+def _lift_headroom(share, *, others=1580.0, climb=0.0, speed=1.0, mode=18, flying=1):
+    """A quad QuadPlane in a VTOL mode, motor 2 at its maximum ``share`` of every two seconds."""
+    n = 400
+    high = [1950.0 if i % 20 < share * 20 else 1800.0 for i in range(n)]
+    messages = {
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "RCOU": build_series(0.0, 10.0, C5=[others] * n, C6=high, C7=[others] * n, C8=[others] * n),
+        "QTUN": build_series(0.0, 10.0, ThO=[0.5] * n, CRt=[climb] * n),
+        "GPS": build_series(0.0, 10.0, Spd=[speed] * n),
+        "STAT": build_series(0.0, 10.0, isFlying=[flying] * n),
+    }
+    params = {
+        "Q_ENABLE": 1.0,
+        "Q_FRAME_CLASS": 1.0,
+        "Q_M_PWM_MIN": 1000.0,
+        "Q_M_PWM_MAX": 2000.0,
+        "Q_M_SPIN_MAX": 0.95,
+    }
+    params |= {f"SERVO{4 + k}_FUNCTION": 32.0 + k for k in (1, 2, 3, 4)}
+    log = make_flight_log(messages, params=params, vehicle_kind="plane")
+    return [f for f in MotorsCheck().run(log) if "headroom in the hover" in f.title]
+
+
+def test_a_lift_motor_at_its_maximum_for_much_of_the_hover_has_no_headroom():
+    # Forum log 91975_0: motor 2 at its maximum for 49% of the hover, the others at 60%.
+    (f,) = _lift_headroom(0.5)
+    assert f.severity == Severity.WARN
+    assert f.title == "No thrust headroom in the hover: lift motor 2 at its maximum 50% of the time"
+    assert f.evidence.samples["motor"] == 2.0 and "output C6" in f.explanation
+
+
+def test_a_lift_motor_at_its_maximum_now_and_then_or_outside_a_hover_is_no_missing_headroom():
+    assert not _lift_headroom(0.1)  # 144992_0, 136161_0: corrections
+    assert not _lift_headroom(0.5, climb=2.0)
+    assert not _lift_headroom(0.5, speed=13.0)
+    assert not _lift_headroom(0.5, mode=5)  # assisting the wing in FBWA
+    assert not _lift_headroom(0.5, flying=0)  # on the ground
+
+
 def test_a_climb_that_a_closed_throttle_does_not_stop_is_lifted_by_the_minimum_output():
     def found(climb, out=0.0, height=9.0):
         n, k = 300, 200  # 10 Hz; the throttle closes at 20 s

@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `thrust_loss` (Copter): **a corner that drops for a moment and comes back is reported with its motor**: out of level flight the craft fell
+  straight toward one motor while that motor was driven to its maximum, and it was level again within 3 s. A warning, as a hard gust looks
+  the same; it says what to check before the next flight (forum logs 100508, 105190).
+- `motors` (QuadPlane): **no thrust headroom in the hover**: one lift motor is at its maximum for more than 20% of a steady hover, also when
+  the aircraft barely leaves the ground (forum logs 91975, 102519).
 - `attitude` (Copter): **rate gains too low for the airframe**: the roll and the pitch rate follow their targets 0.22 s late or more, as slow as
   the angle loop around them, on rate P gains under the firmware's default (forum logs 107280, 69999, 98528, 113718).
 - `attitude` (Copter, heli): **a hard shake in roll or pitch that lasts only seconds, or that the rate log folds down to a standstill**, is found
