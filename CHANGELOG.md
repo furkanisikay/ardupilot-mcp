@@ -1066,6 +1066,8 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- Report order: a loss of attitude that nothing else explains names an **angle gain below its documented range**, which is then
+  listed first (forum logs 88325, 67713), as it already did for a vehicle that was never tuned.
 - Report order: warnings that show a fault rather than name one (an EKF velocity rejection without an explanation, an ERR
   code, a heading that slipped, spare power, a check or monitor that was off, gaps in the recording) come after the other
   warnings. In 307 labelled forum logs none of them was ever the cause (forum logs 71308, 73403, 126920, 129644, 133017).

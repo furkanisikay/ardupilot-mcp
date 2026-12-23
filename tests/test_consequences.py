@@ -581,6 +581,26 @@ def test_an_unexplained_attitude_loss_names_a_missing_tune():
     assert explained.explained_by == ["Thrust loss on motor 2"]
 
 
+def test_an_attitude_loss_nothing_else_explains_names_an_angle_gain_out_of_range():
+    from ardupilot_mcp.checks.param_audit import _angle_gains
+    from ardupilot_mcp.consequences import explanations_first, link_attitude_loss_to_control_setup
+
+    (gain,) = _angle_gains({"ATC_ANG_RLL_P": 1.74, "ATC_ANG_PIT_P": 18.0})  # forum log 88325_0
+    loss = _att(431.8, 433.9)
+    link_attitude_loss_to_control_setup([loss, gain])
+    assert loss.explained_by == [gain.title] and "may not hold this airframe" in loss.explanation
+    assert explanations_first([loss, gain]) == [gain, loss]
+    # A loss with an explanation of its own keeps it (135782_0: the motors' power went), and a recovered one names nothing.
+    explained, recovered = _att(431.8, 433.9), _att(301.4, 302.9)
+    explained.explained_by = ["Motors lost power while still commanded"]
+    recovered.severity = Severity.WARN
+    link_attitude_loss_to_control_setup([explained, gain])
+    link_attitude_loss_to_control_setup([recovered, gain])
+    assert (
+        explained.explained_by == ["Motors lost power while still commanded"] and not recovered.explained_by
+    )
+
+
 def test_a_navigation_fault_the_vehicle_flew_through_is_listed_after_the_loss_of_control():
     from ardupilot_mcp.consequences import survived_faults_last
 

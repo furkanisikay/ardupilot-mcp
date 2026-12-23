@@ -54,6 +54,7 @@ from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
     DEAD_INTEGRATOR_TITLE,
     HEIGHT_SOURCE_TITLE,
+    LOW_ANGLE_GAIN_TITLE,
     LOW_MAH_TITLE,
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
@@ -1043,8 +1044,8 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
 
 def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding]:
     """The first attitude CRITICAL names a control path set up wrong: a dead integrator, a
-    reversed surface, no cyclic, an elevator hardly used, no tune at all (unless another fault already
-    explains the loss)."""
+    reversed surface, no cyclic, an elevator hardly used, no tune at all or an angle gain out of range (these two
+    unless another fault already explains the loss)."""
     texts = {
         DEAD_INTEGRATOR_TITLE: "with a rate integrator switched off (see the parameter finding): it could not trim out "
         "a steady disturbance",
@@ -1064,9 +1065,11 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         TRIM_AT_END_TITLE: "with a stick centre set at the end of its travel (see that finding): the released stick itself "
         "demanded the lean it could not reach",
         WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
-        # Last: the others are faults, this one only a missing step.
+        # Last: the others are faults, these two only say that the tune was never made for this airframe.
         UNTUNED_TITLE: "on firmware-default tuning (see the parameter finding), a starting point that may not hold "
         "this airframe",
+        LOW_ANGLE_GAIN_TITLE: "with an angle gain under the range ArduPilot documents (see the parameter finding), so its "
+        "roll and pitch tune may not hold this airframe",
     }
     wrong = next(
         ((f, text) for title, text in texts.items() for f in findings if f.title.startswith(title)), None
@@ -1081,7 +1084,7 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
     if wrong is None or not losses:
         return findings
     first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
-    if wrong[0].title == UNTUNED_TITLE and first.explained_by:
+    if wrong[0].title.startswith((UNTUNED_TITLE, LOW_ANGLE_GAIN_TITLE)) and first.explained_by:
         return findings
     failed = {
         f.title
