@@ -3,7 +3,7 @@
   "logs": 118,
   "scored": 103,
   "top1_hits": 88,
-  "top3_hits": 94,
+  "top3_hits": 95,
   "logs_with_false_critical": 35,
   "false_criticals_total": 53,
   "false_criticals_by_check": {
@@ -24,10 +24,10 @@
   "false_criticals_explained": 32,
   "cause_scored": 98,
   "cause_top1": 78,
-  "cause_top3": 82,
+  "cause_top3": 83,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "ccf4b2e"
+   "revision": "c7bcbf6"
   },
   "unavailable": [
    "144203_1",
@@ -91,7 +91,7 @@
    "top_check": "motors",
    "hit": true,
    "top3": true,
-   "onset_check": "attitude",
+   "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -261,7 +261,7 @@
    "top_check": "motors",
    "hit": true,
    "top3": true,
-   "onset_check": "attitude",
+   "onset_check": "motors",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -1035,7 +1035,7 @@
    "top_check": "esc",
    "hit": false,
    "top3": true,
-   "onset_check": "attitude",
+   "onset_check": "esc",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -1067,7 +1067,7 @@
    "top_check": "integrity",
    "hit": true,
    "top3": true,
-   "onset_check": "attitude",
+   "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -1234,13 +1234,13 @@
    ],
    "top_check": "esc",
    "hit": false,
-   "top3": false,
-   "onset_check": "attitude",
+   "top3": true,
+   "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "142836_0",
