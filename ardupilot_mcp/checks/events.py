@@ -734,6 +734,7 @@ class EventsCheck(Check):
             for (what, who), at in times.items()
         ]
         more = len(lines) - COMMAND_LINES
+        switched = any(who != "MAVLink command" for _, _, who in given)
         return [
             make_finding(
                 self.id,
@@ -742,7 +743,12 @@ class EventsCheck(Check):
                 "Besides the mode switch, these were asked for in flight (seconds): "
                 + "; ".join(lines[:COMMAND_LINES])
                 + (f"; and {more} other kind(s)" if more > 0 else "")
-                + ". HIGH is the position that turns most functions on. A switch nobody meant to move shows here too.",
+                + "."
+                + (
+                    " HIGH is the position that turns most functions on. A switch nobody meant to move shows here too."
+                    if switched
+                    else ""
+                ),
                 time_start_s=given[0][0],
                 time_end_s=given[-1][0],
                 message_types=[
@@ -750,7 +756,7 @@ class EventsCheck(Check):
                     for m, used in (
                         (
                             "AUXF" if log.has("AUXF") else "RCIN",
-                            any(who != "MAVLink command" for _, _, who in given),
+                            switched,
                         ),
                         ("MAVC", any(who == "MAVLink command" for _, _, who in given)),
                     )
@@ -776,7 +782,7 @@ class EventsCheck(Check):
                 Severity.INFO,
                 "Armed by force: the arming checks were skipped",
                 f"The vehicle was armed {len(forced)} time(s) with the force option, first at t={t:.1f}s by {who} (ARM.Forced 1). The "
-                "firmware then arms whatever its checks find, so a fault they would have stopped flew along.",
+                "firmware then arms whatever its checks find, so a fault they would have caught can fly along.",
                 recommendation="Arm without the force option and correct what the PreArm message names.",
                 time_start_s=t,
                 time_end_s=float(forced[-1]["timestamp"]),
