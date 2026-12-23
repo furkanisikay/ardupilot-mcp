@@ -463,6 +463,7 @@ All notable changes to this project are documented here. The format is based on
 - EKF test ratios of ArduPlane 4.6 development firmware that logs them as whole hundredths were read 100 times too large and
   gave four false CRITICALs (forum log 142285).
 - An attitude loss (or stall) the vehicle recovered from, flew on and landed level after is a WARN, not a CRITICAL.
+- A later flight in a log whose arm was not recorded (LOG_DISARMED 0) counts as armed, so its checks run.
 - The firmware's thrust-loss message while the pilot's emergency stop holds the motors is no longer a thrust loss.
 - A sudden voltage drop that comes while the motors fight a loss of control, in a log without a current reading, is a WARN.
 - A motor emergency stop whose clearing was not logged no longer hides every later flight in the log: arming again
