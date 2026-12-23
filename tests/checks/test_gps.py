@@ -235,6 +235,17 @@ def test_both_receivers_losing_fix_stays_critical():
     assert all(f.severity == Severity.CRITICAL for f in loss)
 
 
+def test_a_receiver_that_goes_silent_points_at_its_wiring():
+    # Forum logs 113381_0, 49427_0: Status 0 is "No GPS connected/detected", 1 is messages without a fix.
+    def lost(status):
+        recs = build_series(0.0, 10.0, Status=[3] * 40 + [status] * 20 + [3] * 40, NSats=[12] * 100)
+        (f,) = [f for f in GpsCheck().run(make_flight_log({"GPS": recs})) if "lost 3D fix" in f.title]
+        assert "check the receiver's cable, connector and supply" in f.recommendation
+        return "no GPS messages" in f.explanation
+
+    assert lost(0) and not lost(1)
+
+
 def test_primary_loss_stays_critical_when_auto_switch_disabled():
     status = [3] * 40 + [1] * 20 + [3] * 40
     recs = _dual({"Status": status}, {})

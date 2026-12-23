@@ -57,6 +57,20 @@ def test_critical_below_crt_volt():
     assert crit[0].evidence.samples["min_volt"] == 13.0
 
 
+def test_an_unset_critical_voltage_is_given_for_the_cell_count():
+    # Forum log 103338_0: the failsafe voltages were never set for the pack.
+    def advice(**params):
+        recs = build_series(0.0, 10.0, Volt=[16.4] * 30 + [12.6] * 200, Curr=[10.0] * 230)
+        found = PowerCheck().run(_log(recs, params=params))
+        return next(f.recommendation for f in found if f.title == "Battery reached critical voltage")
+
+    assert "BATT_LOW_VOLT and BATT_CRT_VOLT to about 14.0 and 13.2 V (4 cells)" in advice()
+    assert "BATT_CRT_VOLT" not in advice(BATT_LOW_VOLT=14.0, BATT_CRT_VOLT=13.2)
+    # Forum log 25581_0, Copter 3.5: the older name, with one level.
+    old = advice(FS_BATT_VOLTAGE=10.5)
+    assert "FS_BATT_VOLTAGE to about 14.0 V (4 cells)" in old and "BATT_LOW_VOLT" not in old
+
+
 def test_warn_below_low_volt_only():
     # Below low but above critical -> WARN, not CRITICAL.
     volt = [16.0] * 30 + [13.8] * 20  # min 13.8: <= LOW (14.0), > CRT (13.2)

@@ -301,8 +301,9 @@ class EscCheck(Check):
             + temp_txt
             + after,
             recommendation=(
-                "Check the ESC power leads and connectors, the ESC protection settings and temperatures, "
-                "and whether the ESCs are rated for the current this craft draws."
+                "Read the ESCs' own log or telemetry for the reason (temperature, current or voltage limit). Check their power "
+                "leads and connectors, their protection settings and cooling, and whether they are rated for the current this "
+                "craft draws. If none of these explains the cut, replace the ESC before flying again."
             ),
             time_start_s=samples.get("telemetry_stopped_s", t0),
             time_end_s=t1,

@@ -84,6 +84,20 @@ EXTNAV_TITLE = "External navigation position is turned against the heading"
 PREFERRED_MSG = "XKF4"
 FALLBACK_MSG = "NKF4"
 
+# What to check when the EKF rejects a sensor. Vibration and a lost attitude spoil the EKF's own estimate, so that a good GPS or
+# barometer is rejected: those findings come before the sensor.
+OTHERS_FIRST = "Look at the vibration, GPS, compass and thrust findings of this report first: each of them can cause this. If they show nothing, check "
+SENSOR_ADVICE = {
+    "velocity": OTHERS_FIRST
+    + "the GPS: satellites, reported accuracy, jumps, and electronics near the receiver.",
+    "position": OTHERS_FIRST
+    + "the GPS: satellites, reported accuracy, jumps, and electronics near the receiver.",
+    "height": OTHERS_FIRST
+    + "the height source, normally the barometer: keep airflow off it with open-cell foam.",
+    "magnetometer": "Check the compass: calibrate it again, check its orientation, and move it away from the battery, power wiring and "
+    "motors. If it still disagrees, use another compass.",
+}
+
 # Variance field -> readable sensor name, in a stable order.
 # Only SV/SP/SH/SM are the normalised "squared innovation test ratios" (1.0 =
 # rejection boundary) per the XKF4 log definition. SVT is deliberately EXCLUDED:
@@ -314,10 +328,7 @@ class EKFCheck(Check):
                 f"means the {sensor} innovation exceeded the filter's modelled uncertainty, so that "
                 "sensor was distrusted; sustained rejection leads to position/altitude drift or an EKF failsafe."
             )
-            rec = (
-                f"Investigate the {sensor} sensor and its noise/health for this flight; "
-                "review the rest of the diagnosis (vibration, GPS, compass) for the root cause."
-            )
+            rec = SENSOR_ADVICE[sensor]
         else:
             # Design choice: one sample over the line in a whole flight is no strain.
             sev = Severity.WARN if np.count_nonzero(v_sel > WARN_RATIO) > 1 else Severity.INFO

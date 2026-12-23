@@ -183,6 +183,7 @@ ELEV_FULL = 4500.0  # AETR.Elev in centidegrees, held to +/- 4500 (AP_PitchContr
 # more off 1 (an ARSPD_RATIO a quarter off), over SCALE_MIN_S on the wing with SCALE_SIDES of the 12 sides of 30 deg, and at most
 # SCALE_SPREAD_MS left over. Of 25 forum planes with that much flight five have it: 101680_0, 120562_0 and 139620_0 (airspeed
 # named as the fault), 82892_0 and 107732_0 (lost to something else, their sensors 15% low); the next ones are 10% off.
+RATIO_NORMAL = 1.5, 3.0  # where ARSPD_RATIO normally lands after a calibration (Plane wiki)
 SCALE_OFF, SCALE_MIN_S, SCALE_SIDES, SCALE_SPREAD_MS, SCALE_MIN_AIR_MS = 0.12, 180.0, 10, 2.5, 4.0
 # AP_Baro::get_EAS2TAS (ArduPlane-3.9.11), for logs without CTUN.E2T: the density from the pressure and the ground temperature less the ISA
 # lapse. A sensor that warms itself is held to 35 deg C (INTERNAL_TEMPERATURE_CLAMP). Under BARO_MIN_PA it is no pressure in Pa.
@@ -1211,6 +1212,9 @@ def _airspeed_scale_finding(log: FlightLog) -> Finding | None:
         number = (sensor or 0) + 1
         name = "ARSPD_RATIO" if number == 1 else f"ARSPD{number}_RATIO"
         ratio = log.params.get(name)
+        odd = ratio is not None and any(
+            not RATIO_NORMAL[0] <= r <= RATIO_NORMAL[1] for r in (ratio, ratio * factor**2)
+        )
         # USE 2 is "only when throttle = 0", and the autopilot flies by the primary sensor alone.
         used = (
             number == primary + 1
@@ -1230,14 +1234,23 @@ def _airspeed_scale_finding(log: FlightLog) -> Finding | None:
                 else "This was not the airspeed the autopilot flew by. With it in use it would fly at the wrong speed, and TECS and "
                 "the surface scaling would act on it."
             ),
-            recommendation="Calibrate the sensor before relying on it: "
+            recommendation=(
+                f"An ARSPD_RATIO is normally between {RATIO_NORMAL[0]:g} and {RATIO_NORMAL[1]:g}, so look for a leaking "
+                "hose or a tube in disturbed air first, then calibrate the sensor: "
+                if odd
+                else "Calibrate the sensor before relying on it: "
+            )
             + (
                 f"{name} is {ratio:.2f} and the flight asks for about {ratio * factor**2:.2f}. "
                 if ratio
                 else ""
             )
-            + "Set the zero offset on the ground with the tube covered from the wind, then fly circles with ARSPD_AUTOCAL=1. If the "
-            "ratio lands far from 2, look for a leaking hose or a tube in disturbed air first.",
+            + "Set the zero offset on the ground with the tube covered from the wind, then fly circles with ARSPD_AUTOCAL=1."
+            + (
+                ""
+                if odd
+                else " If the ratio lands far from 2, look for a leaking hose or a tube in disturbed air first."
+            ),
             time_start_s=float(t[use][0]),
             time_end_s=float(t[use][-1]),
             message_types=["ARSP", "GPS", "ATT"],
