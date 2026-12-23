@@ -98,6 +98,7 @@ _SYMPTOMS: tuple[tuple[str, str], ...] = (
     ("ekf", "EKF velocity variance"),
     ("events", "Error: "),
     ("attitude", "Heading not held"),
+    ("attitude", "Sustained attitude tracking error (yaw)"),
     ("motors", "Overpowered"),
     ("config", "Arming safety checks disabled"),
     ("power", "Battery monitor reads"),

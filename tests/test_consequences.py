@@ -711,6 +711,26 @@ def test_a_yaw_spin_during_a_thrust_loss_names_it():
     assert "the heading was lost" in spin.explanation
 
 
+def test_a_yaw_spin_on_one_pinned_motor_names_the_thrust_loss_of_that_motor():
+    # Forum log 98067_0: the copter spun with motor 4 at its maximum, 11 s before the thrust-loss pattern was complete.
+    from ardupilot_mcp.consequences import explanations_first
+
+    def run(pinned, spin_s=71.7):
+        loss = _crit("thrust_loss", "Thrust loss on motor 4", 82.7, 83.3)
+        loss.evidence.samples["motor"] = 4
+        spin = _crit("motors", "Yaw spin against the controller in flight", spin_s, spin_s + 5.0)
+        if pinned:
+            spin.evidence.samples["pinned_motor"] = pinned
+        link_attitude_loss_to_thrust_loss([spin, loss])
+        return spin, explanations_first([spin, loss])[0].title
+
+    spin, first = run(4)
+    assert first == "Thrust loss on motor 4" and "began 11.0 s after this" in spin.explanation
+    assert "began 7.3 s before this" in run(4, spin_s=90.0)[0].explanation
+    for pinned in (2, None):  # another motor, or none that stood out: two events
+        assert run(pinned)[0].explained_by == []
+
+
 def test_an_esc_cut_out_after_an_oscillating_output_mentions_the_heat():
     noise = make_finding("attitude", Severity.WARN, "Rate controller output oscillates (roll)", "x")
     cut = _crit("esc", "Motors lost power while still commanded", 100.0, 101.0)

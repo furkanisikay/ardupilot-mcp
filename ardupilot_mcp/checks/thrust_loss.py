@@ -1130,7 +1130,7 @@ class ThrustLossCheck(Check):
         near = (t >= start) & (t <= end)
         pmin, pmax = pwm_range(log)
         top = pmin + (pmax - pmin) * (
-            float(log.params.get("MOT_SPIN_MAX", SPIN_MAX_DEFAULT)) - SATURATED_MARGIN
+            float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT)) - SATURATED_MARGIN
         )
         full = [
             k + 1

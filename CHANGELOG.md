@@ -1144,6 +1144,11 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `motors`: **a yaw spin in flight names the motor that alone stood at its maximum**, with its wires, ESC and propeller to check first: a
+  yaw correction drives all motors of a spin direction together, so a turned mount or arm raises them all. A thrust loss on the same motor is
+  listed before the spin, also when it was recognised seconds later (forum logs 98067, 88144).
+- Report order: a sustained yaw tracking error (over 15 degrees) comes after the other warnings, as a heading that slipped already did. The
+  motor mixer gives the heading up first, and in 106 labelled forum logs with either warning neither was the cause (forum logs 103076, 47306).
 - Five limits that sat right at the values of the one log they came from now lie midway to the nearest other forum log, so that a milder case
   of the same fault is found too: toilet bowling from 1.6 turns (was 2; adds forum log 134514, a faulty compass), a mirrored plane attitude
   from 80% of the turns (90%), an elevator held 45% to one side (50%), no lift-off within 0.9 m of height (0.7 m), and a swinging velocity

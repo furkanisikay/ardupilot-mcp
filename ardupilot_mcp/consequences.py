@@ -130,7 +130,7 @@ RUNNING_FAULTS = (
         "motors",
         "Yaw spin against the controller",
         "the yaw began to spin against the controller (see that finding): the spin uses up the motors' "
-        "authority, so fix the yaw first.",
+        "authority, so fix what turned it first.",
     ),
     (
         "motors",
@@ -898,8 +898,12 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             continue
         for m in losses:
             m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
-            if m0 is None or m1 is None:
+            if m0 is None or m1 is None or m.title in f.explained_by:
                 continue
+            # The motor that stood alone at its maximum in the spin is the one the thrust loss names: one failure, although
+            # the thrust-loss rules may need seconds more to see it (98067_0: 11 s).
+            pinned = f.evidence.samples.get("pinned_motor")
+            same_motor = pinned is not None and pinned == m.evidence.samples.get("motor")
             # A craft can hover on for a while with a weak motor, but it spins the whole time.
             last = (
                 m1 + SLACK_S
@@ -908,9 +912,16 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             )
             # Held level against the weak motor to the end, and lost as that ended (83521_0, 72610_0): one failure.
             held_to_the_end = abs(t - m1) <= SLACK_S and t > m0
-            if not (m0 - THRUST_LOSS_LEAD_S <= t <= last or held_to_the_end) or m.title in f.explained_by:
+            during = m0 - THRUST_LOSS_LEAD_S <= t <= last or held_to_the_end
+            if not during and not same_motor:
                 continue
             f.explained_by.append(m.title)
+            if not during:
+                f.explanation += (
+                    f" It is the motor of the thrust loss that began {abs(t - m0):.1f} s {'before' if m0 < t else 'after'} "
+                    "this (see that finding): one failing motor, so start there."
+                )
+                continue
             what = "the heading" if f.check_id == "motors" else "the attitude"
             when = f"had begun {t - m0:.1f} s before" if t - m0 >= 0.05 else "began at the same moment"
             f.explanation += (
