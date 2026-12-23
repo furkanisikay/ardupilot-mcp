@@ -961,6 +961,14 @@ def test_an_attitude_loss_it_recovered_from_comes_before_sensor_warnings():
     assert recovered_loss_first([mag, setting, lost]) == [setting, lost, mag]
     lost.explained_by.append(mag.title)
     assert recovered_loss_first([mag, setting, lost]) == [mag, setting, lost]
+    fatal = _att(10.0, 12.0)
+    fatal.severity = Severity.WARN
+    end = make_finding("integrity", Severity.WARN, "Recording ended while armed", "x", time_start_s=13.0)
+    assert recovered_loss_first([mag, setting, fatal, end]) == [mag, setting, fatal, end]
+    end.explained_by.append(
+        fatal.title
+    )  # 145571_0: it ended the flight, the setting had been flown with for minutes
+    assert recovered_loss_first([mag, setting, fatal, end]) == [fatal, mag, setting, end]
 
 
 def test_a_disarm_soon_after_a_battery_failsafe_names_it_and_the_setting():
@@ -999,3 +1007,20 @@ def test_an_attitude_loss_while_the_throttle_input_is_cut_names_the_cut():
     assert named(666.2) == [title]  # 141437_0
     assert named(660.0) == []  # the pilot cut the throttle because control was lost
     assert named(700.0) == []
+
+
+def test_a_recording_that_stopped_in_the_air_names_the_voltage_drop_before_it():
+    from ardupilot_mcp.consequences import link_to_running_cause
+
+    def named(drop_end, title="Recording ended while armed, in the air and under control"):
+        drop = make_finding(
+            "power", Severity.CRITICAL, "Sudden voltage drop", "x", time_start_s=20.0, time_end_s=drop_end
+        )
+        end = make_finding("integrity", Severity.CRITICAL, title, "x", time_start_s=drop_end + 0.5)
+        link_to_running_cause([end, drop])
+        end_later = make_finding("integrity", Severity.CRITICAL, title, "x", time_start_s=drop_end + 60.0)
+        link_to_running_cause([end_later, drop])
+        return end.explained_by, end_later.explained_by
+
+    assert named(21.0) == (["Sudden voltage drop"], [])  # 97012_0
+    assert named(21.0, title="Recording ended while armed") == ([], [])

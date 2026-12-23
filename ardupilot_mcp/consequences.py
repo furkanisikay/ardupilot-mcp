@@ -121,6 +121,11 @@ TRANSITION_FAILED_TITLE = "QuadPlane transition to forward flight failed"
 # Findings that begin while another is under way (or up to SLACK_S after it) and follow from it:
 # ((check, title part), (cause's check, title part), what the finding says about it). Severity stays.
 RUNNING_CAUSES = (
+    (
+        ("integrity", "in the air and under control"),
+        ("power", "Sudden voltage drop"),
+        "after the pack voltage collapsed (see that finding), which took the autopilot's supply with it.",
+    ),
     # The rate loops pass the shaking on to the motors, and the mixer serves roll and pitch before yaw: it caps
     # yaw at the room they leave, at least MOT_YAW_HEADROOM (AP_MotorsMatrix::output_armed_stabilizing, yaw_allowed).
     (
@@ -1203,29 +1208,30 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
 
 
 def recovered_loss_first(findings: list[Finding]) -> list[Finding]:
-    """Move sensor and estimator warnings behind an attitude loss the vehicle recovered from.
+    """Move sensor and estimator warnings behind an attitude loss the vehicle recovered from, or that ended the log.
 
     Runs on the sorted list. The loss is a warning only because there was height left, so it stays the first
-    thing to look at; a navigation or vibration warning that it does not name was flown through.
+    thing to look at; a navigation or vibration warning that it does not name was flown through. So was a setting, when
+    the recording ended in the loss.
     """
+    ended = {title for f in findings if f.check_id == "integrity" for title in f.explained_by}
     losses = [
         f
         for f in findings
         if f.check_id == "attitude"
         and f.severity == Severity.WARN
         and not f.after_impact
-        and RECOVERED_NOTE in f.explanation
+        and (RECOVERED_NOTE in f.explanation or f.title in ended)
     ]
     if not losses:
         return findings
     named = {title for f in losses for title in f.explained_by}
     first = findings.index(losses[0])
+    passed = ["gps", "compass", "ekf", "vibration"] + ["param_audit"] * (losses[0].title in ended)
     behind = [
         f
         for f in findings[:first]
-        if f.check_id in ("gps", "compass", "ekf", "vibration")
-        and f.severity == Severity.WARN
-        and f.title not in named
+        if f.check_id in passed and f.severity == Severity.WARN and f.title not in named
     ]
     rest = [f for f in findings if f not in behind]
     at = max(rest.index(f) for f in losses) + 1
