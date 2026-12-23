@@ -2,12 +2,12 @@
  "summary": {
   "logs": 106,
   "scored": 91,
-  "top1_hits": 73,
-  "top3_hits": 82,
-  "logs_with_false_critical": 30,
-  "false_criticals_total": 42,
+  "top1_hits": 77,
+  "top3_hits": 83,
+  "logs_with_false_critical": 28,
+  "false_criticals_total": 40,
   "false_criticals_by_check": {
-   "attitude": 25,
+   "attitude": 23,
    "ekf": 6,
    "firmware": 2,
    "vibration": 2,
@@ -19,14 +19,14 @@
    "events": 1,
    "param_audit": 1
   },
-  "false_criticals_before_impact": 41,
-  "false_criticals_explained": 21,
+  "false_criticals_before_impact": 39,
+  "false_criticals_explained": 23,
   "cause_scored": 86,
   "cause_top1": 67,
   "cause_top3": 71,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "1d2bf1e"
+   "revision": "cd1e825"
   },
   "unavailable": [
    "144203_1",
@@ -1418,13 +1418,13 @@
    "top_check": "thrust_loss",
    "hit": true,
    "top3": true,
-   "onset_check": "thrust_loss",
+   "onset_check": "attitude",
    "false_criticals": [
     "attitude",
     "attitude"
    ],
    "false_criticals_before_impact": 2,
-   "false_criticals_explained": 1,
+   "false_criticals_explained": 2,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1463,7 +1463,7 @@
     "attitude"
    ],
    "false_criticals_before_impact": 1,
-   "false_criticals_explained": 0,
+   "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -1743,9 +1743,9 @@
     "circling",
     "compass"
    ],
-   "top_check": "ekf",
-   "hit": false,
-   "top3": false,
+   "top_check": "compass",
+   "hit": true,
+   "top3": true,
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
@@ -1777,10 +1777,10 @@
     "gps",
     "sensors"
    ],
-   "top_check": "power",
-   "hit": false,
+   "top_check": "gps",
+   "hit": true,
    "top3": true,
-   "onset_check": "power",
+   "onset_check": "gps",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -1794,14 +1794,12 @@
     "baro",
     "ekf"
    ],
-   "top_check": "attitude",
-   "hit": false,
+   "top_check": "ekf",
+   "hit": true,
    "top3": true,
    "onset_check": "ekf",
-   "false_criticals": [
-    "attitude"
-   ],
-   "false_criticals_before_impact": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
@@ -1813,14 +1811,12 @@
     "baro",
     "ekf"
    ],
-   "top_check": "attitude",
-   "hit": false,
+   "top_check": "ekf",
+   "hit": true,
    "top3": true,
-   "onset_check": "attitude",
-   "false_criticals": [
-    "attitude"
-   ],
-   "false_criticals_before_impact": 1,
+   "onset_check": "ekf",
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": null,
    "cause_top3": null
