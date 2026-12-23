@@ -686,3 +686,34 @@ def test_an_rtk_receiver_that_stayed_at_float_is_information():
 
     assert found([5] * 60 + [6] * 40) == [("GPS RTK stayed at float for 60% of the flight", Severity.INFO)]
     assert found([5] * 30 + [6] * 70) == [] and found([4] * 100) == [] and found([3] * 100) == []
+
+
+def test_a_fix_that_came_back_a_minute_before_the_end_did_not_end_the_flight():
+    """Forum log 129644_0: no fix for 1.6 s, then 104 s more flight."""
+
+    def found(after_s, reason=1):
+        good = after_s * 5
+        status = [3] * 100 + [1] * 10 + [3] * good
+        n = len(status)
+        msgs = {
+            "GPS": build_series(
+                0.0,
+                5.0,
+                Status=status,
+                NSats=[15 if s == 3 else 0 for s in status],
+                HDop=[0.7] * n,
+                Spd=[1.0] * n,
+            ),
+            "ATT": build_series(0.0, 10.0, Roll=[0.0] * 2 * n),
+            "MODE": [
+                {"TimeUS": 0, "ModeNum": 5, "Rsn": 1},
+                {"TimeUS": 23_000_000, "ModeNum": 9, "Rsn": reason},
+            ],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        got = GpsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+        return {f.severity for f in got if "lost 3D fix" in f.title or "satellite count" in f.title}
+
+    assert found(100) == {Severity.WARN}
+    assert found(30) == {Severity.CRITICAL}
+    assert found(100, reason=6) == {Severity.CRITICAL}  # the EKF failsafe landed it

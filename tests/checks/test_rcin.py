@@ -323,3 +323,30 @@ def test_a_switch_out_of_stabilize_with_the_throttle_down_leaves_the_motors_at_i
     assert found(stick=1300.0) == []  # stick up: the firmware goes on flying
     assert found(out=1300.0) == [] and found(manual=5) == [] and found(stay=0.2) == []
     assert found(fall=0.1) == []  # already standing on the ground
+
+
+def test_a_radio_failsafe_that_disarmed_on_the_ground_is_not_critical():
+    """Forum log 120347_0: armed for a moment with no RC link, hours before the flight that counts."""
+
+    def severities(airborne):
+        ev = [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 5_000_000, "Id": 11}]
+        if airborne:
+            ev.insert(1, {"TimeUS": 2_000_000, "Id": 28})
+        else:
+            ev[1:1] = [{"TimeUS": 2_000_000, "Id": 28}, {"TimeUS": 4_000_000, "Id": 18}]
+        msgs = {
+            "EV": ev,
+            "ARM": [
+                {"TimeUS": 1_000_000, "ArmState": 1, "Method": 1},
+                {"TimeUS": 5_000_000, "ArmState": 0, "Method": 5},
+            ],
+            "MSG": [{"TimeUS": 5_000_000, "Message": "Radio Failsafe - Disarming"}],
+            "ERR": [{"TimeUS": 5_000_000, "Subsys": 5, "ECode": 1}],
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 20 + [10.0 if airborne else 0.0] * 60),
+        }
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        found = FirmwareVerdictsCheck().run(log) + EventsCheck().run(log)
+        return {f.severity for f in found if "radio" in f.title.lower() or "FAILSAFE_RADIO" in f.title}
+
+    assert severities(False) == {Severity.WARN}
+    assert Severity.CRITICAL in severities(True)

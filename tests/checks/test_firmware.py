@@ -294,3 +294,16 @@ def test_the_advice_names_the_parameters_this_firmware_has():
     )
     assert "AIRSPEED_MIN" in new and "ARSPD_FBW_MIN" not in new
     assert "ARSPD_FBW_MIN" in old and "AIRSPEED_MIN" not in old
+
+
+def test_a_glitch_message_on_the_bench_is_not_a_verdict_on_the_flight():
+    def titles(t_us):
+        msgs = {
+            "MSG": [{"TimeUS": t_us, "Message": "GPS Glitch or Compass error"}],
+            "EV": [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 9_000_000, "Id": 11}],
+        }
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        return [f.title for f in FirmwareVerdictsCheck().run(log)]
+
+    assert titles(5_000_000) == ["Firmware reported a GPS glitch or compass error"]
+    assert titles(12_000_000) == []  # forum log 135798_1: 2.8 s after the disarm

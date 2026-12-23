@@ -968,3 +968,23 @@ def test_an_attitude_loss_names_the_gyro_or_the_idle_motors_behind_it():
         loss, before = _att(301.45, 303.0), _att(290.0, 291.0)
         link_to_running_cause([before, loss, cause])
         assert loss.explained_by == [title] and before.explained_by == []
+
+
+def test_grey_zone_interference_is_a_warning_once_the_ekf_rejects_the_compass():
+    from ardupilot_mcp.consequences import link_compass_rejection_to_interference
+
+    def run(severity):
+        cause = make_finding(
+            "compass",
+            Severity.INFO,
+            "Compass interference from motors/current (compass 1)",
+            "x.",
+            samples={"interference_pct": 51.0},
+        )
+        mag = _crit("ekf", "EKF magnetometer variance (SM) (core 0)", 1467.0, 3252.0)  # forum log 28290_0
+        mag.severity = severity
+        link_compass_rejection_to_interference([cause, mag])
+        return cause.severity, mag.explained_by
+
+    assert run(Severity.CRITICAL) == (Severity.WARN, ["Compass interference from motors/current (compass 1)"])
+    assert run(Severity.WARN) == (Severity.INFO, [])

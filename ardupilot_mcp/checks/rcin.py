@@ -50,6 +50,8 @@ CONTINUE_AUTO_MSG = "Radio Failsafe - Continuing Auto"
 # Design choice: the announcement belongs to a loss window when it is logged this close to it
 # (RC_FS_TIMEOUT defaults to 1 s; benchmark 145382_0 logs it 0.0 s after the loss began).
 CONTINUE_AUTO_SLACK_S = 1.5
+DISARMING_MSG = "Radio Failsafe - Disarming"  # announce_failsafe, ArduCopter/events.cpp
+DISARM_WITHIN_S = 1.0  # design choice: the message, the ERR record and the disarm of one failsafe
 COPTER_AUTO = 3
 # Design choice: a loss after whose last window the vehicle kept flying this long did not end the
 # flight. Real logs: the RC losses that ended in a crash stopped 8.5-17 s before the log did; the
@@ -312,8 +314,25 @@ def radio_failsafe_recovered(log: FlightLog, ts: float) -> bool:
     return bool(later) and flew_on_after(log, min(later))
 
 
-def flew_on_after(log: FlightLog, end: float) -> bool:
-    """Whether the vehicle kept flying for FLEW_ON_S after ``end``."""
+def radio_failsafe_on_ground(log: FlightLog, ts: float) -> bool:
+    """Whether Copter answered the radio failsafe at ``ts`` with a disarm on the ground.
+
+    It does so only when landed, or in Stabilize and Acro with the throttle at zero (should_disarm_on_failsafe,
+    ArduCopter/events.cpp); a disarm in the air stays what it is.
+    """
+    from .events import inflight_disarms  # events imports this module
+
+    said = any(
+        str(r.get("Message", "")).startswith(DISARMING_MSG)
+        and abs(float(r["timestamp"]) - ts) <= DISARM_WITHIN_S
+        for r in log.get("MSG")
+        if isinstance(r.get("timestamp"), (int, float))
+    )
+    return said and not any(abs(t - ts) <= DISARM_WITHIN_S for t, _ in inflight_disarms(log))
+
+
+def flew_on_after(log: FlightLog, end: float, reason: int = MODE_REASON_RADIO_FAILSAFE) -> bool:
+    """Whether the vehicle kept flying for FLEW_ON_S after ``end``, and not to the end in the mode ``reason`` set."""
     t = log.times("ATT")
     after = t[(t > end) & (t <= end + FLEW_ON_S)]
     if after.size < 2 or after[-1] - end < FLEW_ON_S - 1.0:
@@ -325,7 +344,7 @@ def flew_on_after(log: FlightLog, end: float) -> bool:
     # mode after the link returns until the pilot changes it (events.cpp failsafe_radio_off_event).
     stop = next((b for a, b in log.armed_intervals() if a <= end <= b), np.inf)
     modes = [r for r in log.get("MODE") if r.get("timestamp") is not None and float(r["timestamp"]) <= stop]
-    return not (modes and modes[-1].get("Rsn") == MODE_REASON_RADIO_FAILSAFE)
+    return not (modes and modes[-1].get("Rsn") == reason)
 
 
 def continued_auto(log: FlightLog, start_s: float, end_s: float) -> str:

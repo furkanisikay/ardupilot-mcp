@@ -432,12 +432,21 @@ def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
 
 
 def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Finding]:
-    """An EKF compass rejection names motor interference on a compass in use, past CompassMot's limit."""
+    """An EKF compass rejection names motor interference on a compass in use, past CompassMot's limit.
+
+    In CompassMot's grey zone the interference is information, until the EKF rejects that compass (CRITICAL).
+    """
+    rejected = any(
+        f.check_id == "ekf" and "(SM)" in f.title and f.severity == Severity.CRITICAL for f in findings
+    )
     for cause in findings:
-        if not cause.title.startswith(INTERFERENCE_TITLE) or cause.severity == Severity.INFO:
+        if not cause.title.startswith(INTERFERENCE_TITLE) or cause.evidence.samples.get("ekf_unused"):
             continue
-        if cause.evidence.samples.get("ekf_unused"):
-            continue
+        if cause.severity == Severity.INFO:
+            if not rejected:
+                continue
+            cause.severity = Severity.WARN
+            cause.explanation += " In this flight the EKF rejected the compass, so here it is too much."
         for f in findings:
             if f.check_id == "ekf" and "(SM)" in f.title and f.severity != Severity.INFO:
                 f.explained_by.append(cause.title)

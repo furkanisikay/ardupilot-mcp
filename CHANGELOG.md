@@ -513,6 +513,12 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+
+- `firmware`, `events`: a radio failsafe that only disarmed a copter standing on the ground is a warning, not a critical in front of a
+  later crash (forum log 120347). A "GPS Glitch or Compass error" message while disarmed no longer counts (forum log 135798).
+- `gps`: a fix or satellite loss after which the vehicle flew on for a minute is a warning (forum logs 129644 and 108252).
+- `compass`: motor interference in CompassMot's grey zone is a warning once the EKF rejects the compass, and that rejection names it
+  (forum log 28290).
 - **Parameters that newer firmware renamed are read again**: `config` reports disabled arming checks from ARMING_SKIPCHK (4.7), `param_audit`
   a disabled acceleration limit from ATC_ACC_R/P/Y_MAX (4.7, in deg/s/s) and unused custom mounting angles from CUST_ROT1_* and
   CUST_ROT2_* (4.2). The check for a copter that was never tuned counts the acceleration limits on 4.7 too.

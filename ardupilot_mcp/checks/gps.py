@@ -46,6 +46,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .ekf import FALLBACK_MSG, PREFERRED_MSG, WARN_RATIO
+from .rcin import FLEW_ON_S, flew_on_after
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
 
 # Fix-type thresholds (ArduPilot GPS Status enum).
@@ -256,6 +257,11 @@ def _in_flight(log: FlightLog, times: np.ndarray, *arrays: np.ndarray) -> tuple[
     return (times[mask], *(a[mask] for a in arrays))
 
 
+MODE_REASON_EKF_FAILSAFE = 6  # ModeReason::EKF_FAILSAFE (AP_Vehicle/ModeReason.h)
+FLEW_ON_TXT = (
+    f" The satellites came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after, so the loss did not "
+    "end the flight."
+)
 # AP_GPS::GPS_Status: 5 is an RTK float solution, 6 a fixed one (AP_GPS.h). Design choice: a receiver at float for half of the
 # flight is reported, as information (122069_0 0.55; the two other forum receivers that lost the fixed solution 0.34 and 0.32).
 GPS_RTK_FLOAT, GPS_RTK_FIXED = 5, 6
@@ -824,9 +830,10 @@ class GpsCheck(Check):
                 else ""
             )
         lasting = longest >= LOSS_MIN_DURATION_S
+        survived = lasting and flew_on_after(log, t1, MODE_REASON_EKF_FAILSAFE)
         return make_finding(
             self.id,
-            Severity.CRITICAL if lasting else Severity.WARN,
+            Severity.CRITICAL if lasting and not survived else Severity.WARN,
             f"{label} lost 3D fix during the flight" if lasting else f"{label} 3D fix dropped out briefly",
             f"{label} first reached a 3D fix at t={first_fix_t:.1f}s but then dropped below 3D "
             f"(Status fell to {int(min_after)}) in {len(loss_intervals)} window(s) between "
@@ -838,6 +845,7 @@ class GpsCheck(Check):
                 else f"No dropout lasted {LOSS_MIN_DURATION_S:.0f} s; the EKF rides through a missing sample or "
                 "two on its inertial prediction."
             )
+            + (FLEW_ON_TXT if survived else "")
             + off_note,
             recommendation="Investigate GPS dropout cause (interference, antenna, power) before relying on GPS modes again.",
             time_start_s=t0,
@@ -872,11 +880,13 @@ class GpsCheck(Check):
 
         longest_crit = longest_run_above(times, -nsats, float(-SATS_CRIT))
         if nmin < SATS_CRIT and longest_crit >= LOSS_MIN_DURATION_S:
-            sev = Severity.CRITICAL
+            last = intervals_above(times, -nsats, float(-SATS_CRIT))[-1].end_s
+            survived = flew_on_after(log, last, MODE_REASON_EKF_FAILSAFE)
+            sev = Severity.WARN if survived else Severity.CRITICAL
             msg = (
                 f"{label} satellite count dropped to {int(nmin)} (below {SATS_CRIT}); with this few "
                 f"satellites the receiver cannot hold a 3D fix. Min across {nsats.size} samples "
-                f"was {int(nmin)}."
+                f"was {int(nmin)}." + (FLEW_ON_TXT if survived else "")
             )
             rec = "Treat GPS position as unreliable; check antenna/sky view and interference before GPS-dependent flight."
         elif nmin < SATS_CRIT:

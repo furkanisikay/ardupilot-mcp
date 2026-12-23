@@ -45,7 +45,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import low_battery_failsafe, vtol_climbed
-from .rcin import continued_auto, radio_failsafe_recovered
+from .rcin import continued_auto, radio_failsafe_on_ground, radio_failsafe_recovered
 from .util import make_finding
 from .vibration import trigger_note
 
@@ -365,9 +365,9 @@ class EventsCheck(Check):
                 subsys == ERR_FAILSAFE_RADIO
                 and ecode != 0
                 and ts is not None
-                and radio_failsafe_recovered(log, ts)
+                and (radio_failsafe_recovered(log, ts) or radio_failsafe_on_ground(log, ts))
             ):
-                # The link came back and the vehicle flew on for minutes: not what ended the flight.
+                # The link came back and the vehicle flew on for minutes, or it stood on the ground: not what ended a flight.
                 sev = Severity.WARN
             elif subsys == ERR_FAILSAFE_BATT and ts is not None and low_battery_failsafe(log, [ts]):
                 # The ECode does not say which level fired; the battery's status line does.
