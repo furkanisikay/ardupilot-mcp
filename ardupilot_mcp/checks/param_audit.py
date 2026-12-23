@@ -111,9 +111,10 @@ H_SW_TYPE_H1 = 1
 ELEVATOR_FULL_SCALE = 4500.0
 ELEVATOR_USED_MAX = 0.25
 ELEVATOR_RESPONSE_MAX = 0.5
-# What held it back is named from the log. AUTOTUNE halves P and D when the slew limiter trips before
-# any stick demand (Action IDLE_LOWER_PD, AP_AutoTune.cpp) and logs the gains it flies in ATRP, at
-# 25 Hz while it runs; the PARM values keep the old ones until it saves.
+# What held it back is named from the log. AUTOTUNE lowers P and D when the slew limiter trips (Actions
+# LOWER_PD and IDLE_LOWER_PD, AP_AutoTune.cpp) and logs the gains it flies in ATRP, at 25 Hz while it
+# runs. Design choice: it is named when the pitch P is down to half or less of what the session began
+# with (one full step is about half; 102244_0 had two and flew on 0.27 of it).
 AUTOTUNE_CUT_MAX = 0.5
 AUTOTUNE_LOG_GAP_S = 1.0
 # SRV_Channel functions: elevon left/right and V-tail left/right are driven by
@@ -840,12 +841,11 @@ def _weak_pitch_control(log: FlightLog) -> list[Finding]:
     if cut is not None:
         named.append("AUTOTUNE cut its gain")
         why.append(
-            f"AUTOTUNE was running and had cut the pitch P gain from {cut[0]:.3f} to {cut[1]:.3f} (ATRP.P), which the "
-            "saved parameters do not show"
+            f"AUTOTUNE was running and had cut the pitch P gain from {cut[0]:.3f} to {cut[1]:.3f} (ATRP.P; "
+            "it saves gains only when it finishes or is switched off, so the parameters may not show it)"
         )
         fix.append(
-            "launch in FBWA or another stabilised mode, and start AUTOTUNE only once the plane flies level with height "
-            "to spare"
+            "run AUTOTUNE with height to spare, starting from gains that already fly the plane well in FBWA"
         )
         samples.update(autotune_p_start=round(cut[0], 4), autotune_p_at_loss=round(cut[1], 4))
         types.append("ATRP")
@@ -886,8 +886,8 @@ def _weak_pitch_control(log: FlightLog) -> list[Finding]:
             recommendation=(
                 "Make the pitch loop stronger before flying again: "
                 + "; ".join([*fix, "raise PTCH_RATE_FF and PTCH_RATE_P"])
-                + ". Also check the centre of gravity and the elevator linkage: a plane that needs a lot of elevator to "
-                "hold its nose shows the same picture."
+                + ". Also check the centre of gravity and the elevator's direction and linkage: a plane that is badly "
+                "out of balance shows the same picture."
             ),
             time_start_s=t0,
             time_end_s=t1,
@@ -898,12 +898,15 @@ def _weak_pitch_control(log: FlightLog) -> list[Finding]:
 
 
 def _autotune_pitch_cut(log: FlightLog, t0: float) -> tuple[float, float] | None:
-    """(first, current) pitch P gain when AUTOTUNE, running at ``t0``, had cut it to AUTOTUNE_CUT_MAX or less."""
+    """(session start, current) pitch P when AUTOTUNE, running at ``t0``, had cut it to AUTOTUNE_CUT_MAX or less."""
     if not {"Axis", "P"} <= set(log.fields("ATRP")):
         return None
     times, (axis, gain) = log.series_many("ATRP", ["Axis", "P"])
     pitch = (axis == 1) & (times <= t0)
     times, gain = times[pitch], gain[pitch]
-    if not times.size or t0 - times[-1] > AUTOTUNE_LOG_GAP_S or gain[-1] > AUTOTUNE_CUT_MAX * gain[0]:
+    if not times.size or t0 - times[-1] > AUTOTUNE_LOG_GAP_S:
+        return None
+    gain = gain[int(np.max(np.flatnonzero(np.diff(times) > AUTOTUNE_LOG_GAP_S), initial=-1)) + 1 :]
+    if gain[-1] > AUTOTUNE_CUT_MAX * gain[0]:
         return None
     return float(gain[0]), float(gain[-1])

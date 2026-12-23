@@ -411,7 +411,11 @@ def test_an_autotune_that_cut_the_pitch_gain_is_named():
 
     (f,) = _weak(_pitch_loss_log(mode=8, atrp=atrp(0.019)))  # forum log 102244_0
     assert "AUTOTUNE cut its gain" in f.title and "0.072 to 0.019" in f.explanation
-    for other in (atrp(0.070), atrp(0.019, axis=0), atrp(0.019, n=80)):  # kept, roll, ended 2 s earlier
+    earlier = [
+        r for r in atrp(0.019) if not 4.9 < r["TimeUS"] / 1e6 < 7.0
+    ]  # a new session began on the low gain
+    # Kept, roll, ended 2 s earlier, an earlier session.
+    for other in (atrp(0.070), atrp(0.019, axis=0), atrp(0.019, n=80), earlier):
         assert "AUTOTUNE" not in _weak(_pitch_loss_log(mode=8, atrp=other))[0].title
 
 
