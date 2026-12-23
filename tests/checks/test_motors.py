@@ -5,6 +5,9 @@ from __future__ import annotations
 import numpy as np
 
 from ardupilot_mcp.checks.motors import SPIN_IN_FLIGHT_TITLE, TIP_OVER_TITLE, ZERO_CLIMB_TITLE, MotorsCheck
+
+
+from ardupilot_mcp.checks.motors import SPIN_IN_FLIGHT_TITLE, TIP_OVER_TITLE, MotorsCheck, _tipped_toward
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -334,6 +337,31 @@ def test_a_copter_tipped_over_by_its_own_correction_at_takeoff_is_critical():
 def test_a_correction_that_works_or_a_copter_that_flew_is_not_a_wrong_setup():
     assert _takeoff(sign=1) == []
     assert _takeoff(sign=-1, flown_m=5.0) == []
+
+
+def test_a_tip_over_that_falls_at_the_hardest_driven_motor_names_it():
+    # Forum log 89417_0: motor 2 gave little thrust; the quad rolled left and pitched up onto it.
+    def tipped(roll_dps, c2):
+        n = 20
+        ramp = [i / n for i in range(n)]
+        msgs = {
+            "RATE": build_series(0.0, 10.0, R=[roll_dps * r for r in ramp], P=[50.0 * r for r in ramp]),
+            "RCOU": build_series(
+                0.0,
+                10.0,
+                C1=[1600.0 - 400 * r for r in ramp],
+                C2=[1600.0 + (c2 - 1600.0) * r for r in ramp],
+                C3=[1650.0] * n,
+                C4=[1680.0] * n,
+            ),
+        }
+        params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+        found = _tipped_toward(make_flight_log(msgs, params=params, vehicle_kind="copter"), 0.0, 1.9)
+        return found and found[0]
+
+    assert tipped(-60.0, 1950.0) == 2
+    assert tipped(0.0, 1950.0) is None  # it fell backwards, between two motors
+    assert tipped(-60.0, 1600.0) is None  # the correction went to another motor: a wrong motor order
 
 
 def test_a_quadplane_that_turns_slowly_but_steadily_against_the_controller_at_takeoff():

@@ -110,6 +110,9 @@ FLOWN_M, FLOWN_S = 2.0, 2.0
 # The land detector may read "flying" while a craft struggles on the ground (up to 29 s in the forum logs).
 TIP_MAX_AIR_S = 60.0
 TIP_OVER_TITLE = "Tipped over at takeoff against the controller"
+# Design choice: the fall points at one motor within half the 45 deg between a quad's arms and its axes, and that motor,
+# driven hardest of all, led its opposite by a quarter of the output range.
+TIP_TOWARD_COS, TIP_TOWARD_LEAD = 0.92, 0.25
 
 # Fraction of the flight a motor may spend saturated before it is a concern.
 SATURATION_WARN_FRACTION = 0.20
@@ -319,6 +322,36 @@ def _window_mean(t: np.ndarray, x: np.ndarray, width_s: float) -> np.ndarray:
     return (csum[hi] - csum[lo]) / np.maximum(hi - lo, 1)
 
 
+def _tipped_toward(log: FlightLog, start: float, at: float) -> tuple[int, str, float] | None:
+    """(motor, its channel, its output 0-1) when a tip-over turned straight at a motor that was driven hardest."""
+    from .thrust_loss import frame_geometry, motor_channel, opposite_side, pwm_range, same_side
+
+    geo = frame_geometry(log)
+    if geo is None:
+        return None
+    chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+    if not log.has("RCOU") or not set(chans) <= set(log.fields("RCOU")):
+        return None
+    t, (roll, pitch) = log.series_many("RATE", ["R", "P"])
+    turning = (t >= start) & (t <= at)
+    to, pwm = log.series_many("RCOU", chans)
+    driven = (to >= at - TIP_WINDOW_S / 2) & (to <= at)
+    if not turning.any() or not driven.any():
+        return None
+    turn = np.array([roll[turning].mean(), pitch[turning].mean()])
+    low, high = pwm_range(log)
+    out = np.array([(float(np.max(p[driven])) - low) / (high - low) for p in pwm])
+    # A motor's factors point where its thrust turns the body, so the body falls at it along the opposite.
+    arms = np.array(geo, dtype=float)
+    cos = -(arms @ turn) / (np.linalg.norm(arms, axis=1) * np.linalg.norm(turn) + 1e-9)
+    k = int(np.argmax(cos))
+    if len(same_side(geo, k)) > 1 or cos[k] < TIP_TOWARD_COS or int(np.argmax(out)) != k:
+        return None
+    if any(out[k] - out[j] < TIP_TOWARD_LEAD for j in opposite_side(geo, k)):
+        return None
+    return k + 1, chans[k], float(out[k])
+
+
 def _tip_over_finding(log: FlightLog) -> Finding | None:
     """A copter that never flew and tips over while its rate controller pushes the other way."""
     if not log.has("RATE") or not log.has("ATT"):
@@ -365,17 +398,25 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
     q = "Q_" if log.meta.vehicle_kind == "plane" else ""
     name, frame_type = ("roll", "pitch")[axis], log.params.get(q + "FRAME_TYPE")
     frame_note = f" ({q}FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
+    toward = _tipped_toward(log, tip_from, tip_at)
+    toward_note = (
+        f" It fell straight at motor {toward[0]}, which was driven to {toward[2] * 100:.0f}% output ({toward[1]}), more than any "
+        "other motor (RCOU): if the motor order is right, that motor gave little or no thrust, so check it, its ESC and its "
+        "propeller first."
+        if toward
+        else ""
+    )
     often = f" It did so {len(tips)} times in this log." if len(tips) > 1 else ""
     return make_finding(
         "motors",
         Severity.CRITICAL,
-        TIP_OVER_TITLE,
+        TIP_OVER_TITLE + (f", toward motor {toward[0]}" if toward else ""),
         f"Lifting off, the copter tipped over in {name} at {rate_dps:.0f} deg/s while the rate controller called for "
         f"{min(share, 1.0) * 100:.0f}% of full correction the other way (RATE.{name[0].upper()}Out), and the harder it "
         f"pushed the faster the copter turned over.{often} It never flew in this log, so nothing shows that the correction "
         "ever worked. That is what a motor on the wrong output, a motor or propeller turning the wrong way for the frame "
         f"type{frame_note}, or a wrong AHRS_ORIENTATION does; a motor that does not spin up or a leg caught on the ground "
-        "can look the same.",
+        "can look the same." + toward_note,
         recommendation=(
             "Take the propellers off. Run the motor test in the ground station and compare each motor's position and "
             f"direction with the motor diagram for {q}FRAME_CLASS/{q}FRAME_TYPE. Tilt the craft by hand and check that the "
@@ -391,6 +432,7 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
             "opposing_output": round(share, 2),
             "last_start_s": round(tips[-1][0], 2),
             "last_end_s": round(tips[-1][1], 2),
+            **({"toward_motor": float(toward[0])} if toward else {}),
         },
     )
 

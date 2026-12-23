@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format is based on
   fence breach and the in-flight disarm that follow name it (forum log 139902).
 - `attitude` (QuadPlane): **a rate controller output that oscillates on the lift motors**, judged as on copters; when the D term makes the
   noise the finding names Q_A_RAT_RLL_D or Q_A_RAT_PIT_D (forum log 81822).
+- `motors`: **a tip-over at takeoff names the motor it fell on** when that motor was driven hardest of all (forum log 89417).
+- `power`, `gps`, `rcin`: a voltage drop, GPS loss or RC loss that came **with a hard hit** is a warning that says so, not a
+  critical (forum logs 90510, 119050, 123223).
+- `firmware` (QuadPlane): a failed transition the aircraft landed from, before it was armed again, is a warning (123223).
 - `thrust_loss`: **the motor that failed is named in more falls**: when the mixer cut the opposite motor to its minimum before
   the dead one reached full output (forum logs 128352, 125755), and when a calm hover fell straight at a motor in under
   0.4 s (42527). A turn that the correction had already slowed is no longer read as a dead motor.
