@@ -35,7 +35,6 @@ from .checks.param_audit import (
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
 )
-from .checks.util import make_finding
 from .model import Finding, Severity
 
 # Design choice: an EKF rejection up to this long after a loss of control ends still
@@ -329,41 +328,6 @@ def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding
                 "(see the yaw imbalance finding): an earlier mechanical fault that had already used up part "
                 "of the yaw headroom, so fix it first."
             )
-    return findings
-
-
-def add_thrust_loss_from_corner(findings: list[Finding]) -> list[Finding]:
-    """The motor an attitude CRITICAL found falling at full output is a thrust loss in its own right.
-
-    Not when an oscillation came first (it can cook a motor or desync an ESC, and leads then), nor when a
-    thrust, power or ESC CRITICAL has already named the failure.
-    """
-    if any(f.severity == Severity.CRITICAL and f.check_id in ("thrust_loss", "esc") for f in findings):
-        return findings
-    for f in findings:
-        s, end = f.evidence.samples, f.evidence.time_end_s
-        if f.severity != Severity.CRITICAL or "corner_motor" not in s or "oscillation" in f.title:
-            continue
-        motor, start = int(s["corner_motor"]), float(s["corner_start_s"])
-        loss = make_finding(
-            "thrust_loss",
-            Severity.CRITICAL,
-            f"Thrust loss on motor {motor}",
-            f"From t={start:.1f}s motor {motor} was at full output and the motor across from it at minimum, yet for "
-            f"{s['corner_held_s']:.1f} s the body turned toward motor {motor} at up to {s['corner_turn_dps']:.0f} deg/s "
-            f"against a demand of {s['corner_demand_dps']:.0f} deg/s the other way. The motor, its ESC or its "
-            "propeller stopped producing thrust.",
-            recommendation=f"Inspect motor {motor}, its ESC (solder joints, signal wire, desync) and propeller before "
-            "flying again; confirm the motor order matches the frame type.",
-            time_start_s=start,
-            time_end_s=end,
-            message_types=["RCOU", "RATE", "ATT"],
-            samples={
-                "motor": motor,
-                "peak_err_deg": max((v for k, v in s.items() if k.startswith("peak_err_deg")), default=0.0),
-            },
-        )
-        return [*findings, loss]
     return findings
 
 

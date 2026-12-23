@@ -741,7 +741,7 @@ def test_copter_oscillation_without_a_lean_finding_is_not_judged():
     assert AttitudeTrackingCheck().run(_oscillating_copter(lean_deg=0.0)) == []
 
 
-def _corner_copter(arm_s=0.0):
+def _corner_copter(arm_s=0.0, opposite=1180.0, **kind):
     """Quad X hovering; from 5.0 s motor 1 at full output, motor 2 at minimum, the body rolling toward
     motor 1 against the demand; the roll error passes 30 deg at 5.5 s and holds."""
     n = 80  # 8 s at 10 Hz
@@ -769,14 +769,18 @@ def _corner_copter(arm_s=0.0):
         0.0,
         10.0,
         C1=[1960.0 if f else 1500.0 for f in fail],
-        C2=[1180.0 if f else 1500.0 for f in fail],
+        C2=[opposite if f else 1500.0 for f in fail],
         C3=[1500.0] * n,
         C4=[1500.0] * n,
     )
     params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
     ev = [{"TimeUS": int(arm_s * 1e6), "Id": 10}]
+    params |= kind.get("params", {})
+    speed = build_series(0.0, 10.0, As=[2.0] * n)
     return make_flight_log(
-        {"ATT": att, "RATE": rate, "RCOU": rcou, "EV": ev}, params=params, vehicle_kind="copter"
+        {"ATT": att, "RATE": rate, "RCOU": rcou, "EV": ev, "CTUN": speed},
+        params=params,
+        vehicle_kind=kind.get("vehicle_kind", "copter"),
     )
 
 
@@ -787,7 +791,7 @@ def test_copter_lean_after_a_corner_falls_at_full_output_names_the_motor():
     ]
     s = f[0].evidence.samples
     assert s["corner_motor"] == 1.0 and s["corner_start_s"] == 5.0 and s["corner_held_s"] == 0.6
-    assert "motor 2 at minimum" in f[0].explanation
+    assert "motor 2 far below it" in f[0].explanation
     assert f[0].recommendation.startswith("Inspect motor 1")
     # The report leads with that motor, not with the attitude it lost.
     top, attitude = diagnose(_corner_copter()).findings[:2]
@@ -797,6 +801,27 @@ def test_copter_lean_after_a_corner_falls_at_full_output_names_the_motor():
         "Thrust loss on motor 1",
     )
     assert attitude.check_id == "attitude" and attitude.explained_by == [top.title]
+
+
+def test_a_hovering_tiltrotor_that_falls_at_one_corner_lost_that_motor():
+    # Forum log 114819_0: motor 2 at full output, motor 1 still at a quarter of its range.
+    from ardupilot_mcp.checks.thrust_loss import ThrustLossCheck
+
+    vtol = {
+        "Q_ENABLE": 1.0,
+        "Q_TILT_MASK": 15.0,
+        "Q_FRAME_CLASS": 1.0,
+        "Q_FRAME_TYPE": 1.0,
+        "Q_M_SPIN_MAX": 0.95,
+    }
+
+    def titles(airspeed_min):
+        params = vtol | {"Q_M_PWM_MIN": 1000.0, "Q_M_PWM_MAX": 2000.0, "AIRSPEED_MIN": airspeed_min}
+        log = _corner_copter(opposite=1250.0, params=params, vehicle_kind="plane")
+        return [f.title for f in ThrustLossCheck().run(log)]
+
+    assert titles(12.0) == ["Thrust loss on motor 1"]
+    assert titles(2.0) == []  # flying on its wing
 
 
 def test_copter_corner_pattern_right_after_take_off_is_not_a_thrust_loss():

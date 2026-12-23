@@ -763,15 +763,24 @@ class FlightLog:
         return armed & flying
 
     def motor_stops(self) -> list[tuple[float, float]]:
-        """(start, end) of every motor emergency stop: EV 54 to its clearing (55), or to the end of the log."""
+        """(start, end) of every motor emergency stop: EV 54 to its clearing (55), or to the end of the log.
+
+        A switch moved while nothing is logged leaves no EV 55, but the firmware refuses to arm while the
+        stop is on ("Motors Emergency Stopped", AP_Arming), so an arming after it clears it too. Only a switch
+        that arms stopped (RCx_OPTION 165, ARM_EMERGENCY_STOP) is let through.
+        """
+        arms = [a for a, _ in self.armed_intervals()]
+        if any(re.fullmatch(r"RC\d+_OPTION", k) and v == 165 for k, v in self.params.items()):
+            arms = []
         out: list[tuple[float, float]] = []
         for r in self.get("EV"):
             if "timestamp" not in r or r.get("Id") not in (54, 55):
                 continue
-            t, open_ = float(r["timestamp"]), bool(out) and out[-1][1] == np.inf
-            if r["Id"] == 54 and not open_:
-                out.append((t, np.inf))
-            elif r["Id"] == 55 and open_:
+            t = float(r["timestamp"])
+            on = bool(out) and t < out[-1][1]
+            if r["Id"] == 54 and not on:
+                out.append((t, min((a for a in arms if a > t), default=np.inf)))
+            elif r["Id"] == 55 and on:
                 out[-1] = (out[-1][0], t)
         return out
 

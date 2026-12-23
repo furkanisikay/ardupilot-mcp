@@ -75,7 +75,7 @@ class EscCheck(Check):
 
     def run(self, log: FlightLog) -> list[Finding]:
         findings: list[Finding] = []
-        cut = self._power_cut(log)
+        cut = self.power_cut(log)
         if cut is not None:
             findings.append(cut)
         findings.extend(self._temperatures(log))
@@ -83,7 +83,7 @@ class EscCheck(Check):
 
     # -- the motors lost power while commanded ---------------------------------
 
-    def _power_cut(self, log: FlightLog) -> Finding | None:
+    def power_cut(self, log: FlightLog) -> Finding | None:
         src = "BAT" if log.has("BAT") else ("CURR" if log.has("CURR") else None)
         if src is None or not log.has("RCOU"):
             return None

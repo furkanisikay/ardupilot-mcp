@@ -223,8 +223,11 @@ class ThrustLossCheck(Check):
 
     def run(self, log: FlightLog) -> list[Finding]:
         plane = log.meta.vehicle_kind == "plane"
-        if plane and (not log.params.get("Q_ENABLE") or log.params.get("Q_TILT_MASK")):
-            return []  # tilted motors drive the aircraft forward: maximum output says nothing there
+        if plane and not log.params.get("Q_ENABLE"):
+            return []
+        if plane and log.params.get("Q_TILT_MASK"):
+            # Tilted motors drive the aircraft forward: maximum output alone says nothing there.
+            return self._fallen_corner_findings(log)
         firmware = None if plane else self._firmware_evidence(log)
         episodes = [] if plane else self._signature_episodes(log)
         if firmware is not None:
@@ -254,8 +257,55 @@ class ThrustLossCheck(Check):
         if plane:
             lost = [e for e in lost if _hovering(log, e["run_start"])]
         if not lost:
-            return [] if plane else self._yaw_spin_findings(log)
+            return self._fallen_corner_findings(log) or ([] if plane else self._yaw_spin_findings(log))
         return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
+
+    def _fallen_corner_findings(self, log: FlightLog) -> list[Finding]:
+        """The first loss of attitude began with one corner falling while its motor was at full output.
+
+        Not when an oscillation came first (it can desync an ESC or cook a motor, and is then the cause) or
+        when every motor had lost its power.
+        """
+        # Both modules import this one.
+        from .attitude import LEAN_CRIT_DEG, WARN_DEG, corner_note, oscillation_note
+        from .esc import EscCheck
+
+        t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+        flying = log.flying_mask(t)
+        lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)
+        lost = np.flatnonzero(
+            lean_err > LEAN_CRIT_DEG if flying is None else flying & (lean_err > LEAN_CRIT_DEG)
+        )
+        if not lost.size:
+            return []
+        t0 = float(t[lost[0]])
+        if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
+            return []
+        corner = corner_note(log, t0)
+        if corner is None or oscillation_note(log, t0) is not None:
+            return []
+        cut = EscCheck().power_cut(log)
+        if cut is not None and (cut.evidence.time_start_s or 0.0) <= t0 + LOST_AFTER_S:
+            return []
+        text, s, motor = corner
+        level = np.flatnonzero((t < t0) & (lean_err <= WARN_DEG))
+        start = min(s["corner_start_s"], float(t[level[-1]]) if level.size else t0)
+        return [
+            make_finding(
+                self.id,
+                Severity.CRITICAL,
+                f"Thrust loss on motor {motor}",
+                "The loss of attitude began at one corner." + text.replace(" It began at", " At", 1),
+                recommendation=(
+                    f"Inspect motor {motor}, its ESC (solder joints, signal wire, desync) and propeller before "
+                    "flying again; confirm the motor order matches the frame type."
+                ),
+                time_start_s=start,
+                time_end_s=s["corner_start_s"] + s["corner_held_s"],
+                message_types=["RCOU", "RATE", "ATT"],
+                samples={**s, "motor": motor, "peak_err_deg": round(float(lean_err[lost].max()), 1)},
+            )
+        ]
 
     # -- the firmware's own detection -----------------------------------------
 

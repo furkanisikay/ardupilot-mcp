@@ -288,3 +288,16 @@ def test_batches_are_decoded_once_when_threads_read_them_together():
         t.join()
     assert calls == [1]
     assert seen == [["batch"]] * 4
+
+
+def test_arming_clears_a_motor_stop_whose_clearing_was_not_logged():
+    # Forum log 98528_0: the switch went back while nothing was logged, and every later flight looked stopped.
+    ev = [
+        {"TimeUS": int(t * 1e6), "Id": i}
+        for t, i in ((0, 10), (5, 54), (6, 11), (20, 10), (30, 54), (31, 55))
+    ]
+    log = make_flight_log({"EV": ev, "ATT": build_series(0.0, 1.0, Roll=[0.0] * 40)})
+    assert log.motor_stops() == [(5.0, 20.0), (30.0, 31.0)]
+    # A switch that arms with the stop on (RCx_OPTION 165) proves nothing.
+    log.params["RC7_OPTION"] = 165.0
+    assert log.motor_stops()[0] == (5.0, 31.0)
