@@ -486,6 +486,11 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- **Parameters that newer firmware renamed are read again**: `config` reports disabled arming checks from ARMING_SKIPCHK (4.7), `param_audit`
+  a disabled acceleration limit from ATC_ACC_R/P/Y_MAX (4.7, in deg/s/s) and unused custom mounting angles from CUST_ROT1_* and
+  CUST_ROT2_* (4.2). The check for a copter that was never tuned counts the acceleration limits on 4.7 too.
+- `firmware` (Plane): "GCS Failsafe Off" is the end of a GCS failsafe, not another one.
+- Events: the fence events of firmware 4.6 and later (altitude, circle and polygon fence on or off) have their names.
 - Copter climb rates are read in m/s from the type the log stores them in, not from the version text: V4.7.0-dev logs carry
   either unit and were read 100 times too large.
 - `flight_log`: a second flight of an old Plane log, which records no arming, is found from its flying flag (forum log 21768).

@@ -27,6 +27,14 @@ def test_accel_limit_disabled():
 
 def test_accel_limit_nonzero_ok():
     assert _run({"ATC_ACCEL_P_MAX": 110000.0}) == []
+    assert _run({"ATC_ACC_P_MAX": 1100.0}) == []
+
+
+def test_accel_limit_disabled_under_its_4_7_name_and_unit():
+    f = _run({"ATC_ACC_P_MAX": 0.0, "ATC_ACC_R_MAX": 1100.0})
+    assert _titles(f) == ["Pitch acceleration limit disabled"]
+    assert f[0].evidence.samples == {"ATC_ACC_P_MAX": 0.0}
+    assert "1100 deg/s/s" in f[0].recommendation and "cdeg" not in f[0].recommendation
 
 
 def test_rate_gain_zero_warn():
@@ -319,11 +327,12 @@ def test_a_plane_below_airspeed_min_at_full_throttle():
     assert _slow_plane(20.0, {**params, "ARSPD_TYPE": 0}) == []  # no sensor: synthetic airspeed
 
 
-def _parm_log(changed=()):
+def _parm_log(changed=(), other_accel_names="ATC_ACC_"):
     from ardupilot_mcp.checks.param_audit import INITIAL_TUNE_PARAMS
 
     parm = []
-    for i, name in enumerate(INITIAL_TUNE_PARAMS):
+    # A log has the acceleration limits under one of their two names.
+    for i, name in enumerate(n for n in INITIAL_TUNE_PARAMS if not n.startswith(other_accel_names)):
         default = 0.0 if name in ("MOT_BAT_VOLT_MAX", "MOT_BAT_VOLT_MIN", "INS_HNTCH_ENABLE") else 0.1 + i
         value = default + 1.0 if name in changed else default
         parm.append({"TimeUS": 1000 + i, "Name": name, "Value": value, "Default": default})
@@ -338,6 +347,9 @@ def test_a_copter_with_every_initial_tuning_parameter_at_default():
     assert f.severity == Severity.WARN and f.evidence.samples["initial_params_at_default"] == 17
     assert "harmonic notch" in f.explanation and "battery-voltage" in f.explanation
     assert _parm_log(changed=("ATC_RAT_RLL_P",)) == []
+    (f,) = _parm_log(other_accel_names="ATC_ACCEL_")  # Copter 4.7
+    assert f.evidence.samples["initial_params_at_default"] == 17
+    assert _parm_log(changed=("ATC_ACC_R_MAX",), other_accel_names="ATC_ACCEL_") == []
 
 
 def test_a_throttle_notch_with_its_reference_far_above_hover_does_not_track():
@@ -409,6 +421,30 @@ def test_custom_mounting_angle_that_the_firmware_ignores():
     assert run(0, 180) == ["Custom board mounting angle is set but not used"]
     assert run(100, 180) == []
     assert run(0, 0) == []
+
+
+def test_custom_mounting_angle_under_its_4_2_name():
+    def run(**p):
+        return [f for f in _run({"AHRS_ORIENTATION": 0, "CUST_ROT1_YAW": 180, **p}) if "mounting" in f.title]
+
+    (f,) = run()
+    assert "CUST_ROT1_YAW 180" in f.explanation and "is 101 (Custom)" in f.explanation
+    assert run(AHRS_ORIENTATION=101) == []
+    assert run(COMPASS_ORIENT2=101) == []  # the angle is the compass's
+    assert run(CUST_ROT1_YAW=0) == []
+
+
+def test_custom_mounting_angle_left_over_from_another_board():
+    # Forum log 105639_0: CUST_ROT1_ROLL -90 unused, and the copter stood level and flew: the board is not turned.
+    def run(roll_deg):
+        att = {"ATT": build_series(0.0, 10.0, Roll=[roll_deg] * 60, Pitch=[0.0] * 60)}
+        log = make_flight_log(
+            att, params={"AHRS_ORIENTATION": 0, "CUST_ROT1_ROLL": -90}, vehicle_kind="copter"
+        )
+        return [f for f in ParamAuditCheck().run(log) if "mounting" in f.title]
+
+    assert run(0.2) == []
+    assert len(run(89.0)) == 1
 
 
 def _pitch_loss_log(*, elev=300.0, aspd=26.0, rate=-5.0, mode=5, i_term=0.0, params=None, atrp=None):

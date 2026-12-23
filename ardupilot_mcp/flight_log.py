@@ -451,6 +451,10 @@ class FlightLog:
         """Which of a renamed parameter's ``names`` (newest first) this log's firmware has; the newest if none."""
         return next((n for n in names if n in self.params), names[0])
 
+    def param(self, *names: str) -> float | None:
+        """Value of a renamed parameter, under whichever of its ``names`` (newest first) this log has."""
+        return self.params.get(self.param_name(*names))
+
     def param_defaults(self, prefix: str = "") -> dict[str, float]:
         """Firmware default of each parameter as this board logs it (PARM.Default, 4.3 and later)."""
         out: dict[str, float] = {}

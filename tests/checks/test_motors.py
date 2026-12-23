@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.motors import SPIN_IN_FLIGHT_TITLE, TIP_OVER_TITLE, ZERO_CLIMB_TITLE, MotorsCheck
-
-
-from ardupilot_mcp.checks.motors import SPIN_IN_FLIGHT_TITLE, TIP_OVER_TITLE, MotorsCheck, _tipped_toward
+from ardupilot_mcp.checks.motors import (
+    SPIN_IN_FLIGHT_TITLE,
+    TIP_OVER_TITLE,
+    ZERO_CLIMB_TITLE,
+    MotorsCheck,
+    _tipped_toward,
+)
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 

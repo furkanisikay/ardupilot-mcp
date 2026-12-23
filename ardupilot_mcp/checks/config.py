@@ -45,6 +45,9 @@ from .util import make_finding
 # Exact "disabled" sentinels we flag. Any other value (incl. negative bitmasks)
 # means the feature is configured/enabled and must NOT be flagged.
 ARMING_CHECK_DISABLED = 0.0
+# 4.7 replaced ARMING_CHECK by its inverse, ARMING_SKIPCHK: bits 1 to 20 (AP_Arming::Check, AP_Arming.h) are the checks to
+# leave out, and an old ARMING_CHECK 0 is converted to -1, all of them (AP_Arming::init, AP_Arming.cpp).
+ARMING_SKIPCHK_ALL = (1 << 21) - 2
 BATT_MONITOR_NONE = 0.0
 FS_THR_DISABLED = 0.0
 
@@ -146,7 +149,7 @@ class ConfigSafetyCheck(Check):
     category = "config"
     requires: set[str] = set()  # reads params; always runs, guards each param inside run()
     description = (
-        "Risky safety configuration in parameters (ARMING_CHECK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
+        "Risky safety configuration in parameters (ARMING_CHECK or ARMING_SKIPCHK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
         "switch on a stick channel or one that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low)."
     )
 
@@ -367,27 +370,31 @@ class ConfigSafetyCheck(Check):
         ]
 
     def _arming_check(self, log: FlightLog) -> list[Finding]:
-        val = log.params.get("ARMING_CHECK")
+        name = log.param_name("ARMING_SKIPCHK", "ARMING_CHECK")
+        val = log.params.get(name)
         if val is None:
             return []
-        # Only EXACTLY 0 disables all checks. Negative values are bitmasks (enabled).
-        if float(val) != ARMING_CHECK_DISABLED:
+        if name == "ARMING_SKIPCHK":
+            off, every = int(val) & ARMING_SKIPCHK_ALL == ARMING_SKIPCHK_ALL, "ARMING_SKIPCHK=0 to skip none"
+        else:  # only EXACTLY 0 disables all checks; negative values are bitmasks (enabled)
+            off, every = val == ARMING_CHECK_DISABLED, "ARMING_CHECK=1 for all checks, or a bitmask"
+        if not off:
             return []
         return [
             make_finding(
                 self.id,
                 Severity.WARN,
                 "Arming safety checks disabled",
-                "ARMING_CHECK is set to 0, so the autopilot performs NO pre-arm checks. A bad "
+                f"{name} is set to {val:.0f}, so the autopilot skips every pre-arm check it can skip. A bad "
                 "sensor, a failed calibration or a missing GPS fix will not stop the vehicle from "
-                "arming. Operators often set ARMING_CHECK=0 to force past a real problem, which "
+                f"arming. Operators often set {name}={val:.0f} to force past a real problem, which "
                 "hides the underlying fault rather than fixing it.",
                 recommendation=(
-                    "Re-enable pre-arm checks (ARMING_CHECK=1 for all checks, or a bitmask) and "
+                    f"Re-enable pre-arm checks ({every}) and "
                     "resolve whatever was failing instead of bypassing the checks."
                 ),
                 message_types=["PARM"],
-                samples={"ARMING_CHECK": 0},
+                samples={name: val},
             )
         ]
 

@@ -62,6 +62,16 @@ def test_pilot_mode_changes_are_not_findings():
     assert FirmwareVerdictsCheck().run(make_flight_log({"MODE": modes})) == []
 
 
+def test_plane_gcs_failsafe_off_is_its_end_not_a_failsafe():
+    def run(*texts):
+        msgs = _msgs(*((40 + i, t) for i, t in enumerate(texts)))
+        return FirmwareVerdictsCheck().run(make_flight_log({"MSG": msgs}, vehicle_kind="plane"))
+
+    assert run("GCS Failsafe Off") == []
+    (f,) = run("GCS Failsafe On: RTL", "GCS Failsafe Off")
+    assert f.evidence.samples["occurrences"] == 1
+
+
 def test_announced_failsafes_are_verdicts_and_cleared_lines_are_not():
     log = make_flight_log(
         {
