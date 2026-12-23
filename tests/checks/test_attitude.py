@@ -1322,7 +1322,8 @@ def test_the_roll_error_is_wrapped():
     n = 100
     zero = [0.0] * n
     att = build_series(0.0, 10.0, DesRoll=[178.0] * n, Roll=[-178.0] * n, DesPitch=zero, Pitch=zero)
-    log = make_flight_log({"ATT": att}, vehicle_type="ArduPlane", vehicle_kind="plane")
+    acro = [{"TimeUS": 0, "ModeNum": 4}]  # inverted on purpose, so only the tracking counts
+    log = make_flight_log({"ATT": att, "MODE": acro}, vehicle_type="ArduPlane", vehicle_kind="plane")
     assert AttitudeTrackingCheck().run(log) == []
 
 
