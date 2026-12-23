@@ -25,6 +25,7 @@ from .consequences import (
     link_attitude_loss_to_yaw_imbalance,
     link_compass_rejection_to_interference,
     link_disarm_to_rc_return,
+    link_disarm_to_stick_switch,
     link_faults_to_stopped_unit,
     link_position_rejections_to_late_gps,
     link_power_loss_to_tumble,
@@ -36,6 +37,7 @@ from .consequences import (
     link_rejections_to_vibration_trigger,
     link_thrust_loss_to_underpowered,
     link_to_running_cause,
+    link_velocity_rejections_to_gps_loss,
     link_velocity_rejections_to_late_vz,
     note_oscillation_on_power_loss,
     survived_faults_last,
@@ -103,6 +105,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_position_rejections_to_late_gps(findings)
     # EKF rejections of a GPS that lost its altitude while it was the height source name it.
     findings = link_rejections_to_gps_height(findings)
+    # So do rejections of a receiver that was about to lose its fix.
+    findings = link_velocity_rejections_to_gps_loss(findings)
     # Velocity rejections with a receiver whose vertical velocity comes late are its effect.
     findings = link_velocity_rejections_to_late_vz(findings)
     # EKF rejections that begin during critical vibration name it.
@@ -135,6 +139,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_steep_launch(findings)
     # The in-flight disarm a switch made as the RC link returned names that finding.
     findings = link_disarm_to_rc_return(findings)
+    # One made by a flight stick names the switch on that stick's channel.
+    findings = link_disarm_to_stick_switch(findings)
     # An RC loss the failsafe flew through until that disarm did not bring the vehicle down.
     findings = downgrade_rc_loss_before_return_disarm(findings)
     # A recording that ended armed at the end of a loss of control names it.

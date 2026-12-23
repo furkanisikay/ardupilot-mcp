@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format is based on
 - `events`: **the motor interlock switched off in flight**, with the stick it sits on when it does (forum log 119050). A
   thrust-loss message while the rotor runs up again is no longer a fault, and on a helicopter it names no motor.
 - `thrust_loss`: a firmware detection while even motors were already ending the descent is a warning (forum log 104106).
+- `param_audit`: a **low-battery reserve of half the pack or more** (BATT_LOW_MAH) and an **angle gain below its
+  documented range**.
+- `rcin`: **RC glitches**, several stick channels that fall to one impossible value for a moment. `power`: a pack that
+  **collapses under load** is critical before the failsafe's timer runs out.
 - `rcin` (Copter): **throttle input cut off in one step**: a failsafe preset or a throttle-cut switch flown as a real
   command. `motors`: **overpowered**, a hover throttle below what the firmware can learn. `gps`: **no date** (GPS week 0).
 - `gps`: a receiver that **falls silent** is measured from its last frame to its next one. The firmware logs one NO_FIX record
@@ -836,6 +840,12 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- An EKF rejection that begins as the GPS fix is lost names the GPS. An arm/disarm switch on a flight stick that did
+  disarm the vehicle in the air is CRITICAL and comes before the disarm.
+- `ekf`: a compass variance names a velocity or position rejection only when it was high in the 10 s before it.
+- `power`: a sudden voltage drop with a current surge, or after the vehicle had already tipped past 60 degrees, is a WARN.
+  `events`: so is an EKF failsafe before the takeoff. `motors`: the tip-over test takes the peak rate, and a yaw imbalance
+  counts from 12% of the yaw authority.
 - Report order: a warning that a critical finding already explains, and messages the vehicle took off
   with anyway, now come after the warnings that stand on their own.
 - EKF velocity rejections name a receiver in use whose vertical velocity comes late (forum log 145422).

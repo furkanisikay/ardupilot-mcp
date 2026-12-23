@@ -393,3 +393,19 @@ def test_the_motor_interlock_switched_off_in_flight():
     # The firmware logs EV 56 with the emergency stop and with every disarm as well.
     assert found(_interlock_log([(20.0, 54), (20.0, 56)])) == []
     assert found(_interlock_log([(20.0, 56), (20.0, 11)])) == []
+
+
+def test_an_ekf_failsafe_before_the_takeoff_is_a_warning():
+    def severity(t):
+        msgs = {
+            "ERR": [{"TimeUS": int(t * 1e6), "Subsys": 16, "ECode": 2}],
+            "EV": [
+                {"TimeUS": 0, "Id": 10},
+                {"TimeUS": 20_000_000, "Id": 28},
+                {"TimeUS": 60_000_000, "Id": 11},
+            ],
+        }
+        found = EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+        return next(f.severity for f in found if f.title.startswith("Error: EKFCHECK"))
+
+    assert severity(10.0) == Severity.WARN and severity(30.0) == Severity.CRITICAL

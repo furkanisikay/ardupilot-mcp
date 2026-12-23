@@ -71,6 +71,7 @@ RC_RETURN_DISARM_S = 10.0
 # Design choice: RCIN is read for the switch position from just before a disarm to this long
 # after it (RCIN is logged at its own rate, so the sample that shows the move can trail ARM).
 SWITCH_READ_S = 0.5
+STICK_ARM_TITLE = "Arm/disarm switch on a stick channel"
 RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
 
 
@@ -217,7 +218,7 @@ class ConfigSafetyCheck(Check):
             make_finding(
                 self.id,
                 Severity.WARN,
-                "Arm/disarm switch on a stick channel",
+                STICK_ARM_TITLE,
                 f"RC{ch}_OPTION is {func}, and RC{ch} is the {stick} stick (RCMAP_{stick.upper()}). A stick "
                 "movement past the switch threshold then arms or disarms the vehicle, in flight included.",
                 recommendation=(
