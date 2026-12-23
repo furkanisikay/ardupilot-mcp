@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from .checks.attitude import LEAN_CRIT_DEG
 from .checks.calibration import RUDDER_REVERSED_TITLE
+from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S
@@ -178,6 +179,21 @@ def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
                 f.explanation += (
                     " It began while the GPS, the EKF's height source, was giving a wrong solution (see the GPS "
                     "altitude finding): the EKF was rejecting that receiver, so fix the GPS or the height source first."
+                )
+    return findings
+
+
+def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Finding]:
+    """An EKF compass rejection names motor interference on a compass in use, past CompassMot's limit."""
+    for cause in findings:
+        if not cause.title.startswith(INTERFERENCE_TITLE) or cause.severity == Severity.INFO:
+            continue
+        for f in findings:
+            if f.check_id == "ekf" and "(SM)" in f.title and f.severity != Severity.INFO:
+                f.explained_by.append(cause.title)
+                f.explanation += (
+                    f" The motor current moves this vehicle's compass by {cause.evidence.samples['interference_pct']:.0f}% "
+                    "of its field (see that finding), which is what the EKF then rejects."
                 )
     return findings
 

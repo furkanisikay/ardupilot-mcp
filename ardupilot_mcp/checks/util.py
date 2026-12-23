@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..flight_log import FlightLog
 from ..model import Evidence, Finding, Severity
 
 
@@ -136,3 +137,18 @@ def make_finding(
             detail=detail,
         ),
     )
+
+
+def throttle_shares(log: FlightLog) -> list[tuple[str, np.ndarray, np.ndarray]]:
+    """(source, times, throttle output as a share of full) from the VTOL motors and the main throttle.
+
+    ArduPlane logs CTUN.ThO in percent (ArduPlane/Log.cpp), Copter and Heli as a fraction; a telemetry log
+    is a fraction for every vehicle.
+    """
+    out = []
+    for msg in ("QTUN", "CTUN"):
+        t, tho = log.series(msg, "ThO")
+        if t.size:
+            percent = log.meta.vehicle_kind == "plane" and msg == "CTUN" and float(np.max(np.abs(tho))) > 1.5
+            out.append((f"{msg}.ThO", t, tho / 100.0 if percent else tho))
+    return out

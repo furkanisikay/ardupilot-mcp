@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import numpy as np
+import pytest
+
 from ardupilot_mcp.checks.compass import CompassCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -125,16 +128,50 @@ def test_single_glitch_sample_is_not_instability():
     assert CompassCheck().run(_log(recs)) == []
 
 
-def test_throttle_interference_is_a_whole_flight_finding_without_a_time():
-    # |B| = 300 + 300 * throttle: the field changes 100% at full throttle.
-    n = 40
-    thr = [0.2 + 0.6 * (i % 10) / 9 for i in range(n)]
-    mag = build_series(0.0, 10.0, MagX=[300.0 + 300.0 * t for t in thr], MagY=[0.0] * n, MagZ=[0.0] * n)
-    ctun = build_series(0.0, 10.0, ThO=thr)
-    log = make_flight_log({"MAG": mag, "CTUN": ctun}, vehicle_kind="copter")
-    f = [x for x in CompassCheck().run(log) if x.title.startswith("Compass interference")]
-    assert f and f[0].severity == Severity.WARN
-    assert f[0].evidence.time_start_s is None and f[0].evidence.time_end_s is None
+def _turning_craft(added_mgauss, *, kind="copter", current=True, params=None):
+    """60 s of yawing in a 300 / 400 mGauss field; ``added_mgauss`` is the body-fixed field at full load."""
+    t = np.arange(0.0, 60.0, 0.1)
+    heading = 0.6 * np.sin(0.4 * t)
+    load = 0.5 + 0.5 * np.sin(1.7 * t)
+    # An earth-fixed vector turns by -heading in the body.
+    x, y = 300.0 * np.cos(heading), -300.0 * np.sin(heading)
+    ax, ay, az = added_mgauss
+    msgs = {
+        "MAG": build_series(0.0, 10.0, MagX=x + ax * load, MagY=y + ay * load, MagZ=400.0 + az * load),
+        "IMU": build_series(0.0, 10.0, GyrX=0 * t, GyrY=0 * t, GyrZ=0.24 * np.cos(0.4 * t)),
+    }
+    if current:
+        msgs["BAT"] = build_series(0.0, 10.0, Curr=5.0 + 40.0 * load)
+    else:
+        msgs["CTUN"] = build_series(0.0, 10.0, ThO=100.0 * load if kind == "plane" else load)
+    log = make_flight_log(msgs, vehicle_kind=kind, params=params)
+    return [f for f in CompassCheck().run(log) if f.title.startswith("Compass interference")]
+
+
+@pytest.mark.parametrize(
+    ("kind", "current"), [("copter", True), ("copter", False), ("plane", True), ("plane", False)]
+)
+def test_motor_interference_is_measured_as_a_body_vector(kind, current):
+    # 350 mGauss sideways in a 500 mGauss field.
+    (f,) = _turning_craft((0.0, 350.0, 0.0), kind=kind, current=current)
+    assert f.severity == Severity.WARN
+    assert f.evidence.samples["interference_pct"] == pytest.approx(65.0, abs=8.0)
+    # A whole-flight statistic has no time.
+    assert f.evidence.time_start_s is None and f.evidence.time_end_s is None
+
+
+def test_interference_between_the_compassmot_limits_is_a_note():
+    (f,) = _turning_craft((0.0, 0.0, 220.0))
+    assert f.severity == Severity.INFO
+
+
+def test_a_turning_craft_without_interference_is_clean():
+    assert _turning_craft((0.0, 0.0, 0.0)) == []
+
+
+def test_interference_on_a_compass_switched_off_is_a_note():
+    (f,) = _turning_craft((0.0, 350.0, 0.0), params={"COMPASS_USE": 0.0})
+    assert f.severity == Severity.INFO and "COMPASS_USE is 0" in f.explanation
 
 
 def _two_compasses(msgs):

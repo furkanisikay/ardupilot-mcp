@@ -22,6 +22,7 @@ from .consequences import (
     link_attitude_loss_to_steep_launch,
     link_attitude_loss_to_thrust_loss,
     link_attitude_loss_to_yaw_imbalance,
+    link_compass_rejection_to_interference,
     link_disarm_to_rc_return,
     link_position_rejections_to_late_gps,
     link_recording_end_to_loss_of_control,
@@ -87,6 +88,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_rejections_to_gps_height(findings)
     # EKF rejections that begin during critical vibration name it.
     findings = link_rejections_to_vibration(findings)
+    # The EKF rejects a compass that motor current moves.
+    findings = link_compass_rejection_to_interference(findings)
     # A velocity/position rejection inside an earlier compass rejection on the same core names it.
     findings = link_rejections_to_earlier_compass(findings)
     # An attitude loss during a yaw imbalance that was already running names it.

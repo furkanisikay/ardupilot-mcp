@@ -190,18 +190,18 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                 Clip=clip[inst],
             )
         for inst, (field_mg, ofs) in enumerate(((480.0, (45, -80, 120)), (300.0, (10, 22, -35)))):
-            m = field_mg
+            motors = 0.0  # the motor current adds a vector fixed in the body
             ci = inject.get("compass_interference")
             if ci and inst == ci["inst"] and armed:
-                m = field_mg * (1 + ci["gain"] * (thr - 0.12) / 0.3)
+                motors = field_mg * ci["gain"] * (thr - 0.12) / 0.3
             hdg = math.radians((t * 3) % 360)
             w.write(
                 "MAG",
                 TimeUS=_us(t),
                 I=inst,
-                MagX=m * 0.45 * math.cos(hdg) + rng.gauss(0, 3),
-                MagY=m * 0.45 * math.sin(hdg) + rng.gauss(0, 3),
-                MagZ=m * 0.89 + rng.gauss(0, 3),
+                MagX=field_mg * 0.45 * math.cos(hdg) + motors + rng.gauss(0, 3),
+                MagY=field_mg * 0.45 * math.sin(hdg) + rng.gauss(0, 3),
+                MagZ=field_mg * 0.89 + rng.gauss(0, 3),
                 OfsX=ofs[0],
                 OfsY=ofs[1],
                 OfsZ=ofs[2],

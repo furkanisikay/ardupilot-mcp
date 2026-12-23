@@ -374,6 +374,12 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `compass`: **motor interference is measured as a vector**, with the craft's own rotation taken out by
+  the gyro, against the battery current or, without a sensor, the throttle. It now works on planes and
+  sees a sideways field that leaves the magnitude unchanged; a field that only varied while the craft
+  turned is no longer called interference (16 forum flights lose that warning, 10 gain one). An EKF
+  compass rejection names it: 12 of the 16 forum flights past the 60 % limit have one. A compass with
+  COMPASS_USE 0 gives notes only.
 - **An attitude loss is dated from its first excursion**, not from its worst one, when they are 5 s or
   less apart. The loss then names the fault it followed: forum logs 144100 (motor 3) and 142574 (yaw
   spin) gain that link.

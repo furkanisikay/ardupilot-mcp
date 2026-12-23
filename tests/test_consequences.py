@@ -144,6 +144,26 @@ def test_rejections_during_critical_vibration_name_it():
     assert before.explained_by == [] and compass.explained_by == []
 
 
+def test_a_compass_rejection_names_motor_interference_on_a_compass_in_use():
+    from ardupilot_mcp.checks.util import make_finding
+    from ardupilot_mcp.consequences import link_compass_rejection_to_interference
+
+    def pair(severity):
+        field = make_finding(
+            "compass",
+            severity,
+            "Compass interference from motors/current",
+            "x",
+            samples={"interference_pct": 80.0},
+        )
+        reject = make_finding("ekf", Severity.WARN, "EKF magnetometer variance (SM)", "x", time_start_s=10.0)
+        link_compass_rejection_to_interference([field, reject])
+        return field.title in reject.explained_by
+
+    assert pair(Severity.WARN)
+    assert not pair(Severity.INFO)  # in the grey zone, or a compass that is switched off
+
+
 def test_ekf_variance_during_a_fall_after_a_disarm_is_a_consequence():
     disarm = make_finding(
         "events", Severity.CRITICAL, "Disarmed in flight (RC switch)", "x", time_start_s=88.1, time_end_s=90.5

@@ -138,7 +138,7 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 | `ekf` | estimator | all | `.bin`, `.tlog` | — | EKF innovation/variance test ratios (XKF4/NKF4) per sensor. |
 | `power` | power | all | `.bin`, `.tlog` | — | Per-battery voltage vs failsafe thresholds, sudden brown-out drops and sag under load (BAT/CURR), plus flight-controller board voltage (POWR.Vcc). |
 | `gps` | gps | all | `.bin`, `.tlog` | `GPS` | GPS fix quality, satellite count and HDOP; update rate, reported accuracy and a vertical velocity lagging the altitude. |
-| `compass` | compass | all | `.bin`, `.tlog` | `MAG` | Per-compass field-strength stability and throttle-correlated interference from MAG + CTUN (offsets are covered by the calibration check). |
+| `compass` | compass | all | `.bin`, `.tlog` | `MAG` | Per-compass field-strength stability from MAG, and the field the motor current adds from MAG + IMU + BAT/CTUN (offsets are covered by the calibration check). |
 | `circling` | compass | copter, plane | `.bin`, `.tlog` | `MODE`, `PSCE`, `PSCN` | Toilet bowling: the position error turning the same way, orbit after orbit, in LOITER / POSHOLD / QLOITER, the circling a heading (compass) error causes. |
 | `attitude` | attitude | copter, heli, plane | `.bin`, `.tlog` | `ATT` | Compares demanded vs achieved roll/pitch/yaw from ATT to catch loss of control. |
 | `launch` | launch | plane | `.bin`, `.tlog` | `ATT`, `BARO`, `IMU` | A hand or bungee launch thrown so nose-high that the plane never gained flying speed and came straight back down. |

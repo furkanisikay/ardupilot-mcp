@@ -24,7 +24,7 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import intervals_above, make_finding, safe_max, safe_min
+from .util import intervals_above, make_finding, safe_max, safe_min, throttle_shares
 
 # Per-cell voltage thresholds used to derive failsafe levels when the vehicle's
 # BATT_*_VOLT parameters aren't set (LiPo: ~3.5 V/cell low, ~3.3 V/cell critical).
@@ -558,9 +558,8 @@ class PowerCheck(Check):
 def _throttle_rise(log: FlightLog, t: float) -> float:
     """The largest rise of the throttle output (0..1) from the second before ``t`` to ``t``."""
     rises = [0.0]
-    for msg, scale in (("QTUN", 1.0), ("CTUN", 100.0 if log.meta.vehicle_kind == "plane" else 1.0)):
-        times, tho = log.series(msg, "ThO")
-        near = tho[(times >= t - 1.0) & (times <= t + 0.1)] / scale
+    for _, times, share in throttle_shares(log):
+        near = share[(times >= t - 1.0) & (times <= t + 0.1)]
         if near.size:
             rises.append(float(np.max(near) - near[0]))
     return max(rises)
