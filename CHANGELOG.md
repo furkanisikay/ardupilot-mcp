@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `calibration` (Plane): **a stick off its trim that steered the automatic modes**, with the bank and pitch it added through STICK_MIXING. A
+  warning, measured over the automatic flight alone, so a stick far off its trim counts too (forum log 68946).
+- `param_audit` (Plane): **a throttle stick above the middle that sped up the whole automatic flight** (THROTTLE_NUDGE), as a note with the
+  speed or throttle it added (forum logs 23347, 137716).
+- `param_audit` (Plane): **a battery power limit that held the forward throttle down** while the plane was slower than its minimum
+  (BATT_WATT_MAX; forum log 144054).
+- `param_audit`: **a geofence breach that changed nothing**, with the FENCE_ACTION behind it (forum log 79712).
 - `param_audit` (Copter): **a climb that stops because a height limit cuts it**, with the setting that does: the altitude fence (FENCE_ALT_MAX
   less FENCE_MARGIN) or the height limit of optical flow navigation (0.7 times the rangefinder's maximum less 1 m). A warning when the
   throttle stick asked for a climb and the height stood still at that limit (forum logs 71734, 26834, 133582).
@@ -1290,6 +1297,7 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `rcin` (Copter): the titles of a switch with the throttle stick at zero, or up on the ground, name the modes (**Stabilize or Acro**).
 - `attitude` (QuadPlane): the search for **a hard shake in roll or pitch that lasts only seconds** also covers the flight on the lift
   motors, and names the Q_A_RAT_ gains (forum log 48108).
 - `rcin` (Plane): **a radio failsafe shorter than FS_LONG_TIMEOUT** is reported when the flight or its record ended soon after it (forum

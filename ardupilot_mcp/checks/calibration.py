@@ -33,7 +33,8 @@ is within RCn_TRIM +/- RCn_DZ (``RC_Channel::pwm_to_angle_dz_trim``); outside it
 commands roll, pitch or yaw. A centre outside that band (a radio calibrated with its trims
 elsewhere, or trims moved on the transmitter later) is a constant input: Loiter drifts, the
 nose turns away during Auto legs. Flagged WARN, see :data:`STICK_REST_SHARE`. A plane's pilot holds the
-stick more, so there only a rest worth :data:`PLANE_REST_INPUT` of the full input counts.
+stick more, so there only a rest worth :data:`PLANE_REST_INPUT` of the full input counts. In the modes a plane steers by itself
+the stick has nothing to do, so there its median counts, wherever it stood (WARN too, with STICK_MIXING on).
 
 Accelerometer (INFO only)
 -------------------------
@@ -427,6 +428,46 @@ class CalibrationCheck(Check):
         ]
 
 
+def _sticks_steer_auto(log: FlightLog) -> dict[str, tuple[float, float, float]]:
+    """{axis: (share of the stick's travel, deg it adds, first time)} a plane's stick gave in the modes that steer themselves."""
+    from .plane_settings import AUTO_MIN_S, STICK_MIXING_OFF, stick_channel, sticks_act
+
+    p = log.params
+    if p.get("STICK_MIXING", 1.0) in STICK_MIXING_OFF:
+        return {}
+    limits = {
+        "roll": (log.param_name("ROLL_LIMIT_DEG", "LIM_ROLL_CD"),) * 2,
+        "pitch": (
+            log.param_name("PTCH_LIM_MAX_DEG", "LIM_PITCH_MAX"),
+            log.param_name("PTCH_LIM_MIN_DEG", "LIM_PITCH_MIN"),
+        ),
+    }
+    found = {}
+    for axis, rcmap, default_ch in _STICKS[:2]:
+        ch, low, high, dz = stick_channel(log, rcmap, default_ch)
+        trim = p.get(f"RC{ch}_TRIM", 1500.0)
+        t, v = log.series("RCIN", f"C{ch}")
+        if not t.size or not low < trim - dz <= trim + dz < high:
+            continue
+        on = sticks_act(log, t) & (v >= low - dz) & (v <= high + dz)  # beyond its travel it is no stick
+        if float(np.minimum(np.diff(t, append=t[-1:]), 1.0)[on].sum()) < AUTO_MIN_S:
+            continue
+        # RC_Channel::norm_input_dz
+        x = float(np.median(v[on]))
+        share = min(max((x - trim - dz) / (high - trim - dz), 0.0), 1.0)
+        share -= min(max((trim - dz - x) / (trim - dz - low), 0.0), 1.0)
+        if p.get(f"RC{ch}_REVERSED", 0) or p.get(f"RC{ch}_REV", 1) == -1:
+            share = -share
+        if abs(share) < PLANE_REST_INPUT:
+            continue
+        name = limits[axis][share < 0]
+        limit = abs(p.get(name, 45.0)) / (1.0 if name.endswith("_DEG") else 100.0)
+        # Plane::stabilize_stick_mixing_fbw: beyond half its travel a stick counts for up to twice the limit.
+        gain = abs(share) if abs(share) <= 0.5 else 3 * abs(share) - 1
+        found[axis] = share, float(np.copysign(gain * limit, share)), float(t[on][0])
+    return found
+
+
 def _stick_rest_finding(log: FlightLog) -> Finding | None:
     """A Copter, heli or plane whose roll, pitch or yaw stick rested outside RCn_TRIM +/- RCn_DZ."""
     kind = log.meta.vehicle_kind
@@ -474,6 +515,30 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
         samples[f"{axis}_rest_outside_share"] = round(share, 2)
         t0 = float(t[np.argmax(outside)])
         first = t0 if first is None else min(first, t0)
+    steer = _sticks_steer_auto(log) if kind == "plane" else {}
+    for axis, (share, deg, t0) in steer.items():
+        samples[f"{axis}_auto_input"], samples[f"{axis}_auto_deg"] = round(share, 2), round(deg, 1)
+        first = t0 if first is None else min(first, t0)
+    steered = (
+        "In the modes that steer themselves the stick stood off its trim more than half of the time, by "
+        + " and ".join(f"{abs(s):.0%} of its travel in {axis}" for axis, (s, _, _) in steer.items())
+        + " (RCIN), and with STICK_MIXING on the firmware added about "
+        + " and ".join(f"{deg:.0f} deg of {axis}" for axis, (_, deg, _) in steer.items())
+        + " to what the autopilot asked for."
+    )
+    if steer and not off:
+        return make_finding(
+            "calibration",
+            Severity.WARN,
+            f"Stick off its trim steered the automatic modes ({', '.join(steer)})",
+            f"{steered} The plane then flies beside its course, climbs or sinks, and the autopilot works against its own pilot.",
+            recommendation="If nobody held the stick, recalibrate the radio with the transmitter trims centred, so that RCn_TRIM is where "
+            "the stick rests, and check that RCMAP_ROLL and RCMAP_PITCH name the right channels. Set STICK_MIXING to 0 if the sticks "
+            "should not act in the automatic modes.",
+            time_start_s=first,
+            message_types=["RCIN", "MODE", "PARM"],
+            samples=samples,
+        )
     if not off:
         return None
     axes = ", ".join(o.split(" ")[0] for o in off)
@@ -489,7 +554,8 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
             "Loiter steer, so the plane flies beside its course."
             if kind == "plane"
             else "the vehicle drifts or turns in modes that take stick input, and Auto takes yaw from it."
-        ),
+        )
+        + (f" {steered}" if steer else ""),
         recommendation="Recalibrate the radio (with the transmitter trims centred) so RCn_TRIM matches where "
         "each stick rests, or centre the transmitter trims.",
         time_start_s=first,

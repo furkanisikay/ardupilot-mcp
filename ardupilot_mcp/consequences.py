@@ -202,7 +202,7 @@ RUNNING_CAUSES = (
     (
         ("attitude", "Attitude tracking failure"),
         ("rcin", DROP_TITLE),
-        "after a switch to a manual throttle mode with the stick down (see that finding): the motors were at idle, where "
+        "after a switch to Stabilize or Acro with the stick down (see that finding): the motors were at idle, where "
         "they hold the attitude only weakly.",
     ),
     (
