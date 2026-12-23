@@ -135,7 +135,8 @@ SURFACE_TITLES = {"roll": "Ailerons work backwards", "pitch": "Elevator works ba
 # A nose that rises faster and faster against the elevator, with a QuadPlane's lift motors off. Design choice: the
 # elevator at NOSE_OUT of full down travel or more, the nose rising at NOSE_MIN_DPS or more within NOSE_BANK_DEG of
 # bank, for NOSE_S, and NOSE_GAIN_DPS faster at the end. Forum logs 31535_1 (reversed elevons, +28 deg/s in 0.6 s) and
-# 65883_0 (wrong centre of gravity, +100 in 0.95 s) pass; the most on the other 82 planes of the forum sets is +8.
+# 65883_0 (wrong centre of gravity, 38 to 122 deg/s) pass; none of the other 51 QuadPlanes holds the pattern for NOSE_S
+# at all, whatever the gain.
 NOSE_RISES_TITLE = "Nose rises against full down elevator"
 NOSE_OUT, NOSE_MIN_DPS, NOSE_BANK_DEG, NOSE_S, NOSE_GAIN_DPS, NOSE_STEP_S = 0.5, 15.0, 60.0, 0.5, 20.0, 0.05
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
