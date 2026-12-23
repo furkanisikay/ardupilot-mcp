@@ -314,7 +314,7 @@ def _not_flown_on(log: FlightLog, f: Finding) -> None:
         and t0 - EKF_CHECK_LAG_S <= float(r["timestamp"]) <= t1 + 10.0
         for r in log.get("ERR")
     )
-    modes = sorted((float(r["timestamp"]), r.get("Rsn")) for r in log.get("MODE") if "timestamp" in r)
+    modes = sorted((float(r["timestamp"]), log.mode_reason(r)) for r in log.get("MODE") if "timestamp" in r)
     acted = acted or next((r for a, r in reversed(modes) if a <= t0), None) == MODE_REASON_EKF_FAILSAFE
     if acted or not window.size or not log.mode_mask(window, NO_POSITION_MODES).all():
         return

@@ -60,7 +60,6 @@ from ..ardupilot_meta import (
     ev_name,
     mav_command_name,
     mode_name,
-    mode_reason,
     stick_arm_switch,
 )
 from ..flight_log import FlightLog
@@ -154,7 +153,7 @@ CONTEST_TITLE = "against the pilot's switch"
 # failed: %s requires position" and "Mode change failed: throttle too high" in 4.0, "Flight mode change failed" before; Plane:
 # "Mode change to %s denied, %s" (ArduPlane/system.cpp).
 _REFUSED = re.compile(
-    r"Mode change to \S+ (?:failed:|denied,) (?P<a>.+)|Mode change failed: (?:\S+ (?=requires))?(?P<b>.+)|(?P<c>Flight mode change failed)"
+    r"Mode change to .+? (?:failed:|denied,) (?P<a>.+)|Mode change failed: (?:\S+ (?=requires))?(?P<b>.+)|(?P<c>Flight mode change failed)"
 )
 REFUSED_TITLE = "Mode refused: "
 REFUSED_WHY = {
@@ -162,6 +161,11 @@ REFUSED_WHY = {
     "need alt estimate": "it needs a height estimate",
     "throttle too high": "the throttle stick was too high",
     "runup not complete": "the rotor was not up to speed",
+}
+# Messages of their own, written with the refusal (ArduCopter/mode.cpp, mode_auto.cpp).
+REFUSED_BESIDE = {
+    "No such mode": "this firmware build does not have it",
+    "Missing Takeoff Cmd": "the mission does not start with a takeoff",
 }
 GPS_OFF_WHY = "it needs a position estimate and the pilot had switched the GPS off"
 # Up to Copter 3.6 the message gives no reason, but these modes have only one: init() returns false without a position
@@ -181,6 +185,8 @@ LINK_DROP_TEST = (
     "with the propellers off, switch the transmitter off and on again and watch what the receiver outputs on that channel: "
     "it must not move to the position that stops the motors."
 )
+# A plane sets its barometer to zero at the disarm, and a glider with a dead motor does not fall.
+UNSEEN_FALL = "the log does not show how it came down"
 INTERLOCK_TITLE = "Motor interlock switched off in flight"
 INTERLOCK_AUX = {32: "Motor Interlock"}  # RC_Channel::AUX_FUNC::MOTOR_INTERLOCK
 # Records written by the disarm itself share its timestamp to within a scheduler tick.
@@ -283,7 +289,7 @@ class EventsCheck(Check):
                 "the switch."
                 if dropped is None
                 else f"It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
-                f"{_lean_limit(log):.0f} deg, so the stop itself brought it down. If it was deliberate, look at "
+                f"{_lean_limit(log):.0f} deg, so {'the stop itself brought it down' if dropped[1] > t else UNSEEN_FALL}. If it was deliberate, look at "
                 "what led to it; if not, check which switch has the emergency stop (RCx_OPTION 31 or 165) and what the "
                 "receiver outputs on that channel when the link drops."
             )
@@ -406,7 +412,12 @@ class EventsCheck(Check):
                 name += ", forced"
                 msg += (
                     " A ground station or a companion computer sent it with the force code (MAVC.P2 21196), which skips the test that "
-                    "the vehicle has landed; without it the firmware refuses to disarm in flight."
+                    "the vehicle has landed"
+                    + (
+                        "; without it the firmware refuses to disarm in flight."
+                        if log.meta.vehicle_kind in ("copter", "heli")
+                        else "."
+                    )
                 )
             if on_stick is not None:
                 ch, stick, func = on_stick
@@ -434,8 +445,10 @@ class EventsCheck(Check):
                 msg += (
                     f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
                     f"{_lean_limit(log):.0f} deg, so "
-                    + ("" if idled else "the disarm itself brought it down: ")
-                    + "no loss of attitude control had come first. If it was a deliberate emergency stop, look at what led to it."
+                    + ("" if idled or dropped[1] <= t else "the disarm itself brought it down: ")
+                    + "no loss of attitude control had come first. "
+                    + ("" if dropped[1] > t else f"After it {UNSEEN_FALL}. ")
+                    + "If it was a deliberate emergency stop, look at what led to it."
                 )
                 if idled:
                     mode = "Stabilize" if log.mode_mask(np.array([t]), {0})[0] else "Acro"
@@ -597,13 +610,23 @@ class EventsCheck(Check):
         switched_off = position and ts is not None and bool(gps_switched_off(log, np.array([ts]))[0])
         if switched_off:
             why = GPS_OFF_WHY
+        # A failsafe has a second choice: "SmartRTL Unavailable, Using Land Mode".
+        instead = next(
+            (
+                m
+                for t, m, _ in _mode_changes(log)
+                if t is not None and ts is not None and 0 <= t - ts <= SAME_INSTANT_S
+            ),
+            None,
+        )
         return make_finding(
             self.id,
             Severity.WARN,
             f"{REFUSED_TITLE}{mode}" + (f", {why}" if why else ""),
             f"The vehicle could not switch to {mode}"
             + (f" at t={ts:.1f}s" if ts is not None else "")
-            + f": the firmware refused the change (ERR FLIGHT_MODE, ECode {ecode}) and the vehicle stayed in the mode it was in"
+            + f": the firmware refused the change (ERR FLIGHT_MODE, ECode {ecode}) and the vehicle "
+            + (f"went to {instead} instead" if instead else "stayed in the mode it was in")
             + (f", because {why}." if why else ". The log does not say why."),
             recommendation="Turn the GPS Disable switch (RCx_OPTION 65) off before asking for that mode; the switch is meant for tests."
             if switched_off
@@ -883,7 +906,7 @@ class EventsCheck(Check):
                     "AutoTune gains not saved",
                     f"AutoTune started at t={started[0]:.1f}s and was left at t={off[-1]:.1f}s, before the disarm at t={b:.1f}s. "
                     + ("It had finished (EV 33), but" if done else "It had not reported success, and")
-                    + " the log has no record of saved gains (EV 37): the vehicle flies on the gains it had before. The firmware "
+                    + " the log has no record of gains saved after that (EV 37): the vehicle flies on the gains it had before. The firmware "
                     "writes the new gains at the disarm, and only for a vehicle still in AutoTune or testing them on the AutoTune switch.",
                     recommendation="To keep a finished tune, land and disarm without leaving AutoTune.",
                     time_start_s=started[0],
@@ -946,7 +969,7 @@ def _mode_changes(log: FlightLog) -> list[tuple[float | None, str, int | None]]:
         (
             float(r["timestamp"]) if _is_finite(r.get("timestamp")) else None,
             label,
-            mode_reason(r.get("Rsn"), meta.vehicle_kind, meta.firmware_version),
+            log.mode_reason(r),
         )
         for r in log.get("MODE")
         if (label := _mode_label(r, meta.vehicle_kind)) is not None
@@ -992,6 +1015,11 @@ def _switch_moves(log: FlightLog) -> list[tuple[float, int, int, int]]:
             log.series("RCIN", f"C{ch}") if function in FLIGHT_AUX_FUNCTIONS else (np.array([]), np.array([]))
         )
         seen = (pwm > RC_PWM_INVALID_LOW_BEFORE_4_3) & (pwm < RC_PWM_INVALID_HIGH)
+        # Copter reads no switch while the throttle channel says the link is lost (read_aux_switches, switches.cpp 3.5.7).
+        if log.meta.vehicle_kind in ("copter", "heli") and log.params.get("FS_THR_ENABLE"):
+            tt, throttle = log.series("RCIN", f"C{int(log.params.get('RCMAP_THROTTLE', 3))}")
+            if tt.size:
+                seen &= np.interp(t, tt, throttle) >= log.params.get("FS_THR_VALUE", 975.0)
         t, pwm = t[seen], pwm[seen]
         at = np.where(pwm < AUX_SWITCH_PWM_LOW, 0, np.where(pwm > AUX_SWITCH_PWM_HIGH, 2, 1))
         if (
@@ -1030,13 +1058,16 @@ def _mode_answered(log: FlightLog, name: str, t: float) -> bool:
 
 
 def _refusal(log: FlightLog, t: float, mode: int) -> str | None:
-    """Why the firmware refused ``mode`` at ``t``, from its message or from the one reason that mode has."""
-    said = [
-        m
+    """Why the firmware refused ``mode`` at ``t``, from its messages or from the one reason that mode has."""
+    near = [
+        str(r.get("Message", ""))
         for r in log.get("MSG")
         if abs(float(r.get("timestamp", math.inf)) - t) <= SAME_INSTANT_S
-        and (m := _REFUSED.match(str(r.get("Message", ""))))
     ]
+    for text, why in REFUSED_BESIDE.items():
+        if any(text in m for m in near):
+            return why
+    said = [m for text in near if (m := _REFUSED.match(text))]
     if not said:
         return None
     text = (said[0]["a"] or said[0]["b"] or "").strip()

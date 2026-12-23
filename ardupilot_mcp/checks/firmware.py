@@ -28,7 +28,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..ardupilot_meta import MODE_REASONS, least_cell_voltage, mode_name, mode_reason
+from ..ardupilot_meta import MODE_REASONS, least_cell_voltage, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -258,10 +258,9 @@ class FirmwareVerdictsCheck(Check):
     def _battery_failsafe_overridden(self, log: FlightLog) -> list[Finding]:
         """The pilot or GCS took the mode back from a battery failsafe and kept flying."""
         modes = [
-            (float(ts), int(rsn), r.get("ModeNum", r.get("Mode")))
+            (float(ts), rsn, r.get("ModeNum", r.get("Mode")))
             for r in log.get("MODE")
-            if isinstance(ts := r.get("timestamp"), (int, float))
-            and isinstance(rsn := r.get("Rsn"), (int, float))
+            if isinstance(ts := r.get("timestamp"), (int, float)) and (rsn := log.mode_reason(r)) is not None
         ]
         armed = log.armed_intervals()
         for i, (t_fs, rsn, _) in enumerate(modes):
@@ -427,7 +426,7 @@ class FirmwareVerdictsCheck(Check):
     def _failsafe_modes(self, log: FlightLog) -> list[Finding]:
         by_reason: dict[int, list[tuple[float | None, str]]] = {}
         for rec in log.get("MODE"):
-            rsn = mode_reason(rec.get("Rsn"), log.meta.vehicle_kind, log.meta.firmware_version)
+            rsn = log.mode_reason(rec)
             if rsn not in FAILSAFE_REASONS:
                 continue
             num = rec.get("ModeNum", rec.get("Mode"))

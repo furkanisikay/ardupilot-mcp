@@ -719,7 +719,7 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
         + (
             f"Then {' and '.join(said)}. "
             if said
-            else "The flight did not answer it. "
+            else ("The flight did not answer it. " if holds else "")
             if inst == primary
             else f"The autopilot takes its height from barometer {primary + 1}, so the flight did not feel it. "
         )
@@ -759,14 +759,11 @@ def _rangefinder_zero_finding(log: FlightLog) -> Finding | None:
         number = inst + 1
         low = log.param_name(f"RNGFND{number}_MIN", f"RNGFND{number}_MIN_CM")  # renamed, in metres, in 4.7
         zero_low = log.params.get(low) == 0
+        use = log.param_name("WP_RFND_USE", "WPNAV_RFND_USE")  # renamed in 4.7
         tc, target = log.series("CTUN", "DAlt")
         inside = (tc >= run.start_s) & (tc <= run.end_s) & log.mode_mask(tc, RFND_TARGET_MODES)
         rose = float(target[inside].max() - target[inside][0]) if inside.any() else 0.0
-        used = (
-            log.meta.vehicle_kind == "copter"
-            and log.params.get("WPNAV_RFND_USE", 1.0) != 0
-            and rose >= RFND_CLIMB_M
-        )
+        used = log.meta.vehicle_kind == "copter" and log.params.get(use, 1.0) != 0 and rose >= RFND_CLIMB_M
         high = float(up[(t >= run.start_s) & (t <= run.end_s)].max())
         return make_finding(
             SensorsCheck.id,
@@ -791,7 +788,8 @@ def _rangefinder_zero_finding(log: FlightLog) -> Finding | None:
                 if zero_low
                 else "Check the sensor's view, its power and its settings"
             )
-            + f", and RNGFND{number}_MAX or RNGFND{number}_MAX_CM to what it reaches outdoors. Until then set WPNAV_RFND_USE to 0.",
+            + f", and RNGFND{number}_MAX or RNGFND{number}_MAX_CM to what it reaches outdoors."
+            + (f" Until then set {use} to 0." if log.meta.vehicle_kind in ("copter", "heli", "sub") else ""),
             time_start_s=run.start_s,
             time_end_s=run.end_s,
             message_types=["RFND", "BARO"] + (["CTUN"] if used else []),
@@ -878,7 +876,7 @@ def _failed_accel_finding(log: FlightLog, shift: Finding | None) -> Finding | No
     if not apart:
         return None
     _, a, b, run = min(apart, key=lambda x: x[0])
-    inside = (edges[:-1] >= run.start_s) & (edges[:-1] <= run.end_s)
+    inside = flying & (edges[:-1] >= run.start_s) & (edges[:-1] <= run.end_s)
     reading = {i: np.nanmedian(steps[i][:, inside], axis=1) for i in (a, b)}
     # Over seconds a flight averages 1 g, so the one further from it is wrong.
     bad = max((a, b), key=lambda i: abs(float(np.linalg.norm(reading[i])) - GRAVITY))
@@ -891,7 +889,7 @@ def _failed_accel_finding(log: FlightLog, shift: Finding | None) -> Finding | No
         Severity.INFO if core is None else Severity.WARN,
         f"Accelerometer of IMU{bad} failed",
         f"From t={run.start_s:.1f}s the accelerometer of IMU{bad} read {', '.join(f'{v:.0f}' for v in reading[bad])} m/s^2 on X, Y and Z "
-        f"for {run.duration_s + GYRO_STEP_S:.0f} s, while IMU{good} read {', '.join(f'{v:.0f}' for v in reading[good])} m/s^2. Both are fixed to one "
+        f"for {np.count_nonzero(inside) * GYRO_STEP_S:.0f} s in flight, while IMU{good} read {', '.join(f'{v:.0f}' for v in reading[good])} m/s^2. Both are fixed to one "
         "board, so they have to agree; the firmware refuses to arm from a difference of 0.75 m/s^2 on (ARMING_ACCTHRESH). "
         + (
             f"EKF core {core} integrates this sensor, so its speed, position and lean run away from the other sensors."

@@ -570,6 +570,16 @@ MODE_REASON_PILOT, MODE_REASON_GCS, MODE_REASON_AUX = 1, 2, 53
 # Plane numbered them differently until 4.0.4 took the shared list over. mode_reason_t, ArduPlane/defines.h:
 # https://github.com/ArduPilot/ardupilot/blob/ArduPlane-4.0.0/ArduPlane/defines.h
 _OLD_PLANE_REASONS = {9: 10, 10: 14, 11: 15, 12: 20, 13: 21, 14: 21, 15: 22, 16: 23, 17: 33, 18: 24}
+# Rover until 4.0 and Sub until 4.1 had lists of their own too:
+# https://github.com/ArduPilot/ardupilot/blob/Rover-3.5.2/APMrover2/defines.h
+# https://github.com/ArduPilot/ardupilot/blob/ArduSub-4.0.3/ArduSub/defines.h
+_OLD_ROVER_REASONS = {0: 26, 3: 25, 4: 8, 5: 19, 6: 41, 7: 10, 8: 6}
+_OLD_SUB_REASONS = {12: 27, 13: 29, 14: 28}
+_OLD_REASONS = {
+    "plane": ((4, 0, 4), _OLD_PLANE_REASONS),
+    "rover": ((4, 0, 0), _OLD_ROVER_REASONS),
+    "sub": ((4, 1, 0), _OLD_SUB_REASONS),
+}
 
 
 def mode_reason(rsn: object, vehicle_kind: str | None, firmware_version: str | None) -> int | None:
@@ -577,8 +587,9 @@ def mode_reason(rsn: object, vehicle_kind: str | None, firmware_version: str | N
     if not isinstance(rsn, (int, float)) or isinstance(rsn, bool) or not math.isfinite(rsn):
         return None
     v = re.search(r"V(\d+)\.(\d+)(?:\.(\d+))?", firmware_version or "")
-    if vehicle_kind == "plane" and v and tuple(int(x or 0) for x in v.groups()) < (4, 0, 4):
-        return _OLD_PLANE_REASONS.get(int(rsn), int(rsn))
+    shared_since, old = _OLD_REASONS.get(vehicle_kind or "", ((0, 0, 0), {}))
+    if v and tuple(int(x or 0) for x in v.groups()) < shared_since:
+        return old.get(int(rsn), int(rsn))
     return int(rsn)
 
 

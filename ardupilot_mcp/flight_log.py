@@ -555,6 +555,10 @@ class FlightLog:
             cls = self.meta.frame_class
         return (None if cls is None else int(cls)), (None if kind is None else int(kind))
 
+    def mode_reason(self, rec: Record) -> int | None:
+        """Why a MODE record's mode was set, as a number of ``MODE_REASONS``."""
+        return meta.mode_reason(rec.get("Rsn"), self.meta.vehicle_kind, self.meta.firmware_version)
+
     def param_name(self, *names: str) -> str:
         """Which of a renamed parameter's ``names`` (newest first) this log's firmware has; the newest if none."""
         return next((n for n in names if n in self.params), names[0])

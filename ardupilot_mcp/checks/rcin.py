@@ -368,7 +368,9 @@ def _plane_failsafe_findings(log: FlightLog) -> list[Finding]:
 
     limit = log.params.get("FS_LONG_TIMEOUT", FS_LONG_TIMEOUT_DEFAULT_S)
     # A plane whose failsafe changes no mode, as in Auto with FS_LONG_ACTN 0, just flies its mission without a pilot (145846_0).
-    taken = [float(r["timestamp"]) for r in log.get("MODE") if r.get("Rsn") == MODE_REASON_RADIO_FAILSAFE]
+    taken = [
+        float(r["timestamp"]) for r in log.get("MODE") if log.mode_reason(r) == MODE_REASON_RADIO_FAILSAFE
+    ]
     worst: tuple[float, float, bool] | None = None
     for i, (start, on) in enumerate(said):
         flying = log.flying_mask(np.array([start])) if on else None
@@ -470,7 +472,7 @@ def flew_on_after(log: FlightLog, end: float, reason: int = MODE_REASON_RADIO_FA
     # mode after the link returns until the pilot changes it (events.cpp failsafe_radio_off_event).
     stop = next((b for a, b in log.armed_intervals() if a <= end <= b), np.inf)
     modes = [r for r in log.get("MODE") if r.get("timestamp") is not None and float(r["timestamp"]) <= stop]
-    return not (modes and modes[-1].get("Rsn") == reason)
+    return not (modes and log.mode_reason(modes[-1]) == reason)
 
 
 def continued_auto(log: FlightLog, start_s: float, end_s: float) -> str:
@@ -648,6 +650,9 @@ def _protocol_changed(log: FlightLog) -> list[Finding]:
         for r in log.get("MSG")
         if isinstance(r.get("timestamp"), (int, float)) and (m := _DECODING.match(str(r.get("Message", ""))))
     ]
+    # "SBUS(1)" and "SBUS(2)": the number is the port (AP_HAL_ChibiOS/RCInput.cpp), another one is no other protocol.
+    names = [""] + [name.split("(")[0] for _, name in said]
+    said = [s for s, was, now in zip(said, names, names[1:], strict=False) if was != now]
     tr, cols = log.series_many("RCIN", list(_PRIMARY))
     ta, (dr, roll, dp, pitch) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
     lean = np.hypot(wrap_180(roll - dr), pitch - dp)
@@ -681,6 +686,8 @@ def _protocol_changed(log: FlightLog) -> list[Finding]:
                     else f" The roll and pitch error had passed {PROTOCOL_LEAN_DEG:.0f} deg before it, so it did not start the loss of control."
                     if already
                     else " The vehicle held its attitude after it."
+                    if after.any()
+                    else ""
                 ),
                 recommendation="Where the firmware has RC_PROTOCOLS, set it to the one protocol your receiver sends, so that the decoder cannot pick another, and check the "
                 "receiver's wiring, supply and antenna.",

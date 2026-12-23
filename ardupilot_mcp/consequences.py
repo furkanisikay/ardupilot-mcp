@@ -2111,7 +2111,7 @@ def link_loss_to_blind_flight(findings: list[Finding], log: FlightLog) -> list[F
     """
     if log.meta.vehicle_kind not in ("copter", "heli"):
         return findings
-    modes = sorted((float(r["timestamp"]), r.get("Rsn")) for r in log.get("MODE") if "timestamp" in r)
+    modes = sorted((float(r["timestamp"]), log.mode_reason(r)) for r in log.get("MODE") if "timestamp" in r)
     losses = [
         f
         for f in findings

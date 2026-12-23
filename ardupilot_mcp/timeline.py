@@ -31,7 +31,6 @@ from .ardupilot_meta import (
     err_subsystem_name,
     ev_name,
     mode_name,
-    mode_reason,
 )
 from .checks.attitude import (
     NOISE_TITLE,
@@ -355,7 +354,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             name = mode_name(int(num), log.meta.vehicle_kind)
         else:
             name = "?"
-        rsn = mode_reason(rec.get("Rsn"), log.meta.vehicle_kind, log.meta.firmware_version)
+        rsn = log.mode_reason(rec)
         reason = FAILSAFE_REASONS.get(rsn or 0)
         who = MODE_REASONS.get(rsn or 0)
         label = f"Mode -> {name}" + (f" (by {who})" if who else "")

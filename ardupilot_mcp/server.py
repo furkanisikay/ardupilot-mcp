@@ -338,7 +338,7 @@ def list_events(
                 name, raw = meta.mode_name(int(num), log.meta.vehicle_kind), {"Mode": int(num)}
             else:
                 continue
-            rsn = meta.mode_reason(r.get("Rsn"), log.meta.vehicle_kind, log.meta.firmware_version)
+            rsn = log.mode_reason(r)
             who = meta.MODE_REASONS.get(rsn or 0)
             name = f"Mode -> {name}" + (f" (by {who})" if who else "")
             events.append(EventRecord(time_s=_rec_time(r), kind="MODE", name=name, raw=raw))

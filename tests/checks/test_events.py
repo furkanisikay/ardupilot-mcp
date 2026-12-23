@@ -587,6 +587,11 @@ def test_the_mode_timeline_says_who_changed_the_mode():
     assert "In brackets" not in text((0, 5, 1), (20, 9, 1))
     # Plane numbered the reasons differently until 4.0.4: 9 was the fence there.
     assert "RTL (fence breach)" in text((0, 5, 1), (20, 11, 9), kind="plane", version="ArduPlane V4.0.0")
+    # So did Rover until 4.0 and Sub until 4.1.
+    old_rover = {"kind": "rover", "version": "ArduRover V3.5.2"}
+    assert "HOLD (mission end)" in text((0, 0, 1), (20, 4, 4), **old_rover)
+    assert "HOLD (battery failsafe)" in text((0, 0, 1), (20, 4, 4), kind="rover", version="ArduRover V4.0.0")
+    assert "SURFACE (leak failsafe)" in text((0, 0, 1), (20, 9, 13), kind="sub", version="ArduSub V4.0.3")
 
 
 @pytest.mark.parametrize(
@@ -599,6 +604,9 @@ def test_the_mode_timeline_says_who_changed_the_mode():
         ("ArduCopter V3.6.12", "heli", 5, "Flight mode change failed", "LOITER"),  # or the rotor was too slow
         ("ArduCopter V4.5.7", "copter", 21, "Mode change to SMARTRTL failed: initialisation fai", "SMART_RTL"),
         ("ArduCopter V4.5.7", "copter", 5, "", "LOITER"),
+        ("ArduCopter V4.6.3", "copter", 27, "Mode change to AUTO RTL failed: No landing sequence found", "AUTO_RTL, No landing sequence found"),
+        ("ArduPlane V4.5.7", "plane", 22, "No such mode 22", "QAUTOTUNE, this firmware build does not have it"),
+        ("ArduCopter V4.0.7", "copter", 3, "Auto: Missing Takeoff Cmd", "AUTO, the mission does not start with a takeoff"),
     ],
 )  # fmt: skip
 def test_a_refused_mode_gives_the_firmwares_reason(version, kind, mode, message, expected):
@@ -609,6 +617,16 @@ def test_a_refused_mode_gives_the_firmwares_reason(version, kind, mode, message,
         MSG=[_at(20, Message=message), _at(40, Message="Mode change to RTL failed: need alt estimate")],
     )
     assert (f"Mode refused: {expected}", Severity.WARN) in _titles(log)
+
+
+def test_a_refused_mode_names_the_one_the_vehicle_went_to_instead():
+    # 143837_0: the battery failsafe asked for SMART_RTL and got LAND.
+    def said(land_at):
+        log = _flight([(0, 5, 1), (land_at, 9, 4)], ERR=[_at(20, Subsys=10, ECode=21)])
+        return next(f.explanation for f in EventsCheck().run(log) if f.title.startswith("Mode refused"))
+
+    assert "went to LAND instead" in said(20.001)
+    assert "stayed in the mode it was in" in said(25)
 
 
 def test_a_mode_refused_while_the_pilot_had_the_gps_off_says_so():
@@ -676,7 +694,8 @@ def test_flight_commands_name_the_switch_and_the_mavlink_command():
 def test_flight_commands_before_auxf_come_from_the_switch_channel():
     def said(option, high=(20.0, 25.0), rtl_at=20.1, **params):
         t = np.arange(0.0, 60.0, 0.1)
-        rcin = build_series(0.0, 10.0, C7=np.where((t >= high[0]) & (t < high[1]), 1900, 1100))
+        c3 = params.pop("C3", np.full(t.size, 1500))
+        rcin = build_series(0.0, 10.0, C7=np.where((t >= high[0]) & (t < high[1]), 1900, 1100), C3=c3)
         params = {"RC7_OPTION": float(option), **params}
         modes = [(1, 5, 1), (rtl_at, 6, 1)]
         return _commands(_flight(modes, version="ArduCopter V4.0.7", params=params, RCIN=rcin))
@@ -686,6 +705,10 @@ def test_flight_commands_before_auxf_come_from_the_switch_channel():
     assert said(9) == ""  # camera trigger
     assert said(4, rtl_at=40.0) == ""  # 58366_0: a fork that uses the number for something else
     assert said(4, high=(20.0, 20.1)) == ""  # shorter than the firmware's debounce
+    lost = {
+        "C3": np.where((np.arange(0.0, 60.0, 0.1) >= 19.9) & (np.arange(0.0, 60.0, 0.1) < 25.1), 900, 1500)
+    }
+    assert said(4, FS_THR_ENABLE=1.0, **lost) == ""  # 37984_0: without a link the firmware reads no switch
 
 
 def test_an_arming_by_force_is_a_note():

@@ -116,7 +116,7 @@ def sticks_act(log: FlightLog, times: np.ndarray) -> np.ndarray:
     link = (throttle >= low - dz) & (throttle <= high + dz)
     if log.params.get("THR_FAILSAFE", 1):
         link &= throttle >= log.params.get("THR_FS_VALUE", 950.0)
-    changes = sorted((float(r["timestamp"]), r.get("Rsn")) for r in log.get("MODE") if "timestamp" in r)
+    changes = sorted((float(r["timestamp"]), log.mode_reason(r)) for r in log.get("MODE") if "timestamp" in r)
     fenced = np.zeros(times.shape, dtype=bool)
     for k, (start, reason) in enumerate(changes):
         if reason == FENCE_BREACHED:

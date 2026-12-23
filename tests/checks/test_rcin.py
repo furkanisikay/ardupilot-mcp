@@ -510,7 +510,7 @@ def test_the_receiver_read_as_another_protocol_in_flight():
 
     from ardupilot_mcp.checks.rcin import PROTOCOL_TITLE
 
-    def found(at=30.0, rolls_at=31.0, signal=1500.0, name="SBUS"):
+    def found(at=30.0, rolls_at=31.0, signal=1500.0, name="SBUS", first=""):
         t = np.arange(0.0, 60.0, 0.1)
         zero, live = np.zeros(t.size), np.where(t < at, signal, 1500.0)
         log = make_flight_log(
@@ -520,7 +520,11 @@ def test_the_receiver_read_as_another_protocol_in_flight():
                 "ATT": build_series(
                     0.0, 10.0, DesRoll=zero, Roll=np.where(t < rolls_at, 0.0, 60.0), DesPitch=zero, Pitch=zero
                 ),
-                "MSG": [{"TimeUS": int(at * 1e6), "Message": f"RCInput: decoding {name}"}],
+                "MSG": [
+                    {"TimeUS": int(s * 1e6), "Message": f"RCInput: decoding {n}"}
+                    for s, n in ((2, first), (at, name))
+                    if n
+                ],
             }
         )
         return [(f.severity, f.explanation) for f in RCInputCheck().run(log) if f.title == PROTOCOL_TITLE]
@@ -532,4 +536,6 @@ def test_the_receiver_read_as_another_protocol_in_flight():
     ((severity, text),) = found(rolls_at=25.0, name="UNKNOWN")  # 30619_0: control was gone before it
     assert severity == Severity.INFO and "before it" in text and "no protocol it knows" in text
     assert found(at=5.0) == []  # on the ground
+    assert found(name="SBUS(2)", first="SBUS(1)") == []  # the same protocol on another port
+    assert len(found(name="SBUS(1)", first="CRSF(1)")) == 1
     assert found(signal=0.0) == []  # nothing was received before

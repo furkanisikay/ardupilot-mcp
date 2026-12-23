@@ -576,7 +576,9 @@ def test_a_rangefinder_that_calls_zero_a_good_distance_in_the_air():
     assert (
         f.severity == Severity.WARN and "(RNGFND1_MIN_CM is 0)" in f.title and "rose by 40 m" in f.explanation
     )
+    assert "WPNAV_RFND_USE to 0" in found(WPNAV_RFND_USE=1.0)[0].recommendation
     assert [f.severity for f in found(WPNAV_RFND_USE=0.0)] == [Severity.INFO]
+    assert [f.severity for f in found(WP_RFND_USE=0.0)] == [Severity.INFO]  # its name from 4.7 on
     assert [f.severity for f in found(target=lambda t: 6.0)] == [Severity.INFO]
     assert [f.severity for f in found(mode=5)] == [Severity.INFO]  # the pilot climbed in Loiter
     assert not found(status=2) and not found(dist=0.2) and not found(up=1.0)

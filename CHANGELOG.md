@@ -16,8 +16,8 @@ All notable changes to this project are documented here. The format is based on
 - Repeated ERR notes and startup messages that differ in a number only are one finding with its times (forum log 73859: 46 findings to 28).
 - The timeline says when the vehicle flew on for 30 s or more after the onset, and names the last anomaly before the impact.
 - **Who gave each command that changed the flight.** The mode timeline of `events`, `list_events` and `incident_timeline` name the source of
-  every mode change (MODE.Rsn): pilot, ground station or companion computer, auxiliary switch, mission, script or the failsafe. Plane up to 4.0.3
-  numbers these reasons differently and is read by its own list.
+  every mode change (MODE.Rsn): pilot, ground station or companion computer, auxiliary switch, mission, script or the failsafe. Plane up to 4.0.3,
+  Rover before 4.0 and Sub before 4.1 number these reasons differently and are read by their own lists.
 - `list_events`: the families `ARM` (who armed or disarmed, and whether by force), `MAVC` (MAVLink commands that change the flight, with their
   result) and `AUXF` (auxiliary switches that change the flight).
 - `events`: a note lists the **flight commands given in the air**: auxiliary switches (AUXF, on older firmware the channel RCn_OPTION or
