@@ -13,6 +13,7 @@ from __future__ import annotations
 from . import ardupilot_docs as docs
 from .checks.base import Check, get_checks
 from .consequences import (
+    add_thrust_loss_from_corner,
     downgrade_rc_loss_before_return_disarm,
     downgrade_rejections_after_loss_of_control,
     downgrade_vibration_from_thrust_loss,
@@ -106,6 +107,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # ESCs that cut out after an oscillating output had been heated by it.
     findings = note_oscillation_on_power_loss(findings)
     # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
+    findings = add_thrust_loss_from_corner(findings)
     findings = link_attitude_loss_to_thrust_loss(findings)
     # Vibration that starts with a motor's thrust loss is its effect.
     findings = downgrade_vibration_from_thrust_loss(findings)

@@ -406,6 +406,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- A motor whose corner fell while it was at full output is reported as a `thrust_loss` CRITICAL that explains the attitude
+  loss, not only inside the attitude finding.
 - A thrust loss, tail or yaw-servo failure is no longer explained away: a VTOL wreck lying armed is not a climb that
   cleared the warning, a yaw spin is not blamed on weight, a failed motor outranks a parameter, and helicopters and
   tricopters are not told that a lift motor stopped.

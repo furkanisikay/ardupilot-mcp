@@ -6,6 +6,7 @@ import math
 
 from ardupilot_mcp.checks.attitude import NOISE_TITLE, AttitudeTrackingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
+from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, make_flight_log
 
 
@@ -788,6 +789,14 @@ def test_copter_lean_after_a_corner_falls_at_full_output_names_the_motor():
     assert s["corner_motor"] == 1.0 and s["corner_start_s"] == 5.0 and s["corner_held_s"] == 0.6
     assert "motor 2 at minimum" in f[0].explanation
     assert f[0].recommendation.startswith("Inspect motor 1")
+    # The report leads with that motor, not with the attitude it lost.
+    top, attitude = diagnose(_corner_copter()).findings[:2]
+    assert (top.check_id, top.severity, top.title) == (
+        "thrust_loss",
+        Severity.CRITICAL,
+        "Thrust loss on motor 1",
+    )
+    assert attitude.check_id == "attitude" and attitude.explained_by == [top.title]
 
 
 def test_copter_corner_pattern_right_after_take_off_is_not_a_thrust_loss():
