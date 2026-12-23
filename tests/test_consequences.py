@@ -135,6 +135,12 @@ def test_rejections_during_a_wrong_gps_height_name_the_gps():
     during = ekf(253.0)
     link_rejections_to_gps_height([during, gps(Severity.WARN)])  # the GPS was not the height source
     assert during.explained_by == []
+    setting = make_finding("param_audit", Severity.INFO, "EKF height source is not the barometer", "x")
+    link_rejections_to_gps_height([ekf(200.0), gps(Severity.CRITICAL), setting])
+    assert setting.severity == Severity.INFO  # no rejection to explain
+    link_rejections_to_gps_height([during, gps(Severity.CRITICAL), setting])  # 141345_0
+    assert during.explained_by == ["GPS altitude ran away from the barometer", setting.title]
+    assert setting.severity == Severity.WARN
 
 
 def test_rejections_during_critical_vibration_name_it():

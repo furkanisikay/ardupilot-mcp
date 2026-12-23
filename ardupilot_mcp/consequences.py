@@ -40,6 +40,7 @@ from .checks.motors import SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE, ZERO_CLIMB_
 from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
     DEAD_INTEGRATOR_TITLE,
+    HEIGHT_SOURCE_TITLE,
     LOW_MAH_TITLE,
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
@@ -402,7 +403,8 @@ def link_velocity_rejections_to_late_vz(findings: list[Finding]) -> list[Finding
 
 
 def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
-    """EKF CRITICALs that begin while the GPS the EKF takes its height from gives a wrong one name it."""
+    """EKF CRITICALs that begin while the GPS the EKF takes its height from gives a wrong one name it and that setting."""
+    setting = next((f for f in findings if f.title == HEIGHT_SOURCE_TITLE), None)
     for gps in findings:
         if ALT_RUNAWAY_TITLE not in gps.title or gps.severity != Severity.CRITICAL:
             continue
@@ -418,6 +420,13 @@ def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
                 continue
             if g0 <= t <= g1 and gps.title not in f.explained_by:  # type: ignore[operator]
                 f.explained_by.append(gps.title)
+                if setting is not None:
+                    f.explained_by.append(setting.title)
+                    if setting.severity == Severity.INFO:
+                        setting.severity = Severity.WARN
+                        setting.explanation += (
+                            " In this flight the GPS altitude was wrong, and the EKF followed it."
+                        )
                 f.explanation += (
                     " It began while the GPS, the EKF's height source, was giving a wrong solution (see the GPS "
                     "altitude finding): the EKF was rejecting that receiver, so fix the GPS or the height source first."

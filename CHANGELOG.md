@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format is based on
 - `events`: **a disarm in flight is found without the ARM message** (Copter up to 4.0) when it dropped a craft that was under control. A
   disarm soon after a battery failsafe names the failsafe and a BATT_LOW_MAH set as the charge used (forum log 120807).
 - An attitude loss while the throttle input is cut off names the cut (forum log 141437).
+- An EKF rejection while the GPS altitude is wrong also names GPS as the EKF's height source, which is then a warning (forum log 141345).
 - `thrust_loss`: **a motor at its maximum that never turns the craft back is named**, also when the other motors run near full output or
   the opposite one is not the lowest (forum logs 129529, 132001, 132570, 133605, 29310). While the battery is below its critical
   voltage it is a warning that names the battery (140954). Benchmark, with the two `esc` rules below: the labelled cause is

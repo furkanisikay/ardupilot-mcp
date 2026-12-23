@@ -36,6 +36,7 @@ ANGLE_P_MIN = 3.0
 # Design choice: BATT_LOW_MAH is the charge LEFT when the failsafe fires; at half the pack or more it was meant as the
 # charge used. 120807_0 (1000 of 1300 mAh) is the only one of 278 forum logs from 0.4 up.
 LOW_MAH_SHARE = 0.5
+HEIGHT_SOURCE_TITLE = "EKF height source is not the barometer"
 LOW_MAH_TITLE = "Low-battery failsafe fires with most of the pack left"
 RATE_P_HIGH = 0.5  # above the usual valid range -> unusually high
 _MULTIROTOR = {"copter", "heli", None}
@@ -382,7 +383,7 @@ class ParamAuditCheck(Check):
             make_finding(
                 self.id,
                 Severity.INFO,
-                "EKF height source is not the barometer",
+                HEIGHT_SOURCE_TITLE,
                 msg,
                 recommendation="Unless the vehicle needs it, use the barometer (EK3_SRC1_POSZ=1), the default.",
                 samples={"ek3_src1_posz": float(src)},
