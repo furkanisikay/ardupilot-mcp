@@ -35,6 +35,7 @@ from .checks.param_audit import (
     UNTUNED_TITLE,
     WEAK_PITCH_TITLE,
 )
+from .checks.vibration import SECONDARY_NOTE
 from .model import Finding, Severity
 
 # Design choice: an EKF rejection up to this long after a loss of control ends still
@@ -246,6 +247,40 @@ def link_rejections_to_vibration(findings: list[Finding]) -> list[Finding]:
                     "accelerometers, so shaken ones make its prediction disagree with the GPS and the barometer. "
                     "Fix the vibration first."
                 )
+    return findings
+
+
+def link_rejections_to_vibration_trigger(findings: list[Finding]) -> list[Finding]:
+    """EKF CRITICALs on a lane the firmware's vibration test caught shaking name the vibration, now CRITICAL.
+
+    ``vibration_trigger_s`` (ekf check) is set only when the vibration came first and the vehicle flew on, so
+    neither a crash nor a loss of control reads as the cause.
+    """
+    for f in findings:
+        t = f.evidence.samples.get("vibration_trigger_s")
+        shakes = [
+            v
+            for v in findings
+            if v.check_id == "vibration" and v.evidence.samples.get("imu") == f.evidence.samples.get("imu")
+        ]
+        if f.check_id != "ekf" or f.severity != Severity.CRITICAL or t is None or not shakes:
+            continue
+        # The firmware's test is vertical, so among equals the vertical axis is named.
+        cause = max(shakes, key=lambda v: (v.severity.rank, "VibeZ" in v.title))
+        if cause.severity != Severity.CRITICAL:
+            cause.severity = Severity.CRITICAL
+            cause.explanation = cause.explanation.replace(SECONDARY_NOTE, "") + (
+                f" The EKF lane flying the vehicle used this IMU. At t={t:.1f}s, with the vibration already high, its "
+                "height and climb rate had run away from the sensors that correct them for over 1 s, the test on which the "
+                "firmware switches on vibration compensation, so this vibration did corrupt the navigation."
+            )
+        if cause.title not in f.explained_by:
+            f.explained_by.append(cause.title)
+            f.explanation += (
+                f" In this flight the firmware switched on vibration compensation (t={t:.1f}s) with high vibration already "
+                f"measured on this lane's IMU ({cause.title.lower()}): the EKF integrates the accelerometers, so shaken "
+                "ones make its prediction disagree with the GPS and the barometer. Fix the vibration first."
+            )
     return findings
 
 

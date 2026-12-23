@@ -38,6 +38,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .util import intervals_above, longest_run_above, make_finding
+from .vibration import lane_imu, vibration_triggers
 
 # Variance test ratios are normalised: 1.0 is the rejection boundary, so a peak
 # above it means the EKF actually distrusted/rejected that sensor's data.
@@ -100,6 +101,7 @@ class EKFCheck(Check):
 
         cores = log.instances(mtype)
         findings: list[Finding] = []
+        shaken = vibration_triggers(log) if mtype == PREFERRED_MSG else []
         for core in cores:
             # High-rate table: stay in numpy (record-aligned, NaN where a field is missing).
             times, cols = log.aligned(mtype, ["PI", *(f for f, _ in SENSOR_FIELDS)], core)
@@ -123,6 +125,8 @@ class EKFCheck(Check):
                 if len(cores) > 1:
                     f.title += f" (core {core})"
                     f.evidence.samples["ekf_core"] = core
+                if field != "SM" and f.severity == Severity.CRITICAL:
+                    _note_vibration_trigger(log, f, core, shaken)
                 findings.append(f)
         findings.extend(self._lane_switch(log, mtype))
         findings.extend(self._spin_up_height_drift(log, mtype))
@@ -296,6 +300,17 @@ class EKFCheck(Check):
                 )
             ]
         return []
+
+
+def _note_vibration_trigger(
+    log: FlightLog, f: Finding, core: int, shaken: list[tuple[float, float, int]]
+) -> None:
+    """Record the first vibration trigger on this lane's IMU in a flight the rejection was in (consequences.py)."""
+    t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
+    for t, end, imu in shaken:
+        if imu == lane_imu(log, core) and t0 is not None and t1 is not None and t0 <= end and t <= t1:
+            f.evidence.samples.update({"vibration_trigger_s": round(t, 1), "imu": imu})
+            return
 
 
 # Copter's and Plane's EKF check count the compass only alongside velocity or position: the

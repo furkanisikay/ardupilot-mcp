@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- **Vibration behind EKF rejections leads the report.** When the firmware switched on vibration
+  compensation in normal flight with the vibration already high on the IMU of the EKF lane in use, that
+  vibration is CRITICAL and the lane's velocity, position and height rejections name it (forum logs
+  94668 and 141295). The vibration measured before such a trigger is now read from that lane's IMU, not
+  always from the primary one.
 - `motors`: **a copter that its own correction tips over at takeoff** (CRITICAL): a motor on the wrong
   output, a motor or propeller turning the wrong way, or a wrong AHRS_ORIENTATION. The craft leans
   away faster the harder the roll or pitch controller pushes back, in a log where it never flew.

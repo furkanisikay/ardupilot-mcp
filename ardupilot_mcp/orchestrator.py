@@ -29,6 +29,7 @@ from .consequences import (
     link_rejections_to_earlier_compass,
     link_rejections_to_gps_height,
     link_rejections_to_vibration,
+    link_rejections_to_vibration_trigger,
     link_thrust_loss_to_underpowered,
     link_velocity_rejections_to_late_vz,
     note_oscillation_on_power_loss,
@@ -95,6 +96,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_velocity_rejections_to_late_vz(findings)
     # EKF rejections that begin during critical vibration name it.
     findings = link_rejections_to_vibration(findings)
+    # So do those on a lane whose vibration set off the firmware's vibration compensation in normal flight.
+    findings = link_rejections_to_vibration_trigger(findings)
     # The EKF rejects a compass that motor current moves.
     findings = link_compass_rejection_to_interference(findings)
     # A velocity/position rejection inside an earlier compass rejection on the same core names it.

@@ -270,12 +270,15 @@ def primary_imu(log: FlightLog, imus: list[int]) -> int:
     return min(imus) if imus else 0
 
 
+SECONDARY_NOTE = " (Secondary IMU: reported one level lower; the primary IMU decides severity.)"
+
+
 def demote(f: Finding) -> bool:
     """Lower a secondary IMU's finding one severity level; False if it drops below INFO."""
     if f.severity == Severity.INFO:
         return False
     f.severity = Severity.WARN if f.severity == Severity.CRITICAL else Severity.INFO
-    f.explanation += " (Secondary IMU: reported one level lower; the primary IMU decides severity.)"
+    f.explanation += SECONDARY_NOTE
     return True
 
 
@@ -285,12 +288,36 @@ TRIGGER_LOOKBACK_S = 3.0
 NOT_VIBRATION = "vibration did not trigger it"
 
 
+# Design choice: high vibration caused such a trigger, rather than the crash or fall that shook the airframe,
+# when it was already high in the window before that one too and the vehicle flew on for this long.
+TRIGGER_FLEW_ON_S = 10.0
+
+
+def lane_imu(log: FlightLog, core: int) -> int:
+    """The IMU an EKF3 lane integrates: lanes take the set bits of EK3_IMU_MASK in order.
+
+    Source: NavEKF3::InitialiseFilter, coreImuIndex (Copter-4.6.3 libraries/AP_NavEKF3/AP_NavEKF3.cpp).
+    """
+    mask = int(log.params.get("EK3_IMU_MASK", 0) or 0)
+    imus = [i for i in range(8) if mask >> i & 1]
+    return imus[core] if core < len(imus) else core
+
+
+def _flying_imu(log: FlightLog, imus: list[int], t: float) -> int:
+    """The IMU of the EKF lane that flew the vehicle at ``t`` (XKF4.PI), else the primary IMU."""
+    times, lane = log.series("XKF4", "PI") if log.has("XKF4") else (np.array([]), np.array([]))
+    i = int(np.searchsorted(times, t)) - 1
+    if i >= 0 and np.isfinite(lane[i]) and (imu := lane_imu(log, int(lane[i]))) in imus:
+        return imu
+    return primary_imu(log, imus)
+
+
 def vibration_before(log: FlightLog, t: float) -> tuple[float, float, int] | None:
-    """(peak VibeZ, peak VibeX/Y, accelerometer clips) on the primary IMU over the window before ``t``."""
+    """(peak VibeZ, peak VibeX/Y, clips) over the window before ``t``, on the IMU flying the vehicle."""
     if not log.has("VIBE"):
         return None
     imus = log.instances("VIBE")
-    imu = primary_imu(log, imus) if imus else None
+    imu = _flying_imu(log, imus, t) if imus else None
     clip_field = "Clip" if "Clip" in log.fields("VIBE") else "Clip0"
     times, (vx, vy, vz, clip) = log.series_many("VIBE", ["VibeX", "VibeY", "VibeZ", clip_field], imu)
     win = (times >= t - TRIGGER_LOOKBACK_S) & (times <= t + 0.5)
@@ -300,6 +327,33 @@ def vibration_before(log: FlightLog, t: float) -> tuple[float, float, int] | Non
     xy_peak = float(np.nanmax(np.concatenate([vx[win], vy[win]])))
     clips = clip[win][np.isfinite(clip[win])]
     return z_peak, xy_peak, int(clips.max() - clips.min()) if clips.size else 0
+
+
+def vibration_triggers(log: FlightLog) -> list[tuple[float, float, int]]:
+    """(time, end of that flight, IMU) of each vibration-compensation trigger that vibration caused.
+
+    The firmware's test (ekf_check.cpp check_vibration) is that the EKF's vertical velocity and height both
+    read above their sensors with the velocity variance over 1 for 1 s, on the lane flying the vehicle. It
+    counts here when that lane's IMU shook above WARN_MS2 or clipped in both TRIGGER_LOOKBACK_S windows
+    before it, and the vehicle flew on for TRIGGER_FLEW_ON_S.
+    """
+    out: list[tuple[float, float, int]] = []
+    imus = log.instances("VIBE")
+    if not imus or "Clip" not in log.fields("VIBE"):
+        return out
+    for rec in log.get("MSG"):
+        t = float(rec["timestamp"])
+        end = next((b for a, b in log.armed_intervals() if a <= t <= b - TRIGGER_FLEW_ON_S), None)
+        if end is None or not str(rec.get("Message", "")).startswith("Vibration compensation ON"):
+            continue
+        imu = _flying_imu(log, imus, t)
+        times, (vx, vy, vz, clip) = log.series_many("VIBE", ["VibeX", "VibeY", "VibeZ", "Clip"], imu)
+        high = np.fmax(np.fmax(vx, vy), vz) > WARN_MS2
+        high[1:] |= np.diff(clip) > 0
+        bad = times[high]
+        if all(np.any((bad > e - TRIGGER_LOOKBACK_S) & (bad <= e)) for e in (t, t - TRIGGER_LOOKBACK_S)):
+            out.append((t, end, imu))
+    return out
 
 
 def trigger_note(log: FlightLog, t: float | None) -> str:

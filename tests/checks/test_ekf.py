@@ -6,7 +6,8 @@ import numpy as np
 
 from ardupilot_mcp.checks.ekf import EKFCheck
 from ardupilot_mcp.model import CheckStatus, Severity
-from tests.helpers import build_series, make_flight_log
+from ardupilot_mcp.orchestrator import diagnose
+from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
 def _xkf4(records):
@@ -217,3 +218,41 @@ def test_a_small_corrected_or_unrelated_spin_up_shift_is_not_reported():
     assert EKFCheck().run(_spin_up(-0.13, 0.05)) == []
     assert EKFCheck().run(_spin_up(-0.13, -0.4)) == []  # the EKF moved against the shift
     assert EKFCheck().run(_spin_up(-0.13, 0.4, velz=3.0)) == []  # GPS vertical velocity corrects it
+
+
+def _shaken(vibz, end=60.0, imu_mask=3.0):
+    """Lane 1 (IMU1) flies and rejects velocity at 20-23 s; vibration compensation goes on at 21.5 s."""
+    n = int(end * 10)
+    t = np.arange(n) / 10.0
+    rec = {"SP": [0.1] * n, "SH": [0.1] * n, "SM": [0.1] * n, "PI": [1] * n}
+    sv = np.where((t >= 20) & (t < 23), 2.0, 0.1)
+    vibe = {
+        i: build_series(0.0, 10.0, VibeX=[5.0] * n, VibeY=[5.0] * n, VibeZ=z, Clip=[0] * n)
+        for i, z in ((0, [5.0] * n), (1, vibz(t)))
+    }
+    ekf = {0: build_series(0.0, 10.0, SV=[0.1] * n, **rec), 1: build_series(0.0, 10.0, SV=sv, **rec)}
+    msgs = {
+        "XKF4": interleave_instances("C", ekf),
+        "VIBE": interleave_instances("IMU", vibe),
+        "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": int(end * 1e6), "Id": 11}],
+        "MSG": [{"TimeUS": 21_500_000, "Message": "Vibration compensation ON"}],
+    }
+    return make_flight_log(msgs, params={"EK3_IMU_MASK": imu_mask}, vehicle_kind="copter")
+
+
+def test_a_rejection_on_a_shaken_lane_names_the_vibration_and_the_vibration_leads():
+    # Forum logs 94668_0 and 141295_0: vibration compensation in normal flight, the EKF's reaction led.
+    findings = diagnose(_shaken(lambda t: np.where(t > 10, 45.0, 5.0))).findings
+    assert findings[0].check_id == "vibration" and findings[0].severity == Severity.CRITICAL
+    ekf = next(f for f in findings if f.title.startswith("EKF velocity variance"))
+    assert ekf.explained_by == [findings[0].title]
+
+
+def test_vibration_that_came_with_the_fall_or_the_event_is_not_named():
+    for log in (
+        _shaken(lambda t: np.where(t > 20, 45.0, 5.0)),  # rose with the rejection
+        _shaken(lambda t: np.where(t > 10, 45.0, 5.0), end=26.0),  # the flight ended right after
+        _shaken(lambda t: np.where(t > 10, 45.0, 5.0), imu_mask=1.0 + 4.0),  # lane 1 uses IMU2
+    ):
+        ekf = [f for f in diagnose(log).findings if f.title.startswith("EKF velocity variance")]
+        assert ekf and all(not f.explained_by for f in ekf)
