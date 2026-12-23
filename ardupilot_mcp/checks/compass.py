@@ -95,7 +95,7 @@ class CompassCheck(Check):
                     f.severity = Severity.WARN
                     in_use = ", ".join(str(i + 1) for i in sorted(used))
                     f.explanation += (
-                        f" The EKF never used this compass in this log: it selected only compass {in_use} (XKFS.MI, MSG). "
+                        f" The EKF never used this compass in this log: it selected only compass {in_use} (MI in XKFS, XKF2 or NKF2, MSG). "
                         "It is a backup that would corrupt the heading if the EKF switched to it."
                     )
                 findings.append(f)
@@ -255,11 +255,12 @@ class CompassCheck(Check):
 def _motor_load(log: FlightLog) -> tuple[str, str, np.ndarray, np.ndarray] | None:
     """(source, unit, times, level): the battery current that varied most, else the throttle output."""
     best = None
-    insts: list[int | None] = [*log.instances("BAT")]
+    src = "BAT" if log.has("BAT") else "CURR"  # CURR up to Copter 3.5
+    insts: list[int | None] = [*log.instances(src)]
     for inst in insts or [None]:
-        t, amps = log.series("BAT", "Curr", inst)
+        t, amps = log.series(src, "Curr", inst)
         if t.size > 1 and np.ptp(amps) >= max(MIN_CURRENT_SPAN_A, np.ptp(best[3]) if best else 0.0):
-            best = ("BAT.Curr", "A", t, amps)
+            best = (f"{src}.Curr", "A", t, amps)
     if best is not None:
         return best
     for source, t, share in throttle_shares(log):
@@ -279,7 +280,10 @@ def _turn_back(v: np.ndarray, angle: np.ndarray) -> np.ndarray:
 
 def _ekf_compasses(log: FlightLog) -> set[int]:
     """Compass instances (0-based) the EKF selected in flight or announced it fused; empty when unknown."""
-    times, selected = log.series("XKFS", "MI")
+    # XKFS since Copter 4.1; before, and in EKF2, MI is a field of the EKF's second record (LogStructure.h, Copter-4.0.7).
+    ekf3 = ("XKFS", "XKF2")
+    sources = ("NKF2", *ekf3) if log.params.get("AHRS_EKF_TYPE") == 2 else (*ekf3, "NKF2")
+    times, selected = log.series(next((s for s in sources if "MI" in log.fields(s)), "XKFS"), "MI")
     flying = log.flying_mask(times)
     used = {int(i) for i in np.unique(selected if flying is None else selected[flying])}
     for rec in log.get("MSG"):

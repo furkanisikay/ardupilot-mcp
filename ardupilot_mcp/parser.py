@@ -181,6 +181,16 @@ _EKF_RATIOS = {(m, f) for m in ("XKF4", "NKF4") for f in ("SV", "SP", "SH", "SM"
 # Copter's climb rates, and a QuadPlane's before 4.0, are an int16 ("h") in cm/s with a multiplier only the unit table
 # knows. Later Copter 4.7 builds log a float in m/s (ArduCopter/Log.cpp), later planes a scaled "c".
 _CLIMB_RATES = {(m, f) for m in ("CTUN", "QTUN") for f in ("CRt", "DCRt")}
+# Before 4.1 the horizontal position controller was one record in the X (north) and Y (east) axes: NTUN of Copter 3.5
+# and older, in cm (ArduCopter/Log.cpp, Copter-3.5.7), then PSC, in cm up to 3.6 and in m in 4.0 (AC_PosControl.cpp,
+# Copter-3.6.12 and 4.0.7). Only PSC's FMTU multipliers tell its two scales apart. The desired velocity and acceleration
+# (DV, DA) were not logged. {later field without its axis: old field without its axis}
+_OLD_POSITION = {
+    "NTUN": {"TP": "DPos", "P": "Pos", "TV": "DVel", "V": "Vel", "TA": "DAcc"},
+    "PSC": {"TP": "TP", "P": "P", "TV": "TV", "V": "V", "TA": "TA", "A": "A"},
+}
+# FMTU MultIds (log_Multipliers, AP_Logger/LogStructure.h and DataFlash/LogStructure.h of the tags above).
+_MULTIPLIERS = {"0": 1.0, "B": 0.01}
 # Bound the temporary (rows x bytes) gather index to ~32 MB per chunk.
 _GATHER_BYTES = 4_000_000
 
@@ -242,6 +252,7 @@ def _decode_columns(reader) -> tuple[dict[str, dict[str, np.ndarray]], int]:
                 v = v.copy()  # detach from the gather buffer
             cols[col] = v
         out[fmt.name] = cols
+    _split_old_position(reader, out)
     _gps_boot_clock(out)
     _stamp_untimed(out, positions)
     return out, cut
@@ -490,6 +501,45 @@ def _read_records(reader) -> tuple[dict[str, list[dict]], LogIntegrity, str | No
         messages.setdefault(mtype, []).append(d)
         parsed += 1
     return messages, integrity, detail
+
+
+def _split_old_position(reader, out: dict[str, dict[str, np.ndarray]]) -> None:
+    """Add PSCN and PSCE (metres) from the one position controller record of a log from before 4.1."""
+    for name, fields in _OLD_POSITION.items():
+        cols = out.get(name)
+        # Plane and Rover have an NTUN of their own, without these fields.
+        if (
+            cols is None
+            or "PSCN" in out
+            or not {f"{old}{ax}" for old in fields.values() for ax in "XY"} <= set(cols)
+        ):
+            continue
+        scale = 0.01 if name == "NTUN" else _declared_multiplier(reader, name)
+        if scale is None:
+            continue  # metres or centimetres is unknown
+        clock = {k: v for k, v in cols.items() if k in ("TimeUS", "TimeMS")}
+        for ax, later in (("X", "N"), ("Y", "E")):
+            out[f"PSC{later}"] = clock | {
+                f"{new}{later}": cols[f"{old}{ax}"].astype(np.float64) * scale for new, old in fields.items()
+            }
+
+
+def _declared_multiplier(reader, name: str) -> float | None:
+    """The multiplier FMTU gives the second field of message ``name``, None when the log does not say.
+
+    Read from the record: pymavlink's own units stay empty when a log's UNIT records come after FMTU (Copter 3.6).
+    """
+    ids = {f.name: (tid, f) for tid, f in reader.formats.items()}
+    if "FMTU" not in ids or name not in ids:
+        return None
+    tid, fmt = ids["FMTU"]
+    offs = np.asarray(reader.offsets[tid], dtype=np.int64)
+    if not offs.size:
+        return None
+    units = _columns_via_pymavlink(reader, fmt, offs[offs + fmt.len <= len(reader.data_map)])
+    of_type = zip(units.get("FmtType", ()), units.get("MultIds", ()), strict=False)
+    mults = [str(m) for k, m in of_type if k == ids[name][0]]
+    return _MULTIPLIERS.get(mults[-1][1:2]) if mults else None
 
 
 def _extract_instance_fields(reader) -> dict[str, str]:

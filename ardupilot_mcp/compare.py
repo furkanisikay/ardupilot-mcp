@@ -64,7 +64,7 @@ def _metrics(log: FlightLog) -> dict[str, float | None]:
         "max_VibeX": _primary_max(log, "VIBE", "VibeX"),
         "max_VibeY": _primary_max(log, "VIBE", "VibeY"),
         "max_VibeZ": _primary_max(log, "VIBE", "VibeZ"),
-        "min_battery_v_armed": _armed_min(log, "BAT", "Volt"),
+        "min_battery_v_armed": _armed_min(log, "BAT" if log.has("BAT") else "CURR", "Volt"),
         "min_board_vcc_armed": _armed_min(log, "POWR", "Vcc"),
     }
 

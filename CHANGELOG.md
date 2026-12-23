@@ -37,7 +37,6 @@ All notable changes to this project are documented here. The format is based on
 - `calibration` (Plane): a nose that rises against full down elevator is now found on planes without lift motors too (forum log 89643), and a
   roll against the ailerons also when the speed scaler leaves them only a part of their travel (forum log 122950).
 - `attitude`: an oscillating rate loop is also found in a flight of less than 30 s (forum log 95644).
-- Logs from Plane 4.0 and older: the airspeed estimate (`CTUN.Aspd`) is read as `CTUN.As`, so the airspeed checks no longer pass them by.
 - `attitude` (heli): **roll and pitch that follow their targets 0.15 s or more late** are a warning, with the gains and the order in which
   ArduPilot's helicopter guide tunes them (forum logs 138486, 135104). Helicopter findings link to that guide, not to the multirotor pages.
 - `attitude` (Copter): **a rate output that oscillates on a light copter is found**: the jump also counts from 30% of the hover throttle on,
@@ -613,6 +612,14 @@ All notable changes to this project are documented here. The format is based on
   GCS, a failsafe, ...). An autopilot-initiated one (a failsafe or termination) is a WARN; a
   commanded one is INFO, since it is most often the pilot's emergency stop after control was
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
+- `circling` runs on logs from before 4.1: the position controller's older records (NTUN of Copter 3.5 and older, PSC of 3.6 and 4.0) are
+  read as PSCN and PSCE, in metres. It could not run on any of them before.
+- Plane 4.0 and older: the throttle and airspeed fields of that time (CTUN.ThrOut and Aspd, QTUN.ThrOut) are known to every check, so that
+  flying above ARSPD_FBW_MAX is found there too (forum logs 42576, 70227, 73058).
+- Copter 3.2 and 3DR Solo logs: battery voltage and current are read in volts and amperes, not in hundredths. The battery checks skipped
+  such logs, and one reported 96 A on a disarmed craft that drew 1 A (forum log 37003).
+- `compass`: a compass the EKF never used is known as a backup on 4.0 and older too, and the motor current is also read from the CURR record
+  of Copter 3.5 and Plane 3.8.
 
 ### Fixed
 - `motors` (QuadPlane): a lift motor at its maximum on an aircraft that already lies on its back or side is no longer named as the overloaded

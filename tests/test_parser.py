@@ -334,3 +334,44 @@ def test_copter_climb_rates_are_read_in_metres_per_second(tmp_path, monkeypatch)
         p = str(tmp_path / f"{code}.bin")
         build_bin(p, [("CTUN", {"TimeUS": i * 100_000, "CRt": value}) for i in range(20)])
         assert parse_bin(p).get("CTUN")[0]["CRt"] == pytest.approx(-1.5)
+
+
+_OLD_AXES = [f"{k}{ax}" for k in ("TP", "P", "TV", "V", "TA", "A") for ax in "XY"]
+
+
+@pytest.mark.parametrize(
+    ("mults", "metres"), [("FBBBBBBBBBBBB", 1.5), ("F000000000000", 150.0), (None, None)]
+)
+def test_psc_before_4_1_becomes_pscn_and_psce_in_metres(tmp_path, monkeypatch, mults, metres):
+    # Copter 3.6 wrote centimetres, 4.0 metres, under the same names: only FMTU tells. Without it nothing is guessed.
+    from tests import synth_bin
+
+    monkeypatch.setitem(synth_bin.FORMATS, "PSC", (210, "Q" + "f" * 12, ["TimeUS", *_OLD_AXES]))
+    monkeypatch.setitem(synth_bin.FORMATS, "FMTU", (211, "QBNN", ["TimeUS", "FmtType", "UnitIds", "MultIds"]))
+    row = dict.fromkeys(_OLD_AXES, 0.0) | {"PX": 150.0, "TPY": -150.0}
+    msgs = [("PSC", {"TimeUS": i * 100_000, **row}) for i in range(20)]
+    if mults:
+        msgs.insert(0, ("FMTU", {"TimeUS": 0, "FmtType": 210, "UnitIds": "smmmmnnnnoooo", "MultIds": mults}))
+    p = str(tmp_path / "psc.bin")
+    build_bin(p, msgs)
+    log = parse_bin(p)
+    if metres is None:
+        assert not log.has("PSCN")
+        return
+    assert log.series("PSCN", "PN")[1][0] == pytest.approx(metres)
+    assert log.series("PSCE", "TPE")[1][0] == pytest.approx(-metres)
+    assert "DAN" not in log.fields("PSCN")
+
+
+def test_copter_ntun_becomes_pscn_and_psce_but_planes_does_not(tmp_path, monkeypatch):
+    from tests import synth_bin
+
+    axes = [f"{k}{ax}" for k in ("DPos", "Pos", "DVel", "Vel", "DAcc") for ax in "XY"]
+    for name, cols, has in (("copter", axes, True), ("plane", ["WpDist", "TargBrg", "XT"], False)):
+        monkeypatch.setitem(synth_bin.FORMATS, "NTUN", (212, "Q" + "f" * len(cols), ["TimeUS", *cols]))
+        p = str(tmp_path / f"{name}.bin")
+        build_bin(p, [("NTUN", {"TimeUS": i * 100_000, **dict.fromkeys(cols, 250.0)}) for i in range(20)])
+        log = parse_bin(p)
+        assert log.has("PSCN") is has
+        if has:
+            assert log.series("PSCN", "TPN")[1][0] == log.series("PSCE", "VE")[1][0] == pytest.approx(2.5)

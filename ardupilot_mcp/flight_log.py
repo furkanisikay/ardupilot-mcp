@@ -98,8 +98,11 @@ CENTIDEGREE_RATIO = 10.0
 #: ArduCopter/Log.pde of ArduCopter-3.2.1 and Copter-3.3). Its RATE outputs are not shares either: roll and pitch reach
 #: +/-5000 and yaw +/-4500 (AC_ATTITUDE_RATE_RP/YAW_CONTROLLER_OUT_MAX, AC_AttitudeControl.h), the throttle 1000.
 OLD_OUTPUT_FIELD = re.compile(r"Ch(?:an)?(\d+)")
-#: Plane's CTUN.As was called Aspd up to 4.0 (ArduPlane/Log.cpp).
 OLD_CTUN_THROTTLE = {"ThrIn": "ThI", "ThrOut": "ThO"}
+#: Plane wrote CTUN with these names up to 4.0 and QTUN up to 3.9 (ArduPlane/Log.cpp of ArduPlane-3.8.5, 3.9.11 and
+#: ArduPlane 4.0 logs); units and scale are the later ones, percent in CTUN and 0-1 in QTUN.
+OLD_PLANE_CTUN = {"ThrOut": "ThO", "ThrDem": "ThD", "Aspd": "As"}
+OLD_PLANE_QTUN = {"ThrOut": "ThO", "AngBst": "ABst", "BarAlt": "BAlt"}
 OLD_RATE_FULL = {"ROut": 5000.0, "POut": 5000.0, "YOut": 4500.0, "AOut": 1000.0}
 #: A share of full output passes 1 by a little when its terms add up; design choice, far from both scales.
 OLD_RATE_MIN, OLD_RATE_RECORDS = 10.0, 5
@@ -275,7 +278,8 @@ class FlightLog:
         #: Base names whose instances were folded in from pre-4.1 per-instance messages.
         self.merged_legacy: dict[str, list[str]] = self._merge_legacy_instances()
         self._scale_centidegree_rates()
-        self._modernise_old_fields()
+        self._modernise_old_copter_fields()
+        self._modernise_old_plane_fields()
         self._rebase_times()
 
     # -- construction helpers ------------------------------------------------
@@ -347,7 +351,7 @@ class FlightLog:
             if k in rate.cols and rate.cols[k].dtype != object:
                 rate.scale(k, 1.0 / 100.0)
 
-    def _modernise_old_fields(self) -> None:
+    def _modernise_old_copter_fields(self) -> None:
         """Give the outputs and throttle of a Copter 3.3 or older log, and Plane's airspeed before 4.1, their later names."""
         for name in ("RCOU", "RCIN"):
             table = self._tables.get(name)
@@ -358,14 +362,28 @@ class FlightLog:
             for old in OLD_CTUN_THROTTLE:
                 ctun.scale(old, 1.0 / 1000.0)
             ctun.rename(OLD_CTUN_THROTTLE)
-        if ctun is not None and "Aspd" in ctun.cols and "As" not in ctun.cols:
-            ctun.rename({"Aspd": "As"})
+        # Copter 3.2 and the Solo wrote CURR as int16 in hundredths of a volt and an ampere (Log_Write_Current,
+        # ArduCopter/Log.pde of ArduCopter-3.2.1); every later CURR is a float in V and A.
+        curr = self._tables.get("CURR")
+        if curr is not None and "Vcc" in curr.cols and {"Volt", "Curr"} <= curr.int_cols:
+            for k in ("Volt", "Curr"):
+                curr.scale(k, 1.0 / 100.0)
         if rate is not None and set(OLD_RATE_FULL) <= set(rate.cols):
             peak = max(float(np.nanmax(np.abs(rate.cols[k]), initial=0.0)) for k in ("ROut", "POut", "YOut"))
             # One damaged record does not make a log an old one.
             if peak > OLD_RATE_MIN and np.count_nonzero(rate.cols["AOut"] > OLD_RATE_MIN) >= OLD_RATE_RECORDS:
                 for k, full in OLD_RATE_FULL.items():
                     rate.scale(k, 1.0 / full)
+
+    def _modernise_old_plane_fields(self) -> None:
+        """Give the throttle and airspeed of a Plane 4.0 or older log their later names."""
+        ctun, qtun = self._tables.get("CTUN"), self._tables.get("QTUN")
+        # NavRoll: Plane's CTUN, not Copter's or Rover's.
+        if ctun is not None and {"NavRoll", "ThrOut"} <= set(ctun.cols):
+            ctun.rename(OLD_PLANE_CTUN)
+        # Early QuadPlane firmware wrote 0-1000: left under its old name, which no reader takes for a share.
+        if qtun is not None and "ThrOut" in qtun.cols and np.nanmax(qtun.cols["ThrOut"], initial=0.0) <= 2.0:
+            qtun.rename(OLD_PLANE_QTUN)
 
     #: High-rate flight-controller messages that reliably carry the boot clock.
     #: Used to anchor the flight duration so a message family on a *different*
