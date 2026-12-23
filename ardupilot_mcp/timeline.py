@@ -118,6 +118,9 @@ LEFT_GROUND_ALT_M = 1.0
 END_FALL_AFTER_DISARM_S = 5.0
 END_FALL_LABEL = "log ended falling after a disarm"
 LEFT_GROUND_SPEED_MS = 1.0
+# Design choice: after an impact it took off again when it was in the air for FLOWN_ON_S within which it rose or sank by
+# AGAIN_M. Plane's isFlying also turns on for a wreck that is carried away (126449_1, 2 m) or lies still (102276_0).
+AGAIN_M = 5.0
 GRAVITY = 9.80665
 # A log that ends armed after the vehicle lay still for REST_END_S or more did not stop at the
 # impact. Still: the first IMU's rotation under REST_GYRO_RADS and its acceleration within
@@ -418,6 +421,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     impact_s = impact[0] if impact else None
 
     upset = impact is not None and impact[1] in (HIT_LABEL, FALL_LABEL) and _upset_before(log, impact[0])
+    again = flew_again(log, impact_s) if impact_s is not None else None
     armed_total = sum(b - a for a, b in armed) if armed else (log.meta.duration_s or 0.0)
     conditions: list[str] = []
     for f in findings:
@@ -429,6 +433,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         if (
             impact_s is not None
             and t >= impact_s - IMPACT_SLACK_S
+            and (again is None or t < again)
             and f.check_id != "integrity"
             and not led_to_it
         ):
@@ -510,6 +515,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
                 if last != onset
                 else "."
             )
+        )
+    if again is not None:
+        caveats.append(
+            f"The vehicle took off again at about {again:.0f} s, after the impact; what the findings say of that later flight "
+            "is not a consequence of the impact."
         )
     if impact is not None and impact[1] == END_ARMED_LABEL:
         caveats.append("The impact time is the end of the recording; the real event may be slightly earlier.")
@@ -711,6 +721,23 @@ def _left_ground(log: FlightLog, start_s: float) -> bool:
         return True
     # Neither sensor logged: no evidence either way, so keep the end of the log as the impact.
     return not alt.size and not spd.size
+
+
+def flew_again(log: FlightLog, impact_s: float) -> float | None:
+    """When the vehicle left the ground again after ``impact_s`` for FLOWN_ON_S or more, with AGAIN_M of height to show for it."""
+    t = np.arange(impact_s, log.meta.duration_s or impact_s, 1.0)
+    flying = log.flying_mask(t) if t.size else None
+    if flying is None or flying.all():
+        return None
+    baro = log.instances("BARO")
+    tb, alt = log.series("BARO", "Alt", baro[0] if baro else None)
+    edges = np.flatnonzero(np.diff(flying.astype(int), prepend=1, append=0))
+    for up in edges[flying[np.minimum(edges, t.size - 1)] & (edges < t.size)]:
+        down = edges[edges > up][0]
+        inside = alt[(tb >= t[up]) & (tb < t[up] + (down - up))]
+        if down - up >= FLOWN_ON_S and inside.size and np.ptp(inside) >= AGAIN_M:
+            return float(t[up])
+    return None
 
 
 def _ended_falling_after_disarm(log: FlightLog) -> float | None:

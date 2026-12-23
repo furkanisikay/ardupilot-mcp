@@ -7,7 +7,15 @@ import numpy as np
 
 from .flight_log import FlightLog
 from .model import Flight
-from .timeline import END_ARMED_LABEL, END_DIVE_LABEL, END_FALL_LABEL, FIX_3D, STOP_FROM_MS, STOP_SINK_MS
+from .timeline import (
+    END_ARMED_LABEL,
+    END_DIVE_LABEL,
+    END_FALL_LABEL,
+    FIX_3D,
+    STOP_FROM_MS,
+    STOP_SINK_MS,
+    flew_again,
+)
 
 # Design choices (docs/SOURCES.md): the craft flew when it rose FLEW_M or, for one that takes off rolling, moved at FLEW_MS;
 # a disarm came in the air when it then fell another DROP_M within DROP_S or was sinking at STOP_SINK_MS.
@@ -23,6 +31,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
     tg, (speed, sink, fix) = log.series_many("GPS", ["Spd", "VZ", "Status"], gps[0] if gps else None)
     speed, sink = np.where(fix >= FIX_3D, speed, np.nan), np.where(fix >= FIX_3D, sink, np.nan)
     end_of_log = log.meta.duration_s
+    again = flew_again(log, impact_s) if impact_s is not None else None
     out = []
     for start, end in log.armed_intervals():
         up = tb[(tb >= start) & (tb <= end)]
@@ -55,6 +64,8 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             ended = "the recording stops in a fast descent" + (f", {where}" if where else "")
         elif hit and impact_basis != END_ARMED_LABEL:
             ended = f"hit the ground at {impact_s:.1f} s"
+            if again is not None and again < end:
+                ended += f" and took off again at about {again:.0f} s"
         elif flew is False:
             ended, bad = "never left the ground", False
         elif cut:

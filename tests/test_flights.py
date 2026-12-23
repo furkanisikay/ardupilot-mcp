@@ -146,3 +146,29 @@ def test_a_loss_of_control_found_just_after_the_hit_it_led_to_is_no_consequence(
     ]
     build_timeline(log, found)
     assert [f.after_impact for f in found] == [False, True, True]
+
+
+@pytest.mark.parametrize(("rise", "again"), [(20.0, 14.0), (2.0, None)])
+def test_a_later_flight_in_the_same_armed_stretch_is_no_consequence_of_the_impact(rise, again):
+    # Down at 11 s after the hit at 5 s, up again from 14 s to 60 s; a wreck that is carried away does not rise far.
+    n = 60 * 5
+    ev = [(0, 10), (0.5, 28), (6, 18), (13.5, 28), (59, 18), (60, 11)]
+    log = _log(
+        [20.0] * 25 + [0.0] * 50 + [rise] * 200 + [0.0] * 25,
+        [5.0] * 30 + [0.0] * (n - 30),
+        [1.0] * n,
+        EV=[{"TimeUS": int(t * 1e6), "Id": i} for t, i in ev],
+        IMU=_imu(5.0, 60.0, 0.0, 3000),
+    )
+    late = Finding(
+        check_id="ekf",
+        title="late",
+        severity=Severity.CRITICAL,
+        explanation="",
+        evidence=Evidence(time_start_s=40.0),
+    )
+    timeline = build_timeline(log, [late])
+    assert timeline.impact_s == pytest.approx(5.0, abs=0.1)
+    assert late.after_impact is (again is None)
+    ended = flights(log, timeline.impact_s, timeline.impact_basis)[0].ended
+    assert ("took off again" in ended) is (again is not None)
