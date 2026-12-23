@@ -96,6 +96,16 @@ DROP_FALL_MS = 3.0  # over half a second; a slower one is a descent
 DROP_HELD_S, DROP_RAISED = 0.5, 0.3  # past DROP_RAISED sooner than this the stick was on its way up
 STICK_TO_MOTOR_MODES = {0, 1}
 DROP_TITLE = "Switched to a manual throttle mode with the throttle stick at zero"
+# The other way round: a copter that stands on the ground at idle in a mode that lands or holds the height, and is switched to
+# Stabilize or Acro with the stick up. Copter::set_mode refuses that ("throttle too high": stick above half the hover throttle,
+# Copter::get_non_takeoff_throttle) to keep it from leaping off the ground, but only once ap.land_complete is set, so not in the
+# moments after touchdown. Design choice: output LEAP_IDLE or less and a climb rate under LEAP_STILL_MS over the LEAP_BEFORE_S
+# before the switch, then half the hover throttle or more within LEAP_THROTTLE_S and LEAP_CLIMB_MS or faster within LEAP_WITHIN_S.
+# Of 256 forum copters 144835_1 alone does this, and its owner confirmed the switch.
+LEAP_IDLE, LEAP_STILL_MS, LEAP_CLIMB_MS = 0.05, 0.5, 2.0
+LEAP_BEFORE_S, LEAP_THROTTLE_S, LEAP_WITHIN_S = 0.5, 0.6, 1.5
+HOVER_DEFAULT = 0.35  # AP_MOTORS_THST_HOVER_DEFAULT (AP_MotorsMulticopter.h)
+LEAP_TITLE = "Leapt off the ground: switched to a manual throttle mode with the throttle stick up"
 RECOVERED_TXT = (
     f" The link came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after the last loss, "
     "so the loss did not end the flight."
@@ -131,7 +141,8 @@ class RCInputCheck(Check):
                 for f in found
             ):
                 found.append(drop)
-        return found
+        leap = _switched_with_throttle_up(log)
+        return found + ([leap] if leap else [])
 
     def _link_findings(self, log: FlightLog) -> list[Finding]:
         if log.has("RCI2"):
@@ -585,6 +596,53 @@ def _switched_with_throttle_down(log: FlightLog) -> Finding | None:
                 "lowest_m": round(lowest, 1),
                 "stick_down_s": round(held, 1),
             },
+        )
+    return None
+
+
+def _switched_with_throttle_up(log: FlightLog) -> Finding | None:
+    """Copter: it stood at idle in a mode that lands or holds the height, and leapt up when Stabilize or Acro took over."""
+    from .attitude import ALTITUDE_MODES
+
+    if log.meta.vehicle_kind != "copter" or not log.has_all("CTUN", "MODE"):
+        return None
+    t, (out, climb) = log.series_many("CTUN", ["ThO", "CRt"])
+    armed = log.armed_mask(t)
+    if t.size < 2 or armed is None:
+        return None
+    half_hover = log.params.get("MOT_THST_HOVER", HOVER_DEFAULT) / 2
+    seen = [r for r in log.get("MODE") if isinstance(r.get("timestamp"), float)]
+    times = [(float(r["timestamp"]), r.get("ModeNum", r.get("Mode"))) for r in seen]
+    for (_, old), (at, new) in zip(times[:-1], times[1:], strict=True):
+        before = (t >= at - LEAP_BEFORE_S) & (t < at) & armed
+        pushed, after = (t >= at) & (t <= at + LEAP_THROTTLE_S), (t >= at) & (t <= at + LEAP_WITHIN_S)
+        if (
+            old not in ALTITUDE_MODES
+            or new not in STICK_TO_MOTOR_MODES
+            or not before.any()
+            or not pushed.any()
+        ):
+            continue
+        if out[before].max() > LEAP_IDLE or np.abs(climb[before]).max() >= LEAP_STILL_MS:
+            continue
+        thrust, fastest = float(out[pushed].max()), float(climb[after].max())
+        if thrust < half_hover or fastest < LEAP_CLIMB_MS:
+            continue
+        return make_finding(
+            RCInputCheck.id,
+            Severity.WARN,
+            LEAP_TITLE,
+            f"At t={at:.1f}s the copter stood still with its motors at idle when the mode was switched to Stabilize or Acro. In "
+            f"those modes the throttle stick drives the motors directly: the output went to {thrust:.0%} within "
+            f"{LEAP_THROTTLE_S} s and the copter climbed at up to {fastest:.1f} m/s. The firmware refuses such a switch only after "
+            "it has declared the landing complete (EV 18), which takes a moment after touchdown.",
+            recommendation="After an automatic landing pull the throttle stick all the way down before moving the mode switch, "
+            "and wait until the motors have stopped by themselves. Keep Stabilize off the switch position next to the one used "
+            "for landing.",
+            time_start_s=at,
+            time_end_s=at + LEAP_WITHIN_S,
+            message_types=["MODE", "CTUN"],
+            samples={"throttle_out": round(thrust, 2), "climb_ms": round(fastest, 1)},
         )
     return None
 

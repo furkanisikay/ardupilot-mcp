@@ -607,3 +607,46 @@ def test_a_scaling_speed_at_half_the_speed_flown():
     assert not found([45.0] * 300, SCALING_SPEED=40.0)
     # Above AIRSPEED_MAX the other finding says the same.
     assert not found([45.0] * 300, AIRSPEED_MAX=35.0)
+
+
+def test_attitude_lost_again_and_again_with_a_motor_at_its_floor():
+    def found(
+        times=(20.0, 25.0, 30.0),
+        low=1150.0,
+        others=1300.0,
+        demand=0.5,
+        error=70.0,
+        height=20.0,
+        recovers=True,
+    ):
+        n = 500
+        t = [i / 10 for i in range(n)]
+        near = [any(a <= x < a + 0.4 for a in times) for x in t]
+        lost = near if recovers else [x >= times[0] for x in t]
+        motors = {f"C{m}": [others if k else 1400.0 for k in near] for m in range(1, 5)}
+        motors["C2"] = [low if k else 1400.0 for k in near]
+        log = make_flight_log(
+            {
+                "RCOU": build_series(0.0, 10.0, **motors),
+                "RATE": build_series(0.0, 10.0, ROut=[0.0] * n, POut=[-demand if k else 0.0 for k in near]),
+                "ATT": build_series(
+                    0.0, 10.0, Roll=[0.0] * n, DesRoll=[0.0] * n, Pitch=[error if k else 0.0 for k in lost], DesPitch=[0.0] * n
+                ),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [height] * (n - 10)),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            params={"MOT_SPIN_MIN": 0.15} | {f"SERVO{m}_FUNCTION": 32.0 + m for m in range(1, 5)},
+            vehicle_kind="copter",
+        )  # fmt: skip
+        return [f for f in ParamAuditCheck().run(log) if f.title.startswith("Attitude lost")]
+
+    (f,) = found()  # forum log 141307_0
+    assert f.severity == Severity.WARN and f.evidence.samples["times"] == 3
+    assert f.title == "Attitude lost 3 times with a motor at its minimum output (MOT_SPIN_MIN 0.15)"
+    assert not found(times=(20.0, 25.0))  # a gust or a flip can do that
+    assert not found(low=1250.0)  # no motor at the floor
+    assert not found(others=1900.0)  # the other end of the range was in use: a lost thrust looks like this
+    assert not found(demand=0.1)  # nothing asked the motors for more
+    assert not found(error=15.0)
+    assert not found(height=0.5)  # 105866_0: it tips on the ground
+    assert not found(recovers=False)  # it never came back: a crash

@@ -133,6 +133,33 @@ def test_arm_disarm_switch_on_a_stick_channel():
     assert [f.evidence.samples for f in ConfigSafetyCheck().run(remapped)] == [{"channel": 7}]
 
 
+def test_a_switch_function_on_the_flight_mode_channel():
+    def found(kind="copter", msgs=None, **params):
+        log = make_flight_log(msgs or {}, params=params, vehicle_kind=kind)
+        return [f for f in ConfigSafetyCheck().run(log) if f.title.startswith("Flight mode channel shared")]
+
+    # Forum log 134888_0: mode and arm/disarm on RC7, and the same function on RC5.
+    (f,) = found(FLTMODE_CH=7, RC7_OPTION=153, RC5_OPTION=153)
+    assert f.severity == Severity.WARN and "153 (ArmDisarm)" in f.title and "RC5_OPTION" in f.explanation
+    assert found(FLTMODE_CH=5, RC5_OPTION=9)  # any function, as the firmware's own arming check has it
+    assert found("rover", MODE_CH=8, RC8_OPTION=41)
+    assert not found(FLTMODE_CH=5, RC7_OPTION=153, RC5_OPTION=0)
+    assert not found(FLTMODE_CH=0, RC7_OPTION=153)  # no mode channel
+    assert not found(RC5_OPTION=153)  # which channel selects the mode is not in the log
+
+    from tests.helpers import build_series
+
+    msgs = {
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "RCIN": build_series(0.0, 10.0, C7=[1000.0] * 30 + [1500.0] * 30 + [2000.0] * 40),
+        "MODE": [{"TimeUS": 0, "ModeNum": 0}],
+    }
+    (f,) = found(msgs=msgs, FLTMODE_CH=7, RC7_OPTION=153)
+    assert f.evidence.samples["mode_switch_moves"] == 2 and "never changed" in f.explanation
+    msgs["MODE"].append({"TimeUS": 3_000_000, "ModeNum": 5})
+    assert "never changed" not in found(msgs=msgs, FLTMODE_CH=7, RC7_OPTION=153)[0].explanation
+
+
 def _flap_log(reversed_input: float):
     from tests.helpers import build_series
 
