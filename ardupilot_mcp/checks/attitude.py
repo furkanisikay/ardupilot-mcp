@@ -36,7 +36,7 @@ import re
 
 import numpy as np
 
-from ..ardupilot_meta import AUX_SWITCH_PWM_HIGH, mode_name
+from ..ardupilot_meta import AUX_SWITCH_PWM_HIGH, AUX_SWITCH_PWM_LOW, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -146,7 +146,10 @@ ROLLED_OVER_DEG = 90.0
 ROLLED_OVER_S = 0.2
 ROLLED_OVER_LEAD_S = 3.0
 PLANE_ACRO_MODES = {23}  # QACRO: the pilot commands rates, so rolling over is allowed
-INVERTED_COMMAND = 210  # MAV_CMD_DO_INVERTED_FLIGHT
+INVERTED_COMMANDS = {210, 42702}  # MAV_CMD_DO_INVERTED_FLIGHT, MAV_CMD_NAV_SCRIPT_TIME (aerobatics)
+ALLOW_SWITCH_REV = 1 << 7  # RC_OPTIONS: RCn_REVERSED turns switches round too (RC_Channel.h)
+# Design choice: lower and slower than this in the last seconds is a plane tipped on the ground (130573_0).
+ALOFT_M, ALOFT_MS, ALOFT_S = 2.0, 5.0, 3.0
 PLANE_AUTO = 10
 INVERTED_OPTION = 43  # RC_Channel.h AUX_FUNC INVERTED: upside down on purpose
 TAILSITTER_FRAME_CLASS = 10  # AP_Motors_Class.h MOTOR_FRAME_TAILSITTER
@@ -1121,7 +1124,9 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
     d_names = {axis: f"{gains}{'RLL' if axis == 'roll' else 'PIT'}_D" for axis in d_led}
     d_text = "".join(
         f" On {axis} the D term makes the noise: it jumps by {d * 100:.0f}% and the P term by {p * 100:.0f}% "
-        f"({pid}{axis[0].upper()}.D and .P), so {d_names[axis]} ({log.params.get(d_names[axis], 0):.4g}) is too high."
+        f"({pid}{axis[0].upper()}.D and .P), so {d_names[axis]}"
+        + (f" ({log.params[d_names[axis]]:.4g})" if d_names[axis] in log.params else "")
+        + " is too high."
         for axis, (d, p) in d_led.items()
     )
     return make_finding(
@@ -1735,6 +1740,34 @@ def _wing_drop_deg(log: FlightLog, t0: float) -> float:
     return float(np.max(side * (des[after] - act[after])))
 
 
+def _off_the_ground(log: FlightLog, t: np.ndarray) -> np.ndarray:
+    """Whether the vehicle was ALOFT_M above its takeoff point, or as fast as ALOFT_MS, in the ALOFT_S before each ``t``.
+
+    Without a barometer that moves and a GPS, everywhere.
+    """
+    seen = []
+    tb, alt = next(
+        (
+            s
+            for i in log.instances("BARO") or [0]
+            if (s := log.series("BARO", "Alt", i))[0].size and np.ptp(s[1]) > 0
+        ),
+        (np.empty(0), np.empty(0)),
+    )
+    if tb.size:
+        arms = np.array([a for a, _ in log.armed_intervals()] or [float(t[0])])
+        armed_at = arms[np.maximum(np.searchsorted(arms, tb, side="right") - 1, 0)]
+        seen.append(tb[alt - np.interp(armed_at, tb, alt) >= ALOFT_M])
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    if tg.size:
+        seen.append(tg[speed >= ALOFT_MS])
+    if not seen:
+        return np.ones(t.shape, dtype=bool)
+    when = np.sort(np.concatenate(seen))
+    last = np.searchsorted(when, t, side="right") - 1
+    return (last >= 0) & (t - np.append(when, -np.inf)[last] <= ALOFT_S)
+
+
 def _rolled_over_finding(log: FlightLog) -> Finding | None:
     """Plane: banked past any angle its flight mode can ask for, when no axis was critical against its demand."""
     if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
@@ -1743,27 +1776,31 @@ def _rolled_over_finding(log: FlightLog) -> Finding | None:
     flying = log.flying_mask(t)
     if flying is None or not t.size:
         return None
-    self_flown = flying & ~log.mode_mask(t, PLANE_NO_TARGET_MODES | PLANE_ACRO_MODES)
-    if log.params.get("SCR_ENABLE") or any(r.get("CId") == INVERTED_COMMAND for r in log.get("CMD")):
-        self_flown &= ~log.mode_mask(
-            t, {PLANE_AUTO}
-        )  # a scripted aerobatic or an inverted leg of the mission
+    if log.params.get("TRIK_ENABLE"):
+        return None  # the aerobatics script rolls it over in LOITER, CIRCLE, CRUISE and FBW too
+    on_purpose = log.mode_mask(t, PLANE_NO_TARGET_MODES | PLANE_ACRO_MODES)
+    if any(r.get("CId") in INVERTED_COMMANDS for r in log.get("CMD")):
+        on_purpose |= log.mode_mask(t, {PLANE_AUTO})
     switches = [n for n in range(1, 17) if log.params.get(f"RC{n}_OPTION") == INVERTED_OPTION]
     switches += [int(log.params.get("INVERTEDFLT_CH", 0))]  # before 4.0
     for n in filter(None, switches):
         tr, pwm = log.series("RCIN", f"C{n}")
         if not tr.size:
             return None
-        self_flown &= np.interp(t, tr, pwm) < AUX_SWITCH_PWM_HIGH
-    tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
-    if tb.size:
-        arms = np.array([a for a, _ in log.armed_intervals()] or [float(t[0])])
-        armed_at = arms[np.maximum(np.searchsorted(arms, t, side="right") - 1, 0)]
-        self_flown &= (
-            np.interp(t, tb, alt) - np.interp(armed_at, tb, alt) >= STALL_MIN_HEIGHT_M
-        )  # not tipped on the ground
-    over = self_flown & (np.abs(roll) > ROLLED_OVER_DEG)
-    runs = intervals_above(t, over.astype(float), 0.5, min_duration_s=ROLLED_OVER_S)
+        now = np.interp(t, tr, pwm)
+        backwards = (
+            log.params.get(f"RC{n}_REVERSED") and int(log.params.get("RC_OPTIONS", 0)) & ALLOW_SWITCH_REV
+        )
+        on_purpose |= now <= AUX_SWITCH_PWM_LOW if backwards else now >= AUX_SWITCH_PWM_HIGH
+    aloft = _off_the_ground(log, t)
+    runs = []
+    for iv in intervals_above(
+        t, (flying & (np.abs(roll) > ROLLED_OVER_DEG)).astype(float), 0.5, min_duration_s=ROLLED_OVER_S
+    ):
+        k = int(np.searchsorted(t, iv.start_s))
+        # Turned over on purpose, it takes a second to turn back after the switch.
+        if aloft[k] and not on_purpose[k]:
+            runs.append(iv)
     if not runs:
         return None
     iv = runs[0]

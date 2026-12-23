@@ -185,6 +185,7 @@ HIT_LOSSES = (
     ("power", "Sudden voltage drop"),
     ("power", "Battery reached critical voltage"),
     ("gps", "GPS lost 3D fix"),
+    ("gps", "Low GPS satellite count"),
     ("rcin", "RC signal loss"),
 )
 # Checks whose CRITICAL is a loss of control: attitude lost, or motors that stopped driving
@@ -300,6 +301,7 @@ def downgrade_voltage_drop_after_loss_of_control(findings: list[Finding]) -> lis
 
 def downgrade_losses_after_hit(findings: list[Finding], hits: list[float]) -> list[Finding]:
     """A supply, GPS or RC link that was lost within HIT_LOSS_S after a hard hit was knocked out by it: a WARN."""
+    drops = [f.evidence.time_start_s for f in findings if f.check_id == "power" and "voltage drop" in f.title]
     for f in findings:
         t = f.evidence.time_start_s
         key = next((k for c, k in HIT_LOSSES if c == f.check_id and k in f.title), None)
@@ -310,6 +312,10 @@ def downgrade_losses_after_hit(findings: list[Finding], hits: list[float]) -> li
         hit = next((h for h in hits if t - HIT_LOSS_S <= h <= t + HIT_SAMPLE_S), None)
         if hit is None:
             continue
+        if key.endswith("critical voltage") and not any(
+            d is not None and hit - HIT_SAMPLE_S <= d <= hit + HIT_LOSS_S for d in drops
+        ):
+            continue  # it sank there: the pack was running empty
         f.severity = Severity.WARN
         f.explanation += (
             f" It came with a hard hit: the accelerometer jolted at t={hit:.1f}s after a calm flight (IMU), so the hit is what "
@@ -320,9 +326,9 @@ def downgrade_losses_after_hit(findings: list[Finding], hits: list[float]) -> li
 
 
 def downgrade_transition_flown_home(
-    findings: list[Finding], armed: list[tuple[float, float]]
+    findings: list[Finding], armed: list[tuple[float, float]], hits: list[float]
 ) -> list[Finding]:
-    """A failed QuadPlane transition after which the aircraft landed, disarmed and was armed again is a WARN."""
+    """A failed QuadPlane transition after which the aircraft landed softly, disarmed and was armed again is a WARN."""
     for f in findings:
         t = f.evidence.time_start_s
         if f.title != TRANSITION_FAILED_TITLE or f.severity != Severity.CRITICAL or t is None:
@@ -330,7 +336,7 @@ def downgrade_transition_flown_home(
         if f.evidence.samples.get("occurrences", 1.0) > 1.0:
             continue
         end = next((b for a, b in armed if a <= t <= b), None)
-        if end is None or not any(a > end for a, _ in armed):
+        if end is None or not any(a > end for a, _ in armed) or any(t < h <= end for h in hits):
             continue
         # Any other critical finding up to that disarm, a crash message or a lost attitude, means it did not just land.
         if any(

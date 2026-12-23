@@ -34,9 +34,10 @@ All notable changes to this project are documented here. The format is based on
   craft had tipped over first. Vibration that a motor outlived by a minute is listed after that motor's failure.
 - `esc`: **full throttle without lift-off or current** (Copter, WARN): an ESC limit, a protocol mismatch or no propellers
   (forum log 139328). The loss of motor power is now judged on helicopters too, from the rotor speed output (143932).
-- `esc`, `thrust_loss`: free fall counts only when every accelerometer shows it and the sink grows; a motor that spins without
+- `esc`, `thrust_loss`: free fall counts only when the middle one of the live accelerometers shows it and the sink grows; the
+  battery of the motors is the one with the highest current held for a second; a motor that spins without
   its propeller (almost no current) counts as one that gives no thrust.
-- `attitude` (Plane): "Rolled over in flight" needs an armed flight 5 m above the takeoff point and stays silent for inverted flight
+- `attitude` (Plane): "Rolled over in flight" needs an armed flight off the ground (2 m up, or 5 m/s) and stays silent for inverted flight
   by switch (RCx_OPTION 43 or INVERTEDFLT_CH, judged by its position), by mission command and by script (forum log 130573).
 - `power`: a pack that recovered from a sag but was empty at the end of the flight is critical, and the rest after the landing
   no longer counts as a recovery. `baro`: the airspeed error is judged against the airspeed sensor when there is one.
@@ -517,7 +518,7 @@ All notable changes to this project are documented here. The format is based on
 - `esc`, `health`, `events`: a lean the craft had recovered from does not explain a later power cut, outputs frozen in a calm
   hover are reported, and a helicopter that autorotated down after its interlock went off is not a crash.
 - `esc`: with several battery monitors the loss of motor power is judged on the one with the highest current, not on the first, and
-  the climb rate of a QuadPlane before 3.9 is read in cm/s, also by the hover-throttle finding (forum log 31535).
+  the climb rate of a QuadPlane before 4.0 is read in cm/s, also by the hover-throttle finding (forum log 31535).
 - `forum_report`: the first finding, a CRITICAL and a finding that another one names as its cause are listed under Findings even
   when they hold for the whole flight; that section no longer says that nothing in it is the cause.
 - `motors`: the advice after a yaw spin no longer suggests FRAME_TYPE 18 without saying that it renumbers the motors.

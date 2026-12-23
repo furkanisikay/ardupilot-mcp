@@ -1354,8 +1354,18 @@ def test_plane_upside_down_on_the_ground_or_by_command_is_not_rolled_over():
 
     assert titles(up_m=1.0) == [] and titles(EV=[]) == []
     assert titles(mode=10) == ["Rolled over in flight"]
-    assert titles(mode=10, params={"SCR_ENABLE": 1.0}) == []
-    assert titles(mode=10, CMD=[{"TimeUS": 0, "CId": 210}]) == []
+    assert titles(mode=10, params={"SCR_ENABLE": 1.0}) == [
+        "Rolled over in flight"
+    ]  # no script in the mission
+    for command in (210, 42702):
+        assert titles(mode=10, CMD=[{"TimeUS": 0, "CId": command}]) == []
+    assert titles(params={"TRIK_ENABLE": 1.0}) == []
+    fast = build_series(0.0, 10.0, Spd=[15.0] * 90)
+    assert titles(up_m=-10.0, GPS=fast) == ["Rolled over in flight"]  # over a valley
+    back = build_series(0.0, 10.0, C7=[1900.0] * 51 + [1000.0] * 39)  # it turns back after the switch
+    assert titles(mode=5, params={"RC7_OPTION": 43.0}, RCIN=back) == []
+    turned = {"RC7_OPTION": 43.0, "RC7_REVERSED": 1.0, "RC_OPTIONS": 160.0}
+    assert titles(mode=5, params=turned, RCIN=build_series(0.0, 10.0, C7=[1000.0] * 90)) == []
     for name, value in (("RC7_OPTION", 43.0), ("INVERTEDFLT_CH", 7.0)):
         for pwm, expected in ((1000.0, ["Rolled over in flight"]), (1900.0, [])):
             rcin = build_series(0.0, 10.0, C7=[pwm] * 90)

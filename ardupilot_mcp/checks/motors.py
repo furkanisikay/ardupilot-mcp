@@ -394,6 +394,10 @@ def _tipped_toward(log: FlightLog, start: float, at: float) -> tuple[int, str, f
         return None
     if any(out[k] - out[j] < TIP_TOWARD_LEAD for j in opposite_side(geo, k)):
         return None
+    speeds = [log.series("ESC", "RPM", i) for i in range(len(geo))]
+    now = [float(np.median(r[w])) if (w := (ts >= start) & (ts <= at)).any() else 0.0 for ts, r in speeds]
+    if min(now) > 0 and now[k] >= float(np.median(now)):
+        return None  # that motor turned as fast as the others: something held the craft down
     return k + 1, chans[k], float(out[k])
 
 

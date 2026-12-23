@@ -160,7 +160,9 @@ def _airspeed_findings(log: FlightLog) -> list[Finding]:
         step, v = float(np.median(error[after]) - np.median(error[before])), float(np.median(speed[after]))
         # Wind changes the pressure, not the ground speed: the airspeed sensor knows, where there is one.
         moving = air[(ta > t[k]) & (ta < t[k] + STEP_WINDOW_S)]
-        wind = float(np.median(moving)) if moving.size and np.median(moving) > SLOW_MS else v
+        wind = (
+            float(np.median(moving)) if moving.size and np.median(moving) > v / 2 else v
+        )  # less: a blocked tube
         steps.append((step, step * 2.0 * GRAVITY / wind**2, v, float(t[k])))
     if not steps:
         return []
@@ -187,7 +189,7 @@ def _airspeed_findings(log: FlightLog) -> list[Finding]:
             "BARO1_WCF_FWD "
             + (
                 f"(about {-ratio:+.1f} here, to be checked"
-                if air.size
+                if air.size and abs(ratio) <= 1.0
                 else "(negative if it reads high in flight, checked"
             )
             + " against the GPS altitude on a test flight) correct what remains. A rangefinder "

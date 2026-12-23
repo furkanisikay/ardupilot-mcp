@@ -178,7 +178,7 @@ _NP_SCALE = {"c": 0.01, "C": 0.01, "e": 0.01, "E": 0.01, "L": 1e-7}
 # hundredths ("H", with FMTU's 1e-2 multiplier), where every release writes them as "c"
 # (libraries/AP_NavEKF3/LogStructure.h); pymavlink reads them 100 times too large.
 _EKF_RATIOS = {(m, f) for m in ("XKF4", "NKF4") for f in ("SV", "SP", "SH", "SM", "SVT")}
-# Copter's climb rates, and a QuadPlane's before 3.9, are an int16 ("h") in cm/s with a multiplier only the unit table
+# Copter's climb rates, and a QuadPlane's before 4.0, are an int16 ("h") in cm/s with a multiplier only the unit table
 # knows. Later Copter 4.7 builds log a float in m/s (ArduCopter/Log.cpp), later planes a scaled "c".
 _CLIMB_RATES = {(m, f) for m in ("CTUN", "QTUN") for f in ("CRt", "DCRt")}
 # Bound the temporary (rows x bytes) gather index to ~32 MB per chunk.

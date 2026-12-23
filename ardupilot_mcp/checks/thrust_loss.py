@@ -245,8 +245,10 @@ def _one_motor_stands(log: FlightLog, ts: float) -> bool:
             t, v = log.series("ESC", field, inst)
             last = v[(t >= ts - 1.0) & (t <= ts)]
             if last.size:
-                levels.append(float(np.median(last)))
-        if len(levels) > 2 and min(levels) < STANDS_RPM * float(np.median(levels)):
+                # An output with no motor, or no current sensor, reads 0 all along.
+                levels.append((float(np.median(last)), float(np.max(v[t < ts], initial=0.0))))
+        line = STANDS_RPM * float(np.median([now for now, _ in levels])) if len(levels) > 2 else 0.0
+        if any(now < line < peak for now, peak in levels):
             return True
     return False
 

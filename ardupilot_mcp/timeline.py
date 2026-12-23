@@ -414,9 +414,9 @@ def _plane_ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never
 
 
 def hard_hits(log: FlightLog) -> list[float]:
-    """When the armed vehicle was hit hard: a first-IMU jolt of STOP_JOLT_MS2 out of a calm HIT_CALM_S."""
-    imu = log.instances("IMU")
-    t, (x, y, z) = log.series_many("IMU", ["AccX", "AccY", "AccZ"], imu[0] if imu else None)
+    """When the armed vehicle was hit hard: a jolt of STOP_JOLT_MS2 out of a calm HIT_CALM_S on the first live IMU."""
+    imus = [log.series_many("IMU", ["AccX", "AccY", "AccZ"], i) for i in log.instances("IMU") or [0]]
+    t, (x, y, z) = next((s for s in imus if s[0].size and np.ptp(s[1][2]) > 0), imus[0])
     armed = log.armed_mask(t)
     if t.size < 2 or armed is None:
         return []
@@ -426,11 +426,14 @@ def hard_hits(log: FlightLog) -> list[float]:
         return []
     calm = np.diff(t[shaken], prepend=t[0]) > HIT_CALM_S
     # The jolt builds up over a few samples: from the first shaken one, look 0.1 s ahead for its peak.
-    return [
-        float(t[i])
-        for i in shaken[calm]
-        if armed[i] and float(np.max(jolt[(t >= t[i]) & (t <= t[i] + 0.1)])) >= STOP_JOLT_MS2
-    ]
+    hits = []
+    for i in shaken[calm]:
+        at = i + int(np.argmax(jolt[i : np.searchsorted(t, t[i] + 0.1, side="right")]))
+        # A catapult or a throw pushes a plane forward, a crash pushes it back.
+        launched = log.meta.vehicle_kind == "plane" and x[at] > jolt[at] / 2
+        if armed[i] and jolt[at] >= STOP_JOLT_MS2 and not launched:
+            hits.append(float(t[i]))
+    return hits
 
 
 def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> float | None:

@@ -139,7 +139,7 @@ class EscCheck(Check):
         src = "BAT" if log.has("BAT") else ("CURR" if log.has("CURR") else None)
         if src is None or not log.has("RCOU"):
             return None
-        times, (volt, curr) = log.series_many(src, ["Volt", "Curr"], _motor_battery(log, src))
+        times, (volt, curr) = log.series_many(src, ["Volt", "Curr"], _by_peak_current(log, src)[0])
         ok = np.isfinite(times) & np.isfinite(volt) & np.isfinite(curr)
         times, volt, curr = times[ok], volt[ok], curr[ok]
         if times.size < 10 or float(np.max(curr)) < MIN_FLIGHT_CURRENT_A:
@@ -383,10 +383,15 @@ class EscCheck(Check):
         ]
 
 
-def _motor_battery(log: FlightLog, src: str) -> int | None:
-    """The battery monitor with the highest current: with several packs, the one that feeds the (lift) motors."""
-    peaks = {i: float(np.max(log.series(src, "Curr", i)[1], initial=0.0)) for i in log.instances(src)}
-    return max(peaks, key=lambda i: peaks[i], default=None)
+def _by_peak_current(log: FlightLog, src: str) -> list[int | None]:
+    """The battery monitors, the one with the highest current held for a second first: it feeds the (lift) motors."""
+    peaks = {}
+    for i in log.instances(src):
+        t, curr = log.series(src, "Curr", i)
+        second = np.floor(t)
+        held = [float(np.median(curr[second == s])) for s in np.unique(second)]
+        peaks[i] = max(held) if held and np.ptp(curr) > 0 else 0.0  # one that never moves reads no load
+    return [*sorted(peaks, key=lambda i: -peaks[i])] or [None]
 
 
 def _lying_still(log: FlightLog, t: float) -> bool:
@@ -418,13 +423,21 @@ def _free_fall(log: FlightLog) -> Finding | None:
     tr, pwm = log.series_many("RCOU", [c for c in channels if c in log.fields("RCOU")])
     ids: list[int | None] = [*log.instances("IMU")] or [None]
     imus = [log.series_many("IMU", ["AccX", "AccY", "AccZ"], i) for i in ids]
-    t = imus[0][0]
+    t = max((ti for ti, _ in imus), key=lambda ti: ti.size)
     flying = log.flying_mask(t)
     if not len(pwm) or tr.size < 2 or t.size < 2 or flying is None:
         return None
-    # The highest of all sensors: a dead one reads 0 g for good.
-    felt = [np.interp(t, ti, np.sqrt(np.sum(np.square(acc), axis=0))) for ti, acc in imus if ti.size > 1]
-    lift = np.max(felt, axis=0) / G_MS2
+    felt = []
+    for ti, acc in imus:
+        if ti.size > 1:
+            stuck = np.append(
+                np.all(np.diff(acc, axis=1) == 0, axis=0), False
+            )  # a dead sensor, at 0 g or anywhere
+            g = np.where(stuck, np.nan, np.sqrt(np.sum(np.square(acc), axis=0)) / G_MS2)
+            felt.append(np.interp(t, ti, g, left=np.nan, right=np.nan))
+    live = ~np.all(np.isnan(felt), axis=0)
+    lift = np.full(t.shape, np.nan)
+    lift[live] = np.nanmedian(np.array(felt)[:, live], axis=0)
     tc, climb = log.series("CTUN", "CRt")
     out = np.interp(t, tr, np.mean(pwm, axis=0))
     commanded_pwm = pmin + (spin_min + COMMAND_MARGIN) * (pmax - pmin)
@@ -446,7 +459,7 @@ def _free_fall(log: FlightLog) -> Finding | None:
         turning = np.abs(yaw_rate[(ty >= a - FREE_FALL_S) & (ty <= a + FREE_FALL_S)])
         if not turning.size or float(turning.max()) >= FREE_FALL_YAW_DPS:
             continue
-        carried, asked, now = float(np.median(lift[before])), float(np.median(out[before])), out[during]
+        carried, asked, now = float(np.nanmedian(lift[before])), float(np.median(out[before])), out[during]
         if carried < CARRIED_G or asked < commanded_pwm or float(now.min()) < asked:
             continue
         return make_finding(
@@ -491,17 +504,24 @@ def _tumbled_at(log: FlightLog, t: float) -> float | None:
 def _no_lift(log: FlightLog) -> list[Finding]:
     """Copter: the throttle was opened wide, the craft stayed on the ground and the motors drew almost nothing."""
     src = "BAT" if log.has("BAT") else "CURR"
-    tb, curr = log.series(src, "Curr", _motor_battery(log, src))
+    monitors = [log.series(src, "Curr", i) for i in _by_peak_current(log, src)]
+    monitors = [(tb, curr) for tb, curr in monitors if tb.size and np.nanmax(curr) > 0]
     t, (thr, alt) = log.series_many("CTUN", ["ThO", "Alt"])
-    if not tb.size or not t.size or not np.nanmax(curr) > 0:
+    if not monitors or not t.size:
         return []  # no current sensor
     for a, b in log.armed_intervals():
         armed = (t >= a) & (t <= b)
         if not armed.any() or np.ptp(alt[armed]) >= NO_LIFT_CLIMB_M:
             continue
         for iv in intervals_above(t[armed], thr[armed], NO_LIFT_THROTTLE, NO_LIFT_S):
-            drawn = curr[(tb >= iv.start_s) & (tb <= iv.end_s)]
-            if not drawn.size or float(np.max(drawn)) >= NO_LIFT_CURRENT_A:
+            drawn = []
+            for tb, curr in monitors:
+                now, idle = curr[(tb >= iv.start_s) & (tb <= iv.end_s)], curr[(tb >= a) & (tb < iv.start_s)]
+                # What another load draws all the time says nothing about the motors.
+                other = float(np.median(idle)) if idle.size else 0.0
+                if now.size:
+                    drawn.append(float(np.max(now)) - (other if other >= NO_LIFT_CURRENT_A else 0.0))
+            if not drawn or max(drawn) >= NO_LIFT_CURRENT_A:
                 continue
             peak = float(np.max(thr[(t >= iv.start_s) & (t <= iv.end_s)]))
             # The analog scale (AMP_PERVOLT before 3.6), or DroneCAN's; other monitors have none.
@@ -514,7 +534,7 @@ def _no_lift(log: FlightLog) -> list[Finding]:
                     "No lift-off at high throttle: the motors drew almost no current",
                     f"From t={iv.start_s:.1f}s the throttle output stayed above {NO_LIFT_THROTTLE:.0%} for "
                     f"{iv.end_s - iv.start_s:.1f} s and reached {peak:.0%} (CTUN.ThO), yet the copter never left the "
-                    f"ground and the battery gave {float(np.max(drawn)):.1f} A at most. Motors that turn their propellers at "
+                    f"ground and the battery gave them {max(drawn):.1f} A at most. Motors that turn their propellers at "
                     "that throttle draw far more, so they were not spinning up: an ESC setting that limits power "
                     "(low-RPM power protection on low-kV motors, a power or current limit), an ESC protocol or "
                     f"endpoint mismatch, or no propellers fitted. A wrong current scale{scale} would hide a "

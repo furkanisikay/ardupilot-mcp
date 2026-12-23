@@ -857,32 +857,40 @@ def test_a_loss_before_a_hit_long_after_it_or_at_other_times_too_stays_critical(
     ]
     downgrade_losses_after_hit(lost, [11.1])
     assert {f.severity for f in lost} == {Severity.CRITICAL}
+    empty = [_critical("power", "Battery reached critical voltage", 11.9)]  # no step: the pack ran down there
+    downgrade_losses_after_hit(empty, [11.1])
+    assert empty[0].severity == Severity.CRITICAL
 
 
 def test_a_hard_hit_is_a_jolt_out_of_a_calm_flight_while_armed():
-    def hits(acc):
+    def hits(acc, kind="copter"):
         n = len(acc)
         msgs = {
             "IMU": build_series(0.0, 50.0, AccX=acc, AccY=[0.0] * n, AccZ=[-9.8] * n),
             "EV": [{"TimeUS": 1_000_000, "Id": 10}],
         }
-        return hard_hits(make_flight_log(msgs, vehicle_kind="copter"))
+        return hard_hits(make_flight_log(msgs, vehicle_kind=kind))
 
     calm = [0.0] * 250
     assert len(hits(calm + [30.0, 90.0, 60.0] + [0.0] * 20)) == 1
+    crash, launch = calm + [-60.0] * 3 + [0.0] * 20, calm + [60.0] * 3 + [0.0] * 20
+    assert len(hits(crash, "plane")) == 1 and hits(launch, "plane") == []  # the catapult
     assert hits(calm + [25.0] * 3 + [0.0] * 20) == []  # a firm landing
     assert hits([40.0, 0.0] * 100 + [90.0] + [0.0] * 20) == []  # vibration before it
     assert hits([0.0] * 10 + [90.0] + calm) == []  # carried around before arming
 
 
 def test_a_failed_transition_is_a_warning_only_when_the_aircraft_landed_and_was_armed_again():
-    def run(armed, *others):
+    def run(armed, *others, hits=()):
         f = _critical("firmware", TRANSITION_FAILED_TITLE, 27.0, occurrences=1.0)
-        downgrade_transition_flown_home([f, *others], armed)
+        downgrade_transition_flown_home([f, *others], armed, list(hits))
         return f.severity
 
     assert run([(0.0, 57.0), (395.0, 437.0)], _att(425.0, 430.0)) == Severity.WARN  # forum log 123223_0
     assert run([(0.0, 57.0)]) == Severity.CRITICAL  # nothing shows how it ended
+    assert (
+        run([(0.0, 57.0), (395.0, 437.0)], hits=[30.0]) == Severity.CRITICAL
+    )  # it fell, and was armed on the bench
     assert run([(0.0, 57.0), (395.0, 437.0)], _att(50.0, 55.0)) == Severity.CRITICAL
 
 

@@ -157,9 +157,10 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # A recording that ended armed at the end of a loss of control names it.
     findings = link_recording_end_to_loss_of_control(findings)
     # A supply, GPS or RC link lost with a hard hit was knocked out by it.
-    findings = downgrade_losses_after_hit(findings, hard_hits(log))
+    hits = hard_hits(log)
+    findings = downgrade_losses_after_hit(findings, hits)
     # A failed transition the QuadPlane landed from brought nothing down.
-    findings = downgrade_transition_flown_home(findings, log.armed_intervals())
+    findings = downgrade_transition_flown_home(findings, log.armed_intervals(), hits)
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     # An attitude loss the vehicle recovered from and landed after did not bring it down.

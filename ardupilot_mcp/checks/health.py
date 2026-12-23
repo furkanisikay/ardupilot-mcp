@@ -324,7 +324,7 @@ def _outputs_frozen(log: FlightLog, mask: int) -> Finding | None:
     pinned = (pwm[:, at] >= low + spin_max * (high - low) - 5) | (
         pwm[:, at] <= low + spin_min * (high - low) + 5
     )
-    if _lying_still(log, t0) and not names:
+    if not names and all(_lying_still(log, float(s)) for s in np.arange(t0, t1, 1.0)):
         return None  # nothing left to correct: a wreck on the ground (132194_0)
     if pinned.sum() > 1 and not names:  # one motor at its limit does not hold the other three
         return None

@@ -70,7 +70,7 @@ def test_gps_lag_in_hard_climbs_is_not_a_thrust_effect():
     assert BaroThrustCheck().run(_log(h, gps, thr)) == []
 
 
-def _transition(ratio: float, *, kind: str = "plane", wind: float | None = 0.0):
+def _transition(ratio: float, *, kind: str = "plane", wind: float | None = 0.0, pitot=None):
     """Hover at 40 m, 60 s at 20 m/s in level flight, hover again; the baro is off by ratio * v^2 / 2g."""
     speed = np.where((np.arange(N) >= 300) & (np.arange(N) < 900), 20.0, 1.0)
     gps = np.full(N, 140.0)
@@ -83,7 +83,7 @@ def _transition(ratio: float, *, kind: str = "plane", wind: float | None = 0.0):
         "EV": [{"TimeUS": 0, "Id": 10}],
     }
     if wind is not None:
-        msgs["ARSP"] = build_series(0.0, 10.0, Airspeed=list(air))
+        msgs["ARSP"] = build_series(0.0, 10.0, Airspeed=pitot or list(air))
     return make_flight_log(msgs, vehicle_kind=kind)
 
 
@@ -105,6 +105,8 @@ def test_plane_barometer_that_reads_low_in_flight_warns_too():
 def test_plane_barometer_factor_is_judged_against_the_air_not_the_ground():
     # A 12 m/s headwind: 0.38 of the pressure at 32 m/s would be 0.97 of that at the 20 m/s over the ground.
     assert BaroThrustCheck().run(_transition(0.38, wind=12.0)) == []
+    (f,) = BaroThrustCheck().run(_transition(0.8, pitot=[7.0] * N))  # a blocked pitot tube
+    assert f.evidence.samples["pressure_ratio"] == 0.8
     (f,) = BaroThrustCheck().run(_transition(0.8, wind=None))  # no airspeed sensor: no number to enter
     assert "about -" not in f.recommendation and "negative if it reads high" in f.recommendation
 

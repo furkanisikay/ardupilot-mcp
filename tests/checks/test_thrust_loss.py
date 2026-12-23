@@ -467,12 +467,17 @@ def test_a_motor_that_stands_in_the_esc_telemetry_is_a_thrust_loss_even_when_the
             r | {"Instance": i}
             for i in range(4)
             for r in build_series(
-                0.0, 10.0, RPM=[dead_rpm if i == 1 else 5000.0] * 130, Curr=[amps if i == 1 else 10.0] * 130
+                0.0,
+                10.0,
+                RPM=[5000.0] * 105 + [dead_rpm if i == 1 else 5000.0] * 25,
+                Curr=[10.0] * 105 + [amps if i == 1 else 10.0] * 25,
             )
         ]
-        msgs = {m: log.get(m) for m in ("RCOU", "ATT", "EV")} | {"CTUN": ctun, "ESC": esc}
-        found = slowing_descent(make_flight_log(msgs, params=log.params, vehicle_kind="copter"), 12.0)
-        assert (found is not None) == slowing
+        unused = [r | {"Instance": 4, "RPM": 0.0, "Curr": 0.0} for r in esc[:130]]  # nothing on that output
+        for motors in (esc, esc + unused):
+            msgs = {m: log.get(m) for m in ("RCOU", "ATT", "EV")} | {"CTUN": ctun, "ESC": motors}
+            found = slowing_descent(make_flight_log(msgs, params=log.params, vehicle_kind="copter"), 12.0)
+            assert (found is not None) == slowing
 
 
 def test_a_calm_fall_is_judged_at_the_loss_of_attitude():
