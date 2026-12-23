@@ -114,7 +114,7 @@ def _rally_altitude(log: FlightLog, t: float) -> float | None:
         return None  # home may have been the nearer one
     points: dict[int, dict] = {}
     for r in log.get("RALY"):
-        if r["timestamp"] <= t:
+        if float(r["timestamp"]) <= t:
             points[int(r["Seq"])] = r
             points = {k: v for k, v in points.items() if k < int(r["Tot"])}
     receiver = min(log.instances("GPS"), default=None)
@@ -169,8 +169,8 @@ class ConfigSafetyCheck(Check):
             mode = m.get("ModeNum")
             if mode not in PLANE_RTL_MODES:
                 continue
-            t0 = m["timestamp"]
-            t1 = modes[i + 1]["timestamp"] if i + 1 < len(modes) else float(tb[-1])
+            t0 = float(m["timestamp"])
+            t1 = float(modes[i + 1]["timestamp"]) if i + 1 < len(modes) else float(tb[-1])
             during = (tb >= t0) & (tb <= t1) & (flying if flying is not None else True)
             if not during.any() or np.max(alt[during]) - alt[during][-1] < LOW_RETURN_M:
                 continue

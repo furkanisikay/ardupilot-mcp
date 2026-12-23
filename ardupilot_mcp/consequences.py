@@ -116,6 +116,11 @@ RUNNING_CAUSES = (
         "and pitch the thrust range first, so little is left to hold the yaw. Fix the vibration first, then check "
         "the motor directions if the copter still spins.",
     ),
+    (
+        ("firmware", "Firmware reported EKF variance"),
+        ("gps", "lost 3D fix"),
+        "into the loss of the GPS fix: without a position the EKF failsafe is the expected answer, so fix the GPS.",
+    ),
     # The IO processor drives the outputs and decodes the RC receiver (AP_IOMCU).
     (
         ("esc", "Motors lost power"),

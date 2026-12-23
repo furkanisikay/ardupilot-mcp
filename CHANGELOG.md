@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format is based on
   Q_RTL_ALT that low whatever RTL_ALTITUDE says (forum logs 136161 and 142285 now lead with it).
 - `attitude` (Plane): the stall finding also fires on a plane whose AIRSPEED_MIN is set below the speed its wing stalls at:
   the slowest level-equivalent speed of the flight, then a roll away from the commanded side (forum log 103274).
+- `rcin` (Copter): **throttle input cut off in one step**: a failsafe preset or a throttle-cut switch flown as a real
+  command. `motors`: **overpowered**, a hover throttle below what the firmware can learn. `gps`: **no date** (GPS week 0).
+- `gps`: a receiver that **falls silent** is measured from its last frame to its next one. The firmware logs one NO_FIX record
+  every 4 s meanwhile, which used to read as a 0.2 s dropout. The firmware's EKF variance during a lost fix names it.
 - `health` (Copter): **motor outputs that froze in flight** (CRITICAL), with the firmware's iomcu_reset or iomcu_fail when it was
   raised: the board's IO processor restarted or died. The attitude, motor-power and RC losses after it name it.
 - `attitude` (Copter): a loss of control that starts while AutoTune runs says so, is dated from its first swing, and points at

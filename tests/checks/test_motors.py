@@ -379,3 +379,16 @@ def test_a_level_copter_that_spins_against_its_yaw_output_in_flight():
     assert run(rate=40.0) == []
     assert run(throttle=0.05) == []  # motors near idle have no torque to yaw with
     assert run(tilt=60.0) == []  # the attitude is lost already
+
+
+def test_a_hover_below_the_firmwares_hover_floor_is_overpowered():
+    def found(out):
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=[out] * 200, CRt=[0.0] * 200),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [5.0] * 190),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        return [f.title for f in MotorsCheck().run(log) if f.title.startswith("Overpowered")]
+
+    assert found(0.06) == ["Overpowered: hovers at 6% throttle"] and found(0.12) == []

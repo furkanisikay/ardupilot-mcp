@@ -70,6 +70,7 @@ only then did it join the benchmark. These rows are never re-measured.
 | 16 forum flights, 5 of them without a fault, December 2026 | `1fb0e53` | 5 / 9 | 8 / 9 | 1 / 2 | 1 / 2 | 10 |
 | 12 forum crashes picked for their setup errors and motor failures, December 2026 | `ad7c77a` | 2 / 12 | 2 / 12 | 1 / 12 | 1 / 12 | 14 |
 | 20 forum flights, 3 of them without a fault, December 2026 | `77abfbf` | 3 / 15 | 6 / 15 | 3 / 17 | 6 / 17 | 14 |
+| 30 forum flights, 2018 to 2026, December 2026 | `8e368f8` | 13 / 27 | 16 / 27 | 8 / 28 | 11 / 28 | 25 |
 | 25 forum flights, 13 of them without a crash, December 2026 | `129494b` | 9 / 22 | 11 / 22 | 8 / 25 | 10 / 25 | 30 |
 
 Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
@@ -82,13 +83,13 @@ The changelog notes how each change moved these numbers. CI checks this table ag
 which renders this table from `bench/results.json`.
 
 <!-- gen:results -->
-Measured on ardupilot-mcp 1.0.0 (115ff9a).
+Measured on ardupilot-mcp 1.0.0 (4a7f12c).
 
 | Scorable logs | Top-1 | Top-3 | Logs with a false critical | False criticals |
 |---|---|---|---|---|
-| 140 | 110 | 118 | 51 / 163 | 90 |
+| 140 | 111 | 120 | 51 / 163 | 90 |
 
-False criticals by check: `attitude` 49, `ekf` 17, `events` 5, `power` 5, `firmware` 4, `thrust_loss` 3, `gps` 2, `vibration` 2, `rcin` 2, `motors` 1. 84 of the 90 start before the impact, so they reach the top of the report rather than the after-impact tail. In 52 of them the report itself names another finding as the cause.
+False criticals by check: `attitude` 49, `ekf` 17, `power` 5, `firmware` 4, `events` 4, `gps` 3, `thrust_loss` 3, `vibration` 2, `rcin` 2, `motors` 1. 84 of the 90 start before the impact, so they reach the top of the report rather than the after-impact tail. In 53 of them the report itself names another finding as the cause.
 
-Strict score: the finding that states the labelled cause itself is first on 104 of the 140 logs with a cause pattern and in the first three on 111.
+Strict score: the finding that states the labelled cause itself is first on 105 of the 140 logs with a cause pattern and in the first three on 113.
 <!-- /gen:results -->

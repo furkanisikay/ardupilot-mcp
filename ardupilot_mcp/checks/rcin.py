@@ -49,12 +49,21 @@ CONTINUE_AUTO_MSG = "Radio Failsafe - Continuing Auto"
 # Design choice: the announcement belongs to a loss window when it is logged this close to it
 # (RC_FS_TIMEOUT defaults to 1 s; benchmark 145382_0 logs it 0.0 s after the loss began).
 CONTINUE_AUTO_SLACK_S = 1.5
+COPTER_AUTO = 3
 # Design choice: a loss after whose last window the vehicle kept flying this long did not end the
 # flight. Real logs: the RC losses that ended in a crash stopped 8.5-17 s before the log did; the
 # recovered ones flew on for 217-1065 s.
 MODE_REASON_RADIO_FAILSAFE = 3  # ModeReason::RADIO_FAILSAFE (AP_Vehicle/ModeReason.h)
 FLEW_ON_S = 60.0
 FLEW_ON_FRACTION = 0.9
+# Copter modes that fly the throttle stick: Stabilize, Acro, AltHold, Loiter, Drift, Sport, PosHold, FlowHold.
+STICK_THROTTLE_MODES = {0, 1, 2, 5, 11, 13, 16, 22}
+# Design choice: between two records at most THROTTLE_CUT_GAP_S apart the throttle falls by a third of its range or more
+# to its lowest tenth, while the other sticks stay within THROTTLE_CUT_STILL_US, and is there until the disarm, from at
+# least THROTTLE_CUT_HEIGHT_M up. Of the forum copters flown on the stick, two (141437_0, 144952_0) do this.
+THROTTLE_CUT_STEP, THROTTLE_CUT_LOW, THROTTLE_CUT_GAP_S = 0.35, 0.1, 0.15
+THROTTLE_CUT_STILL_US, THROTTLE_CUT_HEIGHT_M = 4.0, 1.0
+THROTTLE_CUT_TITLE = "Throttle input cut off in one step"
 RECOVERED_TXT = (
     f" The link came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after the last loss, "
     "so the loss did not end the flight."
@@ -197,7 +206,8 @@ class RCInputCheck(Check):
         # intervals_above with threshold 0.5 on a 0/1 mask finds windows where mask==1.
         intervals = [iv for iv in intervals if iv.peak >= 1.0]
         if not intervals:
-            return []
+            cut = _throttle_cut(log, times, stack)
+            return [cut] if cut is not None else []
 
         worst = max(intervals, key=lambda iv: iv.duration_s)
         # Did the link stay lost to the end of the log? (most damning)
@@ -301,7 +311,7 @@ def flew_on_after(log: FlightLog, end: float) -> bool:
 
 
 def continued_auto(log: FlightLog, start_s: float, end_s: float) -> bool:
-    """Copter announced it flew the mission on through this loss (FS_OPTIONS bit 0, events.cpp)."""
+    """Copter announced it flew the mission on through this loss (FS_OPTIONS bit 0, events.cpp), or was set to."""
     if log.meta.vehicle_kind not in ("copter", "heli"):
         return False
     for rec in log.get("MSG"):
@@ -309,4 +319,61 @@ def continued_auto(log: FlightLog, start_s: float, end_s: float) -> bool:
         if isinstance(text, str) and ts is not None and text.strip() == CONTINUE_AUTO_MSG:
             if start_s - CONTINUE_AUTO_SLACK_S <= float(ts) <= end_s + CONTINUE_AUTO_SLACK_S:
                 return True
-    return False
+    # Before 4.0, which brought FS_OPTIONS, FS_THR_ENABLE 2 did the same without a message.
+    if log.params.get("FS_THR_ENABLE") != 2 or "FS_OPTIONS" in log.params:
+        return False
+    modes = [r.get("Mode") for r in log.get("MODE") if float(r.get("timestamp", np.inf)) <= start_s]
+    return bool(modes) and modes[-1] == COPTER_AUTO
+
+
+def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Finding | None:
+    """Copter: the throttle channel alone fell to its floor at once in flight and never came back."""
+    ch = int(log.params.get("RCMAP_THROTTLE", 3))
+    low, high = log.params.get(f"RC{ch}_MIN", 1000.0), log.params.get(f"RC{ch}_MAX", 2000.0)
+    armed = log.armed_intervals()
+    if (
+        log.meta.vehicle_kind != "copter"
+        or not 1 <= ch <= 4
+        or high <= low
+        or not armed
+        or not log.has("BARO")
+    ):
+        return None
+    stick = (stack[ch - 1] - low) / (high - low)
+    if log.params.get(f"RC{ch}_REVERSED"):
+        stick = 1 - stick
+    others = np.delete(stack, ch - 1, axis=0)
+    flying = log.flying_mask(times)
+    step = (np.diff(stick) < -THROTTLE_CUT_STEP) & (stick[1:] < THROTTLE_CUT_LOW)
+    step &= (np.diff(times) < THROTTLE_CUT_GAP_S) & log.mode_mask(times[1:], STICK_THROTTLE_MODES)
+    if flying is not None:
+        step &= flying[1:]
+    tb, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
+    for i in np.flatnonzero(step).tolist():
+        t0 = float(times[i + 1])
+        start, end = next(((a, b) for a, b in armed if a <= t0 <= b), (t0, t0))
+        rest = (times >= t0) & (times <= end)
+        height = float(np.interp(t0, tb, alt) - np.interp(start, tb, alt)) if tb.size else 0.0
+        still = np.ptp(others[:, max(i - 2, 0) : i + 4], axis=1).max() <= THROTTLE_CUT_STILL_US
+        if not still or height < THROTTLE_CUT_HEIGHT_M or stick[rest].max() >= THROTTLE_CUT_LOW:
+            continue
+        fs_off = log.params.get("FS_THR_ENABLE") == 0
+        return make_finding(
+            RCInputCheck.id,
+            Severity.WARN,  # the pilot's own cut switch looks the same (144952_0, thrown against a yaw spin)
+            THROTTLE_CUT_TITLE,
+            f"At t={t0:.1f}s, {height:.1f} m up, the throttle channel fell from {stack[ch - 1][i]:.0f} to "
+            f"{stack[ch - 1][i + 1]:.0f} us between two records while roll, pitch and yaw did not move, and it stayed down "
+            "until the disarm. A thumb that pulls the stick moves the other axis with it, so this is a value the "
+            "transmitter or receiver put there: a failsafe preset or a throttle-cut switch. The copter flew it as a real "
+            "command to descend or to idle the motors."
+            + (" The radio failsafe is off (FS_THR_ENABLE 0), so nothing caught it." if fs_off else ""),
+            recommendation="Set the receiver's failsafe to 'no pulses', or its throttle preset below FS_THR_VALUE, and turn "
+            "FS_THR_ENABLE on. Remove the transmitter's own failsafe and throttle-cut settings, then test with the props "
+            "off by switching the transmitter off.",
+            time_start_s=t0,
+            time_end_s=end,
+            message_types=["RCIN", "BARO"],
+            samples={"height_m": round(height, 1), "throttle_us": float(stack[ch - 1][i + 1])},
+        )
+    return None
