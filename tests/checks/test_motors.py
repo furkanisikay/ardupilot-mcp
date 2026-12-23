@@ -275,36 +275,51 @@ def test_a_reversed_frame_spins_in_every_flight():
     assert _spin(_spin_log([1.0, 3.5], two)) == []  # the second flight took off cleanly
 
 
-def _hover_log(hover, **params):
-    recs = build_series(0.0, 10.0, C1=[1500.0] * 50, C2=[1500.0] * 50, C3=[1500.0] * 50, C4=[1500.0] * 50)
-    return make_flight_log({"RCOU": recs}, params={"MOT_THST_HOVER": hover, **params})
+def _hover_log(out, tho=0.4, lean=0.0, height=5.0, **params):
+    """20 s in the air at ``out`` of the output range on every motor."""
+    n = 200
+    pwm = [1000.0 + 1000.0 * out] * n
+    return make_flight_log(
+        {
+            "RCOU": build_series(0.0, 10.0, C1=pwm, C2=pwm, C3=pwm, C4=pwm),
+            "CTUN": build_series(0.0, 10.0, ThO=[tho] * n, CRt=[0.0] * n),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [height] * (n - 10)),
+            "ATT": build_series(0.0, 10.0, Roll=[lean] * n, Pitch=[0.0] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 500_000, "Id": 28}],
+        },
+        params={"FRAME_CLASS": 1, "FRAME_TYPE": 1, "MOT_THST_HOVER": 0.35, **params},
+        vehicle_kind="copter",
+    )
 
 
-def test_a_copter_that_hovers_above_the_usual_throttle_range_is_underpowered():
-    (f,) = [f for f in MotorsCheck().run(_hover_log(0.69)) if f.title.startswith("Underpowered")]
-    assert f.severity == Severity.WARN
-    assert f.title == "Underpowered: hovers at 69% throttle"
-    assert f.evidence.samples["hover_throttle"] == 0.69
-    assert "at least 69%" in f.explanation  # 0.69 is above the learned value's ceiling (0.6875)
+CURVE = {"MOT_SPIN_MIN": 0.15, "MOT_SPIN_MAX": 0.95, "MOT_THST_EXPO": 0.65}
 
 
-def test_an_underpowered_hover_below_the_learning_ceiling_is_exact():
-    (f,) = [f for f in MotorsCheck().run(_hover_log(0.64)) if f.title.startswith("Underpowered")]
-    assert "needs 64%" in f.explanation and "at least" not in f.explanation
+def _under(log):
+    return [f for f in MotorsCheck().run(log) if f.title.startswith("Underpowered")]
 
 
-def test_a_hand_set_hover_throttle_is_not_called_capped():
-    # MOT_HOVER_LEARN 0: the firmware never clamps the value, so 75% means 75%.
-    (f,) = [
-        f
-        for f in MotorsCheck().run(_hover_log(0.75, MOT_HOVER_LEARN=0))
-        if f.title.startswith("Underpowered")
-    ]
-    assert "needs 75%" in f.explanation and "at least" not in f.explanation
+def test_a_hover_that_takes_most_of_the_thrust_is_underpowered_whatever_the_parameter_says():
+    # Forum log 130636_1: CTUN.ThO 0.52 and MOT_THST_HOVER 0.58, but the outputs at 80% of their range give 71% of the thrust.
+    (f,) = _under(_hover_log(0.80, tho=0.52, **CURVE))
+    assert f.severity == Severity.WARN and f.title == "Underpowered: hovers at 71% of its thrust"
+    assert f.evidence.samples["hover_throttle"] == 0.71 and "MOT_THST_HOVER says 0.35" in f.explanation
 
 
-def test_a_hover_inside_the_usual_range_is_not_underpowered():
-    assert not [f for f in MotorsCheck().run(_hover_log(0.49)) if f.title.startswith("Underpowered")]
+def test_a_high_hover_parameter_alone_is_not_underpowered():
+    # Forum log 134888_0: 0.65 in the parameter, 0.33 flown. 119564_0 never hovered with its 0.69.
+    assert _under(_hover_log(0.55, MOT_THST_HOVER=0.69, **CURVE)) == []
+    assert _under(_hover_log(0.80, height=0.5, MOT_THST_HOVER=0.69, **CURVE)) == []
+
+
+def test_a_lean_takes_thrust_and_is_no_hover():
+    assert _under(_hover_log(0.80, lean=25.0, **CURVE)) == []
+
+
+def test_without_the_thrust_curve_the_throttle_output_counts():
+    (f,) = _under(_hover_log(0.80, tho=0.70))
+    assert f.title == "Underpowered: hovers at 70% throttle" and "CTUN.ThO" in f.explanation
+    assert _under(_hover_log(0.80, tho=0.50)) == []
 
 
 def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0):

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ardupilot_mcp import ardupilot_docs as docs
 from ardupilot_mcp.ardupilot_meta import (
     estimate_cells,
@@ -132,6 +134,14 @@ def test_profile_flags_underpowered():
     p = build_profile(log)
     assert p.battery_cells == 6
     assert any("underpowered" in a.lower() for a in p.assessment)
+
+
+def test_the_profile_prefers_the_hover_it_can_measure():
+    from tests.checks.test_motors import CURVE, _hover_log
+
+    p = build_profile(_hover_log(0.80, **CURVE))  # MOT_THST_HOVER 0.35
+    assert p.hover_throttle == pytest.approx(0.71, abs=0.01)
+    assert any("Underpowered" in a and "measured from the motor outputs" in a for a in p.assessment)
 
 
 def test_plane_cruise_throttle_is_not_a_hover_throttle():

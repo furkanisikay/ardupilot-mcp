@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `thrust_loss` (Copter): **the firmware's "Potential Thrust Loss" on a copter too heavy for its motors no longer blames one motor.** The
+  finding says that every motor was near its limit when the copter needs 62% or more of its thrust to hover, and that one spin direction was
+  when the two highest motors of a quad sit opposite each other (forum logs 108398, 130636, 51962, 120157, 144337).
+- `motors` (Copter), `vehicle_profile`: **the hover is measured from the motor outputs** through the firmware's thrust curve, so a copter too heavy
+  for its motors is found when CTUN.ThO reads low for a sagging battery or MOT_THST_HOVER has not been learned yet (forum logs 108398,
+  130636, 121620). A high MOT_THST_HOVER alone is no longer reported as underpowered: it can be a leftover of an earlier build.
 - `thrust_loss`, `attitude`: **a dead motor on a tricopter or tilt-rotor tricopter plane is named** when its corner falls while it is driven to
   full output (forum log 145153). QuadPlane logs from Plane 3.7 and older, and those with Q_FRAME_CLASS 0, are read with their own frame
   numbers and output names, so the motor checks run on them too.
