@@ -314,3 +314,13 @@ def test_an_rpm_or_fft_notch_is_kept():
     assert rec.suggested_params == {}  # no switch to a throttle estimate
     assert "keep the in-flight FFT tracking" in rec.title
     assert "lower FREQ below" in rec.explanation  # FREQ 100 Hz is above the ~80 Hz line
+
+
+def test_an_fft_held_at_the_end_of_its_range_is_left_out():
+    # 145754_0: FFT_MINHZ 85 and FTN1.PkAvg 85.0 in most samples; the peak is somewhere below.
+    params = {"FFT_MINHZ": 85.0, "FFT_MAXHZ": 450.0}
+    rec = analyze_notch(make_flight_log({"IMU": _imu(40.0), "FTN1": _ftn1(85.0)}, params=params))
+    assert rec is not None and "in-flight FFT" not in rec.explanation
+    assert analyze_notch(make_flight_log({"FTN1": _ftn1(85.0)}, params=params)) is None
+    assert analyze_notch(make_flight_log({"FTN1": _ftn1(450.0)}, params=params)) is None
+    assert analyze_notch(make_flight_log({"FTN1": _ftn1(120.0)}, params=params)) is not None
