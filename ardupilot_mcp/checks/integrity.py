@@ -67,32 +67,44 @@ class IntegrityCheck(Check):
         from ..timeline import (
             ended_after_landing,
             log_ended_armed,
+            stopped_under_control,
         )  # local: timeline imports the checks package
 
         if not log_ended_armed(log, ivs):
             return []
         start = ivs[-1][0]
         landed = ended_after_landing(log)
+        controlled = stopped_under_control(log)
         return [
             make_finding(
                 "integrity",
-                Severity.INFO if landed else Severity.WARN,
-                "Recording ended while armed",
+                Severity.INFO if landed else Severity.CRITICAL if controlled else Severity.WARN,
+                "Recording ended while armed" + (", in the air and under control" if controlled else ""),
                 f"The vehicle armed at t={start:.0f}s and the log stops at t={log.meta.duration_s:.0f}s "
                 "without a disarm. "
                 + (
                     "By then it had landed, so the power was most likely unplugged without disarming."
                     if landed
+                    else "In its last second the vehicle was off the ground, followed its roll and pitch targets, did not "
+                    "fall and was not jolted, so no crash cut the recording: the autopilot stopped in the air. Most often "
+                    "it lost its supply (battery lead, power module or its connector, regulator); a firmware reset or a "
+                    "failing SD card looks the same in the log."
+                    if controlled
                     else "A flight normally ends with a disarm, so the recording was cut while "
                     "the motors were armed — typical of an in-flight power loss, brown-out or crash."
                 ),
                 recommendation="Disarm before unplugging the battery."
                 if landed
                 else (
-                    "Look at the last seconds of the log (power, attitude, motor outputs); check battery "
+                    "Pull on and inspect the battery lead, the power module's solder joints and its cable to the autopilot, "
+                    "and add a second supply. If the vehicle flew on, look for a second log written after a restart, and "
+                    "check the SD card."
+                    if controlled
+                    else "Look at the last seconds of the log (power, attitude, motor outputs); check battery "
                     "connector, power module and the SD card."
                 ),
-                time_start_s=start,
+                # The event is the end of the recording, not the arming.
+                time_start_s=log.meta.duration_s,
                 time_end_s=log.meta.duration_s,
                 message_types=["EV"],
                 samples={"armed_at_s": round(start, 1), "log_end_s": round(log.meta.duration_s, 1)},

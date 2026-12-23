@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `integrity`: **a recording that stops while the vehicle still flies as told is critical**: the autopilot lost its supply (or restarted)
+  in the air, no crash cut the log (forum logs 146149, 133132, 142836 and eleven more). The finding is now dated at the end of the log.
+- `power`: **a battery feed that was cut** is told apart from an empty pack: voltage and current fall together, while an empty pack recovers
+  when its load goes (forum log 97012, a burnt switch).
+- `power`: a pack held **below MOT_BAT_VOLT_MIN** is critical although the battery failsafe is set lower: the firmware no longer makes up
+  for the falling voltage. A thrust loss that begins then names it (forum log 103338).
 - `thrust_loss`: **a motor at its maximum that never turns the craft back is named**, also when the other motors run near full output or
   the opposite one is not the lowest (forum logs 129529, 132001, 132570, 133605, 29310). While the battery is below its critical
   voltage it is a warning that names the battery (140954). Benchmark, with the two `esc` rules below: the labelled cause is

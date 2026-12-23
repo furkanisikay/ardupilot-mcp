@@ -5,7 +5,7 @@ from __future__ import annotations
 from ardupilot_mcp.checks.integrity import IntegrityCheck
 from ardupilot_mcp.checks.power import PowerCheck
 from ardupilot_mcp.model import CheckStatus, Severity
-from tests.helpers import build_series, make_flight_log
+from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
 def _log(bat_records, *, params=None):
@@ -620,3 +620,68 @@ def test_the_advice_names_only_the_parameters_this_monitor_has():
     can = advice(16.0, 0.05, BATT_MONITOR=8.0, BATT_CURR_MULT=1.0)  # 146609_0
     assert "and BATT_CURR_MULT, then" in can and "PIN" not in can
     assert "BATT_" not in advice(0.11, 0.02, BATT_MONITOR=7.0)
+
+
+def _cut(volt, curr, **kw):
+    return [
+        (f.severity, f.title)
+        for f in PowerCheck().run(_flown(volt, curr, **kw))
+        if f.severity != Severity.INFO
+    ]
+
+
+def test_voltage_and_current_that_fall_together_are_a_cut_feed():
+    # 97012_0: a burnt power switch, 20 V and 37 A to 6 V and nothing.
+    title = "Sudden voltage drop: the battery feed was cut"
+    volt, curr = [20.0] * 200 + [12.0, 8.0] + [6.0] * 20, [37.0] * 200 + [0.0] * 22
+    p = {"BATT_LOW_VOLT": 17.5, "BATT_CRT_VOLT": 17.0}
+    assert _cut(volt, curr, params=p) == [
+        (Severity.CRITICAL, title)
+    ]  # and no "critical voltage" for a pack not measured
+    assert _cut(volt, curr, params=p, kind="plane") == [(Severity.CRITICAL, title)]
+    both = interleave_instances(
+        "Inst",
+        {
+            0: build_series(0.0, 10.0, Volt=[20.0] * 222, Curr=[37.0] * 222),
+            1: build_series(0.0, 10.0, Volt=volt, Curr=curr),
+        },
+    )
+    log = make_flight_log({"BAT": both, "EV": [{"TimeUS": 0, "Id": 10}]}, params=p | {"BATT2_CRT_VOLT": 17.0})
+    assert [f.title for f in PowerCheck().run(log) if "feed was cut" in f.title] == [title + " (battery 2)"]
+
+
+def test_a_sag_a_glitch_and_a_load_that_ends_are_not_a_cut_feed():
+    def cut(volt, curr):
+        return any("feed was cut" in t for _, t in _cut(volt, curr))
+
+    assert not cut([20.0] * 200 + [12.0] * 20, [37.0] * 200 + [90.0] * 20)  # the load pulls the pack down
+    assert not cut(
+        [20.0] * 200 + [6.0] * 3 + [20.0] * 40, [37.0] * 200 + [0.0] * 3 + [37.0] * 40
+    )  # it came back
+    assert not cut([20.0] * 200 + [21.0] * 20, [37.0] * 200 + [0.0] * 20)  # landed and disarmed
+    assert not cut([20.0] * 200 + [6.0] * 20, [float("nan")] * 220)  # no current sensor
+    assert not cut([20.0] * 200 + [6.0] * 20, [2.0] * 220)  # no load to lose
+
+
+def test_a_pack_below_the_compensation_floor_is_critical_although_the_failsafe_is_set_lower():
+    # 103338_0: a 3S pack held at 9.6 V with MOT_BAT_VOLT_MIN 9.9 and the failsafe at 9.5 V.
+    def critical(volt=9.6, tail=None, **params):
+        p = {
+            "MOT_BAT_VOLT_MIN": 9.9,
+            "MOT_BAT_VOLT_MAX": 12.6,
+            "BATT_CRT_VOLT": 9.5,
+            "BATT_LOW_VOLT": 9.5,
+            **params,
+        }
+        volts = [12.4] * 100 + [volt] * 200 + ([tail] * 100 if tail else [])
+        found = PowerCheck().run(_flown(volts, [20.0] * len(volts), params=p))
+        return [f for f in found if f.title == "Battery reached critical voltage"]
+
+    (f,) = critical()
+    assert f.severity == Severity.CRITICAL and "MOT_BAT_VOLT_MIN" in f.explanation
+    assert f.evidence.samples["crit_volt"] == 9.9
+    assert not critical(volt=10.4)
+    assert not critical(MOT_BAT_VOLT_MIN=0.0)
+    assert not critical(MOT_BAT_VOLT_MAX=0.0)  # the compensation is off
+    assert not critical(volt=11.0, MOT_BAT_VOLT_MIN=13.2)  # left from a 4S pack
+    assert not critical(MOT_BAT_IDX=1)  # the mixer reads another battery

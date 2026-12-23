@@ -101,6 +101,10 @@ LANDED_JOLT_S = 6.0
 # Design choice: a vehicle that rests at more than this lean fell over, it did not land.
 FELL_OVER_DEG = 40.0
 REST_LABEL = "jolt before the vehicle lay still, armed, to the end of the log"
+# A recording that stops while the vehicle still flies as told did not stop because of a crash: the autopilot stopped.
+# Design choice: over its last second roll and pitch stayed within UNDER_CONTROL_DEG of their targets (half of the 30 deg
+# Copter's crash check asks for), and no sink of STOP_SINK_MS nor, over 3 s, a jolt of STOP_JOLT_MS2 was seen.
+UNDER_CONTROL_DEG, UNDER_CONTROL_S = 15.0, 1.0
 
 
 def _num(v: object) -> float | None:
@@ -179,6 +183,37 @@ def ended_after_landing(log: FlightLog) -> bool:
     lean = np.hypot(roll, pitch)[ta >= landed + 1.0]
     upright = lean.size == 0 or float(np.median(lean)) < FELL_OVER_DEG
     return upright and end - landed >= REST_END_S and float(jolt) < STOP_JOLT_MS2
+
+
+def stopped_under_control(log: FlightLog) -> bool:
+    """The recording stopped armed, off the ground, with the attitude on target and nothing that looks like an impact."""
+    end, armed = log.meta.duration_s, log.armed_intervals()
+    if end is None or log.is_telemetry or log.meta.vehicle_kind not in ("copter", "heli", "plane"):
+        return False
+    if not log_ended_armed(log, armed) or ended_after_landing(log):
+        return False
+    t, cols = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    last = t > end - UNDER_CONTROL_S
+    if not last.any() or not all(np.isfinite(c[last]).all() for c in cols):
+        return False
+    des_roll, roll, des_pitch, pitch = (c[last] for c in cols)
+    off = max(np.abs((roll - des_roll + 180.0) % 360.0 - 180.0).max(), np.abs(pitch - des_pitch).max())
+    flying = log.flying_mask(t)
+    if off > UNDER_CONTROL_DEG or flying is None or not flying[last].any():
+        return False
+    baro = log.instances("BARO")
+    tb, alt = log.series("BARO", "Alt", baro[0] if baro else None)
+    start, tail = alt[(tb >= armed[-1][0]) & (tb < armed[-1][0] + 1.0)], tb > end - 2.0
+    if not start.size or tail.sum() < 2 or float(np.median(alt[tail]) - np.median(start)) < LEFT_GROUND_ALT_M:
+        return False
+    if float(np.polyfit(tb[tail] - end, alt[tail], 1)[0]) <= -STOP_SINK_MS:
+        return False
+    gps = log.instances("GPS")
+    tg, (vz, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
+    if (vz[(tg > end - UNDER_CONTROL_S) & (fix >= FIX_3D)] >= STOP_SINK_MS).any():
+        return False
+    jolt_t, jolt, _ = _jolts(log)
+    return jolt_t.size > 0 and not (jolt[jolt_t > end - STOP_SINK_LOOKBACK_S] >= STOP_JOLT_MS2).any()
 
 
 def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
@@ -413,14 +448,19 @@ def _plane_ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never
     return None
 
 
-def hard_hits(log: FlightLog) -> list[float]:
-    """When the armed vehicle was hit hard: a jolt of STOP_JOLT_MS2 out of a calm HIT_CALM_S on the first live IMU."""
+def _jolts(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(times, how far the acceleration is from 1 g, forward acceleration) of the first live IMU."""
     imus = [log.series_many("IMU", ["AccX", "AccY", "AccZ"], i) for i in log.instances("IMU") or [0]]
     t, (x, y, z) = next((s for s in imus if s[0].size and np.ptp(s[1][2]) > 0), imus[0])
+    return t, np.abs(np.sqrt(x**2 + y**2 + z**2) - GRAVITY), x
+
+
+def hard_hits(log: FlightLog) -> list[float]:
+    """When the armed vehicle was hit hard: a jolt of STOP_JOLT_MS2 out of a calm HIT_CALM_S on the first live IMU."""
+    t, jolt, x = _jolts(log)
     armed = log.armed_mask(t)
     if t.size < 2 or armed is None:
         return []
-    jolt = np.abs(np.sqrt(x**2 + y**2 + z**2) - GRAVITY)
     shaken = np.flatnonzero(jolt >= STOP_JOLT_MS2 / 2)
     if not shaken.size:
         return []
