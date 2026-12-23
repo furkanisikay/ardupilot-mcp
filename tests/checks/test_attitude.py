@@ -405,6 +405,32 @@ def test_copter_lean_error_over_30_deg_for_1_s_is_critical_and_named_by_axis():
     assert "loss-of-control" in f[0].explanation
 
 
+def test_a_loss_of_control_is_dated_from_its_first_excursion():
+    # Forum log 144100_0: the figures come from the worst excursion, 12 s after a motor had failed.
+    first, worst = [35.0] * 12, [90.0] * 20
+    near = [0.0] * 50 + first + [0.0] * 20 + worst + [0.0] * 20
+    (f,) = AttitudeTrackingCheck().run(_copter(len(near), Roll=near))
+    assert f.evidence.time_start_s == 5.0 and f.evidence.samples["peak_err_deg_roll"] == 90.0
+    apart = [0.0] * 50 + first + [0.0] * 80 + worst + [0.0] * 20
+    (f,) = AttitudeTrackingCheck().run(_copter(len(apart), Roll=apart))
+    assert f.evidence.time_start_s == 14.2
+
+
+def test_a_vehicle_handled_after_the_motor_stop_switch_is_not_out_of_control():
+    # Forum log 133889_0: stopped at 271.6 s, picked up and turned over 2 s later, still armed.
+    roll = [0.0] * 80 + [90.0] * 40
+    att = _copter(120, Roll=roll).get("ATT")
+    stop, clear = {"TimeUS": 5_000_000, "Id": 54}, {"TimeUS": 7_500_000, "Id": 55}
+
+    def run(ev):
+        return AttitudeTrackingCheck().run(make_flight_log({"ATT": att, "EV": ev}, vehicle_kind="copter"))
+
+    assert run([stop]) == []
+    assert [f.severity for f in run([stop, clear])] == [Severity.CRITICAL]
+    # A loss that made the pilot stop the motors is one.
+    assert [f.severity for f in run([{"TimeUS": 8_500_000, "Id": 54}])] == [Severity.CRITICAL]
+
+
 def test_copter_lean_error_under_30_deg_is_a_warning():
     # 28 deg for 3 s is over the old 25 deg line but under the firmware's 30 deg.
     n = 60

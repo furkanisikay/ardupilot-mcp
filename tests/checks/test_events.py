@@ -214,6 +214,23 @@ def test_switch_disarm_low_after_a_loss_of_control_or_without_a_fall_is_info(kw)
     assert f.severity == Severity.INFO
 
 
+def test_the_motor_stop_switch_in_flight_is_judged_like_a_disarm():
+    from ardupilot_mcp.checks.events import MOTOR_STOP_TITLE
+
+    def stops(**kw):
+        log = _aloft_disarm_log(**kw)
+        ev = [e for e in log.get("EV") if e["Id"] != 11] + [
+            {"TimeUS": 20_000_000, "timestamp": 20.0, "Id": 54}
+        ]
+        stopped = make_flight_log(
+            {"EV": ev, "BARO": log.get("BARO"), "ATT": log.get("ATT")}, vehicle_kind="copter"
+        )
+        return [f.severity for f in EventsCheck().run(stopped) if f.title == MOTOR_STOP_TITLE]
+
+    assert stops() == [Severity.CRITICAL]
+    assert stops(lean_err=40.0) == [Severity.INFO]
+
+
 def test_switch_disarm_right_after_touchdown_is_not_in_flight():
     # LAND_COMPLETE_MAYBE (17) a second before: the pilot disarmed on the ground.
     land = [{"TimeUS": 19_000_000, "Id": 17}]

@@ -360,6 +360,20 @@ def test_a_zero_low_timer_still_requires_the_default_hold():
     assert not [f for f in findings if f.title == "Battery reached critical voltage"]
 
 
+def test_without_a_current_sensor_a_drop_as_the_motors_load_up_is_not_a_sudden_drop():
+    # Forum log 107723_3: a QuadPlane's VTOL takeoff, 33.1 -> 30.4 V on 8 cells, no current sensor.
+    bat = build_series(0.0, 10.0, Volt=[33.1] * 25 + [30.4] * 25)
+
+    def drops(tho):
+        msgs = {"BAT": bat, "QTUN": build_series(0.0, 10.0, ThO=tho)}
+        return [
+            f for f in PowerCheck().run(make_flight_log(msgs, vehicle_kind="plane")) if "Sudden" in f.title
+        ]
+
+    assert drops([0.0] * 22 + [0.6] * 28) == []
+    assert drops([0.6] * 50)
+
+
 def test_sag_under_a_current_spike_is_not_a_sudden_drop():
     # 12S pack: current jumps 10 -> 120 A and the terminal voltage sags 49 -> 45.7 V for the
     # rest of the climb. The firmware's resting voltage (BAT.VoltR = Volt + Curr x Res) stays

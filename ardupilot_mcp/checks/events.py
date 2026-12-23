@@ -79,7 +79,7 @@ LAND_EVENT_WINDOW_S = 5.0
 # for CONTROLLED_S, and it then fell DISARM_FALL_M (or the log ends before DISARM_FALL_S is over).
 DISARM_MIN_HEIGHT_M, CONTROLLED_LEAN_DEG, CONTROLLED_S = 10.0, 15.0, 2.0
 DISARM_FALL_M, DISARM_FALL_S = 5.0, 3.0
-DISARMED_TITLE = "Disarmed in flight"
+DISARMED_TITLE, MOTOR_STOP_TITLE = "Disarmed in flight", "Motors stopped in flight (emergency stop switch)"
 # Records written by the disarm itself share its timestamp to within a scheduler tick.
 SAME_INSTANT_S = 0.05
 
@@ -123,9 +123,42 @@ class EventsCheck(Check):
         findings.extend(self._mode_finding(log))
         findings.extend(self._event_finding(log))
         findings.extend(self._inflight_disarms(log))
+        findings.extend(self._inflight_motor_stops(log))
         return findings
 
     # -- ARM: a disarm while still flying -------------------------------------
+
+    def _inflight_motor_stops(self, log: FlightLog) -> list[Finding]:
+        """The emergency-stop switch used in flight: the vehicle stays armed, so no disarm records it."""
+        out: list[Finding] = []
+        disarms = [t for t, _ in inflight_disarms(log)]
+        for t, _ in log.motor_stops():
+            if not _airborne_at(log, t) or any(abs(t - d) <= SAME_INSTANT_S for d in disarms):
+                continue
+            dropped = _dropped_from_control(log, t)
+            why = (
+                "This is often the pilot's reaction to a loss of control; if nothing had gone wrong before it, check "
+                "the switch."
+                if dropped is None
+                else f"It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
+                f"{CONTROLLED_LEAN_DEG:.0f} deg, so the stop itself brought it down. If it was deliberate, look at "
+                "what led to it; if not, check which switch has the emergency stop (RCx_OPTION 31 or 165) and what the "
+                "receiver outputs on that channel when the link drops."
+            )
+            out.append(
+                make_finding(
+                    self.id,
+                    Severity.INFO if dropped is None else Severity.CRITICAL,
+                    MOTOR_STOP_TITLE,
+                    f"The motor emergency stop came on at t={t:.1f}s (EV MOTORS_EMERGENCY_STOPPED) while the vehicle was "
+                    f"still flying, so the motors stopped in the air. {why}",
+                    time_start_s=t,
+                    time_end_s=t if dropped is None else dropped[1],
+                    message_types=["EV"] + ([] if dropped is None else ["BARO", "ATT"]),
+                    samples={} if dropped is None else {"height_m": round(dropped[0], 1)},
+                )
+            )
+        return out
 
     def _inflight_disarms(self, log: FlightLog) -> list[Finding]:
         """A disarm the land detector had not cleared: the motors stopped in the air.
@@ -448,16 +481,29 @@ def _mission_disarmed(log: FlightLog, t: float) -> bool:
     )
 
 
-def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:
-    """(time s, ARM.Method) of every disarm the land detector had not cleared (crash disarms excluded)."""
-    out: list[tuple[float, int]] = []
-    if not log.has("ARM") or not log.flight_state_logged:
-        return out  # without a land detector record, a landing's disarm looks like flight
+def _airborne_at(log: FlightLog, t: float) -> bool:
+    """The land detector had the vehicle flying just before ``t``, and it was not settling on the ground."""
+    if not log.flight_state_logged:
+        return False  # without a land detector record, a landing looks like flight
+    flying = log.flying_mask(np.array([t - INFLIGHT_LOOKBACK_S]))
+    if flying is None or not bool(flying[0]):
+        return False
+    # Copter writes LAND_COMPLETE_MAYBE (17) as it settles on the ground, so a disarm
+    # right after touchdown (the pilot's switch) still reads "flying" a moment before; a
+    # land event in the seconds before it means it was on the ground. Every disarm,
+    # one in the air included, also writes 17 and 18 at its own instant, because
+    # disarming sets the land state (ArduCopter/land_detector.cpp); those are not counted.
     land_events = [
         float(r["timestamp"])
         for r in log.get("EV")
         if r.get("Id") in (17, 18) and _is_number(r.get("timestamp"))
     ]
+    return not any(t - LAND_EVENT_WINDOW_S <= lt < t - SAME_INSTANT_S for lt in land_events)
+
+
+def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:
+    """(time s, ARM.Method) of every disarm the land detector had not cleared (crash disarms excluded)."""
+    out: list[tuple[float, int]] = []
     for rec in log.get("ARM"):
         state, m_raw, ts = rec.get("ArmState"), rec.get("Method"), rec.get("timestamp")
         if (
@@ -468,15 +514,6 @@ def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:
         method, t = int(m_raw), float(ts)
         if method in ARM_METHODS_GROUND_OR_CRASH:
             continue
-        flying = log.flying_mask(np.array([t - INFLIGHT_LOOKBACK_S]))
-        if flying is None or not bool(flying[0]):
-            continue
-        # Copter writes LAND_COMPLETE_MAYBE (17) as it settles on the ground, so a disarm
-        # right after touchdown (the pilot's switch) still reads "flying" a moment before; a
-        # land event in the seconds before it means it was on the ground. Every disarm,
-        # one in the air included, also writes 17 and 18 at its own instant, because
-        # disarming sets the land state (ArduCopter/land_detector.cpp); those are not counted.
-        if any(t - LAND_EVENT_WINDOW_S <= lt < t - SAME_INSTANT_S for lt in land_events):
-            continue
-        out.append((t, method))
+        if _airborne_at(log, t):
+            out.append((t, method))
     return out

@@ -23,6 +23,8 @@ All notable changes to this project are documented here. The format is based on
   within 15 degrees for the two seconds before, and then fell. EKF rejections during the fall become
   warnings, and faults it had flown through are listed after it. Forum log 102748 (an arm switch
   moved at 40 m) now leads with it.
+  The motor emergency stop (EV MOTORS_EMERGENCY_STOPPED), which leaves the vehicle armed, is reported
+  and judged the same way.
 - **EKF position, velocity and height rejections that begin during critical vibration name it.**
   Forum logs 115319 and 129116 gain the link.
 - `param_audit` (heli): **a collective range that leaves the swashplate no cyclic travel**
@@ -372,6 +374,15 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- **An attitude loss is dated from its first excursion**, not from its worst one, when they are 5 s or
+  less apart. The loss then names the fault it followed: forum logs 144100 (motor 3) and 142574 (yaw
+  spin) gain that link.
+- **A vehicle picked up after the motor emergency stop, or carried to its launch, is not out of
+  control.** Attitude is not judged while the stop switch holds the motors, and a fixed-wing that
+  never reached 5 m/s while its flying flag was set was not flying. Forum logs 133889 and 98076 lose
+  a false critical and now lead with the EKF.
+- `power`: **a voltage drop as the motors load up** is no longer called sudden on a vehicle without a
+  current sensor (forum log 107723, a VTOL takeoff).
 - **A plane that has stopped is no longer judged as flying.** The firmware's flying flag falls up to
   3 s after a fixed-wing comes to rest, and in that time a plane lying on the ground was reported with
   attitude losses, EKF rejections, an RC loss and an in-flight disarm. Forum logs 142129_0, 142491_0,

@@ -36,6 +36,8 @@ Record = dict[str, float | int | str]
 ARM_PERSIST_GAP_S = 5.0
 # ArduPlane/is_flying.cpp: isFlying falls 3.0 s after movement ends; 1.5 m/s of ground speed is movement.
 IS_FLYING_LAG_S, GPS_MOVING_MS = 3.0, 1.5
+# Design choice: a fixed-wing that never reached this GPS speed while the flag read 1 was carried or taxied.
+NEVER_FLEW_MS = 5.0
 ARM_RESUME_GAP_S, ARM_MODE_TOL_S = 0.5, 0.3  # Copter: a pause that ends at the MODE record written on arming
 
 #: Field that carries the sensor/core instance for multi-instance messages. Modern
@@ -742,12 +744,26 @@ class FlightLog:
             state, last = airborne, t
         return armed & flying
 
+    def motor_stops(self) -> list[tuple[float, float]]:
+        """(start, end) of every motor emergency stop: EV 54 to its clearing (55), or to the end of the log."""
+        out: list[tuple[float, float]] = []
+        for r in self.get("EV"):
+            if "timestamp" not in r or r.get("Id") not in (54, 55):
+                continue
+            t, open_ = float(r["timestamp"]), bool(out) and out[-1][1] == np.inf
+            if r["Id"] == 54 and not open_:
+                out.append((t, np.inf))
+            elif r["Id"] == 55 and open_:
+                out[-1] = (out[-1][0], t)
+        return out
+
     def _stopped_before_flag(self, st: np.ndarray, is_flying: np.ndarray) -> list[tuple[float, float]]:
         """Spans in which a fixed-wing had already stopped while ``STAT.isFlying`` still read 1.
 
         The flag is a low-passed test of movement, so it falls up to IS_FLYING_LAG_S after the
         last sample above GPS_MOVING_MS (Plane::update_is_flying_5Hz). Falling counts as moving.
-        A VTOL can hover without ground speed, so a QuadPlane has none.
+        A VTOL can hover without ground speed, so a QuadPlane has none. A stretch that never
+        reached NEVER_FLEW_MS (a plane carried to the launch) is one from its start.
         """
         if self.meta.vehicle_kind != "plane" or self.params.get("Q_ENABLE"):
             return []
@@ -759,8 +775,13 @@ class FlightLog:
         if t.size and tz.size:
             v = np.hypot(v, np.interp(t, tz, vz))
         falls = st[1:][(is_flying[1:] <= 0) & (is_flying[:-1] > 0)].tolist()
-        falls += [end for _, end in self.armed_intervals()]  # a disarm ends the flight before the flag does
+        rises = st[np.flatnonzero((is_flying > 0) & (np.r_[0, is_flying[:-1]] <= 0))].tolist()
         out = []
+        for rise, fall in zip(rises, [*falls, np.inf], strict=False):
+            during, fixed = (t >= rise) & (t < fall), fix[(tf >= rise) & (tf < fall)]
+            if during.any() and fixed.min(initial=3) >= 3 and fixed.size and v[during].max() < NEVER_FLEW_MS:
+                out.append((float(np.nextafter(rise, -np.inf)), float(fall)))
+        falls += [end for _, end in self.armed_intervals()]  # a disarm ends the flight before the flag does
         for fall in falls:
             before = (t >= fall - IS_FLYING_LAG_S) & (t < fall)
             fixed = fix[(tf >= fall - IS_FLYING_LAG_S) & (tf < fall)]

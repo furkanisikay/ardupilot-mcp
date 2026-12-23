@@ -39,6 +39,9 @@ _BATTERY_SOURCES = ("BAT", "CURR")
 # connector dropout / brown-out rather than ordinary discharge sag.
 DROP_WARN_V = 2.0  # volts lost in one fast step -> WARN ("sudden voltage drop")
 DROP_CRIT_V = 4.0  # an even larger fast collapse -> CRITICAL
+# Without a current sensor, a drop as the throttle rises by this share of its range within a second is load
+# (design choice: 107723_3, a QuadPlane's VTOL takeoff, 0 to 0.59 with a 2.65 V step on 8 cells).
+DROP_THROTTLE_RISE = 0.3
 DROP_MAX_DT_S = 0.5  # only consider deltas across gaps shorter than this (s)
 # BATT_LOW_TIMER default (AP_BattMonitor_Params.cpp), used when the log sets 0 or none.
 BATT_LOW_TIMER_DEFAULT_S = 10.0
@@ -463,6 +466,8 @@ class PowerCheck(Check):
                 continue
             if rest is not None and _resting_drop(times, rest, int(i)) < DROP_WARN_V / 2.0:
                 continue  # the resting voltage held: sag under load
+            if rest is None and _throttle_rise(log, float(times[i])) >= DROP_THROTTLE_RISE:
+                continue  # no current sensor to compensate with, but the motors were just loaded
             worst_i = int(i)
             break
         if worst_i < 1:
@@ -548,6 +553,17 @@ class PowerCheck(Check):
                 },
             )
         ]
+
+
+def _throttle_rise(log: FlightLog, t: float) -> float:
+    """The largest rise of the throttle output (0..1) from the second before ``t`` to ``t``."""
+    rises = [0.0]
+    for msg, scale in (("QTUN", 1.0), ("CTUN", 100.0 if log.meta.vehicle_kind == "plane" else 1.0)):
+        times, tho = log.series(msg, "ThO")
+        near = tho[(times >= t - 1.0) & (times <= t + 0.1)] / scale
+        if near.size:
+            rises.append(float(np.max(near) - near[0]))
+    return max(rises)
 
 
 def _resting_drop(times: np.ndarray, rest: np.ndarray, i: int) -> float:

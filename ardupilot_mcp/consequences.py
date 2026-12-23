@@ -24,7 +24,7 @@ from __future__ import annotations
 from .checks.attitude import LEAN_CRIT_DEG
 from .checks.calibration import RUDDER_REVERSED_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
-from .checks.events import DISARMED_TITLE
+from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
 from .checks.gps import ALT_RUNAWAY_TITLE, LATE_EKF_FOLLOW_S
 from .checks.motors import UNDERPOWERED_TITLE
 from .checks.param_audit import COLLECTIVE_RANGE_TITLE, DEAD_INTEGRATOR_TITLE, UNTUNED_TITLE
@@ -98,7 +98,7 @@ def _loss_of_control(findings: list[Finding]) -> list[tuple[float, float, str, F
         for f in findings
         if f.check_id in LOSS_OF_CONTROL_CHECKS
         and f.severity == Severity.CRITICAL
-        and (f.check_id != "events" or f.title.startswith(DISARMED_TITLE))
+        and (f.check_id != "events" or f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE)))
         and f.evidence.time_start_s is not None
     ]
     # An attitude warning whose roll/pitch error went past the firmware's loss-of-control
@@ -447,7 +447,7 @@ def link_disarm_to_rc_return(findings: list[Finding]) -> list[Finding]:
         for f in findings:
             if (
                 f.check_id == "events"
-                and f.title.startswith(DISARMED_TITLE)
+                and f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE))
                 and t is not None
                 and f.evidence.time_start_s == t
                 and cause.title not in f.explained_by
@@ -504,7 +504,10 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     losses = [
         f
         for f in findings
-        if (f.check_id in ("attitude", "esc", "thrust_loss") or f.title.startswith(DISARMED_TITLE))
+        if (
+            f.check_id in ("attitude", "esc", "thrust_loss")
+            or f.title.startswith((DISARMED_TITLE, MOTOR_STOP_TITLE))
+        )
         and f.severity == Severity.CRITICAL
         and not f.after_impact
         and f.evidence.time_start_s is not None

@@ -201,6 +201,20 @@ def test_a_plane_that_stopped_is_on_the_ground_before_is_flying_says_so(params, 
     assert float(t[log.flying_mask(t)][-1]) == pytest.approx(flying_until, abs=0.21)
 
 
+@pytest.mark.parametrize(("speed", "q_enable", "flew"), [(2.0, 0, False), (15.0, 0, True), (2.0, 1, True)])
+def test_a_plane_carried_to_the_launch_is_not_flying(speed, q_enable, flew):
+    # Forum log 98076_0: isFlying read 1 for 4 s at 2 m/s, 20 s before the launch.
+    t = np.arange(0.0, 10.0, 0.2)
+    gps = build_series(0.0, 5.0, Spd=[speed] * t.size, VZ=[0.0] * t.size, Status=[3] * t.size)
+    stat = [{"TimeUS": 0, "isFlying": 1}, {"TimeUS": 8_000_000, "isFlying": 0}]
+    log = make_flight_log(
+        {"GPS": gps, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]},
+        params={"Q_ENABLE": q_enable},
+        vehicle_kind="plane",
+    )
+    assert bool(log.flying_mask(t).any()) is flew
+
+
 def test_flying_mask_uses_plane_is_flying():
     att = build_series(0.0, 10.0, Roll=[0.0] * 100)
     stat = [

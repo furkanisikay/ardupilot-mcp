@@ -61,6 +61,8 @@ SATURATION_PAD_S = 0.5
 # PARACHUTE_CHECK_TRIGGER_SEC; the crash check uses the same 30 deg). ArduCopter/crash_check.cpp.
 LEAN_CRIT_DEG = 30.0
 LEAN_CRIT_S = 1.0
+# Design choice: critical excursions this close together are one loss of control, dated from the first.
+EPISODE_GAP_S = 5.0
 # Above this lean error the attitude controller scales its yaw correction down, and above twice
 # it stops correcting heading (AC_ATTITUDE_THRUST_ERROR_ANGLE, AC_AttitudeControl.h/.cpp).
 THRUST_ERROR_YAW_LIMIT_DEG = 30.0
@@ -350,6 +352,13 @@ class AttitudeTrackingCheck(Check):
         flying = log.flying_mask(times)
         if flying is not None:
             abs_err = np.where(flying, abs_err, 0.0)
+        for stop, clear in log.motor_stops():
+            # Nothing drives the attitude then (the events check reports the stop). A loss that led to it counts.
+            idle = np.flatnonzero((times > stop) & (times <= clear))
+            settled = np.flatnonzero(abs_err[idle] <= WARN_DEG)
+            if settled.size:
+                abs_err = abs_err.copy()
+                abs_err[idle[settled[0] :]] = 0.0
         if log.meta.vehicle_kind == "plane":
             # No attitude target in these modes, so there is nothing to track.
             abs_err = np.where(log.mode_mask(times, PLANE_NO_TARGET_MODES), 0.0, abs_err)
@@ -502,6 +511,13 @@ class AttitudeTrackingCheck(Check):
 
         # Worst-interval window for the evidence timestamps.
         t0 = worst.start_s if worst is not None else None
+        if sev == Severity.CRITICAL and t0 is not None:
+            for iv in reversed([iv for iv in sustained_crit if iv.end_s < t0]):
+                if t0 - iv.end_s > EPISODE_GAP_S:
+                    break
+                t0 = iv.start_s
+            if worst is not None and t0 < worst.start_s:
+                msg += f" It first went past that line at {t0:.1f} s; the figures are from the worst excursion, at {worst.start_s:.1f} s."
         t1 = worst.end_s if worst is not None else None
         worst_dur = round(worst.duration_s, 2) if worst is not None else 0.0
 
