@@ -27,7 +27,7 @@
   "cause_top3": 249,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "d814adb"
+   "revision": "dfb7955"
   },
   "unavailable": [
    "144203_1",
@@ -5539,7 +5539,7 @@
    "top_check": "attitude",
    "hit": true,
    "top3": true,
-   "onset_check": "attitude",
+   "onset_check": "firmware",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
