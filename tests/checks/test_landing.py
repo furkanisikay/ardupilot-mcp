@@ -55,3 +55,23 @@ def test_the_final_hard_touchdown_is_the_impact():
     rep = diagnose(_landing(1.9))
     assert rep.incident is not None and rep.incident.impact_s == 11.0
     assert rep.incident.impact_basis == "hard touchdown after the flare"
+
+
+def _approach(slope: float, *, flare: bool = True):
+    msg = [{"TimeUS": 1_000_000, "Message": f"Landing glide slope {slope:.1f} degrees"}]
+    if flare:
+        msg.append({"TimeUS": 10_000_000, "Message": "Flare 3.2m sink=1.89 speed=9.0 dist=83.6"})
+    return make_flight_log({"MSG": msg}, vehicle_type="ArduPlane", vehicle_kind="plane")
+
+
+def test_a_steep_approach_flown_to_the_flare_is_a_warning():
+    # 82633_0: 16.6 deg, named as the cause of the crash after its flare.
+    f = FlareCheck().run(_approach(16.6))
+    assert [(x.severity, x.title) for x in f] == [(Severity.WARN, "Landing approach too steep")]
+    assert f[0].evidence.samples == {"glide_slope_deg": 16.6, "glide_slope_pct": 30}
+    assert "3.0 m of height each second" in f[0].explanation
+
+
+def test_a_usual_approach_or_one_not_flown_to_the_flare_is_clean():
+    assert FlareCheck().run(_approach(7.1)) == []
+    assert FlareCheck().run(_approach(16.6, flare=False)) == []

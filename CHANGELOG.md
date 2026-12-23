@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `landing` (Plane): **an approach that is too steep**: an automatic landing flown to its flare on a glide slope of 10 deg or more
+  (ArduPilot advises 10%, 5.7 deg).
 - `attitude` (Plane): **rolled over in flight** (CRITICAL): past 90 deg of bank in a mode that cannot ask for it, when no axis was
   critical against its demand. A pilot's switch into QSTABILIZE takes the actual attitude as the new demand, which hid the upset.
 - `rcin`: **RC glitches**, several stick channels that fall to one impossible value for a moment. `power`: a pack that
