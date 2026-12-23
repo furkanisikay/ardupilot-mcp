@@ -67,7 +67,7 @@ NO_LIFT_THROTTLE, NO_LIFT_S, NO_LIFT_CLIMB_M, NO_LIFT_CURRENT_A = 0.6, 0.7, 0.7,
 # An accelerometer reads what the propellers carry, at any tilt: 1 g in a hover, nothing in free fall. Design choice: under
 # FREE_FALL_G for FREE_FALL_S, with the outputs asking for at least as much as in the CARRIED_G flight before, is the loss
 # of all motors. One motor that stops takes its yaw torque with it and the craft spins (139836_0: 0.2 g at 150 deg/s), so
-# only a fall that turns slower than FREE_FALL_YAW_DPS counts (the eight others: 5 deg/s at most when it began).
+# only a fall that turns slower than FREE_FALL_YAW_DPS counts.
 G_MS2, FREE_FALL_G, FREE_FALL_S, CARRIED_G, FREE_FALL_YAW_DPS = 9.80665, 0.3, 0.3, 0.7, 60.0
 # Past this tilt error the craft had tipped over before the current went: broken or stopped props, a pack thrown out
 # of its plug or an ESC giving up in the tumble. On 11 of the 14 logs the cut came first, or without a tumble.
