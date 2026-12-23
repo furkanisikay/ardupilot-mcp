@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format is based on
   fall that ends in stillness (forum logs 138573, 40649, 70766). With several flights, the last one that ended in an impact counts. When it took off again
   after the impact, that later flight is no consequence of it.
 - `incident_timeline` counts and folds what repeats within a phase (forum log 37984: 342 events to 32).
+- Repeated ERR notes and startup messages that differ in a number only are one finding with its times (forum log 73859: 46 findings to 28).
 - The timeline says when the vehicle flew on for 30 s or more after the onset, and names the last anomaly before the impact.
 - **Who gave each command that changed the flight.** The mode timeline of `events`, `list_events` and `incident_timeline` name the source of
   every mode change (MODE.Rsn): pilot, ground station or companion computer, auxiliary switch, mission, script or the failsafe. Plane up to 4.0.3

@@ -30,6 +30,8 @@ Nothing is dropped: every absorbed finding is named in ``related`` with its time
 
 from __future__ import annotations
 
+import re
+
 from .checks.ekf import LANE_BARO_TITLE
 from .checks.motors import YAW_PAIR_TITLE
 from .model import Finding, Severity
@@ -256,18 +258,18 @@ MAX_REPEATS_LISTED = 10  # design choice: the forum report prints every line
 def join_repeats(findings: list[Finding]) -> list[Finding]:
     """Findings with each repeated warning (the same ERR record again, another logging gap) joined to its first one.
 
-    Of the critical ones only the firmware's ERR records: a second measured failure is an event of its own.
+    Of the critical ones and the notes only the firmware's ERR records: a second measured failure is an event of its own.
+    A startup message that says the same with another number (an angle, a count) is the same one.
     """
     seen: dict[tuple, list[Finding]] = {}
     joined: set[int] = set()
     # Checks may list their findings by size, not by time.
     for f in sorted(findings, key=lambda f: f.evidence.time_start_s or 0.0):
-        again = f.severity == Severity.WARN or (
-            f.severity == Severity.CRITICAL and f.check_id == "events" and "Subsys" in f.evidence.samples
-        )
+        again = f.severity == Severity.WARN or (f.check_id == "events" and "Subsys" in f.evidence.samples)
+        title = re.sub(r"\d+(\.\d+)?", "#", f.title) if f.check_id == "prearm" else f.title
         if again and f.evidence.time_start_s is not None:
             seen.setdefault(
-                (f.severity, f.check_id, f.title, f.after_impact, tuple(f.explained_by)), []
+                (f.severity, f.check_id, title, f.after_impact, tuple(f.explained_by)), []
             ).append(f)
     for host, *repeats in seen.values():
         if not repeats:

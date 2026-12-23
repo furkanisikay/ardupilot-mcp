@@ -213,6 +213,18 @@ def test_an_err_record_the_firmware_repeats_is_one_critical_finding():
     disarmed = [_f("events", Severity.CRITICAL, "Disarmed in flight (RC switch)", t) for t in (40.0, 50.0)]
     assert join_repeats([warned, *repeats, *disarmed]) == [warned, repeats[0], *disarmed]
     assert repeats[0].evidence.time_end_s == 30.0 and len(repeats[0].related) == 2
+    # Forum log 73859_0: seventeen of them as notes, logged after the disarm.
+    notes = [fence(t, Severity.INFO) for t in (60.0, 70.0)]
+    assert join_repeats(notes) == notes[:1]
+
+
+def test_a_startup_message_with_another_number_is_the_same_message():
+    said = [
+        _f("prearm", Severity.WARN, f"Startup warning: PreArm: EKF3 Yaw inconsistent by {n} deg", 10.0 * n)
+        for n in (21, 24, 30)
+    ]
+    assert join_repeats(said) == said[:1]
+    assert "inconsistent by 30 deg at t=300.0s" in said[0].related[-1]
 
 
 def test_many_repeats_are_not_all_listed_but_stay_in_the_timeline():
