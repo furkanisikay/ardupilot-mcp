@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `motors` (QuadPlane): **underpowered**, lift motors at 62% or more in a steady hover, measured from QTUN and not from the learned
+  Q_M_THST_HOVER (forum log 136346).
+- `motors` (QuadPlane): **one lift motor held at its maximum** while the others have power left (CRITICAL): the centre of gravity
+  sits over it or it gives too little thrust (forum log 140119).
+- `attitude` (QuadPlane): **an oscillation that grows on the lift motors** (CRITICAL), with the measured time the motors take to
+  answer the controller; from 0.25 s on it names slow motors or ESCs (forum log 140099).
+- `attitude` (Plane): **roll demands that jump inside the loiter circle**, which the firmware's L1 controller causes, not the
+  pilot or the tuning (forum log 143791).
+- `config` (Plane): **an airspeed calibration that ran into its limit**: ARSPD_AUTOCAL left ARSPD_RATIO at 1 or 4, the ends of the
+  range the firmware allows it (forum log 101680).
 - `config` (Plane): **an RTL that came home low**: it flew to a rally point under 10 m above home, or on a QuadPlane down to a
   Q_RTL_ALT that low whatever RTL_ALTITUDE says (forum logs 136161 and 142285 now lead with it).
 - `attitude` (Plane): the stall finding also fires on a plane whose AIRSPEED_MIN is set below the speed its wing stalls at:
@@ -441,6 +451,9 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- A log that ends armed long after a landing (isFlying off, no jolt) was unplugged, not cut in flight: the end is no impact, low
+  board voltage no in-flight brownout, and "Recording ended while armed" is an INFO note (forum log 101680).
+- `attitude` (QuadPlane): a stick held over while the aircraft still stands on the ground is no tracking failure (forum log 140119).
 - ERR INTERNAL_ERROR joins the finding that decodes the error and is a WARN: no failsafe acts on it (forum log 136161).
 - `attitude` (Plane): a lag behind a step in the demand, which is no fault, is an INFO note and no longer leads a report.
 - EKF test ratios of ArduPlane 4.6 development firmware that logs them as whole hundredths were read 100 times too large and

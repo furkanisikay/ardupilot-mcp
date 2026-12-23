@@ -270,3 +270,17 @@ def test_a_quadplane_rtl_that_ends_at_a_low_q_rtl_alt_is_reported():
     assert not _low_return(Q_ENABLE=0.0, Q_RTL_ALT=0.0)
     assert not _low_return()  # 40 m
     assert not _low_return(Q_RTL_ALT=0.0, end=95.0)  # the pilot took over before it came down
+
+
+def test_an_airspeed_calibration_that_ran_into_its_limit_is_reported():
+    def found(**params):
+        base = {"ARSPD_TYPE": 8.0, "ARSPD_AUTOCAL": 1.0, "ARSPD_RATIO": 4.0}  # forum log 101680_0
+        log = make_flight_log({}, params={**base, **params}, vehicle_kind="plane")
+        return [f for f in ConfigSafetyCheck().run(log) if f.title.startswith("Airspeed sensor calibration")]
+
+    (f,) = found()
+    assert f.severity == Severity.WARN and "ARSPD_RATIO 4" in f.title
+    assert found(ARSPD_RATIO=1.0)
+    assert not found(ARSPD_RATIO=2.6)
+    assert not found(ARSPD_AUTOCAL=0.0)  # set by hand
+    assert not found(ARSPD_TYPE=0.0)

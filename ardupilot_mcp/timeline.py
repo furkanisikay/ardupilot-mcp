@@ -91,6 +91,11 @@ REST_END_S = 5.0
 REST_GYRO_RADS = 0.2
 REST_ACC_MS2 = 2.0
 REST_JOLT_LOOKBACK_S = 3.0
+# A log that ends armed but long after the land detector (STAT.isFlying, EV LAND_COMPLETE) had the vehicle down was
+# unplugged, not cut in flight, unless its touchdown jolted by STOP_JOLT_MS2 or more. isFlying lags the touchdown by up
+# to 3 s, so the jolt is looked for LANDED_JOLT_S either side. Design choice: of the 47 forum logs that end armed, four
+# end 78 s or more after flight: two landings (18 and 21 m/s^2, 101680_0 and 143955_0) and two hard ones (97 and 102).
+LANDED_JOLT_S = 6.0
 REST_LABEL = "jolt before the vehicle lay still, armed, to the end of the log"
 
 
@@ -150,6 +155,23 @@ def log_ended_armed(log: FlightLog, armed: list[tuple[float, float]] | None = No
     if arms >= 2 and not disarms:
         return False
     return not any(t is not None and t >= start for t in disarms)
+
+
+def ended_after_landing(log: FlightLog) -> bool:
+    """The recording stopped armed, but the vehicle had landed REST_END_S or more before, without a jolt like an impact."""
+    end, armed = log.meta.duration_s, log.armed_intervals()
+    imu = log.instances("IMU")
+    t, (x, y, z) = log.series_many("IMU", ["AccX", "AccY", "AccZ"], imu[0] if imu else None)
+    flying = log.flying_mask(t)
+    if end is None or not armed or not t.size or flying is None or not log.flight_state_logged:
+        return False
+    flying &= t >= armed[-1][0]
+    if not flying.any():
+        return False
+    landed = float(t[flying][-1])
+    touch = np.abs(t - landed) <= LANDED_JOLT_S
+    jolt = np.abs(np.sqrt(x**2 + y**2 + z**2) - GRAVITY)[touch].max()
+    return end - landed >= REST_END_S and float(jolt) < STOP_JOLT_MS2
 
 
 def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
@@ -228,7 +250,13 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     if rest is not None:
         if rest[1] is not None:
             impacts.append((rest[1], REST_LABEL))
-    elif ended_armed and not telemetry_cut and not on_ground and log.meta.duration_s is not None:
+    elif (
+        ended_armed
+        and not telemetry_cut
+        and not on_ground
+        and log.meta.duration_s is not None
+        and not ended_after_landing(log)
+    ):
         impacts.append((float(log.meta.duration_s), "log ended while armed"))
     elif (dive := _plane_ended_in_dive(log, armed, never_armed)) is not None:
         impacts.append((dive, END_DIVE_LABEL))

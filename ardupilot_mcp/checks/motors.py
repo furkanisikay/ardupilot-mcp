@@ -30,6 +30,7 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..profile import HOVER_UNDERPOWERED, _hover_throttle
+from .attitude import PLANE_Q_MODES
 from .base import Check, register_check
 from .util import fraction_at_or_above, intervals_above, make_finding
 
@@ -154,7 +155,8 @@ class MotorsCheck(Check):
         yaw = _yaw_reversed_finding(log) or _yaw_spin_in_flight_finding(log)
         if log.meta.vehicle_kind == "plane":
             tip = _tip_over_finding(log) if log.params.get("Q_ENABLE") else None
-            return [f for f in (tip, yaw) if f is not None]
+            lift = (tip, yaw, _lift_motor_at_maximum_finding(log), _quadplane_hover_finding(log))
+            return [f for f in lift if f is not None]
         # Collect aligned (times, values) for every motor channel that is logged and active.
         channels, configured = self._motor_channels(log)
         active: dict[str, tuple[np.ndarray, np.ndarray]] = {}
@@ -527,6 +529,15 @@ THST_HOVER_MIN = 0.125
 # Design choice: a median hover throttle (at least 1.5 m up, climb rate within 0.5 m/s) a fifth below that floor, over
 # HOVER_MIN_SAMPLES samples.
 OVERPOWERED_HOVER, HOVER_MIN_SAMPLES = 0.1, 50
+# A QuadPlane hovers when it is in a VTOL mode, off the ground and slow. Design choice: faster than this its wing carries
+# part of the weight or its lift motors push it along (137162_0 ran at 0.79 at 13 m/s with a failing battery and 0.37 slow).
+# Q_M_THST_HOVER is not used: it is often a leftover (0.50 on 136346_0, which hovers at 0.85; 0.66 on 142017_0, at 0.26).
+# Of the 22 forum QuadPlane logs with such a hover 136346_0 (confirmed without margin) reads 0.85 and the next one 0.60.
+QHOVER_MIN_HEIGHT_M, QHOVER_MAX_SPEED_MS = 1.5, 4.0
+# A lift motor is at its maximum within LIFT_MAX_SLACK of Q_M_SPIN_MAX, the most output the mixer gives. Design choice: one
+# motor alone there for LIFT_ALONE_S, the others all under LIFT_OTHERS_MAX, is a standing load and no correction. Of the
+# 27 forum QuadPlane logs with such data 140119_0 (centre of gravity over the rear motor) held it 24 s, no other over 2.7 s.
+LIFT_MAX_SLACK, LIFT_OTHERS_MAX, LIFT_ALONE_S = 0.02, 0.75, 5.0
 
 
 def _underpowered_finding(log: FlightLog) -> Finding | None:
@@ -556,6 +567,110 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
         "hovers at 0.6 or less.",
         message_types=["PARM"] if not estimated else ["CTUN"],
         samples={"hover_throttle": round(hover, 2), "threshold": HOVER_UNDERPOWERED},
+    )
+
+
+def _lift_motor_at_maximum_finding(log: FlightLog) -> Finding | None:
+    """QuadPlane: one lift motor held at its maximum in a VTOL mode while the others have plenty left."""
+    params = log.params
+    low, high = params.get("Q_M_PWM_MIN", 0.0), params.get("Q_M_PWM_MAX", 0.0)
+    if not params.get("Q_ENABLE") or not high > low > 0:
+        return None
+    functions = (
+        MOTOR_FUNCTIONS - {TRI_SERVO_FUNCTION}
+        if params.get("Q_FRAME_CLASS") == FRAME_TRI
+        else MOTOR_FUNCTIONS
+    )
+    motors = {
+        f"C{n}": int(f)
+        for n in range(1, RCOU_MAX_CHANNEL + 1)
+        if (f := params.get(f"SERVO{n}_FUNCTION", -1)) in functions and f"C{n}" in log.fields("RCOU")
+    }
+    if len(motors) < 3:
+        return None
+    t, pwm = log.series_many("RCOU", list(motors))
+    armed = log.armed_mask(t)
+    vtol = log.mode_mask(t, PLANE_Q_MODES)
+    if armed is None or not t.size:
+        return None
+    if log.has("GPS"):
+        tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+        if tg.size:
+            vtol = vtol & (np.interp(t, tg, speed) < QHOVER_MAX_SPEED_MS)
+    level = (np.array(pwm) - low) / (high - low)
+    top = params.get("Q_M_SPIN_MAX", 0.95) - LIFT_MAX_SLACK
+    worst: tuple[float, float, float, int] | None = None
+    for i in range(len(motors)):
+        alone = armed & vtol & (level[i] >= top) & (np.delete(level, i, 0).max(axis=0) < LIFT_OTHERS_MAX)
+        for run in intervals_above(t, alone.astype(float), 0.5):
+            a, b = run.start_s, run.end_s
+            if b - a >= LIFT_ALONE_S and (worst is None or b - a > worst[1] - worst[0]):
+                others = float(np.delete(level, i, 0)[:, (t >= a) & (t <= b)].mean())
+                worst = (a, b, others, i)
+    if worst is None:
+        return None
+    a, b, others, i = worst
+    channel = list(motors)[i]
+    function = motors[channel]
+    number = function - 32 if function < 82 else function - 73  # k_motor1 = 33, k_motor9 = 82
+    return make_finding(
+        "motors",
+        Severity.CRITICAL,
+        f"Lift motor {number} held at its maximum while the others had power left",
+        f"For {b - a:.0f} s in a VTOL mode, not moving fast, motor {number} (output {channel}) ran at its maximum while "
+        f"the other lift motors averaged {others * 100:.0f}% of their range. The controller asks that corner for all it "
+        "has, so it carries more than its share or gives less thrust than the others. It has nothing left to lift or "
+        "to level the aircraft with, which keeps it from taking off or lets it drop on that side.",
+        recommendation=f"Weigh the aircraft on its lift motors: the centre of gravity has to sit where their thrust "
+        f"balances, so move weight away from motor {number} (or move the motors). Then check that motor's propeller, "
+        "direction, tilt angle and ESC.",
+        time_start_s=a,
+        time_end_s=b,
+        message_types=["RCOU"],
+        samples={"at_max_s": round(b - a, 1), "others_level": round(others, 2)},
+    )
+
+
+def _quadplane_hover_finding(log: FlightLog) -> Finding | None:
+    """QuadPlane: the lift motors have little thrust left in a steady hover."""
+    if not log.params.get("Q_ENABLE") or not (log.has("QTUN") and log.has("BARO") and log.has("GPS")):
+        return None
+    out_field = "ThO" if "ThO" in log.fields("QTUN") else "ThrOut"  # ThrOut before 4.0
+    t, (out, climb) = log.series_many("QTUN", [out_field, "CRt"])
+    tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    flying = log.flying_mask(t)
+    if not t.size or not tb.size or not tg.size or flying is None:
+        return None
+    if np.nanmax(out) > 2:
+        return None  # 0-1000 before 4.0, when CRt was not in m/s either
+    hover = (
+        flying
+        & log.mode_mask(t, PLANE_Q_MODES)
+        & (np.interp(t, tb, alt) > QHOVER_MIN_HEIGHT_M)
+        & (np.interp(t, tg, speed) < QHOVER_MAX_SPEED_MS)
+        & (np.abs(climb) < 0.5)
+        & (out > 0.02)
+    )
+    if np.count_nonzero(hover) < HOVER_MIN_SAMPLES:
+        return None
+    level = float(np.median(out[hover]))
+    if level < HOVER_UNDERPOWERED:
+        return None
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        f"{UNDERPOWERED_TITLE} {level * 100:.0f}% throttle",
+        f"The QuadPlane's lift motors ran at {level * 100:.0f}% (median QTUN.{out_field}) while it hovered: a VTOL mode, "
+        f"under {QHOVER_MAX_SPEED_MS:.0f} m/s over the ground, not climbing or sinking. ArduPilot gives 20-60% as the usual "
+        f"range. That leaves {(1 - level) * 100:.0f}% for climbing, wind and attitude corrections, so a motor reaches its "
+        "maximum in ordinary manoeuvres and the attitude or the height is lost with it.",
+        recommendation="Reduce the weight or fit more lift (larger or better matched props, motors, battery cell count) until "
+        "it hovers at 60% or less, and keep hovers short and out of the wind until then.",
+        time_start_s=float(t[hover][0]),
+        time_end_s=float(t[hover][-1]),
+        message_types=["QTUN", "BARO", "GPS"],
+        samples={"hover_throttle": round(level, 2), "threshold": HOVER_UNDERPOWERED},
     )
 
 

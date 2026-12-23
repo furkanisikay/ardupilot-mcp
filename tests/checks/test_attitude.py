@@ -1143,3 +1143,91 @@ def test_a_loss_the_plane_flew_out_of_is_dated_as_recovered():
     assert check.recovered_at(_stall_log(after=50)) is None  # the flight ended 5 s later
     assert check.recovered_at(_stall_log()) is None
     assert check.recovered_at(_stall_log(after=200, alt=2.0)) is None  # it was down
+
+
+def _vtol_swing(peaks, *, lag_s=0.3, mode=19, half_s=0.8, **params):
+    """Pitch error swinging through ``peaks`` to alternating sides; the turn acceleration trails POut by ``lag_s``."""
+    step, w = 0.02, np.pi / half_s
+    t = np.arange(0.0, len(peaks) * half_s, step)
+    size = np.array(peaks)[np.minimum((t / half_s).astype(int), len(peaks) - 1)]
+    pitch = size * np.sin(w * t)
+    out = 0.5 * np.sin(w * (t + lag_s))
+    rate = -np.cos(w * t)  # acceleration is sin(w t)
+    n = t.size
+    messages = {
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "STAT": build_series(0.0, 50.0, isFlying=[1] * n),
+        "ATT": build_series(
+            0.0, 50.0, DesRoll=[0.0] * n, Roll=[0.0] * n, DesPitch=[0.0] * n, Pitch=pitch.tolist()
+        ),
+        "RATE": build_series(0.0, 50.0, R=[0.0] * n, ROut=[0.0] * n, P=rate.tolist(), POut=out.tolist()),
+    }
+    log = make_flight_log(messages, params={"Q_ENABLE": 1.0, **params}, vehicle_kind="plane")
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Growing")]
+
+
+def test_a_growing_swing_on_the_lift_motors_is_a_loss_of_control():
+    (f,) = _vtol_swing([16, 22, 41, 43, 55])  # forum log 140099_0
+    assert f.severity == Severity.CRITICAL
+    assert f.title == "Growing pitch oscillation on the lift motors: slow motors or ESCs (0.3 s late)"
+    assert f.evidence.samples["swings"] == 5 and f.evidence.samples["peak_deg"] >= 54
+    (quick,) = _vtol_swing([16, 22, 41, 43, 55], lag_s=0.06)
+    assert quick.title == "Growing pitch oscillation on the lift motors" and "Halve" in quick.recommendation
+
+
+def test_swings_that_do_not_grow_or_are_not_on_the_lift_motors_are_not_a_growing_oscillation():
+    assert not _vtol_swing([25, 22, 30, 17])  # settles (136161_0)
+    assert not _vtol_swing([97, 30, 63, 30, 173])  # a tumble after the loss (144100_0)
+    assert not _vtol_swing([16, 40, 50])
+    assert not _vtol_swing([16, 22, 41, 43, 55], mode=5)
+    assert not _vtol_swing([16, 22, 41, 43, 55], Q_ENABLE=0.0)
+
+
+def test_a_quadplane_standing_on_the_ground_does_not_fail_to_track():
+    # Forum log 140119_0: 25 deg of pitch demand at a quarter of the lift throttle, never off the ground.
+    def losses(pitch, speed=0.05, mode=17):
+        n = 250
+        messages = {
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 50.0, isFlying=[1] * n),
+            "GPS": build_series(0.0, 50.0, Spd=[speed] * n),
+            "ATT": build_series(
+                0.0, 50.0, DesRoll=[0.0] * n, Roll=[0.0] * n, DesPitch=[-30.0] * n, Pitch=pitch
+            ),
+        }
+        log = make_flight_log(messages, params={"Q_ENABLE": 1.0}, vehicle_kind="plane")
+        return [f for f in AttitudeTrackingCheck().run(log) if f.severity == Severity.CRITICAL]
+
+    assert not losses([1.0] * 250)
+    assert losses([1.0] * 250, speed=6.0)
+    assert losses([1.0] * 250, mode=5)
+    assert losses([float(i % 50) / 5 for i in range(250)])  # it moves, so it is in the air
+
+
+def test_roll_demand_jumps_inside_the_loiter_circle_are_the_l1_controller():
+    # Forum log 143791_0: WP_LOITER_RAD 300, Loiter entered from near the centre.
+    def found(blips, *, cross=-200.0, mode=12, width=4):
+        n = 750
+        des = [0.0] * n
+        for at, deg in blips:
+            i = int(at * 25)
+            des[i : i + width] = [deg] * width
+        messages = {
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 25.0, isFlying=[1] * n),
+            "NTUN": build_series(0.0, 25.0, XT=[cross] * n),
+            "ATT": build_series(0.0, 25.0, DesRoll=des, Roll=[0.0] * n, DesPitch=[0.0] * n, Pitch=[0.0] * n),
+        }
+        run = AttitudeTrackingCheck().run(make_flight_log(messages, vehicle_kind="plane"))
+        return [f for f in run if f.title.startswith("Roll demand jumped")]
+
+    (f,) = found([(2.0, -45.0), (14.0, -45.0), (25.0, -28.0)])
+    assert f.severity == Severity.WARN and "hard left and back 3 times" in f.title
+    assert not found([(2.0, -45.0)])
+    assert not found([(2.0, -45.0), (14.0, 45.0)])
+    assert not found([(2.0, -45.0), (14.0, -45.0)], cross=30.0)  # outside the circle
+    assert not found([(2.0, -45.0), (14.0, -45.0)], mode=5)  # the pilot's stick
+    assert not found([(2.0, -45.0), (14.0, -45.0)], width=50)  # a turn

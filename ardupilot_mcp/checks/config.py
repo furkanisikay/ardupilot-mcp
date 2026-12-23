@@ -71,6 +71,8 @@ RC_RETURN_DISARM_S = 10.0
 # Design choice: RCIN is read for the switch position from just before a disarm to this long
 # after it (RCIN is logged at its own rate, so the sample that shows the move can trail ARM).
 SWITCH_READ_S = 0.5
+# AP_Airspeed::update_calibration clamps the ratio that ARSPD_AUTOCAL finds to this range (Airspeed_Calibration.cpp).
+ARSPD_RATIO_MIN, ARSPD_RATIO_MAX = 1.0, 4.0
 # Where a plane's RTL heads. A rally point replaces home and RTL_ALTITUDE with its own altitude
 # (AP_Rally::calc_best_rally_or_home_location); a QuadPlane that returns with Q_RTL_MODE 1-3 or QRTL ends at Q_RTL_ALT
 # (ArduPlane/quadplane.cpp, mode_rtl.cpp, mode_qrtl.cpp). RALY.Flags: bit 2 = the altitude frame in bits 3-4 is valid,
@@ -156,7 +158,40 @@ class ConfigSafetyCheck(Check):
         findings.extend(self._disarm_as_rc_returned(log))
         findings.extend(self._reversed_flap_input(log))
         findings.extend(self._low_return(log))
+        findings.extend(self._airspeed_calibration_at_limit(log))
         return findings
+
+    def _airspeed_calibration_at_limit(self, log: FlightLog) -> list[Finding]:
+        """Plane: ARSPD_AUTOCAL ran ARSPD_RATIO into the end of the range the firmware allows it."""
+        if log.meta.vehicle_kind != "plane":
+            return []
+        for prefix in ("ARSPD", "ARSPD2"):
+            ratio = log.params.get(f"{prefix}_RATIO")
+            if (
+                ratio is None
+                or not log.params.get(f"{prefix}_TYPE")
+                or not log.params.get(f"{prefix}_AUTOCAL")
+                or ARSPD_RATIO_MIN < ratio < ARSPD_RATIO_MAX
+            ):
+                continue
+            return [
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    f"Airspeed sensor calibration at its limit ({prefix}_RATIO {ratio:.0f})",
+                    f"{prefix}_AUTOCAL is on and has moved {prefix}_RATIO to {ratio:.1f}. The firmware keeps the calibrated "
+                    f"ratio between {ARSPD_RATIO_MIN:.0f} and {ARSPD_RATIO_MAX:.0f} (about 2 is usual), so the calibration "
+                    "wanted to go further and did not find a ratio that fits: the pressure reading is wrong for another "
+                    "reason. The airspeed is then wrong too, and with it stall protection, and the position while the "
+                    "plane navigates without GPS.",
+                    recommendation=f"Check the pitot tube, its hoses for leaks or a blockage, its place outside the propeller "
+                    f"wash, and {prefix}_TYPE. Then set {prefix}_RATIO to 2, calibrate again in circles, and turn "
+                    f"{prefix}_AUTOCAL off after the calibration flight.",
+                    message_types=["PARM"],
+                    samples={"ratio": round(float(ratio), 2)},
+                )
+            ]
+        return []
 
     def _low_return(self, log: FlightLog) -> list[Finding]:
         """Plane: an RTL that headed for a rally point, or a Q_RTL_ALT, close to the ground."""

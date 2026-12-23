@@ -186,6 +186,25 @@ OSC_OVERSHOOT, OSC_MIN_SWINGS_MOVING = 1.5, 8
 # Rate P gain of the multirotor roll and pitch loops by default (AC_ATC_MULTI_RATE_RP_P), and the angle P gain.
 RATE_P_DEFAULT, ANGLE_P_DEFAULT = 0.135, 4.5
 OSC_LOOKBACK_S = 10.0
+# Design choice: a QuadPlane whose attitude stays within STANDING_MAX_DEG for STANDING_MIN_S or more against a demand over
+# WARN_DEG away, and that does not move over the ground, stands on it until it turns: nothing in the air holds that still (140119_0,
+# which never lifted off, has a 25 deg pitch demand at a quarter of the lift throttle).
+STANDING_MIN_S, STANDING_MAX_DEG, STANDING_MAX_MS = 1.0, 2.0, 1.0
+# AP_L1_Control::update_loiter, inside the circle: the outward demand (crosstrack error x gain) is limited to MAX(.., 0) while
+# the plane moves outwards and around the centre against the loiter direction, so it switches between nothing and the roll
+# limit as that direction changes sign. Design choice: a jump from under BLIP_LEVEL_DEG to BLIP_DEG or more and back within
+# BLIP_S, BLIP_MIN times to the same side. Of the 28 forum plane logs with automatic navigation only 143791_0 has it (3).
+PLANE_CIRCLE_MODES = {11, 12, 15}  # RTL, LOITER, GUIDED: all fly update_loiter
+BLIP_LEVEL_DEG, BLIP_DEG, BLIP_S, BLIP_MIN = 5.0, 20.0, 0.5, 2
+# QuadPlane oscillation on the lift motors: OSC_MIN_SWINGS or more attitude errors past WARN_DEG to alternating sides, at most
+# SWING_GAP_S apart, from under LEAN_CRIT_DEG to over it and at least SWING_GROWTH times the first. Design choice: 140099_0 is
+# the only forum QuadPlane that does it (16 to 55 deg); 136161_0 swings 25-30 deg and settles, and 114913_0, 144100_0 and
+# 30619_0 alternate only after the attitude was lost.
+SWING_GAP_S, SWING_GROWTH = 2.0, 1.5
+# The time by which the angular acceleration follows the rate controller's output is the motors' and ESCs' response. Design
+# choice: slow at RESPONSE_SLOW_S. In large swings of the other forum QuadPlanes it is 0.02-0.22 s, on 140099_0 (fixed-wing ESCs) 0.3 s.
+RESPONSE_SLOW_S, RESPONSE_MAX_LAG_S, RESPONSE_MIN_MATCH = 0.25, 0.6, 0.6
+RESPONSE_STEP_S, RESPONSE_MAX_DT_S = 0.02, 0.05
 # Roll and pitch output that jumps from one sample to the next all flight long: gains or filtering that let noise or
 # an oscillation through to the motors, which heats them and the ESCs. The jump is the rms difference between samples
 # NOISE_STEP_S apart (the slowest RATE logging seen; undersampling moves an oscillation's frequency, not its size)
@@ -316,8 +335,9 @@ class AttitudeTrackingCheck(Check):
                 findings.append(finding)
         if log.meta.vehicle_kind == "plane":
             stall = _stall_finding(log, findings)
-            if stall is not None:
-                findings.append(stall)
+            swing = _vtol_swing_finding(log, self.id)
+            blips = _circle_entry_finding(log, self.id)
+            findings.extend(f for f in (stall, swing, blips) if f is not None)
         return findings
 
     def recovered_at(self, log: FlightLog) -> float | None:
@@ -452,6 +472,28 @@ class AttitudeTrackingCheck(Check):
         if log.meta.vehicle_kind == "plane":
             # No attitude target in these modes, so there is nothing to track.
             abs_err = np.where(log.mode_mask(times, PLANE_NO_TARGET_MODES), 0.0, abs_err)
+            if log.params.get("Q_ENABLE"):
+                abs_err = self._without_standing(log, times, abs_err)
+        return abs_err
+
+    def _without_standing(self, log: FlightLog, times: np.ndarray, abs_err: np.ndarray) -> np.ndarray:
+        """QuadPlane: STAT.isFlying is set by lift throttle alone, so it also covers a lift-off that never happened."""
+        t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+        tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+        if not tg.size or not t.size:
+            return abs_err
+        vtol = log.mode_mask(times, PLANE_Q_MODES)
+        for iv in intervals_above(times, np.where(vtol, abs_err, 0.0), WARN_DEG, STANDING_MIN_S):
+            during = (t >= iv.start_s) & (t <= iv.end_s)
+            moving = speed[(tg >= iv.start_s) & (tg <= iv.end_s)]
+            if not during.any() or not moving.size or moving.max() >= STANDING_MAX_MS:
+                continue
+            turned = (
+                np.hypot(roll[during] - roll[during][0], pitch[during] - pitch[during][0]) > STANDING_MAX_DEG
+            )
+            until = float(t[during][int(np.argmax(turned))]) if turned.any() else iv.end_s
+            if until - iv.start_s >= STANDING_MIN_S:
+                abs_err = np.where((times >= iv.start_s) & (times <= until), 0.0, abs_err)
         return abs_err
 
     def _judge(
@@ -774,6 +816,167 @@ def _swings(log: FlightLog, field: str, t0: float) -> list[tuple[float, float, f
             runs = []
         runs = [*runs, (float(t[idx[0]]), float(t[idx[-1]]), float(np.max(np.abs(seg))))] if ok else []
     return runs
+
+
+def _circle_entry_finding(log: FlightLog, check_id: str) -> Finding | None:
+    """Plane: short roll demands away from level and back while the L1 controller flies out to its loiter circle."""
+    t, (des,) = log.series_many("ATT", ["DesRoll"])
+    tn, (cross,) = log.series_many("NTUN", ["XT"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 3 or not tn.size:
+        return None
+    inside = flying & log.mode_mask(t, PLANE_CIRCLE_MODES) & (np.interp(t, tn, cross) < 0)
+    level = np.abs(des) < BLIP_LEVEL_DEG
+    blips: list[tuple[float, float]] = []
+    left = np.flatnonzero(
+        level[:-1] & (np.abs(des[1:]) >= BLIP_DEG) & (np.diff(t) < BLIP_S) & inside[:-1] & inside[1:]
+    )
+    for i in left.tolist():
+        back = (t > t[i + 1]) & (t <= t[i] + BLIP_S) & level
+        if back.any():
+            blips.append((float(t[i]), float(des[i + 1])))
+    if len(blips) < BLIP_MIN or len({np.sign(d) for _, d in blips}) > 1:
+        return None
+    side = "left" if blips[0][1] < 0 else "right"
+    peak = max(abs(d) for _, d in blips)
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        f"Roll demand jumped hard {side} and back {len(blips)} times inside the loiter circle",
+        f"In Loiter, Guided or RTL the roll demand went from level to {peak:.0f} deg {side} and back within half a second, "
+        f"{len(blips)} times (ATT.DesRoll), each time inside the circle the plane was flying out to (NTUN.XT negative). It is "
+        "the navigation (L1) controller of the firmware, not the pilot, the wind or the tuning: inside the circle it asks "
+        "for a turn outwards, and drops that demand to zero while the plane flies around the centre the wrong way. Flying "
+        "straight outwards it changes between the two. The larger the circle, the harder the jump.",
+        recommendation="The plane is not damaged and needs no tuning for this. Enter Loiter from outside the circle or with a "
+        "smaller WP_LOITER_RAD, and look for a firmware release that changes AP_L1_Control's loiter entry.",
+        time_start_s=blips[0][0],
+        time_end_s=blips[-1][0],
+        message_types=["ATT", "NTUN"],
+        samples={"jumps": float(len(blips)), "peak_demand_deg": round(peak, 1)},
+    )
+
+
+def _error_swings(t: np.ndarray, err: np.ndarray) -> list[tuple[float, float, float]]:
+    """Longest run of (start s, end s, peak deg) in which ``err`` passes WARN_DEG on alternating sides."""
+    best: list[tuple[float, float, float]] = []
+    run: list[tuple[float, float, float]] = []
+    side = 0.0
+    for i in np.flatnonzero(np.abs(err) > WARN_DEG):
+        at, peak, sign = float(t[i]), float(abs(err[i])), float(np.sign(err[i]))
+        if run and at - run[-1][1] > SWING_GAP_S:
+            run = []
+        if run and sign == side:
+            run = [*run[:-1], (run[-1][0], at, max(run[-1][2], peak))]
+        else:
+            run = [*run, (at, at, peak)]
+        side = sign
+        if len(run) >= len(best):
+            best = run
+    return best
+
+
+def _response_lag_s(log: FlightLog, code: str, t0: float, t1: float) -> float | None:
+    """How long after the rate controller's output the aircraft's angular acceleration follows it, if it clearly does."""
+    t, (rate, out) = log.series_many("RATE", [code, f"{code}Out"])
+    during = (t >= t0) & (t <= t1)
+    if np.count_nonzero(during) < (t1 - t0) / RESPONSE_MAX_DT_S:
+        return None
+    grid = np.arange(t0, t1, RESPONSE_STEP_S)
+    accel = np.gradient(np.interp(grid, t[during], rate[during]), RESPONSE_STEP_S)
+    u = np.interp(grid, t[during], out[during])
+    u = u - u.mean()
+    steps = min(int(RESPONSE_MAX_LAG_S / RESPONSE_STEP_S), grid.size // 2)
+    if steps < 1 or not u.any() or not accel.any():
+        return None
+    match = [
+        float(
+            np.sum(u[: u.size - k] * accel[k:])
+            / np.sqrt(np.sum(u[: u.size - k] ** 2) * np.sum(accel[k:] ** 2) + 1e-9)
+        )
+        for k in range(steps)
+    ]
+    k = int(np.argmax(match))
+    return k * RESPONSE_STEP_S if match[k] >= RESPONSE_MIN_MATCH else None
+
+
+def _vtol_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
+    """QuadPlane: roll or pitch swung wider and wider around its target in a VTOL mode until it was lost."""
+    if not log.params.get("Q_ENABLE"):
+        return None
+    t, (des_r, roll, des_p, pitch) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    flying = log.flying_mask(t)
+    if flying is None or not t.size:
+        return None
+    hover = flying & log.mode_mask(t, PLANE_Q_MODES)
+    errors = {
+        "roll": np.where(hover, (roll - des_r + 180.0) % 360.0 - 180.0, 0.0),
+        "pitch": np.where(hover, pitch - des_p, 0.0),
+    }
+    lost = min(
+        (
+            float(t[np.abs(e) > LEAN_CRIT_DEG][0])
+            for e in errors.values()
+            if (np.abs(e) > LEAN_CRIT_DEG).any()
+        ),
+        default=None,
+    )
+    found: list[tuple[str, list[tuple[float, float, float]]]] = []
+    for axis, err in errors.items():
+        swings = _error_swings(t, err)
+        # A tumble after the attitude was lost (a motor failure, an impact) alternates too, but does not grow from a small swing.
+        if (
+            len(swings) >= OSC_MIN_SWINGS
+            and max(p for _, _, p in swings) >= max(LEAN_CRIT_DEG, SWING_GROWTH * swings[0][2])
+            and swings[0][2] < LEAN_CRIT_DEG
+            and lost is not None
+            and lost > swings[0][0]
+        ):
+            found.append((axis, swings))
+    if not found:
+        return None
+    axis, swings = min(found, key=lambda f: f[1][0][0])
+    start, end = swings[0][0], swings[-1][1]
+    peak = max(p for _, _, p in swings)
+    lag = _response_lag_s(log, axis[0].upper(), start, end)
+    slow = lag is not None and lag >= RESPONSE_SLOW_S
+    title = f"Growing {axis} oscillation on the lift motors" + (
+        f": slow motors or ESCs ({lag:.1f} s late)" if slow else ""
+    )
+    explanation = (
+        f"In a VTOL mode the {axis} angle swung past its target {len(swings)} times to alternating sides in "
+        f"{end - start:.1f} s, from {swings[0][2]:.0f} deg to {peak:.0f} deg off (ATT). The controller on the lift "
+        "motors fed the swing instead of stopping it. "
+    )
+    samples = {"swings": float(len(swings)), "first_deg": round(swings[0][2], 1), "peak_deg": round(peak, 1)}
+    if lag is not None:
+        samples["response_lag_s"] = round(lag, 2)
+    code = "RLL" if axis == "roll" else "PIT"
+    gains = f"Q_A_RAT_{code}_P/I/D and Q_A_ANG_{code}_P"
+    if slow:
+        explanation += (
+            f"The aircraft turned {lag:.2f} s after the controller asked for it (RATE.{axis[0].upper()}Out against the "
+            "change of the turn rate); lift motors usually need 0.1 s or less. A correction that late pushes the next "
+            "swing further: the motors or their ESCs change speed too slowly for large corrections."
+        )
+        advice = (
+            "Fit multirotor ESCs that change speed quickly in both directions on the lift motors: ESCs made for fixed wings "
+            f"ramp slowly. Check for a soft start or a slew limit in their settings and for props too heavy for the motors. Until then lower {gains}."
+        )
+    else:
+        explanation += "Gains too high for this airframe, slow ESCs or a flexing motor arm cause it."
+        advice = f"Halve {gains} for the next hover and tune up from there. Check the motor arms for flex and the lift ESCs' response."
+    return make_finding(
+        check_id,
+        Severity.CRITICAL,
+        title,
+        explanation,
+        recommendation=advice,
+        time_start_s=start,
+        time_end_s=end,
+        message_types=["ATT", "RATE"],
+        samples=samples,
+    )
 
 
 def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:

@@ -392,3 +392,65 @@ def test_a_hover_below_the_firmwares_hover_floor_is_overpowered():
         return [f.title for f in MotorsCheck().run(log) if f.title.startswith("Overpowered")]
 
     assert found(0.06) == ["Overpowered: hovers at 6% throttle"] and found(0.12) == []
+
+
+def _quadplane_hover(out, *, speed=1.0, mode=19, alt=10.0, n=200, **params):
+    messages = {
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "QTUN": build_series(0.0, 10.0, ThO=[out] * n, CRt=[0.0] * n),
+        "BARO": build_series(0.0, 10.0, Alt=[alt] * n),
+        "GPS": build_series(0.0, 10.0, Spd=[speed] * n),
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+    }
+    log = make_flight_log(messages, params={"Q_ENABLE": 1.0, **params}, vehicle_kind="plane")
+    return [f for f in MotorsCheck().run(log) if f.title.startswith("Underpowered")]
+
+
+def test_a_quadplane_without_hover_margin_is_underpowered():
+    # Forum log 136346_0: 0.85 in QLOITER while Q_M_THST_HOVER still says 0.50.
+    (f,) = _quadplane_hover(0.85, Q_M_THST_HOVER=0.5)
+    assert f.severity == Severity.WARN and f.title == "Underpowered: hovers at 85% throttle"
+    assert not _quadplane_hover(0.60)
+    assert not _quadplane_hover(0.26, Q_M_THST_HOVER=0.66)  # a leftover learned value (142017_0)
+
+
+def test_lift_motors_working_hard_outside_a_hover_say_nothing_about_the_margin():
+    assert not _quadplane_hover(0.79, speed=13.0)  # 137162_0
+    assert not _quadplane_hover(0.85, mode=5)  # assisting the wing in FBWA
+    assert not _quadplane_hover(0.85, alt=0.2)
+    assert not _quadplane_hover(0.85, n=20)
+
+
+def _lift_motors(at_max_s, *, others=1530.0, mode=17, function=36):
+    # Forum log 140119_0: a tricopter QuadPlane whose centre of gravity sits over the rear motor.
+    n = 400
+    high = int(at_max_s * 20)
+    rear = [2000.0] * high + [1700.0] * (n - high)
+    messages = {
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "RCOU": build_series(0.0, 20.0, C3=[others] * n, C4=rear, C5=[others] * n, C6=[1900.0] * n),
+    }
+    params = {
+        "Q_ENABLE": 1.0,
+        "Q_FRAME_CLASS": 7.0,
+        "Q_M_PWM_MIN": 1000.0,
+        "Q_M_PWM_MAX": 2000.0,
+        "Q_M_SPIN_MAX": 1.0,
+        "SERVO3_FUNCTION": 34.0,
+        "SERVO4_FUNCTION": float(function),
+        "SERVO5_FUNCTION": 33.0,
+        "SERVO6_FUNCTION": 39.0,  # the yaw servo, not a motor
+    }
+    log = make_flight_log(messages, params=params, vehicle_kind="plane")
+    return [f for f in MotorsCheck().run(log) if f.title.startswith("Lift motor")]
+
+
+def test_one_lift_motor_held_at_its_maximum_is_reported():
+    (f,) = _lift_motors(12.0)
+    assert f.severity == Severity.CRITICAL and f.title.startswith("Lift motor 4 held")
+    assert 11.8 < f.evidence.samples["at_max_s"] <= 12.0 and f.evidence.samples["others_level"] == 0.53
+    assert not _lift_motors(2.7)  # a correction (103274_1)
+    assert not _lift_motors(12.0, others=1850.0)  # all of them near the top: no margin, not one corner
+    assert not _lift_motors(12.0, mode=5)

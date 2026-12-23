@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ardupilot_mcp.checks.integrity import IntegrityCheck
 from ardupilot_mcp.checks.power import PowerCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
@@ -474,6 +475,28 @@ def test_low_vcc_then_the_log_stops_armed_is_a_brownout():
     att = build_series(0.0, 10.0, DesRoll=level, Roll=[0.0] * 90 + [90.0] * 10, DesPitch=level, Pitch=level)
     tumbled = make_flight_log({"POWR": log.get("POWR"), "EV": log.get("EV"), "ATT": att})
     assert [x.severity for x in PowerCheck().run(tumbled) if "Vcc" in x.title] == [Severity.WARN]
+
+
+def test_a_log_that_ends_armed_after_the_landing_did_not_brown_out_in_flight():
+    # Forum log 101680_0: landed, then unplugged 79 s later without a disarm.
+    def vcc_severity(flying_s, jolt=0.0):
+        acc = [-9.8] * 1000
+        acc[int(flying_s * 10) - 10] -= jolt
+        messages = {
+            "POWR": build_series(0.0, 10.0, Vcc=[4.5] * 1000),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 10.0, isFlying=[float(i < flying_s * 10) for i in range(1000)]),
+            "IMU": build_series(0.0, 10.0, AccX=[0.0] * 1000, AccY=[0.0] * 1000, AccZ=acc),
+        }
+        log = make_flight_log(messages, vehicle_kind="plane")
+        log.meta.duration_s = 99.9
+        (recording,) = [f for f in IntegrityCheck().run(log) if f.title == "Recording ended while armed"]
+        (vcc,) = [f for f in PowerCheck().run(log) if "Vcc" in f.title]
+        return vcc.severity, recording.severity
+
+    assert vcc_severity(40.0, jolt=18.0) == (Severity.WARN, Severity.INFO)
+    assert vcc_severity(100.0) == (Severity.CRITICAL, Severity.WARN)  # still flying
+    assert vcc_severity(40.0, jolt=100.0) == (Severity.CRITICAL, Severity.WARN)  # it hit the ground
 
 
 def test_one_vcc_dip_at_impact_is_not_a_brownout():
