@@ -499,3 +499,19 @@ def test_reversed_ailerons_that_roll_the_plane_over_are_critical():
 def test_a_plane_rolled_over_with_working_ailerons_is_not_reversed():
     # A stalled wing drops against full opposite aileron too.
     assert _stabilised_plane(300.0, kick=-1500.0) == []
+
+
+def test_a_helicopter_that_climbs_on_less_collective_has_it_reversed():
+    # Forum log 94127_0: 0.59 on the ground, 0.39 while it climbed.
+    def titles(ground, climb, kind="heli"):
+        alt = [0.0] * 200 + [i * 0.2 for i in range(200)]  # 10 Hz: 20 s on the ground, then up at 2 m/s
+        msgs = {
+            "CTUN": build_series(0.0, 10.0, ThO=[ground] * 200 + [climb] * 200),
+            "BARO": build_series(0.0, 10.0, Alt=alt),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params={"H_SW_COL_DIR": 1.0}, vehicle_kind=kind)
+        return [(f.title, f.severity) for f in CalibrationCheck().run(log) if "Collective" in f.title]
+
+    assert titles(0.59, 0.39) == [("Collective works backwards", Severity.CRITICAL)]
+    assert titles(0.2, 0.6) == [] and titles(0.45, 0.4) == [] and titles(0.59, 0.39, "copter") == []

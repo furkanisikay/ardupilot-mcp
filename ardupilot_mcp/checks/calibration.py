@@ -115,6 +115,12 @@ RUDDER_AGAINST_ALONE = -0.1
 RUDDER_OWN_SHARE = 0.1
 RUDDER_FUNCTIONS = {21, 79, 80}  # SRV_Channel: rudder, V-tail left and right
 RUDDER_REVERSED_TITLE = "Rudder works backwards"
+# A helicopter that climbs on less collective than it stood on the ground with has it reversed. Design choice: the
+# median output over the last 20 s within half a metre of the ground against the median while it climbed at 1 m/s or
+# more above 2 m for at least 5 s, 0.1 of the range apart (94127_0: 0.59 and 0.39).
+COLLECTIVE_REVERSED_TITLE = "Collective works backwards"
+COLLECTIVE_GROUND_S, COLLECTIVE_GROUND_M, COLLECTIVE_ALOFT_M = 20.0, 0.5, 2.0
+COLLECTIVE_CLIMB_S, COLLECTIVE_CLIMB_MS, COLLECTIVE_MIN_S, COLLECTIVE_DROP = 1.0, 1.0, 5.0, 0.1
 # Plane aileron and elevator direction. A stabilised plane with either reversed is lost within seconds. It takes
 # both that loss (SURFACE_ERR_DEG off the demand, turning away against SURFACE_OUT of full travel) and, in the flight
 # above SURFACE_MIN_SPEED_MS before the surface went there, an effect that points the wrong way: the angular
@@ -159,6 +165,7 @@ class CalibrationCheck(Check):
             _rudder_reversed_finding(log),
             _surface_reversed_finding(log, "roll"),
             _surface_reversed_finding(log, "pitch"),
+            _collective_reversed_finding(log),
         ):
             if extra is not None:
                 findings.append(extra)
@@ -503,6 +510,55 @@ def _compass_orientation_finding(log: FlightLog) -> Finding | None:
             time_end_s=float(t[ground][-1]),
             message_types=["MAG", "ATT", "PARM"],
             samples={"heading_difference_deg": round(angle, 0)},
+        )
+    return None
+
+
+def _collective_reversed_finding(log: FlightLog) -> Finding | None:
+    """Helicopter: it stayed on the ground at more collective than it later climbed with."""
+    if log.meta.vehicle_kind != "heli":
+        return None
+    t, out = log.series("CTUN", "ThO")
+    tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    if t.size < 2 or tb.size < 2:
+        return None
+    for start, end in log.armed_intervals():
+        here = (t >= start) & (t <= end)
+        height = np.interp(t[here], tb, alt)
+        if height.size < 2:
+            continue
+        height = height - height[0]
+        climbed = height - np.interp(t[here] - COLLECTIVE_CLIMB_S, t[here], height)
+        aloft = np.flatnonzero(height > COLLECTIVE_ALOFT_M)
+        if not aloft.size:
+            continue
+        lift = float(t[here][aloft[0]])
+        ground = (np.arange(height.size) < aloft[0]) & (np.abs(height) < COLLECTIVE_GROUND_M)
+        ground &= t[here] > lift - COLLECTIVE_GROUND_S
+        climb = (height > COLLECTIVE_ALOFT_M) & (climbed > COLLECTIVE_CLIMB_S * COLLECTIVE_CLIMB_MS)
+        span = float(np.median(np.diff(t[here]))) * climb.sum()
+        if ground.sum() < 2 or span < COLLECTIVE_MIN_S:
+            continue
+        low, high = float(np.median(out[here][climb])), float(np.median(out[here][ground]))
+        if high - low < COLLECTIVE_DROP:
+            continue
+        col_dir = log.params.get("H_SW_COL_DIR")
+        return make_finding(
+            "calibration",
+            Severity.CRITICAL,
+            COLLECTIVE_REVERSED_TITLE,
+            f"Before lifting off at t={lift:.0f}s the helicopter sat on the ground with the collective at {high:.2f}, and it "
+            f"then climbed for {span:.0f} s with {low:.2f} (CTUN.ThO, BARO.Alt). More collective must give more lift, so "
+            "here the autopilot's up is the swashplate's down. In Stabilize the pilot flies around it; in AltHold, "
+            "Loiter, AUTO, RTL and LAND the height controller adds collective the wrong way and runs off up or down.",
+            recommendation="Do not fly. With the rotor stopped, raise the throttle stick and check that the blade pitch goes "
+            "positive and that CTUN.ThO rises with it. Correct H_SW_COL_DIR"
+            + (f" (now {col_dir:.0f})" if col_dir is not None else "")
+            + ", or the throttle channel's reversal (RCx_REVERSED), then redo the collective range (H_COL_MIN, H_COL_MAX).",
+            time_start_s=lift,
+            time_end_s=end,
+            message_types=["CTUN", "BARO", "PARM"],
+            samples={"ground_collective": round(high, 2), "climb_collective": round(low, 2)},
         )
     return None
 

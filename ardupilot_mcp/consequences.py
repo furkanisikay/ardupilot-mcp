@@ -22,7 +22,7 @@ oscillation crosses zero every swing).
 from __future__ import annotations
 
 from .checks.attitude import LEAN_CRIT_DEG, NOISE_TITLE
-from .checks.calibration import RUDDER_REVERSED_TITLE, SURFACE_TITLES
+from .checks.calibration import COLLECTIVE_REVERSED_TITLE, RUDDER_REVERSED_TITLE, SURFACE_TITLES
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.esc import POWER_LOSS_TITLE
@@ -439,6 +439,8 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         DEAD_INTEGRATOR_TITLE: "with a rate integrator switched off (see the parameter finding): it could not trim out "
         "a steady disturbance",
         COLLECTIVE_RANGE_TITLE: "with a collective range that leaves no cyclic travel (see the parameter finding)",
+        COLLECTIVE_REVERSED_TITLE: "with a collective that works backwards (see that finding): the height controller "
+        "pushed it the wrong way",
         RUDDER_REVERSED_TITLE: "with a rudder that works backwards (see that finding): every rudder command turned the "
         "nose the wrong way",
         SURFACE_TITLES[
