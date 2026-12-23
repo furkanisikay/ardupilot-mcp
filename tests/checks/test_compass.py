@@ -239,3 +239,48 @@ def test_the_motor_current_is_also_read_from_the_older_battery_record():
     log = make_flight_log({"CURR": build_series(0.0, 10.0, Curr=[1.0] * 25 + [40.0] * 25)})
     load = _motor_load(log)
     assert load is not None and load[:2] == ("CURR.Curr", "A")
+
+
+def _leaning_flight(error_deg=0.0, wind=0.0, seconds=60, kind="copter"):
+    """Leans north and east in turn; ATT.Yaw reads ``error_deg`` less than the craft's heading of 70 deg."""
+    n, dt = seconds * 25, 0.04
+    t = np.arange(n) * dt
+    pitch, roll = 8.0 * np.sin(t * 0.9), 8.0 * np.sin(t * 0.6 + 1.0)
+    push = (
+        9.80665 * (-np.tan(np.radians(pitch)) + 1j * np.tan(np.radians(roll))) * np.exp(1j * np.radians(70.0))
+    )
+    v = np.zeros(n, complex)
+    for i in range(1, n):
+        v[i] = v[i - 1] + (push[i - 1] - 0.3 * (v[i - 1] - wind)) * dt
+    late = np.interp(t[::5] - 0.1, t, v)
+    msgs = {
+        "ATT": build_series(0.0, 25.0, Roll=list(roll), Pitch=list(pitch), Yaw=[70.0 - error_deg] * n),
+        "GPS": build_series(
+            0.0,
+            5.0,
+            Status=[3] * len(late),
+            Spd=list(np.abs(late)),
+            GCrs=list(np.degrees(np.angle(late)) % 360),
+        ),
+        "MAG": build_series(0.0, 10.0, MagX=[200.0] * 50, MagY=[0.0] * 50, MagZ=[400.0] * 50),
+        "BARO": build_series(0.0, 10.0, Alt=[0.0] + [20.0] * (seconds * 10 - 1)),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    log = make_flight_log(msgs, vehicle_kind=kind)
+    return [f for f in CompassCheck().run(log) if f.title.startswith("Heading is")]
+
+
+def test_a_craft_that_moves_beside_its_lean_has_a_wrong_heading():
+    (f,) = _leaning_flight(
+        error_deg=50.0, wind=4.0
+    )  # forum logs 124767_0, 116663_1, 119470_0, 139371_0, 88482_0
+    assert f.severity == Severity.WARN and abs(f.evidence.samples["heading_error_deg"] - 50) < 3
+    assert "further clockwise" in f.explanation
+    (f,) = _leaning_flight(error_deg=-50.0)
+    assert "counter-clockwise" in f.explanation
+    assert not _leaning_flight(
+        wind=8.0
+    )  # a wind pushes it sideways too, but it does not turn the acceleration
+    assert not _leaning_flight(error_deg=20.0)
+    assert not _leaning_flight(error_deg=50.0, seconds=15)
+    assert not _leaning_flight(error_deg=50.0, kind="plane")

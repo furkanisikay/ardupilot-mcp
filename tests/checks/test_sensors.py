@@ -6,6 +6,7 @@ import numpy as np
 
 from ardupilot_mcp.checks.sensors import SensorsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
+from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
@@ -301,14 +302,98 @@ def test_an_accelerometer_that_does_not_average_one_g_in_flight():
         return [f for f in SensorsCheck().run(log) if f.title.startswith("Accelerometer of IMU")]
 
     (f,) = found()  # forum log 113381_0; 54194_0 has it on its only IMU
-    assert f.severity == Severity.WARN and f.title == "Accelerometer of IMU 2 reads 2.6 m/s^2 off in flight"
-    assert "landing it read 9.8" in f.explanation and "IMU 1 9.8" in f.explanation
+    assert f.severity == Severity.WARN and f.title == "Accelerometer of IMU1 reads 2.6 m/s^2 off in flight"
+    assert "landing it read 9.8" in f.explanation and "IMU0 9.8" in f.explanation
     assert found(kind="heli") and not found(kind="plane")
     assert not found(second=-9.0)  # the EKF can learn that
     assert not found(EK3_ACC_BIAS_LIM=2.8)
     assert not found(INS_USE2=0.0)  # switched off
-    assert not found(height=0.3)  # it stands on the ground
+    assert found(height=0.3)  # low or on the ground it has to read 1 g as well (136738_0)
     assert not found(seconds=25)  # too short to judge
+
+
+def test_what_an_accelerometer_reads_after_the_crash_does_not_count():
+    # Forum logs 53229_0, 105481_2: it lies on its side, but ATT shows another lean, so the vertical taken from it is wrong.
+    def found(lost, jump=0.0):
+        n, crash = 900, 400  # 40 s of flight, then 50 s armed on the ground
+        side = [0.0] * crash + [-70.0 if lost else 0.0] * (n - crash)
+        up = [-9.8] * crash + [-3.0] * (n - crash) if not jump else [-9.8] * n
+        log = make_flight_log(
+            {
+                "IMU": build_series(0.0, 10.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=up),
+                "ATT": build_series(
+                    0.0, 10.0, Roll=side, DesRoll=[0.0] * n, Pitch=[0.0] * n, DesPitch=[0.0] * n
+                ),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [5.0] * (n - 12) + [5.0 - jump] * 2),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            vehicle_kind="copter",
+        )
+        return [f for f in SensorsCheck().run(log) if "ccelerometer of" in f.title]
+
+    assert not found(lost=True)
+    assert found(lost=False)
+    assert not found(
+        lost=False, jump=60.0
+    )  # 145616_1: a barometer that jumps at touchdown is no change of climb rate
+
+
+def _shifted(first=-9.8, second=-9.8, before=-9.8, lane=0, vibe=(5.0, 5.0)):
+    """10 s on the ground, then 60 s of hover on which IMU0 and IMU1 read ``first`` and ``second``."""
+    n = 700
+    per_imu = [(i, k) for i in range(n) for k in (0, 1)]
+    level = lambda i, k: before if i < 100 else (first, second)[k]  # noqa: E731
+    return make_flight_log(
+        {
+            "IMU": [
+                {"TimeUS": i * 100_000, "I": k, "AccX": 0.0, "AccY": 0.0, "AccZ": level(i, k)}
+                for i, k in per_imu
+            ],
+            "VIBE": [
+                {"TimeUS": i * 100_000, "IMU": k, "VibeX": vibe[k], "VibeY": 0.0, "VibeZ": vibe[k], "Clip": 0}
+                for i, k in per_imu
+            ],
+            "XKF4": [
+                {"TimeUS": i * 100_000, "C": k, "PI": lane if i > 300 else 0, "SV": 0.2, "SP": 0.2}
+                | {"SM": 0.2, "SH": 2.0 if k == lane and 310 < i < 400 else 0.2}
+                for i, k in per_imu
+            ],
+            "ATT": build_series(0.0, 10.0, Roll=[0.0] * n, Pitch=[0.0] * n),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 110 + [10.0] * (n - 110)),
+            "EV": [{"TimeUS": 10_000_000, "Id": 10}],
+            "MSG": [{"TimeUS": 31_500_000, "Message": "Vibration compensation ON"}],
+        },
+        vehicle_kind="copter",
+    )
+
+
+def test_an_accelerometer_right_at_rest_and_wrong_in_flight_is_vibration():
+    # Forum log 84104_0: the board logs VIBE of its first IMU only, and the EKF switched to the second.
+    report = diagnose(_shifted(second=-4.0, lane=1, vibe=(5.0, 0.0)))
+    first = report.findings[0]
+    assert (first.check_id, first.title) == (
+        "vibration",
+        "Vibration shifts the accelerometer of IMU1 by 5.8 m/s^2",
+    )
+    assert "EKF core 1 used it" in first.explanation and "first IMU only" in first.explanation
+    height = next(f for f in report.findings if "(SH)" in f.title)
+    assert first.title in height.explained_by
+    note = next(f for f in report.findings if "vibration compensation" in f.title)
+    assert first.title in note.explained_by and "VIBE is zero" in note.explanation
+    # 113381_0, 87049_0, 89664_0: one the EKF never flew on explains nothing.
+    spare = diagnose(_shifted(second=-4.0, lane=0, vibe=(5.0, 0.0)))
+    f = next(f for f in spare.findings if "ccelerometer of IMU1" in f.title)
+    assert f.check_id == "sensors" and "right at rest" in f.explanation
+    assert "did not fly on it" in f.explanation and not any(f.title in g.explained_by for g in spare.findings)
+
+
+def test_an_accelerometer_wrong_at_rest_too_is_its_calibration():
+    (f,) = [f for f in diagnose(_shifted(first=-8.5, before=-8.5)).findings if "ccelerometer of" in f.title]
+    assert f.check_id == "sensors" and "wrong at rest" in f.explanation and "Calibrate" in f.recommendation
+    # The one the EKF flew on comes before a worse one it did not use.
+    (f,) = [f for f in diagnose(_shifted(first=-8.5, second=-3.0)).findings if "ccelerometer of" in f.title]
+    assert "IMU0" in f.title
+    assert not [f for f in diagnose(_shifted()).findings if "ccelerometer of" in f.title]
 
 
 def test_a_flight_that_ends_in_a_fall_does_not_make_its_accelerometer_faulty():
@@ -330,7 +415,7 @@ def test_a_flight_that_ends_in_a_fall_does_not_make_its_accelerometer_faulty():
         return [f for f in SensorsCheck().run(log) if f.title.startswith("Accelerometer of IMU")]
 
     assert not found()
-    assert found(offset=2.0)
+    assert found(offset=-2.0)
 
 
 def test_an_acrobatic_flight_averages_one_g_only_over_all_its_attitudes():
@@ -343,7 +428,7 @@ def test_an_acrobatic_flight_averages_one_g_only_over_all_its_attitudes():
     msgs = {
         "IMU": build_series(0.0, 25.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=az),
         "ATT": build_series(0.0, 25.0, Roll=roll, Pitch=[0.0] * n),
-        "BARO": build_series(0.0, 25.0, Alt=[0.0] + [30.0] * (n - 1)),
+        "BARO": build_series(0.0, 25.0, Alt=list(np.minimum(np.arange(n) / 25 * 3.0, 30.0))),
         "EV": [{"TimeUS": 0, "Id": 10}],
     }
     found = SensorsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))

@@ -134,12 +134,12 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 | `integrity` | integrity | all | `.bin` | — | Reports whether the log parsed cleanly, was truncated/partial, or stopped while armed. |
 | `power` | power | all | `.bin`, `.tlog` | — | Per-battery voltage vs failsafe thresholds, sudden brown-out drops and sag under load (BAT/CURR), plus flight-controller board voltage (POWR.Vcc). |
 | `rcin` | rc | all | `.bin`, `.tlog` | `RCIN` | Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels dropping to a low/no-pulse value together. Plane: also the firmware's own radio failsafe in flight. |
-| `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE, and a helicopter collective that swings end to end. |
+| `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE, an accelerometer whose average vibration shifts, and a helicopter collective that swings end to end. |
 | `firmware` | events | all | `.bin`, `.tlog` | — | In-flight conclusions the autopilot logged itself: crash disarm, EKF failsafe, yaw imbalance, vibration compensation, failsafe-driven mode changes (MODE.Rsn) and a battery failsafe the pilot overrode. |
 | `events` | events | all | `.bin`, `.tlog` | — | Errors, failsafes and the flight mode/event timeline from ERR/MODE/EV. |
 | `ekf` | estimator | all | `.bin`, `.tlog` | — | EKF innovation/variance test ratios (XKF4/NKF4) per sensor; an external navigation position turned against the heading. |
 | `gps` | gps | all | `.bin`, `.tlog` | `GPS` | GPS fix quality, satellite count and HDOP; update rate, reported accuracy, a vertical velocity lagging the altitude, and a GPS and compass that stop together. |
-| `compass` | compass | all | `.bin`, `.tlog` | `MAG` | Per-compass field-strength stability from MAG, and the field the motor current adds from MAG + IMU + BAT/CTUN (offsets are covered by the calibration check). |
+| `compass` | compass | all | `.bin`, `.tlog` | `MAG` | Per-compass field-strength stability from MAG, and the field the motor current adds from MAG + IMU + BAT/CTUN (offsets are covered by the calibration check); on a copter or helicopter also a heading that does not fit the way it moves when it leans. |
 | `circling` | compass | copter, plane | `.bin`, `.tlog` | `MODE`, `PSCE`, `PSCN` | Toilet bowling: the position error turning the same way, orbit after orbit, in LOITER / POSHOLD / QLOITER, the circling a heading (compass) error causes. |
 | `attitude` | attitude | copter, heli, plane | `.bin`, `.tlog` | `ATT` | Compares demanded vs achieved roll/pitch/yaw from ATT to catch loss of control. |
 | `launch` | launch | plane | `.bin`, `.tlog` | `ATT`, `BARO`, `IMU` | A hand or bungee launch so nose-high or so slow that the plane never gained flying speed and came straight back down. |

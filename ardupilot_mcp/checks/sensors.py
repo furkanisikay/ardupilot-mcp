@@ -39,6 +39,7 @@ from ..logging_advice import logging_disabled
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .util import Interval, intervals_above, make_finding
+from .vibration import lane_imu
 
 # Parameters that declare a rangefinder on the first instance. >0 means "a
 # rangefinder of this driver type is configured". Modern firmware uses
@@ -70,13 +71,19 @@ GYRO_STEP_S, GYRO_APART_DPS, GYRO_APART_S = 0.5, 100.0, 3.0
 GYRO_MAG_SAMPLES = 10  # compass samples needed to say which of two gyros is right
 GYRO_TITLE = "Gyro failed"
 
-# Over a flight a hovering craft gains no lasting vertical speed, so its accelerometers have to average 1 g along the vertical.
-# Vibration past what the sensor can follow, or a failing sensor, shifts that average, and the EKF takes the rest for motion.
-# The limit is what it can learn as a bias: EK3_ACC_BIAS_LIM, 1 m/s^2 by default, and the same fixed in EKF2 (constrain of
-# accel_zbias). Design choice: mean over ACCEL_FLOWN_S or more, ACCEL_HEIGHT_M up, at any lean. Of 225
-# forum copters and helicopters five pass it: 54194_0 (3.5, its label names the vertical accelerometer), 17916_0 (1.4) and
-# 94668_0 (1.1), both labelled vibration, and one IMU of several in 113381_0 (3.0) and 128352_0 (1.8), beside other faults.
-ACCEL_BIAS_LIMIT, ACCEL_FLOWN_S, ACCEL_HEIGHT_M = 1.0, 20.0, 1.5
+# Over a flight a craft gains no lasting vertical speed, so its accelerometers have to average 1 g along the vertical, aloft or
+# on the ground. Vibration past what the sensor can follow, or a failing sensor, shifts that average, and the EKF takes the rest
+# for motion. The limit is what it can learn as a bias: EK3_ACC_BIAS_LIM, 1 m/s^2 by default, and the same fixed in EKF2
+# (constrain of accel_zbias). Design choice: mean over ACCEL_FLOWN_S or more, at any lean. Of 305 forum copters and
+# helicopters 12 are past it. On the eight that flew on that IMU (17916_0, 18350_0, 39349_0, 54194_0, 84104_0, 90207_0,
+# 94668_0, 136738_0) the label names vibration, the accelerometer or its calibration; on the four that did not (87049_0, 89664_0,
+# 113381_0, 128352_0) it names something else.
+ACCEL_BIAS_LIMIT, ACCEL_FLOWN_S = 1.0, 20.0
+# "normal levels which are below 15m/s/s" (https://ardupilot.org/copter/docs/common-measuring-vibration.html)
+VIBE_NORMAL_MS2 = 15.0
+# After a crash the attitude is wrong, and so is the vertical taken from it. The angle of crash_check.cpp
+# (CRASH_CHECK_ANGLE_DEVIATION_DEG, Copter-4.6.3); design choice: held for LEAN_LOST_S, where the firmware waits 2 s to disarm.
+LEAN_LOST_DEG, LEAN_LOST_S = 30.0, 0.5
 CLIMB_OVER_S = 0.5  # the climb rate at each end of the flight is the barometer's change over this long
 GRAVITY = 9.80665
 
@@ -108,9 +115,9 @@ class SensorsCheck(Check):
             for f in (
                 _failed_gyro_finding(log),
                 _airspeed_disabled_finding(log),
-                _vertical_accel_finding(log),
+                accel_shift_finding(log),
             )
-            if f
+            if f and f.check_id == self.id  # a shift made by vibration is reported by that check
         ]
 
     # -- Rangefinder: configured (TYPE>0) but no RFND/RNGFND data -------------
@@ -292,8 +299,12 @@ def _compass_agrees(log: FlightLog, rates: dict[int, np.ndarray], start: float, 
     return near if off[far] > GYRO_APART_DPS / 2 and off[far] > 3.0 * off[near] else None
 
 
-def _vertical_accel_finding(log: FlightLog) -> Finding | None:
-    """Copter, heli: the accelerometer that averages furthest from 1 g along the vertical in flight."""
+def accel_shift_finding(log: FlightLog) -> Finding | None:
+    """Copter, heli: the accelerometer that averages furthest from 1 g along the vertical in flight.
+
+    One the EKF flew on comes before a worse one it did not use. The finding belongs to the vibration check when the
+    sensor is only wrong with the motors running, and to this one otherwise.
+    """
     from .attitude import height_over_takeoff
 
     ta, lean = log.series_many("ATT", ["Roll", "Pitch"])
@@ -303,19 +314,21 @@ def _vertical_accel_finding(log: FlightLog) -> Finding | None:
     if len(sources) == 1:
         sources += [("IMU2", None), ("IMU3", None)]  # one message per sensor before 4.1
     limit = log.params.get("EK3_ACC_BIAS_LIM", ACCEL_BIAS_LIMIT) or ACCEL_BIAS_LIMIT
+    lanes = _lanes_flown(log)
+    lost = _lean_lost(log)
     found = []
     others = []
-    for number, (mtype, inst) in enumerate(sources, start=1):
+    for imu, (mtype, inst) in enumerate(sources):
         t, (ax, ay, az) = log.series_many(mtype, ["AccX", "AccY", "AccZ"], inst)
-        if t.size < 2 or _switched_off(log, number):
+        if t.size < 2 or _switched_off(log, imu + 1):
             continue
-        flying, height = log.flying_mask(t), height_over_takeoff(log, t)
-        if flying is None or height is None:
+        use = log.flying_mask(t)
+        if use is None:
             continue
+        use = use & (t < lost)
         r, p = (np.radians(np.interp(t, ta, a)) for a in lean)
         up = np.sin(p) * ax - np.cos(p) * (np.sin(r) * ay + np.cos(r) * az)
         # At every lean: a craft that pushes up level and falls on its back averages 1 g over both, not over the level part.
-        use = flying & (height > ACCEL_HEIGHT_M)
         seconds = np.count_nonzero(use) * float(np.median(np.diff(t)))
         if seconds < ACCEL_FLOWN_S:
             continue
@@ -325,36 +338,117 @@ def _vertical_accel_finding(log: FlightLog) -> Finding | None:
         gained = 0.0
         for a, b in zip(t[edges[::2]], t[edges[1::2] - 1], strict=True):
             h = height_over_takeoff(log, np.array([a, a + CLIMB_OVER_S, b - CLIMB_OVER_S, b]))
-            if h is not None and b - a > 2 * CLIMB_OVER_S:
+            if h is None:
+                return None
+            if b - a > 2 * CLIMB_OVER_S:
                 gained += float((h[3] - h[2]) - (h[1] - h[0])) / CLIMB_OVER_S
         due = GRAVITY + gained / seconds
-        if abs(mean - due) > limit:
+        # A barometer that jumps at either end would make up a change of climb rate, so the average has to be off without it too.
+        off = min(abs(mean - due), abs(mean - GRAVITY))
+        if off > limit:
             armed = log.armed_mask(t)
             still = up[~armed] if armed is not None else up[:0]
             rest = float(np.median(still)) if still.size >= 20 else None
-            found.append((abs(mean - due), number, mtype, mean, seconds, rest, due))
+            core = next((c for c in lanes if lane_imu(log, c) == imu), None)
+            found.append((core is not None, off, imu, mtype, inst, mean, seconds, rest, due, core))
         else:
-            others.append(f"IMU {number} {mean:.1f}")
+            others.append(f"IMU{imu} {mean:.1f}")
     if not found:
         return None
-    off, number, mtype, mean, seconds, rest, due = max(found)
+    _, off, imu, mtype, inst, mean, seconds, rest, due, core = max(found, key=lambda x: x[:2])
+    level = _vibe_level(log, imu)
+    # Right at rest and wrong with the motors running is not a calibration error. On an IMU the EKF never flew on and whose
+    # vibration nobody measured it can as well be a broken sensor.
+    right_at_rest = rest is not None and abs(rest - GRAVITY) <= limit / 2
+    high = level is not None and level > VIBE_NORMAL_MS2
+    shaken = log.has("VIBE") and (
+        (right_at_rest and core is not None) or (high and (right_at_rest or rest is None))
+    )
+    cause = (
+        " Vibration faster than the sensor can follow folds into its average (aliasing), and it can do so without clipping"
+        + (
+            "; VIBE says nothing about it, because this board measures the vibration of its first IMU only and logs zero for this one"
+            if level is None
+            else f"; VIBE read {level:.0f} m/s^2 on its worst axis (median)"
+        )
+        + ". A sensor that is failing can look the same."
+        if shaken
+        else " It reads as wrong at rest, so this is its calibration or the sensor itself."
+        if rest is not None and not right_at_rest
+        else " It is right at rest, so vibration shifts it in flight or the sensor is failing."
+        if right_at_rest
+        else " A bad accelerometer calibration does this, and so do strong vibration and a sensor that is failing."
+    )
     return make_finding(
-        SensorsCheck.id,
+        "vibration" if shaken else SensorsCheck.id,
         Severity.WARN,
-        f"Accelerometer of IMU {number} reads {off:.1f} m/s^2 off in flight",
-        f"Over {seconds:.0f} s of flight IMU {number} measured {mean:.1f} m/s^2 along the vertical on average, where gravity "
-        f"and the change of its climb rate over that time make {due:.1f}."
+        f"Vibration shifts the accelerometer of IMU{imu} by {off:.1f} m/s^2"
+        if shaken
+        else f"Accelerometer of IMU{imu} reads {off:.1f} m/s^2 off in flight",
+        f"Over {seconds:.0f} s of flight IMU{imu} ({mtype if inst is None else f'IMU, I={inst}'}) measured {mean:.1f} m/s^2 along "
+        f"the vertical on average, where gravity and the change of its climb rate over that time make {due:.1f}."
         + (f" Before takeoff or after landing it read {rest:.1f}." if rest is not None else "")
         + (f" For comparison: {', '.join(others)}." if others else "")
         + f" The EKF can correct a constant error of {limit:.1f} m/s^2 at most; the rest it takes for motion, so its height and "
-        "vertical speed drift away while it uses this IMU. Strong vibration shifts an accelerometer's average like this, and "
-        "so does a sensor that is failing.",
-        recommendation="Reduce the vibration that reaches the flight controller (balance propellers or blades, soft mount, no taut "
-        "cables) and compare the average again. If it stays wrong with little vibration, or on one IMU only, calibrate the "
-        "accelerometers and replace the board if that does not help.",
+        "vertical speed drift away while it uses this IMU, and the height controller follows them."
+        + (
+            f" EKF core {core} used it in this flight."
+            if core is not None
+            else " The EKF did not fly on it here, but a switch to it would upset the height."
+            if lanes
+            else ""
+        )
+        + cause,
+        recommendation="Reduce the vibration that reaches the flight controller (balance propellers or blades, tighten what is loose, "
+        "soft mount, no taut cables) and compare the average again: AccZ of this IMU has to stay around -9.8 in a hover. If it stays "
+        "wrong with little vibration, replace the board."
+        if shaken or right_at_rest
+        else "Calibrate the accelerometers and compare the average again: AccZ of this IMU has to stay around -9.8 in a hover. If it "
+        "stays wrong, reduce the vibration that reaches the flight controller (balance propellers or blades, soft mount, no taut "
+        "cables) and replace the board if that does not help.",
         message_types=[mtype, "ATT"],
-        samples={"imu": number, "mean_vertical_ms2": round(mean, 2), "bias_limit_ms2": round(limit, 2)},
+        samples={"imu": imu, "mean_vertical_ms2": round(mean, 2), "bias_limit_ms2": round(limit, 2)}
+        | ({"ekf_core": core} if core is not None else {}),
     )
+
+
+def _lean_lost(log: FlightLog) -> float:
+    """When the lean first stays LEAN_LOST_DEG off its target for LEAN_LOST_S in flight; from then on it is a fall or a wreck."""
+    t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 2:
+        return float("inf")
+    off = np.maximum(np.abs((r - dr + 180) % 360 - 180), np.abs(p - dp)) > LEAN_LOST_DEG
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], (flying & off).astype(int), [0]])))
+    runs = zip(t[edges[::2]], t[edges[1::2] - 1], strict=True)
+    return float(next((a for a, b in runs if b - a >= LEAN_LOST_S), np.inf))
+
+
+def _lanes_flown(log: FlightLog) -> list[int]:
+    """EKF cores that were in charge while armed, up to the end of the flight."""
+    t, lane = log.series("XKF4" if log.has("XKF4") else "NKF4", "PI")
+    flying, armed = log.flying_mask(t), log.armed_mask(t)
+    if flying is None or armed is None or not flying.any():
+        return []
+    use = armed & (t <= t[flying][-1]) & np.isfinite(lane)
+    return [int(c) for c in np.unique(lane[use])] or [0]
+
+
+def _vibe_level(log: FlightLog, imu: int) -> float | None:
+    """Median VIBE of the IMU's worst axis in flight; None when the board does not measure it.
+
+    AP_InertialSensor::get_vibration_levels returns zero from INS_VIBRATION_CHECK_INSTANCES on, 1 on boards with less memory
+    (AP_InertialSensor_config.h, Copter-4.6.3). Before 4.1 VIBE holds the primary IMU alone.
+    """
+    imus = log.instances("VIBE")
+    if imu not in imus and len(imus) > 1:
+        return None
+    t, axes = log.series_many("VIBE", ["VibeX", "VibeY", "VibeZ"], imu if imu in imus else None)
+    flying = log.flying_mask(t)
+    if flying is None or not flying.any():
+        return None
+    level = max(float(np.nanmedian(a[flying])) for a in axes)
+    return level if level > 0 else None
 
 
 def _switched_off(log: FlightLog, number: int) -> bool:

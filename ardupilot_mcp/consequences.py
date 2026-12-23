@@ -646,6 +646,7 @@ def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Find
 
 # Design choice: two checks that read one moment from different messages (10 Hz) can be a sample apart.
 SAME_SAMPLE_S = 0.1
+VIBE_COMPENSATION_TITLE = "Firmware switched on vibration compensation"
 
 
 def link_rejections_to_vibration(findings: list[Finding]) -> list[Finding]:
@@ -704,6 +705,34 @@ def link_rejections_to_vibration_trigger(findings: list[Finding]) -> list[Findin
                 "ones make its prediction disagree with the GPS and the barometer. Fix the vibration first."
             )
     return findings
+
+
+def link_rejections_to_shifted_accelerometer(findings: list[Finding]) -> list[Finding]:
+    """EKF height and velocity rejections on a core whose accelerometer average is off by more than its bias limit name it,
+    and so does the firmware's vibration compensation."""
+    shift = next((f for f in findings if is_shifted_accelerometer(f)), None)
+    if shift is None:
+        return findings
+    core = shift.evidence.samples["ekf_core"]
+    for f in findings:
+        rejected = (
+            f.check_id == "ekf"
+            and ("(SV)" in f.title or "(SH)" in f.title)
+            and f.severity != Severity.INFO
+            and f.evidence.samples.get("ekf_core", core) == core
+        )
+        if rejected or (f.check_id == "firmware" and f.title == VIBE_COMPENSATION_TITLE):
+            f.explained_by.append(shift.title)
+            f.explanation += (
+                f" The accelerometer this EKF core flies on is wrong by more than the EKF can correct ({shift.title.lower()}), "
+                "so its height and climb rate run away from the barometer and the GPS. Cure that first."
+            )
+    return findings
+
+
+def is_shifted_accelerometer(f: Finding) -> bool:
+    """The finding on an accelerometer average that is off in flight, for an IMU the EKF flew on."""
+    return "mean_vertical_ms2" in f.evidence.samples and "ekf_core" in f.evidence.samples
 
 
 def link_rejections_to_turned_external_nav(findings: list[Finding]) -> list[Finding]:
