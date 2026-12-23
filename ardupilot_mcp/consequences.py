@@ -103,6 +103,8 @@ VIBE_FLOOR_HZ = 5.0
 # Design choice: the swing explains the vibration when it runs through this much of it (0.96 or more on the three forum logs
 # labelled with the oscillation, 0.63 or less on the five labelled with something else or not at all).
 SWING_COVERS = 0.9
+# Design choice: no IMU sits further than this from the axis the body swings about; those three need 0.3 to 0.5 m.
+SWING_ARM_M = 1.0
 # Design choice: a navigation fault that ended this long before the loss of control, or had been
 # running this long before it, was flown through.
 SURVIVED_GAP_S, SURVIVED_RUN_S = 10.0, 60.0
@@ -890,7 +892,8 @@ def link_shaking_stop_to_oscillation(findings: list[Finding]) -> list[Finding]:
 def link_vibration_to_oscillation(findings: list[Finding]) -> list[Finding]:
     """A vibration WARN that lasted no longer than the body swung at VIBE_FLOOR_HZ or faster names the oscillation.
 
-    A roll moves an IMU off the axis sideways and up and down, a pitch forward and up and down, never along the axis.
+    A roll moves an IMU off the axis sideways and up and down, a pitch forward and up and down, never along the axis, and
+    by its distance from it: a swing that needs more than SWING_ARM_M for the reading is too weak to have made it.
     """
     for axis, across in (("roll", "Y"), ("pitch", "X")):
         swing = next((f for f in findings if f.title == TONE_TITLE.format(axis)), None)
@@ -907,7 +910,9 @@ def link_vibration_to_oscillation(findings: list[Finding]) -> list[Finding]:
             if s0 is None or s1 is None or v0 is None or v1 is None or v1 <= v0:
                 continue
             share = (min(s1, v1) - max(s0, v0)) / (v1 - v0)
-            if share < SWING_COVERS:
+            peak = max((v for k, v in f.evidence.samples.items() if k.startswith("max_Vibe")), default=0.0)
+            swung = np.radians(swing.evidence.samples.get(f"{axis}_rate_rms_dps", 0.0)) * 2 * np.pi * hz
+            if share < SWING_COVERS or peak > SWING_ARM_M * swung:
                 continue
             f.explained_by.append(swing.title)
             f.explanation += (

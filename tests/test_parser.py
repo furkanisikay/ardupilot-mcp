@@ -507,10 +507,15 @@ def test_the_end_of_a_log_that_could_not_be_read_is_not_the_end_of_the_recording
     assert not unread(
         "power_loss.bin", lambda b: b[: len(b) // 2] + bytes(5000)
     )  # blocks that were never written
-    assert unread("corrupt.bin", lambda b: b[: len(b) // 2] + bytes(range(7, 107)) * 50)
+    # A record of a type nobody defined stops the reading; 69170_0 has the rest of its flight behind one.
+    stop = b"\xa3\x95\xfe" + bytes(range(7, 107)) * 6
+    record = 35  # bytes of one ATT record
+    assert unread("goes_on.bin", lambda b: b[: -100 * record] + stop + b[-100 * record :])
+    # Old data on the card behind a power loss says nothing about this recording: noise, or another log's records.
+    assert not unread("noise.bin", lambda b: b[: -100 * record] + stop * 10)
+    assert not unread("old.bin", lambda b: b[: -100 * record] + stop + b[-300 * record : -200 * record])
 
-    # Records of another time after the last one that fits, and the same in the middle of the file.
+    # Records of an earlier time at the end: the recording of the latest time did end where it ends.
     whole = [i * 100_000 for i in range(200)]
     after = build_bin(str(tmp_path / "after.bin"), _stamped(whole[100:] + whole[:60]))
-    inside = build_bin(str(tmp_path / "inside.bin"), _stamped(whole[60:120] + whole[:40] + whole[120:]))
-    assert parse_bin(after).meta.end_unread and not parse_bin(inside).meta.end_unread
+    assert not parse_bin(after).meta.end_unread

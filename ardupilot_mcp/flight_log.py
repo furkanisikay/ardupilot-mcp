@@ -42,8 +42,11 @@ SAME_EVENT_S = 0.5
 # Design choice: a fixed-wing that never reached this GPS speed while the flag read 1 was carried or taxied.
 NEVER_FLEW_MS = 5.0
 # Design choice: a stretch without servo records longer than both of these (the gap `timing` reports), after which no output
-# of a copter moves again for at least this many records, hides the disarm.
+# of a copter moves again for at least this many records, hides the disarm. Motors that idle or stand at full stand still too, so
+# they have to be at the value that stops them, and the barometer must not run more than LOST_DISARM_STILL_M meanwhile.
 LOST_DISARM_GAP_S, LOST_DISARM_GAP_FACTOR, LOST_DISARM_RECORDS = 0.5, 10.0, 10
+LOST_DISARM_STILL_M, LOST_DISARM_STILL_S = 5.0, 5.0
+MOTOR_FUNCTIONS = {*range(33, 41), *range(82, 86)}  # SERVOn_FUNCTION of motors 1 to 12
 ARM_RESUME_GAP_S, ARM_MODE_TOL_S = 0.5, 0.3  # Copter: a pause that ends at the MODE record written on arming
 
 #: Field that carries the sensor/core instance for multi-instance messages. Modern
@@ -132,7 +135,7 @@ class LogMeta:
     duration_s: float | None = None
     integrity: LogIntegrity = LogIntegrity.OK
     integrity_detail: str | None = None
-    #: True when the file goes on after the last record that could be read: the log's end is not the recording's.
+    #: True when later records follow the last one that could be read: the log's end is not the recording's.
     end_unread: bool = False
     #: "dataflash" (the onboard .bin log) or "tlog" (a ground station's MAVLink telemetry log).
     source: Literal["dataflash", "tlog"] = "dataflash"
@@ -834,13 +837,18 @@ class FlightLog:
         return out
 
     def _disarm_lost(self, since: float) -> float | None:
-        """End of a stretch without records that swallowed the disarm: the servo outputs moved before it and never after.
+        """End of a stretch without records that swallowed the disarm: the motors moved before it and stand still, stopped, after it.
 
-        A copter that flies moves its outputs all the time. Without this, handling it on the ground was judged as flight.
+        Without this, handling a copter on the ground was judged as flight.
         """
         if self.is_telemetry or self.meta.vehicle_kind != "copter":
             return None
-        t, outs = self.series_many("RCOU", ["C1", "C2", "C3", "C4"])
+        motors = [
+            f"C{m[1]}"
+            for k, v in self.params.items()
+            if v in MOTOR_FUNCTIONS and (m := re.fullmatch(r"SERVO(\d+)_FUNCTION", k))
+        ]
+        t, outs = self.series_many("RCOU", motors or ["C1", "C2", "C3", "C4"])
         outs = [o[t >= since] for o in outs]
         t = t[t >= since]
         if t.size < LOST_DISARM_RECORDS:
@@ -851,7 +859,13 @@ class FlightLog:
         k = int(moved[-1])  # the last change of any output lies between records k and k + 1
         dt = np.diff(t)
         hole = dt[k] > max(LOST_DISARM_GAP_S, LOST_DISARM_GAP_FACTOR * float(np.median(dt)))
-        return float(t[k + 1]) if hole else None
+        # SHUT_DOWN writes the lowest pulse, idling is above it (AP_MotorsMulticopter::output_to_pwm, Copter-4.6.3).
+        lowest = self.params.get("MOT_PWM_MIN") or self.params.get("RC3_MIN") or 1000.0
+        stopped = all(o[k + 1] <= lowest for o in outs)
+        tb, alt = self.series("BARO", "Alt")
+        alt = alt[(tb >= t[k + 1]) & (tb <= t[k + 1] + LOST_DISARM_STILL_S)]
+        still = not alt.size or float(np.ptp(alt)) <= LOST_DISARM_STILL_M
+        return float(t[k + 1]) if hole and stopped and still else None
 
     def _said_armed(self, after: float, before: float) -> float | None:
         """First "Throttle armed" between two times: ArduPlane and Rover say so on every arm (AP_Arming_Plane::arm)."""

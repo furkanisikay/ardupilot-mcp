@@ -84,6 +84,13 @@ def test_log_ending_armed_is_the_impact():
     # The file goes on, but a corrupt block stopped the reading: nothing says how the flight ended (forum log 69170).
     log.meta.end_unread = True
     assert build_timeline(log, diagnose(log).findings).impact_s is None
+    # Nor does a plane that happened to sink where the reading stopped end in a dive there.
+    sinking = build_series(0.0, 5.0, Spd=[20.0] * 150, VZ=[6.0] * 150, Status=[3] * 150)
+    plane = make_flight_log(
+        {"EV": ARMED, "GPS": sinking, "ATT": build_series(0.0, 10.0, Roll=[0.0] * n)}, vehicle_kind="plane"
+    )
+    plane.meta.end_unread = True
+    assert build_timeline(plane, diagnose(plane).findings).impact_s is None
 
 
 def test_log_ending_armed_on_the_ground_is_not_an_impact():

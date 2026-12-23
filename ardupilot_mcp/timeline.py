@@ -484,7 +484,9 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
 def _plane_ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never_armed: bool) -> float | None:
     """The end of the log when an armed plane's recording stopped at flying speed while sinking."""
     end = log.meta.duration_s
-    if log.meta.vehicle_kind != "plane" or log.is_telemetry or end is None or not log.has("GPS"):
+    if log.meta.vehicle_kind != "plane" or log.is_telemetry or log.meta.end_unread or end is None:
+        return None
+    if not log.has("GPS"):
         return None
     gps = log.instances("GPS")
     t, (spd, vz, fix) = log.series_many("GPS", ["Spd", "VZ", "Status"], gps[0] if gps else None)
@@ -588,7 +590,7 @@ def _left_ground(log: FlightLog, start_s: float) -> bool:
 def _ended_falling_after_disarm(log: FlightLog) -> float | None:
     """The end of the log when it stopped shortly after a disarm, still descending fast."""
     end = log.meta.duration_s
-    if log.is_telemetry or end is None or not log.has("GPS"):
+    if log.is_telemetry or log.meta.end_unread or end is None or not log.has("GPS"):
         return None
     disarms = [d for r in log.get("EV") if r.get("Id") == 11 and (d := _num(r.get("timestamp"))) is not None]
     if not disarms or not 0 <= end - max(disarms) <= END_FALL_AFTER_DISARM_S:

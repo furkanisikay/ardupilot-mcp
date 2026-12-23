@@ -1641,7 +1641,11 @@ def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None)
     if min(tr.size, ta.size, t.size) < TONE_MIN_SAMPLES or np.median(np.diff(tr)) <= 0:
         return None
     rate, source = np.degrees(rate), "IMU"
-    if np.median(np.diff(tr)) <= np.median(np.diff(t)):
+    # A tailsitter's RATE is in the axes of the hover, its IMU in those of the airframe (quadplane.cpp, ArduPlane-4.5.7).
+    tailsitter = (
+        log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS
+    )
+    if (plane and tailsitter) or np.median(np.diff(tr)) <= np.median(np.diff(t)):
         t, rate, source = tr, logged_rate, "RATE"
     flying = log.flying_mask(t)
     if flying is None:

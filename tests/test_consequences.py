@@ -1781,7 +1781,14 @@ def test_a_lean_toward_the_motor_the_thrust_loss_names_a_moment_later_names_it()
 
 def test_vibration_that_lasts_as_long_as_a_fast_body_swing_names_it():
     # Forum logs 20039_0, 58380_0 and 93323_2 (a match); 143932_0 and 144503_0 (vibration that went on without the swing).
-    def linked(title: str, start: float, end: float, hz: float = 10.0, severity: Severity = Severity.WARN):
+    def linked(
+        title: str,
+        start: float,
+        end: float,
+        hz: float = 10.0,
+        severity: Severity = Severity.WARN,
+        rate: float = 90.0,
+    ):
         swing = make_finding(
             "attitude",
             Severity.WARN,
@@ -1789,9 +1796,17 @@ def test_vibration_that_lasts_as_long_as_a_fast_body_swing_names_it():
             "x.",
             time_start_s=25.0,
             time_end_s=40.0,
-            samples={"roll_osc_hz": hz},
+            samples={"roll_osc_hz": hz, "roll_rate_rms_dps": rate},
         )
-        shake = make_finding("vibration", severity, title, "x.", time_start_s=start, time_end_s=end)
+        shake = make_finding(
+            "vibration",
+            severity,
+            title,
+            "x.",
+            time_start_s=start,
+            time_end_s=end,
+            samples={"max_VibeZ": 45.0},
+        )
         link_vibration_to_oscillation([shake, swing])
         assert ("10 Hz" in shake.explanation) == bool(shake.explained_by)
         return shake.explained_by == [swing.title]
@@ -1801,4 +1816,5 @@ def test_vibration_that_lasts_as_long_as_a_fast_body_swing_names_it():
     assert not linked("Elevated VibeX vibration", 24.4, 39.3)  # along the roll axis
     assert not linked("Elevated VibeZ vibration", 14.6, 189.8)  # it shook without the swing too
     assert not linked("Elevated VibeZ vibration", 24.4, 39.3, hz=3.5)  # the filter takes it out
+    assert not linked("Elevated VibeZ vibration", 24.4, 39.3, rate=8.0)  # too weak: it needs an arm of 5 m
     assert not linked("Elevated VibeZ vibration", 24.4, 39.3, severity=Severity.CRITICAL)

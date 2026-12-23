@@ -372,16 +372,25 @@ def test_deg_per_s_rates_are_left_alone_even_when_the_imu_also_logged_the_ground
 
 def test_a_disarm_lost_in_a_hole_of_the_record_ends_the_armed_time_there():
     # Forum log 135798_1 with the block that holds its disarm deleted: carrying the copter away was an attitude loss.
-    def armed(hole=slice(100, 130), moves_after=False, kind="copter"):
+    def armed(hole=slice(100, 130), moves_after=False, kind="copter", then=1000, sink=0.0, first=1):
         n = 300
-        out = [1000 if i >= 115 and not moves_after else 1400 + i % 7 for i in range(n)]
-        rcou = build_series(0.0, 10.0, C1=out, C2=out, C3=out, C4=out)
+        out = [then if i >= 115 and not moves_after else 1400 + i % 7 for i in range(n)]
+        camera = [1500 if i >= 115 else 1100 for i in range(n)]
+        cols = {f"C{k}": camera for k in range(1, first)} | {f"C{first + k}": out for k in range(4)}
+        rcou = build_series(0.0, 10.0, **cols)
         del rcou[hole]
-        messages = {"RCOU": rcou, "EV": [{"TimeUS": 1_000_000, "Id": 10}]}
-        return make_flight_log(messages, vehicle_kind=kind).armed_intervals()
+        baro = build_series(0.0, 10.0, Alt=[50.0 - sink * i / 10 for i in range(n)])
+        messages = {"RCOU": rcou, "EV": [{"TimeUS": 1_000_000, "Id": 10}], "BARO": baro}
+        params = {f"SERVO{first + k}_FUNCTION": 33.0 + k for k in range(4)}
+        return make_flight_log(messages, vehicle_kind=kind, params=params).armed_intervals()
 
     assert armed() == [(1.0, pytest.approx(13.0))]
     whole = [(1.0, pytest.approx(29.9))]
     assert armed(moves_after=True) == whole  # it flew on
     assert armed(hole=slice(0, 0)) == whole  # nothing is missing: the motors stopped, armed
     assert armed(kind="plane") == whole
+    # Outputs that stand still are not stopped motors: idling on a closed throttle (142840_0, 5.5 s), or all at full.
+    assert armed(then=1030) == whole and armed(then=1950) == whole
+    assert armed(sink=8.0) == whole  # stopped by a switch, and falling
+    assert armed(first=5) == [(1.0, pytest.approx(13.0))]
+    assert armed(first=5, moves_after=True) == whole  # the camera on output 1 stands still, the motors do not

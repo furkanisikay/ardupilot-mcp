@@ -23,6 +23,8 @@ in-flight link loss; the firmware's failsafe mode change is still reported.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .. import ardupilot_meta as meta
@@ -65,6 +67,8 @@ PLANE_FAILSAFE_TITLE = "Radio failsafe in flight"
 # recovered ones flew on for 217-1065 s.
 MODE_REASON_RADIO_FAILSAFE = 3  # ModeReason::RADIO_FAILSAFE (AP_Vehicle/ModeReason.h)
 FLEW_ON_S = 60.0
+# Design choice: a loss shorter than FS_LONG_TIMEOUT this close to the take-off height is the transmitter switched off after a landing.
+SHORT_LOSS_ALOFT_M = 3.0
 FLEW_ON_FRACTION = 0.9
 # Copter modes that fly the throttle stick: Stabilize, Acro, AltHold, Loiter, Drift, Sport, PosHold, FlowHold.
 STICK_THROTTLE_MODES = {0, 1, 2, 5, 11, 13, 16, 22}
@@ -81,6 +85,7 @@ GLITCH_US, GLITCH_MIN = 900.0, 2
 # every other mode then holds the motors at ground idle (Mode::is_disarmed_or_landed, ArduCopter/mode.cpp). Design choice:
 # reported when all outputs sit at idle for IDLE_S within a second of the switch out of such a mode and the craft falls IDLE_FALL_M.
 MANUAL_THROTTLE_MODES = {0, 1}
+ACRO, AIR_MODE_SWITCH = 1, 84
 THROTTLE_ZERO_S, IDLE_S, IDLE_FALL_M = 0.35, 0.5, 3.0
 THROTTLE_DZ_DEFAULT = 30  # Copter::default_dead_zones (ArduCopter/radio.cpp)
 SPIN_ARM_DEFAULT = 0.10  # AP_MOTORS_SPIN_ARM_DEFAULT (AP_MotorsMulticopter.h)
@@ -351,6 +356,8 @@ def _plane_failsafe_findings(log: FlightLog) -> list[Finding]:
         if (text := str(r.get("Message", "")).strip()) in PLANE_FAILSAFE_MSG
         and r.get("timestamp") is not None
     ]
+    from .attitude import height_over_takeoff
+
     limit = log.params.get("FS_LONG_TIMEOUT", FS_LONG_TIMEOUT_DEFAULT_S)
     # A plane whose failsafe changes no mode, as in Auto with FS_LONG_ACTN 0, just flies its mission without a pilot (145846_0).
     taken = [float(r["timestamp"]) for r in log.get("MODE") if r.get("Rsn") == MODE_REASON_RADIO_FAILSAFE]
@@ -366,6 +373,9 @@ def _plane_failsafe_findings(log: FlightLog) -> list[Finding]:
             continue
         # A shorter loss counts when the attitude record shows that the plane did not fly on after it.
         ended = log.has("ATT") and not flew_on_after(log, end)
+        height = height_over_takeoff(log, np.array([start])) if ended and end - start < limit else None
+        if height is not None and height[0] < SHORT_LOSS_ALOFT_M:
+            continue  # rolling out after the landing, with the transmitter switched off
         if (end - start >= limit or ended) and (worst is None or end - start > worst[1] - worst[0]):
             worst = start, end, back <= landed
     if worst is None:
@@ -546,6 +556,11 @@ def idled_by_the_stick(log: FlightLog, start: float, end: float) -> bool:
     low, high = log.params.get(f"RC{ch}_MIN"), log.params.get(f"RC{ch}_MAX")
     during = (t >= start) & (t <= end)
     if log.meta.vehicle_kind != "copter" or low is None or high is None or not during.any():
+        return False
+    # Air mode keeps the motors at work with the stick down: a switch, or ACRO_OPTIONS bit 0 (radio.cpp, mode_acro.cpp, Copter-4.6.3).
+    if any(re.fullmatch(r"RC\d+_OPTION", k) and v == AIR_MODE_SWITCH for k, v in log.params.items()) or (
+        int(log.params.get("ACRO_OPTIONS", 0)) & 1 and log.mode_mask(t[during], {ACRO}).any()
+    ):
         return False
     dz = log.params.get(f"RC{ch}_DZ", THROTTLE_DZ_DEFAULT)
     down = stick >= high - dz if log.params.get(f"RC{ch}_REVERSED") else stick <= low + dz

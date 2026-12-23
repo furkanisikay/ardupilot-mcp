@@ -244,13 +244,13 @@ def test_an_in_flight_disarm_by_the_yaw_stick_points_at_the_rudder_setting():
 
 def test_a_yaw_stick_disarm_while_the_copter_falls_on_a_zero_throttle_in_stabilize():
     # 142840_0: 1000 m down in Stabilize with the stick at zero, then the yaw stick to the left for 2 s.
-    def found(stick=1100.0, mode=0, method=0, **kw):
+    def found(stick=1100.0, mode=0, method=0, more=None, **kw):
         log = _aloft_disarm_log(sinking=8.0, **kw)
         msgs = {m: log.get(m) for m in ("EV", "BARO", "ATT")}
         msgs["ARM"] = [{**r, "Method": method} for r in log.get("ARM")]
         msgs["MODE"] = [{"TimeUS": 0, "timestamp": 0.0, "Mode": mode, "ModeNum": mode, "Rsn": 1}]
         msgs["RCIN"] = build_series(0.0, 10.0, C3=[stick] * 300)
-        params = {"RC3_MIN": 1100.0, "RC3_MAX": 1900.0}
+        params = {"RC3_MIN": 1100.0, "RC3_MAX": 1900.0, **(more or {})}
         (f,) = [
             x
             for x in EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter", params=params))
@@ -264,6 +264,10 @@ def test_a_yaw_stick_disarm_while_the_copter_falls_on_a_zero_throttle_in_stabili
     assert "full left for 2 s" in f.explanation
     assert found(stick=1500.0).severity == Severity.INFO  # it fell with the throttle up: something had failed
     assert found(mode=5).severity == Severity.INFO  # Loiter holds the height at any stick
+    # In air mode the motors work on with the stick down, so that fall had another reason.
+    assert found(more={"RC7_OPTION": 84.0}).severity == Severity.INFO
+    assert found(mode=1, more={"ACRO_OPTIONS": 1.0}).severity == Severity.INFO
+    assert found(mode=1).severity == found(more={"ACRO_OPTIONS": 1.0}).severity == Severity.CRITICAL
     assert found(lean_err=40.0).severity == Severity.INFO  # out of control
     f = found(method=2)  # the switch of a pilot who watches it fall
     assert f.title == "Disarmed in flight (RC switch)" and f.severity == Severity.INFO

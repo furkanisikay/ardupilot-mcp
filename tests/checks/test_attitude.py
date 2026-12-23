@@ -1844,6 +1844,30 @@ def test_a_hard_shake_the_rate_log_folds_away_is_read_from_the_gyro():
     assert lifts(5) == []
 
 
+def test_a_tailsitter_is_not_read_in_the_axes_of_its_imu():
+    # Its RATE is logged in the axes of the hover, so what the IMU calls roll is the yaw there.
+    from ardupilot_mcp.checks.attitude import _burst_finding
+
+    def found(**params):
+        t = np.arange(0.0, 40.0, 0.02)
+        zero = [0.0] * 400
+        names = ("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw")
+        msgs = {
+            "IMU": build_series(
+                0.0, 50.0, GyrX=np.radians(150.0) * np.sin(2 * np.pi * 8.0 * t), GyrY=0.0 * t
+            ),
+            "RATE": build_series(0.0, 10.0, RDes=zero, R=zero, ROut=zero),
+            "ATT": build_series(0.0, 10.0, **dict.fromkeys(names, zero)),
+            "MODE": [{"TimeUS": 0, "ModeNum": 17}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, vehicle_kind="plane", params={"Q_ENABLE": 1.0, **params})
+        return _burst_finding(log, "attitude", "roll", None)
+
+    assert found(Q_FRAME_CLASS=1.0) is not None
+    assert found(Q_FRAME_CLASS=10.0) is None and found(Q_TAILSIT_ENABLE=1.0) is None
+
+
 def test_a_collective_that_swings_while_the_height_is_held_names_the_vertical_gain_or_the_rotor_head():
     def found(size=0.12, hz=3.7, on=(20.0, 28.0), mode=2, kind="heli", **params):
         out = [
