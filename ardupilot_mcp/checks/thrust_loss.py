@@ -68,6 +68,10 @@ THRUST_LOSS_MSG = next(v.pattern for v in VERDICTS if v.reported_by == "thrust_l
 # AP_MotorsMulticopter.cpp parameter defaults.
 PWM_MIN_DEFAULT, PWM_MAX_DEFAULT = 1000.0, 2000.0
 SPIN_MIN_DEFAULT, SPIN_MAX_DEFAULT = 0.15, 0.95
+# MOT_PWM_TYPE 8 (PWMRange) and 9 (PWMAngle): AP_Motors::rc_set_freq and rc_write in AP_Motors_Class.cpp, with
+# AP_MotorsMulticopter::update_throttle_range. SERVOn_MIN/MAX default to 1100/1900 (SRV_Channel.cpp).
+PWM_TYPES_SERVO_RANGE = (8, 9)
+SERVO_MIN_DEFAULT, SERVO_MAX_DEFAULT = 1100.0, 1900.0
 
 # Design choice: a motor is "at maximum" within this much (0..1 actuator) of MOT_SPIN_MAX,
 # and the other motors "have headroom" when all of them are at least HEADROOM below it.
@@ -108,6 +112,15 @@ BALANCED, SLOWING_MS, ROOM_LEFT, STANDS_RPM = 1.25, 2.0, 0.8, 0.25
 CALM_COS, CALM_FULL, CALM_RISE, CALM_OUT = 0.85, 0.9, 0.25, 0.35
 CALM_TILT_DEG, CALM_ERR_DEG, CALM_SWING, CALM_OVER_DEG = 25.0, 2.0, 0.1, 60.0
 CALM_FROM_S, CALM_TO_S, CALM_AFTER_S = 4.0, 1.2, 0.5
+# A correction that never took hold: one motor at maximum and its opposite UNANSWERED_LEAD of the output range lower
+# turn a healthy craft at once, whatever tilted it. Design choice: when that holds for UNANSWERED_S (the motor at
+# maximum in UNANSWERED_FULL of the samples) and the craft, whose tilt error had been under
+# CRASH_CHECK_ANGLE_DEVIATION_DEG for CONTROL_BEFORE_S, ends further over toward that motor, UNANSWERED_TILT_DEG or more,
+# without ever having turned back at UNANSWERED_BACK_DPS, that corner gave no thrust.
+UNANSWERED_S, UNANSWERED_LEAD, UNANSWERED_FULL = 0.5, 0.3, 0.8
+UNANSWERED_TILT_DEG, UNANSWERED_BACK_DPS = 10.0, 50.0
+# The rates of the first UNANSWERED_LAG_S belong to what came before the correction.
+UNANSWERED_LAG_S = 0.1
 # QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
 # quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
 HOVER_SPEED_SHARE = 0.5
@@ -195,6 +208,15 @@ def pwm_range(log: FlightLog) -> tuple[float, float]:
     "use the throttle channel's RC3_MIN/RC3_MAX".
     """
     mot = motor_prefix(log)
+    if int(log.params.get(mot + "PWM_TYPE", 0) or 0) in PWM_TYPES_SERVO_RANGE:
+        # The firmware forces MOT_PWM_MIN/MAX to 1000/2000 and maps those onto each output's own SERVOn_MIN/MAX.
+        n = motor_channel(log, 1)[1:]
+        smin, smax = (
+            float(log.params.get(f"SERVO{n}_{k}", v))
+            for k, v in (("MIN", SERVO_MIN_DEFAULT), ("MAX", SERVO_MAX_DEFAULT))
+        )
+        if 1 <= smin < smax:
+            return smin, smax
     pmin = float(log.params.get(mot + "PWM_MIN", PWM_MIN_DEFAULT))
     pmax = float(log.params.get(mot + "PWM_MAX", PWM_MAX_DEFAULT))
     if 1 <= pmin < pmax:
@@ -339,6 +361,92 @@ def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, floa
     return text, samples, motor + 1
 
 
+def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, float], int] | None:
+    """The first motor driven to its maximum, far above its opposite, without turning the craft back.
+
+    ``lost_at``: when the attitude was lost; the correction starts within CORNER_LOOKBACK_S before it.
+    """
+    from .attitude import CORNER_AFTER_S, CORNER_FLYING_S, CORNER_LOOKBACK_S
+
+    geo = frame_geometry(log)
+    if geo is None or not log.has_all("RATE", "RCOU", "ATT"):
+        return None
+    chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+    if not set(chans) <= set(log.fields("RCOU")):
+        return None
+    t, pwm = log.series_many("RCOU", chans)
+    near = (t >= lost_at - CORNER_LOOKBACK_S) & (t <= lost_at + CORNER_AFTER_S + UNANSWERED_S)
+    t = t[near]
+    if t.size < 3:
+        return None
+    pmin, pmax = pwm_range(log)
+    out = (np.asarray(pwm)[:, near] - pmin) / (pmax - pmin)
+    spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
+    ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    err = np.vstack([wrap_180(r - dr), p - dp])
+    size = np.hypot(*err)
+    tr, rates = log.series_many("RATE", ["R", "P"])
+    flying = log.flying_mask(ta)
+    if flying is None:
+        return None
+    found = []
+    for k in range(len(geo)):
+        group, opp = same_side(geo, k), opposite_side(geo, k)
+        if group[0] != k or not opp:
+            continue
+        # A motor's factors point where its thrust turns the craft, so it falls the other way.
+        side = -np.array(geo[k], dtype=float) / float(np.hypot(*geo[k]))
+        tilt, turn = side @ err, side @ np.asarray(rates)
+        high, low = out[group].max(axis=0), out[opp].mean(axis=0)
+        full = high >= spin_max - SATURATED_MARGIN
+        for a in t[full & ~np.r_[False, full[:-1]]]:
+            b = a + UNANSWERED_S
+            held = (t >= a) & (t <= b)
+            flown = (ta >= a - CORNER_FLYING_S) & (ta < a)
+            before = (ta >= a - CONTROL_BEFORE_S) & (ta < a)
+            during = (tr >= a + UNANSWERED_LAG_S) & (tr <= b)
+            if (
+                a > lost_at + CORNER_AFTER_S
+                or min(t[-1], ta[-1]) < b
+                or held.sum() < 3
+                or not before.any()
+                or not during.any()
+                or full[held].mean() < UNANSWERED_FULL
+                or not flying[flown].all()
+                or size[before].max() >= CRASH_CHECK_ANGLE_DEVIATION_DEG
+            ):
+                continue
+            lead = float((high - low)[held].mean())
+            was, now = float(np.interp(a, ta, tilt)), float(np.interp(b, ta, tilt))
+            if (
+                lead >= UNANSWERED_LEAD
+                and now >= max(UNANSWERED_TILT_DEG, was)
+                and turn[during].min() >= -UNANSWERED_BACK_DPS
+            ):
+                found.append((float(a), k, lead, was, now, float(low[held].mean())))
+                break
+    if not found:
+        return None
+    a, k, lead, was, now, low_mean = min(found)
+    opp_txt = "/".join(str(j + 1) for j in opposite_side(geo, k))
+    text = (
+        f" It began at motor {k + 1}'s corner: from {a:.1f} s motor {k + 1} ({chans[k]}) ran at its maximum output and motor "
+        f"{opp_txt} at {low_mean * 100:.0f}%, a correction that turns a healthy craft back at once, yet in the next "
+        f"{UNANSWERED_S:.1f} s the tilt error toward motor {k + 1} went from {max(was, 0.0):.0f} to {now:.0f} deg (RCOU, ATT, "
+        "RATE). That corner was not producing its thrust: a failed motor, ESC, signal or propeller. Something that "
+        "holds the craft at that corner, such as a branch or a line, would look the same."
+    )
+    samples = {
+        "corner_motor": float(k + 1),
+        "corner_start_s": round(a, 2),
+        "corner_held_s": UNANSWERED_S,
+        "output_lead": round(lead, 2),
+        "tilt_before_deg": round(was, 1),
+        "tilt_after_deg": round(now, 1),
+    }
+    return text, samples, k + 1
+
+
 @register_check
 class ThrustLossCheck(Check):
     id = "thrust_loss"
@@ -426,7 +534,7 @@ class ThrustLossCheck(Check):
         t0 = float(t[lost[0]])
         if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
             return []
-        corner = corner_note(log, t0) or _calm_fall_note(log, t0)
+        corner = corner_note(log, t0) or _calm_fall_note(log, t0) or _unanswered_note(log, t0)
         if corner is None or oscillation_note(log, t0) is not None:
             return []
         cut = EscCheck().power_cut(log)

@@ -136,6 +136,13 @@ RUNNING_CAUSES = (
         ("esc", "Motors lost power"),
         "after the motors lost their power (see that finding): the same failure, seen from the lift that went.",
     ),
+    # The output patterns and Copter::thrust_loss_check see a motor at maximum without its thrust, not why.
+    (
+        ("thrust_loss", "Thrust loss"),
+        ("power", "critical voltage"),
+        "after the battery fell below its critical voltage: a collapsing battery cannot turn any motor at full speed, "
+        "and the one driven hardest runs out first. Fix the power before looking at that motor.",
+    ),
     # The IO processor drives the outputs and decodes the RC receiver (AP_IOMCU).
     (
         ("esc", "Motors lost power"),
@@ -749,6 +756,13 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
                 if c0 + lead < t <= c1 + SLACK_S and c.title not in f.explained_by:
                     f.explained_by.append(c.title)
                     f.explanation += f" It came {t - c0:.1f} s {why}"
+                    if (check, cause_check) == (
+                        "thrust_loss",
+                        "power",
+                    ) and "messages" not in f.evidence.samples:
+                        f.severity = (
+                            Severity.WARN
+                        )  # read from the outputs alone, which cannot tell the two apart
                     break
     return findings
 
@@ -870,6 +884,8 @@ def link_thrust_loss_to_underpowered(findings: list[Finding]) -> list[Finding]:
             None,
         )
         if pack is not None:
+            if pack.title in f.explained_by:
+                continue
             f.explained_by.append(pack.title)
             f.explanation += " The battery voltage had collapsed at that moment (see that finding), which takes the thrust away."
             continue

@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `thrust_loss`: **a motor at its maximum that never turns the craft back is named**, also when the other motors run near full output or
+  the opposite one is not the lowest (forum logs 129529, 132001, 132570, 133605, 29310). While the battery is below its critical
+  voltage it is a warning that names the battery (140954). Benchmark, with the two `esc` rules below: the labelled cause is
+  first in 183 of 269 flights (176 before) and in the first three in 202 (195), logs with a false critical 93 (93).
+- `esc`: **a plane that glides down with the throttle open** is a lost forward motor, for logs without a current sensor (121573).
+- `esc`: when **the telemetry of all ESCs stops** before the craft tips over, the power loss is the cause and not the effect (135782).
 - `calibration` (QuadPlane): **the nose rises faster and faster against full down elevator** with the lift motors off (CRITICAL): a
   reversed elevator or a centre of gravity too far back. An attitude loss names it (forum logs 31535, 65883).
 - `motors`: an output imbalance between the two diagonals of a quad is reported as **a yaw torque, not a matter of balance**, and
@@ -503,6 +509,8 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- `thrust_loss`, `motors`: with `MOT_PWM_TYPE` 8 or 9 (PWMRange, PWMAngle) full motor output is read from `SERVOn_MIN`/`SERVOn_MAX`, not from
+  1000-2000 us, which hid a motor at its maximum (129529).
 - **Parameters that newer firmware renamed are read again**: `config` reports disabled arming checks from ARMING_SKIPCHK (4.7), `param_audit`
   a disabled acceleration limit from ATC_ACC_R/P/Y_MAX (4.7, in deg/s/s) and unused custom mounting angles from CUST_ROT1_* and
   CUST_ROT2_* (4.2). The check for a copter that was never tuned counts the acceleration limits on 4.7 too.

@@ -72,6 +72,11 @@ G_MS2, FREE_FALL_G, FREE_FALL_S, CARRIED_G, FREE_FALL_YAW_DPS = 9.80665, 0.3, 0.
 # Past this tilt error the craft had tipped over before the current went: broken or stopped props, a pack thrown out
 # of its plug or an ESC giving up in the tumble. On 11 of the 14 logs the cut came first, or without a tumble.
 TUMBLED_DEG, TUMBLED_LOOKBACK_S, TUMBLING_S = 50.0, 5.0, 1.0
+# Several ESCs whose telemetry stops at one moment (within SILENT_TOGETHER_S) in flight, for good, no more than
+# SILENT_LEAD_S before the current goes, stopped together, and a tumble that starts after that is the effect. Design
+# choice: of the 68 forum logs with telemetry from two or more ESCs only 135782_0 has it stop in flight while the log
+# goes on; the longest common gap in the others is 1.3 s.
+SILENT_TOGETHER_S, SILENT_LEAD_S, SILENT_S = 0.1, 2.0, 2.0
 
 # --- a plane's forward motor ---------------------------------------------------------
 # Design choice: with the throttle (CTUN.ThO, percent) at FORWARD_THROTTLE or more without a break, the current stayed
@@ -89,6 +94,14 @@ FORWARD_CUT_S = 5.0
 FORWARD_REFERENCE_S = 5.0
 FORWARD_ENERGY_LOST_M = 5.0
 FORWARD_GRID_S = 0.5
+# Without a current sensor the energy alone shows it. Design choice: over GLIDE_S with the throttle at GLIDE_THROTTLE or
+# more on average, asked to hold or raise the nose and never banked past GLIDE_BANK_DEG, the plane lost height plus
+# speed^2/2g at GLIDE_LOSS_MS or more, by the ground speed and by the airspeed, though GLIDE_REFERENCE_S of windows with
+# no more throttle had gained GLIDE_GAIN_MS before. A glide does that, a pulling motor does not. Of the forum plane logs
+# 121573_0 (-1.6 against +3.4 m/s) is the only one; without the nose and bank limits a dive (134099_0) and a tumble
+# (116493_0) pass too.
+GLIDE_S, GLIDE_THROTTLE, GLIDE_BANK_DEG, GLIDE_REFERENCE_S = 10.0, 70.0, 60.0, 5.0
+GLIDE_LOSS_MS, GLIDE_GAIN_MS = 1.5, 2.0
 FORWARD_POWER_LOSS_TITLE = "Forward motor lost power while still commanded"
 
 # --- temperature -----------------------------------------------------------------
@@ -123,7 +136,7 @@ class EscCheck(Check):
         if log.meta.vehicle_kind == "copter":
             findings.extend(_no_lift(log))
         if log.meta.vehicle_kind == "plane":
-            forward = _forward_motor_cut(log)
+            forward = _forward_motor_cut(log) or _forward_motor_glide(log)
             if forward is not None:
                 findings.append(forward)
         findings.extend(self._temperatures(log))
@@ -243,7 +256,17 @@ class EscCheck(Check):
         if temps:
             samples["max_esc_temp_c"] = max(temps.values())
         tumbled = _tumbled_at(log, t0)
+        silent = _telemetry_stopped(log, t0)
         after = ""
+        if silent is not None and (tumbled is None or silent <= tumbled):
+            samples["telemetry_stopped_s"] = round(silent, 2)
+            after = (
+                f" The telemetry of all {len(log.instances('ESC'))} ESCs had stopped at t={silent:.2f}s and never came back"
+                + (", before the craft tipped over" if tumbled is not None else "")
+                + ": the ESCs failed together, which points at what they share (a 4-in-1 board, its supply or ground) and "
+                "not at one motor."
+            )
+            tumbled = None
         if tumbled is not None:
             samples["tumbled_at_s"] = round(tumbled, 2)
             after = (
@@ -271,9 +294,9 @@ class EscCheck(Check):
                 "Check the ESC power leads and connectors, the ESC protection settings and temperatures, "
                 "and whether the ESCs are rated for the current this craft draws."
             ),
-            time_start_s=t0,
+            time_start_s=samples.get("telemetry_stopped_s", t0),
             time_end_s=t1,
-            message_types=[src, "RCOU"] + (["ESC"] if temps else []),
+            message_types=[src, "RCOU"] + (["ESC"] if temps or "telemetry_stopped_s" in samples else []),
             samples=samples,
         )
 
@@ -501,6 +524,15 @@ def _tumbled_at(log: FlightLog, t: float) -> float | None:
     return float(past[0]) if past.size and past[-1] >= t - TUMBLING_S else None
 
 
+def _telemetry_stopped(log: FlightLog, t: float) -> float | None:
+    """When the telemetry of every ESC (two or more) stopped for good, just before ``t``."""
+    last = [float(times[-1]) for i in log.instances("ESC") if (times := log.times("ESC", i)).size]
+    if len(last) < 2 or max(last) - min(last) > SILENT_TOGETHER_S or not t - SILENT_LEAD_S <= max(last) <= t:
+        return None
+    end = max((float(x[-1]) for m in ("ATT", "RCOU") if (x := log.times(m)).size), default=t)
+    return max(last) if end - max(last) >= SILENT_S else None
+
+
 def _no_lift(log: FlightLog) -> list[Finding]:
     """Copter: the throttle was opened wide, the craft stayed on the ground and the motors drew almost nothing."""
     src = "BAT" if log.has("BAT") else "CURR"
@@ -674,6 +706,87 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
                 "volt_before": round(v_before, 2),
                 "volt_after": round(v_after, 2),
                 "energy_height_lost_m": round(float(energy[0] - energy[1]), 0),
+            },
+        )
+    return None
+
+
+def _forward_motor_glide(log: FlightLog) -> Finding | None:
+    """Plane without a current sensor: it glides down with the throttle open, where it had climbed before."""
+    from .attitude import PLANE_Q_MODES, vtol_motors_on
+
+    if any(np.nanmax(log.series(m, "Curr")[1], initial=0.0) >= MIN_FLIGHT_CURRENT_A for m in ("BAT", "CURR")):
+        return None  # the current tells (_forward_motor_cut)
+    field = next((f for f in ("ThO", "ThrOut") if f in log.fields("CTUN")), None)
+    if field is None or not log.has_all("BARO", "GPS", "ATT"):
+        return None
+    ct, thr = log.series("CTUN", field)
+    bt, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    gt, ground = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    ta, (roll, des_pitch) = log.series_many("ATT", ["Roll", "DesPitch"])
+    if min(ct.size, bt.size, gt.size, ta.size) < 2:
+        return None
+    if np.nanmax(np.abs(thr)) <= 1.5:
+        thr = thr * 100.0  # a telemetry log: a fraction
+    t = np.arange(max(ct[0], bt[0], gt[0], ta[0]), min(ct[-1], bt[-1], gt[-1], ta[-1]), FORWARD_GRID_S)
+    n = round(GLIDE_S / FORWARD_GRID_S)
+    if t.size <= n:
+        return None
+    thr, alt = np.interp(t, ct, thr), np.interp(t, bt, alt)
+    speeds = [np.interp(t, gt, ground)]
+    if "As" in log.fields("CTUN"):
+        speeds.append(np.interp(t, *log.series("CTUN", "As")))
+    fly = ~log.mode_mask(t, PLANE_Q_MODES) & ~vtol_motors_on(log, t)
+    flying = log.flying_mask(t)
+    if flying is not None:
+        fly &= flying
+
+    def mean(x: np.ndarray) -> np.ndarray:
+        total = np.concatenate(([0.0], np.cumsum(x)))
+        return (total[n:] - total[:-n]) / n
+
+    # Window k covers the grid from k to k + n - 1.
+    opened, flown = mean(thr), mean(fly) == 1.0
+    energy = [alt + v**2 / (2 * G_MS2) for v in speeds]
+    rates = np.array([(e[n - 1 :] - e[: t.size - n + 1]) / GLIDE_S for e in energy])
+    level = (mean(np.abs(np.interp(t, ta, roll)) > GLIDE_BANK_DEG) == 0) & (
+        mean(np.interp(t, ta, des_pitch)) >= 0
+    )
+    down = flown & level & (opened >= GLIDE_THROTTLE) & (rates.max(axis=0) <= -GLIDE_LOSS_MS)
+    for k in np.flatnonzero(down).tolist():
+        earlier = np.flatnonzero(flown[: max(k - n, 0)] & (opened[: max(k - n, 0)] <= opened[k]))
+        # The windows with the most throttle of those compare best.
+        best = earlier[opened[earlier] >= opened[k] - FORWARD_SAME_THROTTLE]
+        if best.size * FORWARD_GRID_S < GLIDE_REFERENCE_S:
+            continue
+        gained = float(np.median(rates.min(axis=0)[best]))
+        if gained < GLIDE_GAIN_MS:
+            continue
+        end = k
+        while end + 1 < down.size and down[end + 1]:
+            end += 1
+        a, b = k, end + n - 1
+        lost = -float(rates.max(axis=0)[k])
+        return make_finding(
+            "esc",
+            Severity.CRITICAL,
+            FORWARD_POWER_LOSS_TITLE,
+            f"From {t[a]:.0f} s to {t[b]:.0f} s the throttle was at {np.mean(thr[a : b + 1]):.0f}% on average and the plane was "
+            f"asked to hold its nose up, yet it sank from {alt[a]:.0f} m to {alt[b]:.0f} m and lost height and speed together "
+            f"(energy height, alt + v^2/2g) at {lost:.1f} m/s. With no more throttle it had gained {gained:.1f} m/s earlier in "
+            "this flight. That is a glide: the motor gave little or no thrust. This log has no motor current to confirm it. An ESC "
+            "that shut down or limited itself (heat, low-voltage or another protection, a desync), an empty battery, a lost "
+            "propeller or the motor itself do this; a plane held in a deep stall loses energy too.",
+            recommendation="Check the ESC, its power and signal connections and its low-voltage and thermal cut-off, the "
+            "battery, the propeller and the motor. Run full throttle on the bench for as long as the flight lasted, and "
+            "fit a battery monitor with a current sensor.",
+            time_start_s=float(t[a]),
+            time_end_s=float(t[b]),
+            message_types=["CTUN", "BARO", "GPS", "ATT"],
+            samples={
+                "throttle_pct": round(float(np.mean(thr[a : b + 1]))),
+                "energy_height_loss_ms": round(lost, 1),
+                "energy_height_gain_earlier_ms": round(gained, 1),
             },
         )
     return None

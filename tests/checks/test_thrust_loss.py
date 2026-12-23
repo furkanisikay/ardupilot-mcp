@@ -9,7 +9,7 @@ at ~1557 us, sinking at full throttle output, about 10 degrees of requested lean
 from __future__ import annotations
 
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
-from ardupilot_mcp.checks.thrust_loss import ThrustLossCheck, frame_geometry, opposite_side
+from ardupilot_mcp.checks.thrust_loss import ThrustLossCheck, frame_geometry, opposite_side, pwm_range
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.motor_geometry import FRAME_GEOMETRY
 from tests.helpers import build_series, make_flight_log
@@ -268,8 +268,6 @@ def test_default_output_is_not_claimed_as_configured():
 
 
 def test_pwm_range_zero_falls_back_to_the_throttle_channel():
-    from ardupilot_mcp.checks.thrust_loss import pwm_range
-
     log = make_flight_log({}, params={"MOT_PWM_MIN": 0, "MOT_PWM_MAX": 0, "RC3_MIN": 1100, "RC3_MAX": 1900})
     assert pwm_range(log) == (1100.0, 1900.0)
     assert pwm_range(make_flight_log({}, params={"MOT_PWM_MIN": 0, "MOT_PWM_MAX": 0})) == (1000.0, 2000.0)
@@ -496,3 +494,58 @@ def test_a_thrust_loss_message_starts_when_the_named_motor_was_pinned():
     other = _flight(seconds=8.0, thr_out=0.5, thr_in=0.5, msgs=[(17.5, "Potential Thrust Loss (3)")])
     [g] = ThrustLossCheck().run(other)  # another motor was pinned: it says nothing about the named one
     assert g.evidence.time_start_s == 16.5
+
+
+def _unanswered(
+    tilt=(6.0, 15.0, 27.0, 40.0, 53.0, 60.0), rate=(40.0, 100.0, 130.0, 130.0, 80.0, 40.0), **changes
+):
+    """Quad X at 10 Hz: hover to 8.0 s, then motor 2 at maximum and motor 1 at minimum while the nose rises onto motor 2."""
+    n, fall = 100, 80
+    out = {"C1": 1120.0, "C2": 1950.0, "C3": 1380.0, "C4": 1900.0} | changes.pop("outputs", {})
+
+    def col(before, during):
+        return [before] * fall + list(during) + [during[-1]] * (n - fall - len(during))
+
+    rcou = {c: [1600.0] * fall + [v] * (n - fall) for c, v in out.items()}
+    msgs = {
+        # Motor 2 (rear left) has factors +roll, -pitch: without it the craft rolls left and pitches up.
+        "ATT": build_series(
+            0.0, 10.0, DesRoll=[0.0] * n, Roll=col(0.0, [-0.7 * x for x in tilt]), DesPitch=[0.0] * n,
+            Pitch=col(0.0, [0.7 * x for x in tilt]),
+        ),
+        "RATE": build_series(
+            0.0, 10.0, R=col(0.0, [-0.7 * x for x in rate]), RDes=[0.0] * n, ROut=[0.0] * n,
+            P=col(0.0, [0.7 * x for x in rate]), PDes=[0.0] * n, POut=[0.0] * n,
+        ),
+        "RCOU": build_series(0.0, 10.0, **rcou),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "CTUN": build_series(0.0, 10.0, ThO=[0.4] * n),
+    }  # fmt: skip
+    params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0} | changes
+    return make_flight_log(msgs, params=params, vehicle_kind="copter")
+
+
+def test_a_full_correction_that_never_turns_the_craft_back_names_the_motor():
+    # Forum logs 132001_0 (motor 4 near full output as well), 132570_0, 133605_0, 129529_0 and 29310_0.
+    (f,) = ThrustLossCheck().run(_unanswered())
+    assert (f.severity, f.title) == (Severity.CRITICAL, "Thrust loss on motor 2")
+    assert f.evidence.samples["tilt_after_deg"] > 50 and 7.8 <= f.evidence.time_start_s <= 8.1
+    # The craft turned back at once: the motor worked, something else had tilted it.
+    assert ThrustLossCheck().run(_unanswered(rate=(40.0, 100.0, 20.0, -90.0, -150.0, -80.0))) == []
+    # Hardly any correction between the two motors.
+    assert ThrustLossCheck().run(_unanswered(outputs={"C1": 1800.0})) == []
+    # The motor was not at its maximum.
+    assert ThrustLossCheck().run(_unanswered(outputs={"C2": 1850.0})) == []
+    # The outputs of a frame without a known geometry name no motor.
+    assert ThrustLossCheck().run(_unanswered(FRAME_CLASS=15.0)) == []
+
+
+def test_pwm_range_type_outputs_reach_the_servo_limits():
+    # Forum log 129529_0: MOT_PWM_TYPE 8, so MOT_PWM_MIN/MAX are 1000/2000 and full output is 1860 us.
+    outputs = {"C1": 1220.0, "C2": 1860.0, "C3": 1400.0, "C4": 1820.0}
+    assert ThrustLossCheck().run(_unanswered(outputs=outputs)) == []
+    (f,) = ThrustLossCheck().run(_unanswered(outputs=outputs, MOT_PWM_TYPE=8.0))
+    assert f.title == "Thrust loss on motor 2"
+    log = _unanswered(MOT_PWM_TYPE=8.0, SERVO5_FUNCTION=33.0, SERVO5_MIN=1050.0, SERVO5_MAX=1950.0)
+    assert pwm_range(log) == (1050.0, 1950.0)
+    assert pwm_range(_unanswered(MOT_PWM_TYPE=9.0)) == (1100.0, 1900.0)

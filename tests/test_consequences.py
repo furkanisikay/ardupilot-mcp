@@ -830,6 +830,19 @@ def test_a_thrust_loss_with_the_pack_collapsed_names_the_pack_not_the_weight():
     assert thrust.explained_by == [pack.title]
 
 
+def test_a_motor_at_maximum_on_a_collapsed_battery_names_the_battery():
+    from ardupilot_mcp.consequences import link_to_running_cause
+
+    pack = _crit("power", "Battery reached critical voltage", 1159.2, 1168.3)  # forum log 140954_0
+    outputs, before = _crit("thrust_loss", "Thrust loss on motor 3", 1162.6, 1163.3), _crit("thrust_loss", "Thrust loss on motor 3", 1100.0, 1101.0)  # fmt: skip
+    detected = _crit("thrust_loss", "Thrust loss on motor 3", 1162.6, 1163.3)
+    detected.evidence.samples["messages"] = 1  # the firmware's own verdict
+    link_to_running_cause([pack, outputs, before, detected])
+    assert (outputs.severity, outputs.explained_by) == (Severity.WARN, [pack.title])
+    assert (before.severity, before.explained_by) == (Severity.CRITICAL, [])
+    assert (detected.severity, detected.explained_by) == (Severity.CRITICAL, [pack.title])
+
+
 def _critical(check, title, t0, **samples):
     return make_finding(
         check, Severity.CRITICAL, title, "x.", time_start_s=t0, time_end_s=t0 + 0.1, samples=samples
