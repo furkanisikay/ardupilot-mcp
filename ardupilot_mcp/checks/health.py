@@ -97,13 +97,13 @@ IOMCU_BITS = (1 << 12) | (1 << 13)
 FROZEN_TITLE = "Motor outputs froze in flight"
 
 _WDG_TEXT = re.compile(r"WDG: T(-?\d+).*?\bFL(\d+) FT(\d+)")
-_INTERNAL_TEXT = re.compile(r"Internal errors? \(?0x([0-9a-fA-F]+)\)?")
+_INTERNAL_TEXT = re.compile(r"Internal errors? \(?0x([0-9a-f]+)\)?", re.IGNORECASE)
 
 
 def health_owns(text: str) -> bool:
     """True for a MSG line this check reports (so the startup-message check skips it)."""
     t = text.strip()
-    return bool(_WDG_TEXT.match(t)) or "Internal error" in t
+    return bool(_WDG_TEXT.match(t)) or "internal error" in t.lower()
 
 
 @register_check
