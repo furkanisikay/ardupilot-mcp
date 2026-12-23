@@ -97,7 +97,7 @@ HIT_LABEL = "hard hit that ended the flight"
 # copter that brakes a fast descent into a calm hover, or a glider in smooth air, has no such jolt.
 FALL_REST_S, LIE_S, FALL_JOLT_MS2 = 3.0, 3.0, STOP_JOLT_MS2 / 2
 FALL_LABEL = "fell and then lay still"
-# Design choice: the largest jolt this long before a crash check is the hit it saw. Of 46 forum logs with one, 27 have a jolt of
+# Design choice: the first strong jolt this long before a crash check is the hit it saw. Of 46 forum logs with one, 27 have a jolt of
 # FALL_JOLT_MS2 or more in that time, 2.0 to 7.3 s before it (median 2.8 s).
 CRASH_CHECK_LAG_S = 8.0
 # An onset this long before the impact was flown on from: the anomaly nearest to the impact is named beside it.
@@ -739,8 +739,10 @@ def _crash_check_hit(log: FlightLog, t: float, label: str) -> tuple[float, str]:
     """The hit the crash check of ``t`` answered: it waits until the craft has been out of control or still for a while."""
     at, jolt, _ = _jolts(log)
     near = np.flatnonzero((at >= t - CRASH_CHECK_LAG_S) & (at <= t))
-    if near.size and jolt[k := near[np.argmax(jolt[near])]] >= FALL_JOLT_MS2:
-        return float(at[k]), f"{HIT_LABEL}, then {label} at {t:.1f} s"
+    # The first that is half as large as the largest: motors that still turn shake a craft that lies on its back (89417_0).
+    strong = near[jolt[near] >= max(FALL_JOLT_MS2, float(np.max(jolt[near], initial=0.0)) / 2)]
+    if strong.size:
+        return float(at[strong[0]]), f"{HIT_LABEL}, then {label} at {t:.1f} s"
     return t, label
 
 
