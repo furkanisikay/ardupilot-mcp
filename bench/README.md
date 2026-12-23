@@ -89,13 +89,13 @@ The changelog notes how each change moved these numbers. CI checks this table ag
 which renders this table from `bench/results.json`.
 
 <!-- gen:results -->
-Measured on ardupilot-mcp 1.0.0 (dfb7955).
+Measured on ardupilot-mcp 1.0.0 (50f39df).
 
 | Scorable logs | Top-1 | Top-3 | Logs with a false critical | False criticals |
 |---|---|---|---|---|
-| 301 | 228 | 250 | 98 / 341 | 143 |
+| 368 | 251 | 291 | 116 / 417 | 177 |
 
-False criticals by check: `attitude` 85, `ekf` 23, `events` 7, `motors` 6, `firmware` 5, `thrust_loss` 5, `vibration` 5, `power` 3, `gps` 1, `rcin` 1, `compass` 1, `esc` 1. 141 of the 143 start before the impact, so they reach the top of the report rather than the after-impact tail. In 102 of them the report itself names another finding as the cause.
+False criticals by check: `attitude` 93, `ekf` 35, `motors` 8, `events` 7, `gps` 6, `firmware` 5, `thrust_loss` 5, `vibration` 5, `power` 5, `rcin` 3, `esc` 3, `compass` 1, `integrity` 1. 175 of the 177 start before the impact, so they reach the top of the report rather than the after-impact tail. In 107 of them the report itself names another finding as the cause.
 
-Strict score: the finding that states the labelled cause itself is first on 227 of the 307 logs with a cause pattern and in the first three on 249.
+Strict score: the finding that states the labelled cause itself is first on 244 of the 376 logs with a cause pattern and in the first three on 277.
 <!-- /gen:results -->
