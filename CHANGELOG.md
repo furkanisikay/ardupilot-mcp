@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format is based on
 - `attitude`: **a rate controller output that oscillates all flight long** (WARN), whatever the attitude
   looks like: it heats the motors and ESCs. 11 of 89 forum copters have it. When ESCs cut out later in
   such a flight (forum logs 132194, 136727 and 143061), that finding says so.
+- `power`: **a current sensor that reads a load while the vehicle is disarmed** (WARN), as in forum log
+  143210 (50 A before arming).
 - `motors`: **a yaw spin against the controller in flight** (CRITICAL): the craft is level and still turns
   against a strong yaw output, as with a motor mount that turned on its arm (forum log 101517, which now
   leads with it) or a stopped motor. The same spin right after takeoff is also found when it is slow but

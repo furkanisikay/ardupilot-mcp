@@ -88,6 +88,9 @@ CURRENT_MONITORS = VOLTAGE_MONITORS - {3}
 # Design choice: an electric multirotor cannot fly on this little current; on the 48
 # benchmark logs every copter whose monitor works peaked at 6.9 A or more in flight.
 DEAD_CURRENT_A = 1.0
+# Design choice: a disarmed vehicle whose current stays past this for 5 s has a current sensor that reads wrong; the
+# electronics alone draw 1-2 A. Forum log 143210_0 reads 50 A before arming, every other log 2.2 A or less.
+IDLE_CURRENT_A, IDLE_CURRENT_S = 5.0, 5.0
 # ...judged over at least this much flight, so a hop off the ground is not enough.
 DEAD_MONITOR_MIN_FLIGHT_S = 10.0
 NO_VOLTAGE_TITLE = "Battery monitor reads no pack voltage in flight"
@@ -125,7 +128,9 @@ class PowerCheck(Check):
             # payload battery against the 4S main pack's thresholds is meaningless.
             insts = log.instances(src)
             for inst in insts:
-                found = self._dead_monitor_findings(log, src, inst)
+                found = self._dead_monitor_findings(log, src, inst) + self._idle_current_findings(
+                    log, src, inst
+                )
                 # Guard against monitors with no real sensor / an odd voltage scale.
                 _, volts = log.series(src, "Volt", inst)
                 med = float(np.median(volts)) if volts.size else None
@@ -207,6 +212,39 @@ class PowerCheck(Check):
                 )
             ]
         return []
+
+    def _idle_current_findings(self, log: FlightLog, src: str, inst: int) -> list[Finding]:
+        """A current sensor that reads a load while the vehicle is disarmed."""
+        prefix = "BATT_" if inst == 0 else f"BATT{inst + 1}_"
+        if int(log.params.get(prefix + "MONITOR") or 0) not in CURRENT_MONITORS:
+            return []
+        t, curr = log.series(src, "Curr", inst)
+        armed = log.armed_mask(t)
+        if armed is None or t.size < 2 or not log.has("RCOU"):
+            return []
+        idle = curr[~armed]
+        if idle.size * float(np.median(np.diff(t))) < IDLE_CURRENT_S:
+            return []
+        low, typical = float(np.nanpercentile(idle, 10)), float(np.nanmedian(idle))
+        if low < IDLE_CURRENT_A:
+            return []
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"Battery monitor reads {typical:.0f} A while disarmed",
+                f"With the motors stopped the battery current ({src}.Curr, {prefix}MONITOR) stood at {typical:.1f} A; the "
+                "electronics alone draw an amp or two. The current sensor reads wrong, so the consumed mAh and the "
+                "capacity failsafe built on them are wrong too, and so is anything scaled by current.",
+                recommendation=(
+                    f"Check {prefix}CURR_PIN for this board, the sensor's wiring, and {prefix}AMP_OFFSET / "
+                    f"{prefix}AMP_PERVLT: disarmed the reading must be near zero. Then calibrate against a known load."
+                ),
+                # A property of the sensor, not an event: no time.
+                message_types=[src],
+                samples={"idle_curr": round(typical, 1)},
+            )
+        ]
 
     # -- flight-controller board voltage (POWR.Vcc) ---------------------------
 

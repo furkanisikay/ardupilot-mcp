@@ -466,3 +466,17 @@ def test_a_resting_voltage_of_zero_without_a_current_sensor_is_not_a_low_battery
     params = {"BATT_LOW_VOLT": 14.0, "BATT_CRT_VOLT": 13.2, "BATT_FS_VOLTSRC": 1}
     findings = PowerCheck().run(_log(bat, params=params))
     assert not [f for f in findings if f.title.startswith("Battery reached")]
+
+
+def test_a_current_sensor_that_reads_a_load_before_arming():
+    # Forum log 143210_0: 50 A on the bench and in the air.
+    def run(idle, monitor=4):
+        recs = build_series(0.0, 10.0, Volt=[16.0] * 300, Curr=[idle] * 100 + [30.0] * 200)
+        rcou = build_series(0.0, 10.0, C1=[1500.0] * 300)
+        msgs = {"BAT": recs, "RCOU": rcou, "EV": [{"TimeUS": 10_000_000, "Id": 10}]}
+        log = make_flight_log(msgs, params={"BATT_MONITOR": monitor}, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in PowerCheck().run(log)]
+
+    assert run(50.0) == [("Battery monitor reads 50 A while disarmed", Severity.WARN)]
+    assert run(1.6) == []
+    assert run(50.0, monitor=3) == []  # a voltage-only monitor
