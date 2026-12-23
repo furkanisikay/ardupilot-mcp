@@ -2,7 +2,7 @@
  "summary": {
   "logs": 118,
   "scored": 103,
-  "top1_hits": 88,
+  "top1_hits": 89,
   "top3_hits": 95,
   "logs_with_false_critical": 35,
   "false_criticals_total": 53,
@@ -24,10 +24,10 @@
   "false_criticals_explained": 32,
   "cause_scored": 98,
   "cause_top1": 78,
-  "cause_top3": 83,
+  "cause_top3": 84,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "c7bcbf6"
+   "revision": "36bf9d6"
   },
   "unavailable": [
    "144203_1",
@@ -677,15 +677,15 @@
     "gps",
     "sensors"
    ],
-   "top_check": "prearm",
-   "hit": false,
+   "top_check": "gps",
+   "hit": true,
    "top3": true,
    "onset_check": "gps",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "145429_0",
@@ -851,7 +851,7 @@
     "attitude",
     "motors"
    ],
-   "top_check": "prearm",
+   "top_check": "events",
    "hit": false,
    "top3": false,
    "onset_check": "events",
