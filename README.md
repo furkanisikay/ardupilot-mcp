@@ -80,7 +80,7 @@ Sunucu MCP Python SDK 2 üzerinde çalışır. Hem 2026-07-28 protokol sürümü
 
 ## Doğruluk ve sınırlar
 
-Motor, forumdaki <!-- gen:bench-logs -->396<!-- /gen:bench-logs --> gerçek kaza logu üzerinde ölçülür; logların sebebini o logu inceleyen bir geliştirici ya da deneyimli bir kullanıcı yazmıştır. Güncel skorlar ve yöntem [bench/README.md](bench/README.md)'de.
+Motor, forumdaki <!-- gen:bench-logs -->452<!-- /gen:bench-logs --> gerçek kaza logu üzerinde ölçülür; logların sebebini o logu inceleyen bir geliştirici ya da deneyimli bir kullanıcı yazmıştır. Güncel skorlar ve yöntem [bench/README.md](bench/README.md)'de.
 
 - Dairesel sürüklenme (toilet-bowl) konum tutma modlarında konum kontrolcüsü kaydından (PSCN/PSCE, 4.1 ve sonrası) tespit edilir; bu kayıt olmayan loglarda tespit edilemez.
 - Format tanımları bozulmuş bir log, kısmi sonuç yerine açık bir hata verir.
