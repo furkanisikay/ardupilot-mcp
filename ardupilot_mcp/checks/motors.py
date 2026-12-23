@@ -771,8 +771,8 @@ QHOVER_MIN_HEIGHT_M, QHOVER_MAX_SPEED_MS = 1.5, 4.0
 # 27 forum QuadPlane logs with such data 140119_0 (centre of gravity over the rear motor) held it 24 s, no other over 2.7 s.
 # Critical only when the craft did not gain QHOVER_MIN_HEIGHT_M meanwhile: 140119_0 never left the ground, 89325_0 (6 s) climbed 8 m.
 LIFT_MAX_SLACK, LIFT_OTHERS_MAX, LIFT_ALONE_S = 0.02, 0.75, 5.0
-# One at its maximum for more than SATURATION_WARN_FRACTION of a steady hover has no headroom, whatever the others do. Of the 57
-# forum QuadPlane logs three pass (136346_0 0.70, 91975_0 0.49, 102519_3 0.30), each said to lack lift; next are the
+# One at its maximum for more than SATURATION_WARN_FRACTION of a steady hover has no headroom, whatever the others do. Of the 54
+# forum QuadPlane logs with such a hover three pass (136346_0 0.70, 91975_0 0.49, 102519_3 0.30), each said to lack lift; next are the
 # unbalanced 140119_0 at 0.18 and 144992_0 at 0.10. Design choice: an average output over LIFT_TURNING is a running hover.
 LIFT_TURNING = 0.2
 # Past this lean it has already fallen, and the outputs only fight the ground (145153_0, on its back); design choice.

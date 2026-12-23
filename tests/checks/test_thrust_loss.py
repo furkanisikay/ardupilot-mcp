@@ -888,7 +888,7 @@ def _dropped_corner(
 
 
 def test_a_corner_that_drops_and_comes_back_names_its_motor_as_a_warning():
-    # Forum log 100508_0: 33 deg toward motor 2 with that motor at its maximum, level again in 1.2 s; it failed later.
+    # Forum log 100508_0: 33 deg toward motor 2 with that motor at its maximum, back in 1.2 s.
     (f,) = _dropped_corner()
     assert (f.severity, f.title) == (
         Severity.WARN,
@@ -903,7 +903,7 @@ def test_a_lean_with_another_reason_is_no_dropped_corner():
     )  # 137474_0, 97877_1: not at its maximum, and the label names another motor
     assert not _dropped_corner(all_rise=True)  # every motor pushed: a climb or a gust
     assert not _dropped_corner(asked=-10.0)  # the target jumped to the other side, the craft only lags
-    assert not _dropped_corner(lean=0.4)  # 13 deg
+    assert not _dropped_corner(lean=0.7)  # 72610_0: 22 deg in a windy descent
     assert not _dropped_corner(mode=15)  # AutoTune twitches the craft itself
     assert not _dropped_corner(alt=0.3)  # a leg that catches the ground
     assert not _dropped_corner(other_corner_too=True)  # two corners in turn

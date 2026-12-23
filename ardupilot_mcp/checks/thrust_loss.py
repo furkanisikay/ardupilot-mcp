@@ -148,11 +148,12 @@ UNANSWERED_ASKED_DEG = (
 # The rates of the first UNANSWERED_LAG_S belong to what came before the correction.
 UNANSWERED_LAG_S = 0.1
 # A corner that drops and comes back: a motor or ESC that cuts out for a moment (a broken wire in its sleeve, a desync) lets
-# its side fall until it pulls again. Design choice: out of level flight (tilt error under DROP_CALM_DEG) the craft leaned past
-# THRUST_LOSS_CHECK_ANGLE_DEVIATION_DEG while its target moved the other way by at most DROP_ASKED_DEG, straight at one motor
-# (DROP_COS), whose output went to its maximum and rose DROP_LEAD more than any other, and it was level again within DROP_BACK_S.
-# Of the forum copters four do: 99059_0 and 105190_1 at the motor their label names, 100508_0 on a label without a number and
-# 132566_0 at motor 2 where the forum suspected motor 1. A hard gust can do the same once, so this is WARN.
+# its side fall until it pulls again. Design choice: a craft that held its target (tilt error under DROP_CALM_DEG) went more
+# than CRASH_CHECK_ANGLE_DEVIATION_DEG past it, straight at one motor (DROP_COS), and not because the target moved away
+# (DROP_ASKED_DEG at most); that motor went to its maximum and rose DROP_LEAD more than any other, and the craft was back on
+# its target within DROP_BACK_S. Of the forum copters three do: 105190_1 at the motor its label names, 100508_0 on a label
+# without a number and 132566_0 at motor 2 where the forum suspected motor 1. The next is 72610_0, 22 deg in a windy descent.
+# A hard gust can do the same once, so this is WARN.
 DROP_CALM_DEG, DROP_ASKED_DEG, DROP_COS, DROP_LEAD, DROP_BACK_S = 5.0, 3.0, 0.85, 0.1, 3.0
 DROP_START_DEG, DROP_BEFORE_S = 10.0, (1.2, 0.4)
 # What clears the motor of a falling corner (not_that_motor). Design choices: a craft that came down by LANDING_DROP_M
@@ -880,7 +881,7 @@ class ThrustLossCheck(Check):
         ]
 
     def _dropped_corner_findings(self, log: FlightLog) -> list[Finding]:
-        """Copter: a corner fell out of level flight with its motor at maximum, and the craft caught itself."""
+        """Copter: a corner fell with its motor at maximum, and the craft caught itself."""
         from .attitude import COPTER_AUTOTUNE, CORNER_FLYING_S, height_over_takeoff, oscillation_note
 
         geo = frame_geometry(log)
@@ -928,7 +929,7 @@ class ThrustLossCheck(Check):
             )
             height = height_over_takeoff(log, np.array([t0]))
             if (
-                peak <= THRUST_LOSS_CHECK_ANGLE_DEVIATION_DEG
+                peak <= CRASH_CHECK_ANGLE_DEVIATION_DEG
                 or away[k] < DROP_COS
                 or float(fall @ (np.median(asked[:, calm], axis=1) - asked[:, i])) > DROP_ASKED_DEG
                 or not before.any()
@@ -954,9 +955,9 @@ class ThrustLossCheck(Check):
                 self.id,
                 Severity.WARN,
                 f"The corner of motor {name} dropped for a moment and came back",
-                f"At t={t0:.1f}s, out of level flight and without a command, the craft fell toward motor {name}, up to {peak:.0f} deg "
-                f"off its target, while that motor went from {was_k * 100:.0f}% to {top * 100:.0f}% output, its maximum and more than "
-                f"any other motor rose; {level - t0:.1f} s later it was level again (ATT, RCOU)."
+                f"At t={t0:.1f}s the craft, which had held its target attitude, fell toward motor {name}, up to {peak:.0f} deg "
+                f"off that target, while that motor went from {was_k * 100:.0f}% to {top * 100:.0f}% output, its maximum and more than "
+                f"any other motor rose; {level - t0:.1f} s later it was back on its target (ATT, RCOU)."
                 + (f" It happened {len(drops)} times, always at this corner." if len(drops) > 1 else "")
                 + " A motor or ESC that cuts out for a moment does this, and the next cut may not end in time. One hard gust or "
                 "a hit from below on the far side looks the same.",
