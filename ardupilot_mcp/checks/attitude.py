@@ -1644,12 +1644,13 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         d, p = (_flight_jump(log, pid + field[0], term) for term in ("D", "P"))
         if d is not None and p is not None and d[0] >= max(NOISE_WARN, NOISE_D_LEAD * p[0]):
             d_led[axis] = d[0], p[0]
-    hover = None if plane else _hover_output(log)
+    hover = _hover_output(log) if log.meta.vehicle_kind == "copter" else None
     limit = min(NOISE_WARN, max(NOISE_FLOOR, NOISE_HOVER_SHARE * hover)) if hover is not None else NOISE_WARN
     loud = [axis for axis, level in levels.items() if level >= limit or (plane and axis in d_led)]
     d_led = {axis: v for axis, v in d_led.items() if axis in loud}
     if not loud or span is None:
         return None
+    quietest = min(levels[axis] for axis in loud)
     defaults = log.param_defaults(gains)
     rates = [f"{gains}{axis}_{term}" for axis in ("RLL", "PIT") for term in "PID"]
     untuned = all(r in defaults for r in rates) and log.changed_params(gains).keys().isdisjoint(rates)
@@ -1673,8 +1674,8 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         + ("craft" if plane else "copter")
         + " stays near 1%. "
         + (
-            f"This copter hovers on {hover:.0%} throttle, so the larger jump is {max(levels.values()) / hover:.0%} of the output that carries it. "
-            if hover is not None and max(levels.values()) < NOISE_WARN
+            f"This copter hovers on {hover:.0%} throttle, so the {'smaller' if len(loud) > 1 else 'larger'} jump is {quietest / hover:.0%} of the output that carries it. "
+            if hover is not None and quietest < NOISE_WARN
             else ""
         )
         + "The "

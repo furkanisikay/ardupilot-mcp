@@ -146,6 +146,9 @@ def test_a_plane_arms_at_its_throttle_armed_message_when_the_event_is_lost():
     # Said only after the disarm: that arm is another flight's, this one still opened armed.
     log = make_flight_log({"ATT": att, "MSG": late, "ARM": [disarm]}, vehicle_kind="plane")
     assert log.armed_intervals() == [(0.0, 50.0)]
+    # No record at all (forum 114913_0).
+    log = make_flight_log({"ATT": att, "MSG": said}, vehicle_kind="plane", params={"LOG_DISARMED": 0})
+    assert log.armed_intervals() == [(30.0, pytest.approx(59.9))]
 
 
 def test_an_arm_refusal_before_the_flight_shows_the_log_did_not_open_armed():

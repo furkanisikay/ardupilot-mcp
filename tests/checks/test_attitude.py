@@ -1053,6 +1053,7 @@ def test_a_smaller_oscillation_counts_on_a_copter_that_hovers_on_little_throttle
     assert _output_log(0.045, hover=0.30) == []  # the same jump on a normal hover (143210_0)
     assert _output_log(0.012, hover=0.03) == []  # a third of next to nothing
     assert _output_log(0.045, hover=130.0) == []  # not a share of full output
+    assert _output_log(0.045, hover=0.13, vehicle="heli") == []  # its roll output tilts the rotor
     (f,) = _output_log(0.07, hover=0.5)
     assert "hovers on" not in f.explanation
 

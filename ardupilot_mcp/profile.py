@@ -65,7 +65,7 @@ def _hover_throttle(log: FlightLog) -> tuple[float | None, bool]:
 def build_profile(log: FlightLog) -> VehicleProfile:
     params = log.params
     kind = log.meta.vehicle_kind
-    fc = params.get("FRAME_CLASS")
+    fc = meta.frame_class(params)
     ft = params.get("FRAME_TYPE")
 
     max_v = _max_voltage(log)

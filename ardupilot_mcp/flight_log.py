@@ -682,7 +682,8 @@ class FlightLog:
           persistence after a refused arming and a pause before the flight (then from the
           end of that pause, ``_opening_arm_time``).
         * Such a log may carry no edge at all (the disarm was not reached either). When
-          ``LOG_DISARMED`` is 0 the whole log was recorded while armed.
+          ``LOG_DISARMED`` is 0 the whole log was recorded while armed, or from the
+          "Throttle armed" message on (Plane, Rover).
         * The same goes for a later flight of the log: a second disarm with a takeoff before it
           (EV AUTO_ARMED or NOT_LANDED) had an arm the logger was not yet running for.
 
@@ -701,7 +702,7 @@ class FlightLog:
         complete = self.meta.arming_recorded  # every arm and disarm is recorded
         if not edges:
             if not complete and self.params.get("LOG_DISARMED") == 0 and end is not None:
-                return [(0.0, end)]
+                return [(self._said_armed(0.0, end) or 0.0, end)]
             return []  # with complete records: never armed
         out: list[tuple[float, float]] = []
         # An onboard log whose first record is a disarm was armed from its start; complete
@@ -726,22 +727,24 @@ class FlightLog:
             out.append((start, max(start, last)))
         return out
 
+    def _said_armed(self, after: float, before: float) -> float | None:
+        """First "Throttle armed" between two times: ArduPlane and Rover say so on every arm (AP_Arming_Plane::arm)."""
+        said = (
+            float(r["timestamp"])
+            for r in self.get("MSG")
+            if str(r.get("Message", "")).startswith("Throttle armed") and _is_number(r.get("timestamp"))
+        )
+        return min((t for t in said if after < t < before), default=None)
+
     def _opening_arm_time(self, first_disarm: float, since: float | None = None) -> float | None:
         """When a log that opens armed-looking actually armed: 0, unless it opens with the
         logger's after-disarm/refusal persistence and a pause before the flight (ARM_PERSIST_GAP_S).
 
         With ``since``, the disarm before it: the arm of that later flight, or None if nothing took off."""
         opened = since if since is not None else -np.inf
-        # ArduPlane and Rover say so on every arm (AP_Arming_Plane::arm), also when the event itself was lost.
-        said = [
-            float(r["timestamp"])
-            for r in self.get("MSG")
-            if str(r.get("Message", "")).startswith("Throttle armed")
-            and _is_number(r.get("timestamp"))
-            and opened < float(r["timestamp"]) < first_disarm
-        ]
-        if said:
-            return said[0]
+        said = self._said_armed(opened, first_disarm)
+        if said is not None:
+            return said
         flight = [
             float(r["timestamp"])
             for r in self.get("EV")

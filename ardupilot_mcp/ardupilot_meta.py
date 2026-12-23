@@ -475,7 +475,7 @@ def least_cell_voltage(volt: float, peak: float | None, params: dict[str, float]
 
 
 def frame_class(params: Mapping[str, float]) -> float | None:
-    """FRAME_CLASS; before Copter 3.5 helicopters had none, but only their build has the H_ (AP_MotorsHeli) parameters."""
+    """FRAME_CLASS; older helicopter firmware (seen in 3.4.6) has none, but only it has the H_ (AP_MotorsHeli) parameters."""
     return params.get("FRAME_CLASS", HELI_FRAME_CLASS if "H_COL_MIN" in params else None)
 
 

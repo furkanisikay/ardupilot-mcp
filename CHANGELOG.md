@@ -566,9 +566,9 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
-- A helicopter on firmware from before FRAME_CLASS (Copter 3.4) is judged as one, not as an underpowered multirotor (forum log 17026).
+- A helicopter on old firmware without FRAME_CLASS (3.4.6) is judged as one, not as an underpowered multirotor (forum log 17026).
 - Plane and Rover: a flight whose arm event is missing starts at its "Throttle armed" message, so bench time before it no longer counts as
-  flight (forum logs 106024, 82633, 140119, 130573).
+  flight (seven forum logs, 106024, 82633 and 114913 among them).
 - `attitude`: **the advice for an oscillating rate loop fits its speed**. A slow one, in which the angle loop outruns the rate loop, gets
   a lower ATC_ANG_xxx_P: halving the rate P makes it grow (simulated over 9000 settings). A fast one gets P, I and D halved together. The
   frequency is now the true one also at 10 Hz of logging, read from the size of the angle.
