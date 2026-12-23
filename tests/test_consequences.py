@@ -574,36 +574,95 @@ def test_a_weak_pitch_loop_is_named_before_the_airspeed_range():
 
 
 def test_an_unexplained_attitude_loss_names_a_missing_tune():
-    from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
+    from ardupilot_mcp.consequences import link_attitude_loss_to_missing_tune
 
     untuned = make_finding("param_audit", Severity.WARN, "Initial tuning parameters never set", "x.")
     loss = _att(51.3, 54.5)  # forum log 146609_0
-    link_attitude_loss_to_control_setup([loss, untuned])
+    link_attitude_loss_to_missing_tune([loss, untuned])
     assert loss.explained_by == [untuned.title]
     explained = _att(51.3, 54.5)
     explained.explained_by = ["Thrust loss on motor 2"]
-    link_attitude_loss_to_control_setup([explained, untuned])
+    link_attitude_loss_to_missing_tune([explained, untuned])
     assert explained.explained_by == ["Thrust loss on motor 2"]
 
 
 def test_an_attitude_loss_nothing_else_explains_names_an_angle_gain_out_of_range():
     from ardupilot_mcp.checks.param_audit import _angle_gains
-    from ardupilot_mcp.consequences import explanations_first, link_attitude_loss_to_control_setup
+    from ardupilot_mcp.consequences import explanations_first, link_attitude_loss_to_missing_tune
 
-    (gain,) = _angle_gains({"ATC_ANG_RLL_P": 1.74, "ATC_ANG_PIT_P": 18.0})  # forum log 88325_0
+    (gain,) = _angle_gains({"ATC_ANG_RLL_P": 1.74, "ATC_ANG_PIT_P": 18.0})
     loss = _att(431.8, 433.9)
-    link_attitude_loss_to_control_setup([loss, gain])
+    link_attitude_loss_to_missing_tune([loss, gain])
     assert loss.explained_by == [gain.title] and "may not hold this airframe" in loss.explanation
     assert explanations_first([loss, gain]) == [gain, loss]
     # A loss with an explanation of its own keeps it (135782_0: the motors' power went), and a recovered one names nothing.
     explained, recovered = _att(431.8, 433.9), _att(301.4, 302.9)
     explained.explained_by = ["Motors lost power while still commanded"]
     recovered.severity = Severity.WARN
-    link_attitude_loss_to_control_setup([explained, gain])
-    link_attitude_loss_to_control_setup([recovered, gain])
+    link_attitude_loss_to_missing_tune([explained, gain])
+    link_attitude_loss_to_missing_tune([recovered, gain])
     assert (
         explained.explained_by == ["Motors lost power while still commanded"] and not recovered.explained_by
     )
+    # Forum log 88325_0 lost pitch, whose gain is in range: named, and said so.
+    pitch = _crit("attitude", "Attitude tracking failure (pitch)", 431.8, 433.9)
+    link_attitude_loss_to_missing_tune([pitch, gain])
+    assert pitch.explained_by == [gain.title] and "on the other axis" in pitch.explanation
+    assert "other axis" not in loss.explanation
+
+
+def _whole_report(found, **log):
+    """The report on these findings, through every pass, in the order the orchestrator runs them."""
+    from ardupilot_mcp.checks.base import Check
+    from ardupilot_mcp.orchestrator import diagnose
+
+    class Given(Check):
+        id = title = category = description = "given"
+
+        def run(self, log):
+            return found
+
+    return diagnose(make_flight_log(log, vehicle_kind="copter"), checks=[Given()]).findings
+
+
+def test_a_missing_tune_is_named_only_when_no_other_link_explains_the_loss():
+    from ardupilot_mcp.checks.attitude import OSC_AT_LOSS
+    from ardupilot_mcp.checks.param_audit import UNTUNED_TITLE, _angle_gains
+    from ardupilot_mcp.checks.rcin import THROTTLE_CUT_TITLE
+
+    modes = [{"TimeUS": 0, "ModeNum": 5, "Rsn": 1}, {"TimeUS": 50_000_000, "ModeNum": 9, "Rsn": 6}]
+    swing = _crit("attitude", "Rate controller output oscillates (roll)", 5.0, 61.0)
+    swing.severity, swing.evidence.samples[OSC_AT_LOSS] = Severity.WARN, 1.0
+    causes = (
+        (_crit("gps", "GPS lost 3D fix during the flight", 45.0, 80.0), {"MODE": modes}),
+        (_crit("rcin", THROTTLE_CUT_TITLE, 55.0, 70.0), {}),
+        (swing, {}),
+    )
+    for cause, log in causes:
+        for setting in (
+            make_finding("param_audit", Severity.WARN, UNTUNED_TITLE, "x."),
+            _angle_gains({"ATC_ANG_RLL_P": 2.0})[0],
+        ):
+            loss = _att(60.0, 62.0)
+            _whole_report([cause, setting, loss], **log)
+            assert loss.explained_by == [cause.title], setting.title
+
+
+def test_a_fault_measured_at_one_moment_explains_the_loss_on_its_axis_at_that_moment():
+    from ardupilot_mcp.checks.calibration import NOSE_FALLS_TITLE, NOSE_RISES_TITLE
+    from ardupilot_mcp.consequences import link_attitude_loss_to_control_setup
+
+    def pitch(t0, t1):
+        return _crit("attitude", "Attitude tracking failure (pitch)", t0, t1)
+
+    roll, lost = _att(58.6, 60.4), pitch(179.0, 183.8)  # forum log 120353_0
+    falls = _crit("calibration", NOSE_FALLS_TITLE, 181.9, 183.9)
+    link_attitude_loss_to_control_setup([roll, lost, falls])
+    assert roll.explained_by == [] and lost.explained_by == [falls.title]
+    early, running = pitch(100.0, 102.0), pitch(889.6, 929.6)  # forum log 89643_0
+    rises = _crit("calibration", NOSE_RISES_TITLE, 921.5, 922.1)
+    link_attitude_loss_to_control_setup([early, running, rises])
+    assert early.explained_by == [] and running.explained_by == [rises.title]
 
 
 def test_a_navigation_fault_the_vehicle_flew_through_is_listed_after_the_loss_of_control():
@@ -1397,13 +1456,11 @@ def test_a_critical_pack_that_carried_the_flight_home_is_a_warning():
     assert severity(stopped) == kept
 
 
-def test_a_climb_at_zero_throttle_names_the_oscillation_that_drives_the_mixer():
-    from ardupilot_mcp.consequences import link_to_running_cause
-
+def test_a_climb_at_zero_throttle_names_the_oscillation_running_then():
     shaking = _crit("attitude", "Rate controller output oscillates (roll and pitch)", 40.0, 160.0)
     shaking.severity = Severity.WARN
     during, later = (
-        _crit("motors", ZERO_CLIMB_TITLE, 144.0, 154.7),
+        _crit("motors", ZERO_CLIMB_TITLE, 144.0, 154.7),  # forum log 139902_0
         _crit("motors", ZERO_CLIMB_TITLE, 180.0, 190.0),
     )
     link_to_running_cause([shaking, during, later])
@@ -1425,3 +1482,30 @@ def test_a_loss_of_control_in_the_mode_the_ekf_failsafe_chose_names_the_navigati
     assert loss(1, 60.0) == []  # the pilot chose LAND
     assert loss(6, 50.4) == []  # 105481_2: control was going as the failsafe acted
     assert loss(6, 60.0, "plane") == []
+    assert loss(6, 200.0) == []  # the six forum logs lost control within 53 s
+
+
+def test_blind_flight_explains_a_loss_in_the_same_flight_only():
+    from ardupilot_mcp.consequences import link_loss_to_blind_flight
+
+    def loss(lost, *, disarm=90.0, gps_from=45.0):
+        events = [(0.0, 10), (disarm, 11), (disarm + 2.0, 10), (140.0, 11)]
+        log = make_flight_log(
+            {
+                "MODE": [
+                    {"TimeUS": 0, "ModeNum": 5, "Rsn": 1},
+                    {"TimeUS": 50_000_000, "ModeNum": 2, "Rsn": 6},
+                ],
+                "EV": [{"TimeUS": int(t * 1e6), "Id": i} for t, i in events],
+            },
+            vehicle_kind="copter",
+        )
+        link_loss_to_blind_flight(
+            [_crit("gps", "GPS lost 3D fix during the flight", gps_from, 80.0), lost], log
+        )
+        return lost.explained_by
+
+    assert loss(_att(80.0, 82.0)) == ["GPS lost 3D fix during the flight"]
+    assert loss(_att(80.0, 82.0), gps_from=51.5) == ["GPS lost 3D fix during the flight"]  # reported late
+    assert loss(_att(80.0, 82.0), disarm=60.0) == []  # the next flight
+    assert loss(_crit("esc", "Motors lost power while still commanded", 80.0, 82.0)) == []

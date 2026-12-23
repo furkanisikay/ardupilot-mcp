@@ -1111,21 +1111,26 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 - `ekf`: a rejection that **ended 30 s or more before the flight did** is a warning when the firmware's own EKF check never tripped on it and
-  no control was lost meanwhile (forum logs 50724, 109650, 142202).
+  no control was lost in the 30 s after it (forum logs 50724, 109650, 142202). Time on the ground and a second hop do not count as flight,
+  only a copter's or helicopter's finding cites the EKF check, and a rover or sub keeps the critical.
 - `gps` (Copter, heli): a lost fix or satellite count is a warning when the whole loss was flown **in modes that use no position**
-  (Stabilize, Acro, AltHold and the like) and the EKF failsafe did not act (forum logs 144835, 53229).
+  (Stabilize, Acro, AltHold and the like) and the EKF failsafe did not act, nor had it chosen that mode (forum logs 144835, 53229).
 - `esc` (Plane): a forward motor that **drew its current again at the same throttle** later in the flight had not failed: a warning that
   names a propeller turning without load as the other explanation (forum logs 109650, 42576).
 - `attitude` (Plane): the roll-out and the last metres of a landing are not judged: below AIRSPEED_MIN, within 5 m of the arming height and
   upright, the plane is not flying on its demand (forum log 109650).
-- `motors`: a climb with the throttle at zero **names an output oscillation that was running**, because the mixer raises the average output
-  for those corrections (forum logs 101722, 116280, 140717, 139902, 101196). The oscillation is listed first.
+- `motors`: a climb with the throttle at zero **names an output oscillation that was running**, because the mixer raises the average
+  output for those corrections (forum logs 101722, 116280, 140717, 139902, 101196). The oscillation is listed first.
 - A loss of control in the mode the **EKF failsafe** switched to names the GPS, compass or EKF fault behind it (forum logs 49427, 58812,
-  140808, 65365, 88482, 104106).
+  140808, 65365, 88482, 104106), when it came within a minute in the same flight.
+- A nose or a roll that went against its surface explains **the loss on its own axis at that moment**, not an earlier one on another axis
+  (forum log 120353).
 - Report order: a **GPS or supply warning that was over while the vehicle flew on** for 10 s or more comes after the other warnings and
-  says so (forum logs 82633, 126196, 145422).
-- Report order: a loss of attitude that nothing else explains names an **angle gain below its documented range**, which is then
-  listed first (forum logs 88325, 67713), as it already did for a vehicle that was never tuned.
+  says so (forum logs 82633, 145422). A low battery or board supply is over only at its last low reading in flight, so one that stayed low
+  to the landing keeps its place (forum logs 129644, 103338, 80581).
+- Report order: a loss of attitude that no other finding explains names an **angle gain below its documented range**, which is then
+  listed first (forum logs 88325, 67713), as it already did for a vehicle that was never tuned. Both are now asked last, so that they no longer
+  hide an EKF failsafe, an oscillation or a throttle cut.
 - Report order: warnings that show a fault rather than name one (an EKF velocity rejection without an explanation, an ERR
   code, a heading that slipped, spare power, a check or monitor that was off, gaps in the recording) come after the other
   warnings. In 307 labelled forum logs none of them was ever the cause (forum logs 71308, 73403, 126920, 129644, 133017).

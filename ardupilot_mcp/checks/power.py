@@ -148,6 +148,15 @@ def _and_params(log: FlightLog, prefix: str, *names: str) -> str:
     return f" and {' / '.join(have)}" if have else ""
 
 
+def _last_under(log: FlightLog, t: np.ndarray, v: np.ndarray, level: float, since: float) -> float:
+    """The last sample in flight at or below ``level`` in the armed interval of ``since``: when a low supply was over."""
+    stop = next((b for a, b in log.armed_intervals() if a <= since <= b), since)
+    under = (t >= since) & (t <= stop) & (v <= level)
+    if (flying := log.flying_mask(t)) is not None:
+        under &= flying
+    return float(t[under][-1]) if under.any() else since
+
+
 @register_check
 class PowerCheck(Check):
     id = "power"
@@ -398,7 +407,9 @@ class PowerCheck(Check):
                         "servos or peripherals from the same regulator."
                     ),
                     time_start_s=t_min,
-                    time_end_s=float(times[-1]) if cut_off else t_min,
+                    time_end_s=float(times[-1])
+                    if cut_off
+                    else _last_under(log, times, vcc, VCC_MIN_V, t_min),
                     message_types=["POWR"],
                     samples={**samples, "min_threshold_v": VCC_MIN_V, "low_share": round(low_share, 2)},
                 )
@@ -642,7 +653,7 @@ class PowerCheck(Check):
                     # From the first sample at the threshold (what the failsafe timer counts
                     # from) to the lowest voltage.
                     time_start_s=t_start,
-                    time_end_s=still_under or t_at_min,
+                    time_end_s=still_under or _last_under(log, times, volts, float(crt), t_at_min),
                     message_types=[src],
                     samples={
                         "min_volt": round(vmin, 2),
@@ -676,7 +687,7 @@ class PowerCheck(Check):
                     if recovered
                     else "Shorten flights or land sooner; verify pack capacity/health and the BATT_LOW_VOLT setting.",
                     time_start_s=t_start,
-                    time_end_s=t_at_min,
+                    time_end_s=_last_under(log, times, volts, float(low), t_at_min),
                     message_types=[src],
                     samples={"min_volt": round(vmin, 2), "low_volt": round(float(low), 2)},
                 )

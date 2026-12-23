@@ -52,6 +52,7 @@ from .checks.gps import (
     ALT_RUNAWAY_TITLE,
     LATE_EKF_FOLLOW_S,
     MODE_REASON_EKF_FAILSAFE,
+    NOT_BACK_NOTE,
     STOPPED_TITLE,
     VZ_LAG_TITLE,
 )
@@ -70,7 +71,7 @@ from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE
 from .checks.rcin import DROP_TITLE, IDLE_IN_AIR_TITLE, PLANE_FAILSAFE_TITLE, THROTTLE_CUT_TITLE
 from .checks.sensors import GYRO_TITLE
 from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG
-from .checks.util import wrap_180
+from .checks.util import flown_after, wrap_180
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .flight_log import FlightLog
 from .model import Finding, Severity
@@ -244,9 +245,9 @@ RUNNING_CAUSES = (
     (
         ("motors", ZERO_CLIMB_TITLE),
         ("attitude", "Rate controller output oscillates"),
-        "into an oscillation of the rate controller's output (see that finding): the mixer raises the average motor output "
-        "to make room for those corrections even with the throttle closed, so quiet the oscillation, and check "
-        "MOT_THST_HOVER and MOT_SPIN_MIN if it still climbs.",
+        "into an oscillation of the rate controller's output (see that finding), which adds lift: the mixer raises the average "
+        "motor output to make room for those corrections even with the throttle closed. Quiet the oscillation, and check "
+        "MOT_THST_HOVER and MOT_SPIN_MIN, which can lift it alone.",
     ),
     # AC_FENCE_TYPE_ALT_MAX is 1 (AC_Fence.h).
     (
@@ -1066,10 +1067,66 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+# Faults measured at one moment of the flight, and the axis they are on.
+MOMENTARY_FAULTS = {ROLLS_AGAINST_TITLE: "(roll)", NOSE_FALLS_TITLE: "(pitch)", NOSE_RISES_TITLE: "(pitch)"}
+
+
+def _attitude_losses(findings: list[Finding]) -> list[Finding]:
+    """The attitude CRITICALs with a start time, earliest first."""
+    losses = [
+        f
+        for f in findings
+        if f.check_id == "attitude"
+        and f.severity == Severity.CRITICAL
+        and f.evidence.time_start_s is not None
+    ]
+    return sorted(losses, key=lambda f: f.evidence.time_start_s or 0.0)
+
+
+def _loss_it_explains(title: str, fault: Finding, losses: list[Finding]) -> Finding | None:
+    """The first loss; for a MOMENTARY_FAULTS finding the first one on its axis that was under way with it."""
+    c0, c1 = fault.evidence.time_start_s, fault.evidence.time_end_s
+    if title not in MOMENTARY_FAULTS or c0 is None:
+        return losses[0] if losses else None
+    for f in losses:
+        t0 = f.evidence.time_start_s or 0.0
+        t1 = f.evidence.time_end_s or t0
+        if MOMENTARY_FAULTS[title] in f.title and t0 <= (c1 or c0) + SLACK_S and t1 + SLACK_S >= c0:
+            return f
+    return None
+
+
+def link_attitude_loss_to_missing_tune(findings: list[Finding]) -> list[Finding]:
+    """The first attitude CRITICAL that nothing else explains names a tune that was never made for this airframe.
+
+    Runs after every other link: these two settings are no fault, only a missing step.
+    """
+    losses = _attitude_losses(findings)
+    if not losses or losses[0].explained_by:
+        return findings
+    first = losses[0]
+    axis = "_RLL_" if "(roll)" in first.title else "_PIT_" if "(pitch)" in first.title else None
+    for f in findings:
+        if f.title.startswith(UNTUNED_TITLE):
+            text = "on firmware-default tuning (see the parameter finding), a starting point that may not hold this airframe"
+        elif f.title.startswith(LOW_ANGLE_GAIN_TITLE):
+            text = (
+                "with an angle gain under the range ArduPilot documents (see the parameter finding)"
+                + ("" if axis is None or axis in f.title else ", on the other axis than the one it lost")
+                + ": its roll and pitch tune may not hold this airframe"
+            )
+        else:
+            continue
+        first.explained_by.append(f.title)
+        first.explanation += f" This vehicle flew {text}, so correct that before looking further."
+        break
+    return findings
+
+
 def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding]:
     """The first attitude CRITICAL names a control path set up wrong: a dead integrator, a
-    reversed surface, no cyclic, an elevator hardly used, no tune at all or an angle gain out of range (these two
-    unless another fault already explains the loss)."""
+    reversed surface, no cyclic, an elevator hardly used. A fault measured at one moment is named by the first loss on its own
+    axis that was under way then."""
     texts = {
         DEAD_INTEGRATOR_TITLE: "with a rate integrator switched off (see the parameter finding): it could not trim out "
         "a steady disturbance",
@@ -1090,27 +1147,20 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
         TRIM_AT_END_TITLE: "with a stick centre set at the end of its travel (see that finding): the released stick itself "
         "demanded the lean it could not reach",
         WEAK_PITCH_TITLE: "with a pitch loop too weak to use its elevator (see the parameter finding)",
-        # Last: the others are faults, these two only say that the tune was never made for this airframe.
-        UNTUNED_TITLE: "on firmware-default tuning (see the parameter finding), a starting point that may not hold "
-        "this airframe",
-        LOW_ANGLE_GAIN_TITLE: "with an angle gain under the range ArduPilot documents (see the parameter finding), so its "
-        "roll and pitch tune may not hold this airframe",
     }
+    losses = _attitude_losses(findings)
     wrong = next(
-        ((f, text) for title, text in texts.items() for f in findings if f.title.startswith(title)), None
+        (
+            (f, text, loss)
+            for title, text in texts.items()
+            for f in findings
+            if f.title.startswith(title) and (loss := _loss_it_explains(title, f, losses)) is not None
+        ),
+        None,
     )
-    losses = [
-        f
-        for f in findings
-        if f.check_id == "attitude"
-        and f.severity == Severity.CRITICAL
-        and f.evidence.time_start_s is not None
-    ]
-    if wrong is None or not losses:
+    if wrong is None:
         return findings
-    first = min(losses, key=lambda f: f.evidence.time_start_s or 0.0)
-    if wrong[0].title.startswith((UNTUNED_TITLE, LOW_ANGLE_GAIN_TITLE)) and first.explained_by:
-        return findings
+    first = wrong[2]
     failed = {
         f.title
         for f in findings
@@ -1571,9 +1621,18 @@ def downgrade_critical_battery_flown_out(
 FLOWN_THROUGH_S = 30.0
 
 
-def downgrade_rejections_flown_through(findings: list[Finding], hits: Sequence[float] = ()) -> list[Finding]:
+def downgrade_rejections_flown_through(
+    findings: list[Finding], hits: Sequence[float] = (), kind: str | None = None
+) -> list[Finding]:
     """An EKF rejection that was over long before the flight ended, that the firmware's own EKF check never acted on,
-    and with nothing critical lost until then, is a WARN."""
+    and with nothing critical lost until then, is a WARN.
+
+    Not on a rover, a boat or a sub: no check here tells whether one of those lost control.
+    """
+    if kind in ("rover", "sub"):
+        return findings
+    # A plane's EKF check runs in the VTOL position modes only (ArduPlane/ekf_check.cpp).
+    quiet = "The firmware's EKF check never tripped on it and " if kind in ("copter", "heli") else ""
     lost = [
         g.evidence.time_start_s
         for g in findings
@@ -1597,17 +1656,22 @@ def downgrade_rejections_flown_through(findings: list[Finding], hits: Sequence[f
             continue
         f.severity = Severity.WARN
         f.explanation += (
-            f" The last lasting rejection ended at t={end:.1f}s and the vehicle flew on for {s['flown_on_s']:.0f} s. The "
-            "firmware's EKF check never tripped on it and no control was lost, so it was flown through: a sensor to look "
-            "at, not what ended the flight."
+            f" The last lasting rejection ended at t={end:.1f}s and the vehicle stayed in the air for {s['flown_on_s']:.0f} s "
+            f"more. {quiet}{'no' if quiet else 'No'} control was lost in the {FLOWN_THROUGH_S:.0f} s after it, so it was "
+            "flown through: a sensor to look at, not what ended the flight."
         )
     return findings
+
+
+# Design choice: the six forum logs that lost control in the mode the EKF failsafe chose did so 9 to 53 s after it.
+BLIND_FLIGHT_S = 60.0
 
 
 def link_loss_to_blind_flight(findings: list[Finding], log: FlightLog) -> list[Finding]:
     """The first loss of control in the mode the EKF failsafe chose names the navigation fault that set it off.
 
-    Copter's failsafe_ekf_event leaves for LAND or ALT_HOLD, and nothing holds the horizontal position there.
+    Copter's failsafe_ekf_event leaves for LAND or ALT_HOLD, and nothing holds the horizontal position there. Drifting
+    into something costs the attitude or a motor's thrust; ESCs that lost their power did not lose it to the wind.
     """
     if log.meta.vehicle_kind not in ("copter", "heli"):
         return findings
@@ -1625,7 +1689,10 @@ def link_loss_to_blind_flight(findings: list[Finding], log: FlightLog) -> list[F
     t = first.evidence.time_start_s or 0.0
     since, reason = next(((a, r) for a, r in reversed(modes) if a <= t), (0.0, None))
     # A loss right at the failsafe was already under way when the EKF gave up.
-    if reason != MODE_REASON_EKF_FAILSAFE or t - since < SLACK_S or first.explained_by:
+    if reason != MODE_REASON_EKF_FAILSAFE or not SLACK_S <= t - since <= BLIND_FLIGHT_S or first.explained_by:
+        return findings
+    armed = log.armed_intervals()
+    if first.check_id == "esc" or (armed and not any(a <= since and t <= b for a, b in armed)):
         return findings
     faults = [
         f
@@ -1633,7 +1700,9 @@ def link_loss_to_blind_flight(findings: list[Finding], log: FlightLog) -> list[F
         if (f.check_id in ("gps", "ekf") or f.title == "Firmware reported EKF variance")
         and f.severity == Severity.CRITICAL
         and f.evidence.time_start_s is not None
-        and f.evidence.time_start_s <= since <= (f.evidence.time_end_s or f.evidence.time_start_s) + SLACK_S
+        and f.evidence.time_start_s - SLACK_S
+        <= since
+        <= (f.evidence.time_end_s or f.evidence.time_start_s) + SLACK_S
     ]
     if not faults:
         return findings
@@ -1641,8 +1710,8 @@ def link_loss_to_blind_flight(findings: list[Finding], log: FlightLog) -> list[F
     first.explained_by.append(cause.title)
     first.explanation += (
         f" It came {t - since:.0f} s after the EKF failsafe had taken the copter out of its position-holding mode at "
-        f"t={since:.0f}s (see '{cause.title}'). From then on nothing held its place over the ground, so it drifts with the "
-        "wind into whatever is there: look at the navigation fault first."
+        f"t={since:.0f}s (see '{cause.title}'). Without a position the copter may have drifted with the wind into something, "
+        "so look at the navigation fault first."
     )
     return findings
 
@@ -1671,13 +1740,10 @@ def flown_through_warnings(findings: list[Finding], log: FlightLog, impact_s: fl
         end = f.evidence.time_end_s
         if f.check_id not in ("gps", "power") or f.severity != Severity.WARN or f.after_impact or end is None:
             continue
-        down = next((b for a, b in log.armed_intervals() if a <= end <= b), end)
-        rest = np.arange(end, min(down, impact_s if impact_s is not None else down), 1.0)
-        flying = log.flying_mask(rest) if rest.size else None
-        on = 0 if flying is None else int(np.count_nonzero(flying))
-        if on >= SURVIVED_GAP_S and not f.explained_by:
+        on = flown_after(log, end, impact_s)
+        if on >= SURVIVED_GAP_S and not f.explained_by and NOT_BACK_NOTE not in f.explanation:
             flown.add(f.title)
-            f.explanation += f" It was over by {end:.1f}s and the vehicle flew on for {on} s."
+            f.explanation += f" It was over by {end:.1f}s and the vehicle flew on for {on:.0f} s."
     return flown
 
 

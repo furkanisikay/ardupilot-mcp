@@ -29,6 +29,7 @@ from .consequences import (
     explanations_first,
     flown_through_warnings,
     link_attitude_loss_to_control_setup,
+    link_attitude_loss_to_missing_tune,
     link_attitude_loss_to_oscillation,
     link_attitude_loss_to_plane_failsafe,
     link_attitude_loss_to_running_fault,
@@ -188,8 +189,6 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_oscillation(findings)
     # An attitude loss after a launch too steep to fly is the stall that launch caused.
     findings = link_attitude_loss_to_steep_launch(findings)
-    # A loss that a setting explains advises on the setting, not on the airframe.
-    findings = advise_on_named_setting(findings)
     # The in-flight disarm a switch made as the RC link returned names that finding.
     findings = link_disarm_to_rc_return(findings)
     # One that followed a battery failsafe names it.
@@ -198,6 +197,10 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_loss_to_blind_flight(findings, log)
     # An attitude loss while the throttle input is cut off names the cut.
     findings = link_attitude_loss_to_throttle_cut(findings)
+    # A loss that none of these explains names a tune never made for this airframe.
+    findings = link_attitude_loss_to_missing_tune(findings)
+    # A loss that a setting explains advises on the setting, not on the airframe.
+    findings = advise_on_named_setting(findings)
     # One made by a flight stick names the switch on that stick's channel.
     findings = link_disarm_to_stick_switch(findings)
     # An RC loss the failsafe flew through until that disarm did not bring the vehicle down.
@@ -210,7 +213,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     hits = hard_hits(log)
     findings = downgrade_losses_after_hit(findings, hits)
     # An EKF rejection that was over long before the flight ended did not end it.
-    findings = downgrade_rejections_flown_through(findings, hits)
+    findings = downgrade_rejections_flown_through(findings, hits, log.meta.vehicle_kind)
     # A failed transition the QuadPlane landed from brought nothing down.
     findings = downgrade_transition_flown_home(findings, log.armed_intervals(), hits)
     # Flags after-impact findings (it must run before sorting).
