@@ -868,8 +868,8 @@ class ThrustLossCheck(Check):
                 f"Thrust loss on motor {name}",
                 "The loss of attitude began at one corner." + text.replace(" It began at", " At", 1),
                 recommendation=(
-                    f"Inspect motor {name}, its ESC (solder joints, signal wire, desync) and propeller before "
-                    "flying again; confirm the motor order matches the frame type."
+                    f"Inspect motor {name}, its propeller, its three phase wires, connectors and solder joints, and its ESC (signal wire, desync) "
+                    "before flying again; confirm the motor order matches the frame type."
                 ),
                 time_start_s=start,
                 time_end_s=s["corner_start_s"] + s["corner_held_s"],
@@ -1169,8 +1169,8 @@ class ThrustLossCheck(Check):
             "the arms do not twist and that the propellers match."
             if pairs
             else (
-                "Inspect that motor, its ESC, propeller (cracked, loose, wrong pitch) and wiring, and check the "
-                "craft is not overweight for its motors. Confirm the motor order matches the frame type."
+                "Inspect that motor, its propeller (cracked, loose, wrong pitch), its three phase wires, connectors and solder joints, "
+                "and its ESC, and check the craft is not overweight for its motors. Confirm the motor order matches the frame type."
             ),
             time_start_s=onset,
             time_end_s=fw["end"],
@@ -1408,8 +1408,8 @@ class ThrustLossCheck(Check):
                 "silent here."
             ),
             recommendation=(
-                f"Inspect motor {sig['name']}, its ESC (solder joints, signal wire, desync) and propeller before "
-                "flying again; confirm the motor order matches the frame type."
+                f"Inspect motor {sig['name']}, its propeller, its three phase wires, connectors and solder joints, and its ESC (signal wire, desync) "
+                "before flying again; confirm the motor order matches the frame type."
             ),
             time_start_s=sig["run_start"],
             time_end_s=sig["end"],
@@ -1435,7 +1435,7 @@ class ThrustLossCheck(Check):
                 "disabled by FLIGHT_OPTIONS, or this firmware predates it)."
             ),
             recommendation=(
-                f"Inspect motor {sig['name']}, its ESC and propeller; confirm the motor order matches the frame "
+                f"Inspect motor {sig['name']}, its propeller, its three phase wires, connectors and solder joints, and its ESC (signal wire, desync); confirm the motor order matches the frame "
                 "type and the craft is not overweight."
             ),
             time_start_s=sig["start"],

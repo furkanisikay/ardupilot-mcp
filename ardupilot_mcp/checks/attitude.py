@@ -1767,6 +1767,8 @@ def _tone_report(
             if slow
             else f"Halve {shown[lead]} and fly again; "
             if lead is not None and wing
+            else f"Halve {shown[lead]} first; if it still oscillates, halve {' and '.join(shown[k] for k in 'PID' if k != lead)} too; "
+            if lead is not None
             else f"Halve {shown['P']}, {shown['I']} and {shown['D']}; "
         )
         + "repeat until it stops. "
@@ -1777,10 +1779,10 @@ def _tone_report(
             else ""
         )
         + (
-            "Check the control surfaces, horns and linkages for play first: a loose surface flutters at any gain."
+            "Before the next flight check the control surfaces, horns and linkages for play: a loose surface flutters at any gain."
             if wing
-            else "Check for a loose battery, arm, mount or linkage first, and set up the harmonic notch filter: both let "
-            "you keep more gain."
+            else "Before the next flight check for a loose battery, arm, mount or linkage. Once it hovers quietly, set up the harmonic "
+            "notch filter: both let you keep more gain."
         ),
         time_start_s=run[0][0],
         time_end_s=run[-1][0] + win_s,
@@ -2077,10 +2079,19 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         )
         + d_text,
         recommendation=(
-            (f"Halve {' and '.join(d_names.values())} first. " if d_names else "")
-            + f"Set up the harmonic notch filter{'' if d_names else ' first'}. If the output still oscillates in a hover, halve {gains}RLL_P/I/D "
-            f"and {gains}PIT_P/I/D and repeat until it is quiet, then tune up again. Feel the motors after a short "
-            "flight: they must not be hot."
+            (
+                f"Halve {' and '.join(d_names.values())} first. If the output still oscillates in a short hover, halve "
+                if d_names
+                else "Halve "
+            )
+            + f"{gains}RLL_P/I/D and {gains}PIT_P/I/D{'' if d_names else ' first, hover briefly,'} and repeat until the output is "
+            "quiet. Then "
+            + (
+                "check that the harmonic notch filter removes the motor noise"
+                if log.params.get("INS_HNTCH_ENABLE")
+                else "set up the harmonic notch filter from the log of that hover"
+            )
+            + ", and tune up again. Feel the motors after each short flight: they must not be hot."
         ),
         time_start_s=span[0],
         time_end_s=span[1],

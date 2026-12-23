@@ -1220,6 +1220,20 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- **The advice of the most common findings starts at the step that solves the problem**, measured against what the owners and experts of 69 forum logs
+  did. Titles, severities and order stay as they were.
+  - `attitude`: an output that oscillates all flight asks for lower rate gains until the hover is quiet, and only then for the harmonic notch
+    filter, as the wiki's initial tuning flight has it. An uncommanded oscillation names the gain that makes most of the output first.
+  - `vibration`: the advice starts at loose arms, motors and frame screws, propellers and wires that pull on the flight controller. It no longer
+    offers the harmonic notch filter, which filters the gyros and not the accelerometers.
+  - `gps`: a lost fix or few satellites starts at the receiver's cable, connector and supply, then at the electronics near it. A Status of 0 is
+    explained as no GPS messages at all.
+  - `ekf`: a rejected velocity, position, height or compass measurement says what to check on that sensor.
+  - `events`: an in-flight disarm or interlock stop carries its step as advice: the switch to move, the mission item to remove, ARMING_RUDDER, or
+    a test of what the receiver outputs when the link drops.
+  - `thrust_loss`, `esc`: the motor's phase wires, connectors and solder joints are named; an ESC that cut out without a reason is to be replaced.
+  - `power`: a critical voltage that was never configured is given for the pack's cell count, with the actions to set.
+  - `calibration`: an ARSPD_RATIO outside 1.5 to 3.0 sends to the hose and the tube before the calibration.
 - `motors`: **a yaw spin in flight names the motor that alone stood at its maximum**, with its wires, ESC and propeller to check first: a
   yaw correction drives all motors of a spin direction together, so a turned mount or arm raises them all. A thrust loss on the same motor is
   listed before the spin, also when it was recognised seconds later (forum logs 98067, 88144).

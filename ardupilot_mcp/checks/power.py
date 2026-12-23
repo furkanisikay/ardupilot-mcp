@@ -665,7 +665,16 @@ class PowerCheck(Check):
                     recommendation="Set the critical voltage from the pack's cell count (about "
                     f"{PER_CELL_CRIT_V:.1f} V per cell), below the low level."
                     if healthy
-                    else "Land/recover immediately on this threshold; recharge and inspect the pack before flying again.",
+                    else "Land at once at this voltage. Before flying again recharge the pack and check its cells, its connectors and "
+                    "whether it can deliver this current."
+                    + (
+                        ""
+                        if not cells or "configured" in source
+                        else f" Set FS_BATT_VOLTAGE to about {cells * PER_CELL_LOW_V:.1f} V ({cells} cells)."
+                        if "FS_BATT_VOLTAGE" in log.params  # firmware before BATT_LOW_VOLT
+                        else f" Set BATT_LOW_VOLT and BATT_CRT_VOLT to about {cells * PER_CELL_LOW_V:.1f} and {cells * PER_CELL_CRIT_V:.1f} V "
+                        f"({cells} cells), with an action for each (BATT_FS_LOW_ACT, BATT_FS_CRT_ACT)."
+                    ),
                     # From the first sample at the threshold (what the failsafe timer counts
                     # from) to the lowest voltage.
                     time_start_s=t_start,

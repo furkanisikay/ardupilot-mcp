@@ -60,6 +60,7 @@ ERR_CRASH_CHECK = 12
 EV_DISARMED = 11
 EV_PARACHUTE_RELEASED = 51
 CRASH_LEAN_DEG = 30.0  # PARACHUTE_CHECK_ANGLE_DEVIATION_DEG (ArduCopter/crash_check.cpp)
+ARM_METHOD_RUDDER = 0  # AP_Arming::Method::RUDDER
 ARM_METHOD_UNKNOWN = 100  # AP_Arming::Method::UNKNOWN (AP_Arming.h)
 
 # EV names that mark the key lifecycle of a flight (decoded via ev_name).
@@ -94,6 +95,11 @@ DISARM_FALL_M, DISARM_FALL_S = 5.0, 3.0
 # 2.5 m/s defaults of WPNAV_SPEED_DN and PILOT_SPEED_UP) or turned half a circle more than asked within CONTROLLED_S.
 SINK_MS, SINK_WINDOW_S, SPUN_DEG = 3.0, 1.0, 180.0
 DISARMED_TITLE, MOTOR_STOP_TITLE = "Disarmed in flight", "Motors stopped in flight (emergency stop switch)"
+# With the "last value held" or preset outputs of a receiver, a lost link can move a switch channel by itself.
+LINK_DROP_TEST = (
+    "with the propellers off, switch the transmitter off and on again and watch what the receiver outputs on that channel: "
+    "it must not move to the position that stops the motors."
+)
 INTERLOCK_TITLE = "Motor interlock switched off in flight"
 INTERLOCK_AUX = {32: "Motor Interlock"}  # RC_Channel::AUX_FUNC::MOTOR_INTERLOCK
 # Records written by the disarm itself share its timestamp to within a scheduler tick.
@@ -222,18 +228,20 @@ class EventsCheck(Check):
                 f" Switching it back on does not bring the rotor back at once: the firmware ramps the throttle up "
                 f"and allows {ramp:.0f} s for it (H_RSC_RUNUP_TIME)."
             )
+        rec: str | None = None
         if on_stick is not None:
             ch, stick, func = on_stick
             msg += (
                 f" The interlock is on the {stick} stick: RC{ch}_OPTION is {int(log.params[f'RC{ch}_OPTION'])} "
-                f"({func}), so flying the vehicle switched it off. Move it to a switch of its own."
+                f"({func}), so flying the vehicle switched it off."
             )
+            rec = "Move the motor interlock to a switch of its own, on a channel that no stick uses."
         elif drops:
             msg += (
                 f" It was {drops[0][1][0]:.0f} m above the place it armed at and under control, so this brought it down. "
-                "If it was deliberate (an autorotation), look at what led to it; if not, check the switch and what the "
-                "receiver outputs on that channel when the link drops."
+                "If it was deliberate (an autorotation), look at what led to it."
             )
+            rec = "If it was not deliberate, check the switch, and " + LINK_DROP_TEST
         else:
             msg += " It can be a deliberate autorotation or the answer to a loss of control; if not, check the switch."
         return [
@@ -242,6 +250,7 @@ class EventsCheck(Check):
                 Severity.CRITICAL if on_stick is not None or drops else Severity.INFO,
                 INTERLOCK_TITLE,
                 msg,
+                recommendation=rec,
                 time_start_s=stops[0][0],
                 time_end_s=drops[0][1][1] if drops else stops[-1][1],
                 message_types=["EV"] + (["BARO", "ATT"] if drops else []),
@@ -275,6 +284,7 @@ class EventsCheck(Check):
             )
             dropped = _dropped_from_control(log, t)
             by = f"by {name} (ARM.Method {method})"
+            rec: str | None = None
             chute = not log.has("ARM") and any(
                 r.get("Id") == EV_PARACHUTE_RELEASED and abs(float(r["timestamp"]) - t) <= 1.0
                 for r in log.get("EV")
@@ -293,26 +303,35 @@ class EventsCheck(Check):
                     f" The arm/disarm switch is the {stick} stick: RC{ch}_OPTION is {func}, so moving that stick "
                     "disarmed the vehicle."
                 )
+                rec = f"Set RC{ch}_OPTION to 0 and give the arm/disarm function to a switch of its own, on a channel that no stick uses."
             elif mission:
                 msg += (
                     " The command came from the mission: a DO_AUX_FUNCTION item that disarms (AUXF.source MISSION) "
-                    "ran as soon as the item before it was done, and it does not wait for a landing. Remove it; the "
-                    "vehicle disarms itself after LAND or RTL has landed."
+                    "ran as soon as the item before it was done, and it does not wait for a landing."
                 )
+                rec = "Remove that item from the mission: the vehicle disarms itself after LAND or RTL has landed."
             elif chute and dropped is not None:
                 msg += (
                     f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
-                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so no loss of attitude control had called for the parachute. Find out what "
-                    "released it: the parachute switch (RCx_OPTION) and what the receiver outputs on that channel when the link "
-                    "drops, a mission item, the ground station, or the sink-rate check (CHUTE_CRT_SINK)."
+                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so no loss of attitude control had called for the parachute."
+                )
+                rec = (
+                    "Find out what released it: the parachute switch (RCx_OPTION), a mission item, the ground station, or the "
+                    "sink-rate check (CHUTE_CRT_SINK). For the switch, " + LINK_DROP_TEST
                 )
             elif commanded and dropped is not None:
                 msg += (
                     f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
                     f"{CONTROLLED_LEAN_DEG:.0f} deg, so the disarm itself brought it down: no loss of attitude "
-                    "control had come first. Find out who or what gave the command: the arm/disarm switch (RCx_OPTION) and what "
-                    "the receiver outputs on that channel when the link drops, rudder disarm (ARMING_RUDDER), or the "
-                    "ground station. If it was a deliberate emergency stop, look at what led to it."
+                    "control had come first. If it was a deliberate emergency stop, look at what led to it."
+                )
+                rec = "If it was not deliberate, " + (
+                    "check the arm/disarm switch (RCx_OPTION), and " + LINK_DROP_TEST
+                    if method == ARM_METHOD_AUXSWITCH
+                    else "set ARMING_RUDDER to 1 (arming only), so that the yaw stick cannot disarm the vehicle."
+                    if method == ARM_METHOD_RUDDER
+                    else "find out what gave the command: the arm/disarm switch (RCx_OPTION), rudder disarm (ARMING_RUDDER), the "
+                    "ground station or a script."
                 )
             else:
                 msg += (
@@ -334,6 +353,7 @@ class EventsCheck(Check):
                     else Severity.WARN,
                     f"{DISARMED_TITLE} ({name})",
                     msg,
+                    recommendation=rec,
                     time_start_s=t,
                     time_end_s=t if dropped is None else dropped[1],
                     message_types=["ARM" if log.has("ARM") else "EV"]

@@ -61,6 +61,9 @@ def test_critical_velocity_variance_xkf4():
     crit = [f for f in findings if f.severity == Severity.CRITICAL and "velocity" in f.title]
     assert crit, "expected a critical EKF velocity finding"
     assert crit[0].evidence.samples["max_SV"] > 1.0
+    # High vibration rejects a good GPS as well (forum log 141295_0): that comes before the receiver.
+    rec = crit[0].recommendation
+    assert rec.index("vibration") < rec.index("check the GPS")
     assert crit[0].evidence.message_types == ["XKF4"]
     # Timing window is populated from when the ratio first crossed the warn line.
     assert crit[0].evidence.time_start_s is not None
@@ -124,6 +127,8 @@ def test_height_critical_and_mag_alone_warning():
     assert height and height[0].severity == Severity.CRITICAL
     assert mag and mag[0].severity == Severity.WARN
     assert height[0].evidence.samples["max_SH"] == 1.4
+    assert "barometer" in height[0].recommendation and "satellites" not in height[0].recommendation
+    assert mag[0].recommendation is None or "vibration" not in mag[0].recommendation
     assert mag[0].evidence.samples["max_SM"] == 1.2
 
 

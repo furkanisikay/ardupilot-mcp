@@ -51,6 +51,7 @@ def test_a_big_craft_that_falls_and_then_lies_armed_at_idle_lost_its_motors():
     findings = EscCheck().run(_flight(curr, [21.0] * 150 + [22.1] * 150, out))
     assert [f.title for f in findings] == ["Motors lost power while still commanded"]
     assert findings[0].evidence.samples["mean_motor_output_pwm"] == 1650
+    assert "replace the ESC before flying again" in findings[0].recommendation
     brief = [1650] * 155 + [1080] * 145  # commanded for only 0.5 s after the current fell: a landing
     assert EscCheck().run(_flight(curr, [21.0] * N, brief)) == []
 

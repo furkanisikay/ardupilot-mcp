@@ -48,6 +48,7 @@ def test_critical_high_vibration():
     crit = [f for f in findings if f.severity == Severity.CRITICAL and "VibeZ" in f.title]
     assert crit, "expected a critical VibeZ finding"
     assert crit[0].evidence.samples["max_VibeZ"] >= 60
+    assert "loose arm" in crit[0].recommendation and "notch" not in crit[0].recommendation
 
 
 def test_warn_sustained_moderate_vibration():
@@ -67,6 +68,9 @@ def test_warn_sustained_moderate_vibration():
     sev = {f.title: f.severity for f in findings}
     assert any(s == Severity.WARN for s in sev.values())
     assert not any(s == Severity.CRITICAL for s in sev.values())
+    # The notch filters the gyros; VIBE measures the accelerometers (forum logs 142276, 141295).
+    rec = next(f.recommendation for f in findings if f.severity == Severity.WARN)
+    assert rec.startswith("Tighten the arms") and "notch filter does not lower this" in rec
 
 
 def test_clipping_detected():

@@ -954,6 +954,11 @@ class GpsCheck(Check):
             f"t={t0:.1f}s and t={t1:.1f}s, the longest {longest:.1f} s. "
             + silence
             + (
+                "Status 0 means that the autopilot received no GPS messages, which a poor view of the sky does not cause. "
+                if min_after == 0 and not silence
+                else ""
+            )
+            + (
                 "A mid-flight fix loss removes GPS position aiding and can trigger EKF failsafes or position drift."
                 if lasting
                 else f"No dropout lasted {LOSS_MIN_DURATION_S:.0f} s; the EKF rides through a missing sample or "
@@ -961,7 +966,9 @@ class GpsCheck(Check):
             )
             + (FLEW_ON_TXT if survived else "")
             + off_note,
-            recommendation="Investigate GPS dropout cause (interference, antenna, power) before relying on GPS modes again.",
+            recommendation="Before relying on GPS modes again, check the receiver's cable, connector and supply: move them while "
+            "you watch the GPS status on the ground. Then look for interference near it (power wiring, ESCs, video transmitters, "
+            "radar or other radio modules) and at the antenna's view of the sky.",
             time_start_s=t0,
             time_end_s=t1,
             message_types=["GPS"],
@@ -1002,7 +1009,10 @@ class GpsCheck(Check):
                 f"satellites the receiver cannot hold a 3D fix. Min across {nsats.size} samples "
                 f"was {int(nmin)}." + (FLEW_ON_TXT if survived else "")
             )
-            rec = "Treat GPS position as unreliable; check antenna/sky view and interference before GPS-dependent flight."
+            rec = (
+                "Treat GPS position as unreliable. Before GPS-dependent flight check the receiver's cable and supply, the electronics "
+                "near it (video transmitters, radar or other radio modules, ESCs) and the antenna's view of the sky."
+            )
         elif nmin < SATS_CRIT:
             sev = Severity.WARN
             msg = (
@@ -1016,7 +1026,10 @@ class GpsCheck(Check):
                 f"{label} satellite count fell to a low of {int(nmin)} (below {SATS_WARN}); the "
                 f"position solution is marginal. Min across {nsats.size} samples was {int(nmin)}."
             )
-            rec = "Prefer 6+ satellites before arming in GPS modes; improve antenna placement/sky view."
+            rec = (
+                "Wait for 6 or more satellites before arming in GPS modes. If the count stays low under an open sky, move the receiver "
+                "away from the other electronics (video transmitters, radar or other radio modules, ESCs, power wiring)."
+            )
 
         return make_finding(
             self.id,

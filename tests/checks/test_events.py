@@ -231,6 +231,15 @@ def test_switch_disarm_that_dropped_a_controlled_vehicle_is_critical():
     (f,) = [x for x in EventsCheck().run(_aloft_disarm_log()) if x.title.startswith("Disarmed in flight")]
     assert f.severity == Severity.CRITICAL and f.evidence.samples["height_m"] == 40.0
     assert f.evidence.time_start_s == 20.0 and 22.0 < f.evidence.time_end_s < 24.0
+    assert "RCx_OPTION" in f.recommendation and "propellers off" in f.recommendation
+
+
+def test_an_in_flight_disarm_by_the_yaw_stick_points_at_the_rudder_setting():
+    log = _aloft_disarm_log()
+    arm = [{**r, "Method": 0} for r in log.get("ARM")]
+    log = make_flight_log({m: log.get(m) for m in ("EV", "BARO", "ATT")} | {"ARM": arm})
+    (f,) = [x for x in EventsCheck().run(log) if x.title == "Disarmed in flight (rudder stick)"]
+    assert "ARMING_RUDDER to 1" in f.recommendation and "transmitter" not in f.recommendation
 
 
 @pytest.mark.parametrize(
@@ -238,7 +247,9 @@ def test_switch_disarm_that_dropped_a_controlled_vehicle_is_critical():
 )
 def test_switch_disarm_low_after_a_loss_of_control_or_without_a_fall_is_info(kw):
     (f,) = [x for x in EventsCheck().run(_aloft_disarm_log(**kw)) if x.title.startswith("Disarmed in flight")]
-    assert f.severity == Severity.INFO
+    assert (
+        f.severity == Severity.INFO and f.recommendation is None
+    )  # most often the pilot's own emergency stop
 
 
 def test_the_motor_stop_switch_in_flight_is_judged_like_a_disarm():
@@ -331,6 +342,7 @@ def test_disarm_in_flight_by_a_mission_item_is_critical(source, function, expect
     f = [x for x in EventsCheck().run(log) if x.title.startswith("Disarmed in flight")]
     assert [x.severity.name for x in f] == [expected]
     assert ("mission item" in f[0].title) == (expected == "CRITICAL")
+    assert (f[0].recommendation or "").startswith("Remove that item") == (expected == "CRITICAL")
 
 
 def test_disarm_by_an_arm_switch_on_the_yaw_stick_is_critical():
@@ -341,6 +353,7 @@ def test_disarm_by_an_arm_switch_on_the_yaw_stick_is_critical():
     log = make_flight_log({"EV": ev, "ARM": arm}, params={"RC4_OPTION": 153})
     f = [x for x in EventsCheck().run(log) if x.title.startswith("Disarmed in flight")]
     assert [x.severity for x in f] == [Severity.CRITICAL] and "yaw stick" in f[0].explanation
+    assert f[0].recommendation.startswith("Set RC4_OPTION to 0")
 
 
 @pytest.mark.parametrize(
@@ -407,10 +420,12 @@ def test_the_motor_interlock_switched_off_in_flight():
     params = {"RC3_OPTION": 32.0, "RCMAP_THROTTLE": 3.0, "H_RSC_RUNUP_TIME": 26.0}
     (f,) = found(_interlock_log([(20.0, 56), (21.0, 57)], params=params))
     assert f.severity == Severity.CRITICAL and "RC3_OPTION is 32" in f.explanation and "26 s" in f.explanation
+    assert f.recommendation.startswith("Move the motor interlock to a switch of its own")
     (f,) = found(
         _interlock_log([(20.0, 56)])
     )  # on a switch of its own, under control and well above the ground
     assert f.severity == Severity.CRITICAL and "RC3" not in f.explanation
+    assert "propellers off" in f.recommendation
     (f,) = found(_interlock_log([(20.0, 56), (21.0, 57)], falls=False))  # a practice autorotation
     assert f.severity == Severity.INFO
     low = _interlock_log(
