@@ -1041,6 +1041,41 @@ def test_an_output_that_oscillates_all_flight_is_a_warning():
     ]  # same at a high logging rate
 
 
+def _quadplane_noise(*, out=0.0, d=0.0, p=0.0, lift=0.5, seconds=60):
+    """A QuadPlane whose pitch output, D term and P term jump by the given amounts from sample to sample."""
+    n = seconds * 10
+    flip = [1 if i % 2 else -1 for i in range(n)]
+    zero = [0.0] * n
+    msgs = {
+        "RATE": build_series(0.0, 10.0, ROut=zero, POut=[out * f for f in flip]),
+        "PIQR": build_series(0.0, 10.0, P=zero, I=zero, D=zero),
+        "PIQP": build_series(0.0, 10.0, P=[p * f for f in flip], I=zero, D=[d * f for f in flip]),
+        "QTUN": build_series(0.0, 10.0, ThO=[lift] * n),
+        "ARM": [{"TimeUS": 0, "ArmState": 1}],
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+        "ATT": build_series(
+            0.0, 10.0, **dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), zero)
+        ),
+    }
+    log = make_flight_log(msgs, vehicle_kind="plane", params={"Q_ENABLE": 1.0, "Q_A_RAT_PIT_D": 0.04})
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith(NOISE_TITLE)]
+
+
+def test_quadplane_output_noise_is_judged_on_the_lift_motors_only():
+    (f,) = _quadplane_noise(out=0.1)
+    assert f.title == f"{NOISE_TITLE} (pitch)" and "Q_A_RAT_PIT_P/I/D" in f.recommendation
+    assert _quadplane_noise(out=0.1, lift=0.0) == []  # the wing carries it
+    assert _quadplane_noise(out=0.02) == []
+
+
+def test_quadplane_d_term_noise_names_the_d_gain():
+    # Tailsitter 81822_0: the output jumps by 5%, the D term by 9% and the P term by 1%.
+    (f,) = _quadplane_noise(out=0.03, d=0.09, p=0.012)
+    assert "Q_A_RAT_PIT_D (0.04) is too high" in f.explanation
+    assert f.recommendation.startswith("Halve Q_A_RAT_PIT_D first.")
+    assert _quadplane_noise(out=0.03, d=0.09, p=0.05) == []  # P jumps as well: not the D gain alone
+
+
 def test_a_quiet_or_short_or_fixed_wing_output_is_not():
     assert _output_log(0.013) == []
     assert _output_log(0.07, seconds=15) == []

@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format is based on
   the one motor the craft tips toward afterwards is listed after it, as its effect.
 - `motors`: **a climb with the throttle at zero** (Copter, CRITICAL): the minimum motor output lifts the copter. The height
   fence breach and the in-flight disarm that follow name it (forum log 139902).
+- `attitude` (QuadPlane): **a rate controller output that oscillates on the lift motors**, judged as on copters; when the D term makes the
+  noise the finding names Q_A_RAT_RLL_D or Q_A_RAT_PIT_D (forum log 81822).
 - `thrust_loss`: **the motor that failed is named in more falls**: when the mixer cut the opposite motor to its minimum before
   the dead one reached full output (forum logs 128352, 125755), and when a calm hover fell straight at a motor in under
   0.4 s (42527). A turn that the correction had already slowed is no longer read as a dead motor.
@@ -488,6 +490,8 @@ All notable changes to this project are documented here. The format is based on
 - `attitude`: a later flight in the same log no longer softens the loss of control that ended an earlier one.
 - `esc`, `health`, `events`: a lean the craft had recovered from does not explain a later power cut, outputs frozen in a calm
   hover are reported, and a helicopter that autorotated down after its interlock went off is not a crash.
+- `esc`: with several battery monitors the loss of motor power is judged on the one with the highest current, not on the first, and
+  the climb rate of a QuadPlane before 3.9 is read in cm/s, also by the hover-throttle finding (forum log 31535).
 - `forum_report`: the first finding, a CRITICAL and a finding that another one names as its cause are listed under Findings even
   when they hold for the whole flight; that section no longer says that nothing in it is the cause.
 - `motors`: the advice after a yaw spin no longer suggests FRAME_TYPE 18 without saying that it renumbers the motors.

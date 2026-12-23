@@ -661,7 +661,7 @@ def _quadplane_hover_finding(log: FlightLog) -> Finding | None:
     if not t.size or not tb.size or not tg.size or flying is None:
         return None
     if np.nanmax(out) > 2:
-        return None  # 0-1000 before 4.0, when CRt was not in m/s either
+        return None  # 0-1000 in early 3.x
     hover = (
         flying
         & log.mode_mask(t, PLANE_Q_MODES)
