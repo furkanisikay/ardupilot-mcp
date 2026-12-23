@@ -2,8 +2,8 @@
  "summary": {
   "logs": 90,
   "scored": 82,
-  "top1_hits": 62,
-  "top3_hits": 69,
+  "top1_hits": 64,
+  "top3_hits": 70,
   "logs_with_false_critical": 24,
   "false_criticals_total": 33,
   "false_criticals_by_check": {
@@ -19,12 +19,12 @@
   },
   "false_criticals_before_impact": 32,
   "false_criticals_explained": 17,
-  "cause_scored": 83,
-  "cause_top1": 61,
-  "cause_top3": 65,
+  "cause_scored": 84,
+  "cause_top1": 62,
+  "cause_top3": 66,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "3a3e1f0"
+   "revision": "aa5bf0b"
   },
   "unavailable": [
    "144203_1",
@@ -1590,15 +1590,15 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "integrity",
-   "hit": false,
-   "top3": false,
+   "top_check": "param_audit",
+   "hit": true,
+   "top3": true,
    "onset_check": "gps",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": null,
-   "cause_top3": null
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "144295_0",
@@ -1648,7 +1648,7 @@
     "sensors"
    ],
    "top_check": "events",
-   "hit": false,
+   "hit": true,
    "top3": true,
    "onset_check": "events",
    "false_criticals": [],
