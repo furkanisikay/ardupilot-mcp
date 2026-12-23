@@ -71,6 +71,9 @@ RAW_PASS_DB = 6.0
 # Design choice: the in-flight FFT is mentioned as disagreeing when its centre frequency
 # differs from the measured peak by more than this fraction.
 FFT_AGREE_FRACTION = 0.2
+# Design choice: a median FFT centre this close to FFT_MINHZ or FFT_MAXHZ sits on that limit
+# (AP_GyroFFT searches, and holds its estimate, between the two).
+FFT_LIMIT_SLACK_HZ = 1.0
 # ESC telemetry counts as RPM tracking when its median RPM in flight exceeds this.
 ESC_RPM_MIN = 500.0
 # Design choice: a gyro line is a motor harmonic when it lies within k times the motors'
@@ -292,6 +295,9 @@ def from_fft(log: FlightLog) -> NoisePeak | None:
     if np.count_nonzero(keep) < 10:
         return None
     hz = float(np.median(pk[keep]))
+    low, high = log.params.get("FFT_MINHZ", 0.0), log.params.get("FFT_MAXHZ", math.inf)
+    if hz <= low + FFT_LIMIT_SLACK_HZ or hz >= high - FFT_LIMIT_SLACK_HZ:
+        return None  # clamped at the end of its search range: the peak is not there, only the limit is
     return NoisePeak(
         hz=hz,
         source="in-flight FFT",

@@ -13,8 +13,8 @@ Three independent analyses, each gated by ``area``:
   (``INS_HNTCH_*``) parameters (see :mod:`ardupilot_mcp.notch`).
 * **pid** — measures RMS attitude-tracking error (actual vs desired) on roll and
   pitch from ``ATT`` and, when tracking is poor, advises reviewing the rate PIDs.
-* **autotune** — reports the presence of autotune data (``AUTOTUNE_*`` params or
-  an ``ATUN`` message) so a human knows what to inspect.
+* **autotune** — reports that autotune ran (``ATUN`` messages or an AUTOTUNE flight
+  mode) so a human knows what to inspect.
 
 Everything is deterministic and grounded: every recommendation cites the
 concrete numbers (frequencies, RMS errors, sample counts) that produced it.
@@ -24,14 +24,22 @@ from __future__ import annotations
 
 import numpy as np
 
+from .checks.util import wrap_180
 from .flight_log import FlightLog
-from .model import Evidence, TuningArea, TuningRecommendation
+from .model import Evidence, Finding, Severity, TuningArea, TuningRecommendation
 from .notch import analyze_notch
 
 # --- PID (attitude tracking) -------------------------------------------------
 # RMS attitude tracking error (deg) above which tracking is considered poor
 # enough to advise a rate-PID review. Conservative; this is advisory only.
 PID_RMS_WARN_DEG = 5.0
+# Design choice: less flying data than this says nothing about a tune.
+PID_MIN_DATA_S = 10.0
+# Design choice: tracking is judged up to this long before the first loss of control, so the
+# departure itself does not count as poor tuning.
+PID_LOSS_MARGIN_S = 1.0
+# Findings that say the gains are too high, or that a loop swings: more gain is the wrong advice.
+_TOO_MUCH_GAIN = ("oscillat", "unusually high", "overpowered", "swinging the lean target")
 
 # Rate-PID parameter families per vehicle, as the firmware names them (bundled parameter
 # metadata, data/params): Copter and Heli ATC_RAT_RLL/PIT_*; Plane's fixed-wing rate loops
@@ -44,11 +52,14 @@ _PID_FAMILIES: dict[str, tuple[str, str]] = {
 }
 
 
-def analyze_tuning(log: FlightLog, area: str | None = None) -> list[TuningRecommendation]:
+def analyze_tuning(
+    log: FlightLog, area: str | None = None, findings: list[Finding] | None = None
+) -> list[TuningRecommendation]:
     """Produce advisory tuning recommendations for ``log``.
 
     ``area`` filters which analyses run: ``None`` runs all; otherwise one of
-    ``"notch"``, ``"pid"``, ``"autotune"``. Returns a (possibly empty) list of
+    ``"notch"``, ``"pid"``, ``"autotune"``. ``findings`` is the log's diagnosis: the PID
+    advice leaves out the loss of control it reports and does not contradict it. Returns a (possibly empty) list of
     :class:`TuningRecommendation`. Never mutates the log and never applies any
     parameter — these are recommendations only.
     """
@@ -59,7 +70,7 @@ def analyze_tuning(log: FlightLog, area: str | None = None) -> list[TuningRecomm
         if rec is not None:
             out.append(rec)
     if want in (None, "pid"):
-        out.extend(_analyze_pid(log))
+        out.extend(_analyze_pid(log, findings or []))
     if want in (None, "autotune"):
         rec = _analyze_autotune(log)
         if rec is not None:
@@ -67,7 +78,22 @@ def analyze_tuning(log: FlightLog, area: str | None = None) -> list[TuningRecomm
     return out
 
 
-def _analyze_pid(log: FlightLog) -> list[TuningRecommendation]:
+def _loss_start(findings: list[Finding]) -> float:
+    """When control was first lost, or the crash itself came: tracking after it says nothing about the tune."""
+    # Imported here: the checks read this package's modules at import.
+    from .consequences import _loss_of_control
+
+    starts = [a for a, *_ in _loss_of_control(findings)]
+    starts += [
+        f.evidence.time_start_s
+        for f in findings
+        if f.evidence.time_start_s is not None
+        and (f.after_impact or (f.severity == Severity.CRITICAL and f.check_id in ("thrust_loss", "motors")))
+    ]
+    return min(starts, default=np.inf)
+
+
+def _analyze_pid(log: FlightLog, findings: list[Finding]) -> list[TuningRecommendation]:
     """Advise on rate-PID review when attitude tracking error is high."""
     # An unknown vehicle kind is judged as before (copter families), as the checks run
     # when the kind cannot be told.
@@ -75,7 +101,11 @@ def _analyze_pid(log: FlightLog) -> list[TuningRecommendation]:
     if not log.has("ATT") or kind not in _PID_FAMILIES:
         return []
     out: list[TuningRecommendation] = []
+    from .checks.attitude import GUST_MAX_DEG, AttitudeTrackingCheck
+
     roll_fam, pitch_fam = _PID_FAMILIES[kind]
+    until = _loss_start(findings) - PID_LOSS_MARGIN_S
+    too_much = next((f.title for f in findings if any(k in f.title.lower() for k in _TOO_MUCH_GAIN)), None)
     # (actual field, desired field, axis label, rate-PID param family)
     axes = (
         ("Roll", "DesRoll", "roll", roll_fam),
@@ -86,19 +116,22 @@ def _analyze_pid(log: FlightLog) -> list[TuningRecommendation]:
         n = act.size
         if n == 0:
             continue
-        err = act - des
+        err = wrap_180(act - des)
         keep = log.flying_mask(t_act)  # ground time is not tracking performance
         if keep is None:
             keep = np.ones(t_act.shape, dtype=bool)
-        if kind == "plane":
-            # No attitude target in these modes (see checks/attitude.py).
-            from .checks.attitude import PLANE_NO_TARGET_MODES
-
-            keep &= ~log.mode_mask(t_act, PLANE_NO_TARGET_MODES)
+        keep &= t_act < until
+        # Only what the attitude check judges too (no target in some Plane modes, a QuadPlane still
+        # standing, stopped motors), and nothing from a tumble on, whatever the diagnosis called it.
+        size = np.abs(err)
+        keep &= (size == 0.0) | (AttitudeTrackingCheck()._in_flight(log, t_act, size) > 0.0)
+        tumbled = t_act[keep & (size > GUST_MAX_DEG)]
+        if tumbled.size:
+            keep &= t_act < tumbled[0] - PID_LOSS_MARGIN_S
         err = err[keep]
         t_kept = t_act[keep]
         n = int(err.size)  # the samples the RMS is computed over, not the whole log
-        if n == 0:
+        if n == 0 or n * float(np.median(np.diff(t_act))) < PID_MIN_DATA_S:
             continue
         rms = float(np.sqrt(np.mean(err**2)))
         peak = float(np.max(np.abs(err)))
@@ -108,11 +141,16 @@ def _analyze_pid(log: FlightLog) -> list[TuningRecommendation]:
         explanation = (
             f"The {label} axis tracks its target poorly: RMS error {rms:.1f} deg "
             f"(peak {peak:.1f} deg) between desired and actual over {n} samples. "
-            f"Sustained lag like this usually means the rate loop is under-tuned "
-            f"(sluggish tracking) — review {fam}_P and {fam}_D"
-            + (" (Q_A_RAT_* in VTOL modes)" if kind == "plane" else "")
-            + ", or run autotune. "
-            "This is advisory: confirm against vibration, motor saturation (RCOU) "
+            + (
+                f"The diagnosis reports '{too_much}', so do not simply raise the gains: act on "
+                "that finding first, then look at the tracking again. "
+                if too_much
+                else "Sustained lag like this usually means the rate loop is under-tuned "
+                f"(sluggish tracking) — review {fam}_P and {fam}_D"
+                + (" (Q_A_RAT_* in VTOL modes)" if kind == "plane" else "")
+                + ", or run autotune. "
+            )
+            + "This is advisory: confirm against vibration, motor saturation (RCOU) "
             "and power before changing gains."
         )
         evidence = Evidence(
@@ -141,9 +179,10 @@ def _analyze_pid(log: FlightLog) -> list[TuningRecommendation]:
 
 def _analyze_autotune(log: FlightLog) -> TuningRecommendation | None:
     """Report presence of autotune data so a human knows what to inspect."""
-    autotune_params = sorted(k for k in log.params if k.startswith("AUTOTUNE_"))
+    # Every firmware with autotune built in logs AUTOTUNE_* parameters, so they show nothing by themselves.
     has_atun = log.has("ATUN")
-    if not autotune_params and not has_atun:
+    modes = [m for m in log.meta.flight_modes if "AUTOTUNE" in m.upper()]
+    if not modes and not has_atun:
         return None
 
     parts: list[str] = []
@@ -152,9 +191,8 @@ def _analyze_autotune(log: FlightLog) -> TuningRecommendation | None:
         n = log.count("ATUN")
         parts.append(f"{n} ATUN message(s)")
         samples["atun_messages"] = float(n)
-    if autotune_params:
-        parts.append(f"{len(autotune_params)} AUTOTUNE_* parameter(s)")
-        samples["autotune_params"] = float(len(autotune_params))
+    if modes:
+        parts.append(f"flight mode {', '.join(modes)}")
     present = " and ".join(parts)
 
     explanation = (
@@ -165,11 +203,9 @@ def _analyze_autotune(log: FlightLog) -> TuningRecommendation | None:
         "here — this is an informational pointer to data worth reviewing."
     )
     evidence = Evidence(
-        message_types=["ATUN"] if has_atun else [],
+        message_types=(["ATUN"] if has_atun else []) + (["MODE"] if modes else []),
         samples=samples,
-        detail=(
-            "AUTOTUNE_* params: " + ", ".join(autotune_params) if autotune_params else "ATUN message present."
-        ),
+        detail=f"Autotune was used: {present}.",
     )
     return TuningRecommendation(
         area=TuningArea.AUTOTUNE,

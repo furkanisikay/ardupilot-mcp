@@ -97,6 +97,12 @@ def fraction_above(values: np.ndarray, threshold: float) -> float:
     return float(np.count_nonzero(values > threshold)) / float(values.size)
 
 
+def wrap_180(deg: np.ndarray) -> np.ndarray:
+    """An angle difference in [-180, 180): ATT logs roll and yaw on a circle."""
+    out: np.ndarray = (deg + 180.0) % 360.0 - 180.0
+    return out
+
+
 def safe_max(values: np.ndarray) -> float | None:
     return float(np.max(values)) if values.size else None
 

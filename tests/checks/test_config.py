@@ -284,3 +284,8 @@ def test_an_airspeed_calibration_that_ran_into_its_limit_is_reported():
     assert not found(ARSPD_RATIO=2.6)
     assert not found(ARSPD_AUTOCAL=0.0)  # set by hand
     assert not found(ARSPD_TYPE=0.0)
+
+
+def test_the_return_altitude_is_named_as_the_firmware_names_it():
+    (old,) = _low_return(mode=11, Q_RTL_MODE=2.0, Q_RTL_ALT=0.0, ALT_HOLD_RTL=10000.0)
+    assert "ALT_HOLD_RTL" in old.recommendation and "RTL_ALTITUDE" not in old.explanation + old.recommendation

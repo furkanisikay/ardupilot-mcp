@@ -394,7 +394,7 @@ class ParamAuditCheck(Check):
                 f"{frac * 100:.0f}% of the time, at a median {samples['median_airspeed_above_max']:.1f} m/s there. "
                 "The airspeed parameters do not describe this airframe's real speeds." + scaler_txt,
                 recommendation=(
-                    f"Set {min_name}, AIRSPEED_CRUISE and {max_name} to the airframe's measured speeds and "
+                    f"Set {min_name}, {log.param_name('AIRSPEED_CRUISE', 'TRIM_ARSPD_CM')} and {max_name} to the airframe's measured speeds and "
                     "SCALING_SPEED to the cruise speed, then re-tune (changing SCALING_SPEED scales every PID)."
                 ),
                 time_start_s=float(times[over][0]),

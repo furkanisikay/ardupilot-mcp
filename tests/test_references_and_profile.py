@@ -10,7 +10,7 @@ from ardupilot_mcp.ardupilot_meta import (
 )
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.profile import build_profile
-from tests.helpers import build_series, make_flight_log
+from tests.helpers import build_series, interleave_instances, make_flight_log
 
 # ---- references on findings/report ------------------------------------------
 
@@ -142,3 +142,31 @@ def test_plane_cruise_throttle_is_not_a_hover_throttle():
     copter = make_flight_log({"CTUN": ctun}, vehicle_kind="copter")
     assert _hover_throttle(plane) == (None, False)
     assert _hover_throttle(copter) == (0.55, True)
+
+
+def test_plane_reports_link_to_plane_pages():
+    urls = [r.url for c in ("power", "rcin", "ekf", "config") for r in docs.references_for(c, "plane")]
+    urls += [r.url for r in docs.baseline_references("plane") + docs.tuning_references("autotune", "plane")]
+    assert urls and all("/plane/" in u for u in urls)
+    assert "https://ardupilot.org/plane/docs/parameters.html" in urls
+    assert any(
+        u.endswith("/copter/docs/failsafe-battery.html")
+        for u in [r.url for r in docs.references_for("power", "copter")]
+    )
+
+
+def test_a_helicopter_has_no_power_margin():
+    # MOT_THST_HOVER on a helicopter is learned from the collective (94127_0: 42%).
+    p = build_profile(
+        make_flight_log({}, params={"FRAME_CLASS": 6, "MOT_THST_HOVER": 0.42}, vehicle_kind="heli")
+    )
+    assert p.hover_throttle is None and p.thrust_to_weight_estimate is None
+    assert not any("hovers at" in a for a in p.assessment)
+
+
+def test_the_cell_count_says_which_battery_it_is():
+    two = interleave_instances(
+        "Inst", {i: build_series(0.0, 1.0, Volt=[v] * 5, Curr=[1.0] * 5) for i, v in ((0, 33.9), (1, 37.6))}
+    )
+    p = build_profile(make_flight_log({"BAT": two}, vehicle_kind="plane"))
+    assert any(a.startswith("Battery 1 of 2: ") for a in p.assessment)

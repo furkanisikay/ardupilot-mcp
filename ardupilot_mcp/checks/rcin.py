@@ -160,7 +160,7 @@ class RCInputCheck(Check):
                 + tail,
                 recommendation=(
                     "Check the RC link (receiver power, antenna placement, range, binding) and confirm the "
-                    "radio failsafe (FS_THR_ENABLE / RC_FS_TIMEOUT) behaves as intended."
+                    f"radio failsafe ({_failsafe_params(log)[0]}{' / RC_FS_TIMEOUT' if 'RC_FS_TIMEOUT' in log.params else ''}) behaves as intended."
                 ),
                 time_start_s=worst.start_s,
                 time_end_s=worst.end_s,
@@ -210,7 +210,7 @@ class RCInputCheck(Check):
         intervals = [iv for iv in intervals if iv.peak >= 1.0]
         if not intervals:
             cut = _throttle_cut(log, times, stack)
-            glitch = _glitches(times, stack, armed)
+            glitch = _glitches(log, times, stack, armed)
             return [f for f in (cut, glitch) if f is not None]
 
         worst = max(intervals, key=lambda iv: iv.duration_s)
@@ -266,7 +266,7 @@ class RCInputCheck(Check):
                 f"signal or outputting a failsafe value.{tail}",
                 recommendation=(
                     "Check the RC link (receiver power, antenna, range, binding) and verify the throttle "
-                    "failsafe (FS_THR_ENABLE/FS_THR_VALUE) actually triggers at this value."
+                    f"failsafe ({'/'.join(_failsafe_params(log))}) actually triggers at this value."
                 ),
                 time_start_s=worst.start_s,
                 time_end_s=worst.end_s,
@@ -332,6 +332,13 @@ def continued_auto(log: FlightLog, start_s: float, end_s: float) -> str:
     return "The copter was in AUTO and FS_THR_ENABLE 2 told the firmware"
 
 
+def _failsafe_params(log: FlightLog) -> tuple[str, str]:
+    """(switch, threshold) of the radio failsafe: ArduPlane has its own names for both."""
+    if log.meta.vehicle_kind == "plane":
+        return "THR_FAILSAFE", "THR_FS_VALUE"
+    return "FS_THR_ENABLE", "FS_THR_VALUE"
+
+
 def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Finding | None:
     """Copter: the throttle channel alone fell to its floor at once in flight and never came back."""
     ch = int(log.params.get("RCMAP_THROTTLE", 3))
@@ -387,7 +394,9 @@ def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Findi
     return None
 
 
-def _glitches(times: np.ndarray, stack: np.ndarray, armed: np.ndarray | None) -> Finding | None:
+def _glitches(
+    log: FlightLog, times: np.ndarray, stack: np.ndarray, armed: np.ndarray | None
+) -> Finding | None:
     """Several stick channels that fall to the same impossible value for a moment, more than once."""
     stack = stack[stack.max(axis=1) > GLITCH_US]  # a channel that never carried a signal has no glitches
     if stack.shape[0] < 2:
@@ -401,6 +410,7 @@ def _glitches(times: np.ndarray, stack: np.ndarray, armed: np.ndarray | None) ->
     if len(windows) < GLITCH_MIN:
         return None
     value = float(np.min(stack[:, bad]))
+    enable, threshold = _failsafe_params(log)
     return make_finding(
         RCInputCheck.id,
         Severity.WARN,
@@ -410,7 +420,7 @@ def _glitches(times: np.ndarray, stack: np.ndarray, armed: np.ndarray | None) ->
         "produced that value and the autopilot took it as full stick deflection; in a mission a yaw stick that moves "
         "takes the heading over from the autopilot.",
         recommendation="Check the receiver, its supply and its signal wire, and keep it away from video and telemetry "
-        "transmitters. Turn the radio failsafe on (FS_THR_ENABLE) with FS_THR_VALUE above this value.",
+        f"transmitters. Turn the radio failsafe on ({enable}) with {threshold} above this value.",
         time_start_s=windows[0].start_s,
         time_end_s=windows[-1].end_s,
         message_types=["RCIN"],

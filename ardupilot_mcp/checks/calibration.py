@@ -320,7 +320,11 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
         dz = p.get(f"RC{ch}_DZ", default_dz)
         values, counts = np.unique(np.round(v), return_counts=True)
         rest = float(values[np.argmax(counts)])
-        if abs(rest - trim) > STICK_REST_MAX_OFFSET_US:
+        # The rest value itself has to be outside: with a zero deadzone the jitter of a centred stick always is.
+        # Yaw counts from the edge on: any yaw input, however small, takes the heading over from Auto
+        # (AutoYaw::get_heading, ArduCopter/autoyaw.cpp), so jitter that crosses the edge is enough (145232_0).
+        edge = max(dz - STICK_REST_JITTER_US, STICK_REST_JITTER_US) if axis == "yaw" else dz
+        if not edge < abs(rest - trim) <= STICK_REST_MAX_OFFSET_US:
             continue
         outside = (np.abs(v - rest) <= STICK_REST_JITTER_US) & ((v < trim - dz) | (v > trim + dz))
         share = float(np.mean(outside))
@@ -328,7 +332,8 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
             continue
         off.append(
             f"{axis} (RC{ch}: rests at {rest:.0f} us, RC{ch}_TRIM {trim:.0f} +/- RC{ch}_DZ {dz:.0f}, "
-            f"{share * 100:.0f}% of the armed time)"
+            + ("at the edge of the band, and its jitter was outside for " if abs(rest - trim) <= dz else "")
+            + f"{share * 100:.0f}% of the armed time)"
         )
         samples[f"{axis}_rest_us"] = rest
         samples[f"{axis}_trim_us"] = float(trim)

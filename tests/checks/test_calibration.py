@@ -315,6 +315,25 @@ def test_a_stick_resting_inside_its_deadzone_is_clean():
     ]
 
 
+def test_a_rest_on_the_trim_is_clean_whatever_the_deadzone():
+    roll = [1490.0] * 60 + [1491.0] * 20 + [1489.0] * 20  # 94127_0: RC1_TRIM 1490, RC1_DZ 0
+    params = {**_TRIMS, "RC1_TRIM": 1490.0, "RC1_DZ": 0.0}
+    assert not [
+        x for x in CalibrationCheck().run(_sticks(roll, [1500.0] * 100, params)) if "Stick" in x.title
+    ]
+
+
+def test_a_yaw_stick_at_the_edge_of_its_deadzone_counts():
+    # 145232_0: RC4 rests at 1510, 19 us off its trim with RC4_DZ 20, and a quarter of the samples read 1508.
+    # The expert named it: in Auto any yaw input takes the heading over. The same rest on roll does nothing.
+    stick, params = (
+        [1510.0] * 75 + [1508.0] * 25,
+        {"RC1_TRIM": 1529.0, "RC2_TRIM": 1500.0, "RC4_TRIM": 1529.0},
+    )
+    (f,) = [x for x in CalibrationCheck().run(_sticks(stick, stick, params)) if "Stick" in x.title]
+    assert f.title.endswith("(yaw)") and "at the edge of the band" in f.explanation
+
+
 def test_a_set_deadzone_param_is_used():
     roll = [1470.0] * 100
     params = {**_TRIMS, "RC1_DZ": 40.0}

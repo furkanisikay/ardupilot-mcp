@@ -447,6 +447,10 @@ class FlightLog:
         tb = self._tables.get(mtype)
         return [k for k in tb.cols if k != "timestamp"] if tb is not None else []
 
+    def param_name(self, *names: str) -> str:
+        """Which of a renamed parameter's ``names`` (newest first) this log's firmware has; the newest if none."""
+        return next((n for n in names if n in self.params), names[0])
+
     def param_defaults(self, prefix: str = "") -> dict[str, float]:
         """Firmware default of each parameter as this board logs it (PARM.Default, 4.3 and later)."""
         out: dict[str, float] = {}

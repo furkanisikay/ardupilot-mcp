@@ -198,6 +198,7 @@ class ConfigSafetyCheck(Check):
         """Plane: an RTL that headed for a rally point, or a Q_RTL_ALT, close to the ground."""
         if log.meta.vehicle_kind != "plane" or not log.has("BARO") or not log.has("MODE"):
             return []
+        rtl_alt = log.param_name("RTL_ALTITUDE", "ALT_HOLD_RTL")  # renamed in Plane 4.5
         modes = log.get("MODE")
         tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
         flying = log.flying_mask(tb)
@@ -214,7 +215,7 @@ class ConfigSafetyCheck(Check):
             if rally is not None:
                 height = rally
                 title = f"RTL returned to a rally point {height:.0f} m above home"
-                why = "A rally point takes the place of home, with its own altitude instead of RTL_ALTITUDE and Q_RTL_ALT"
+                why = f"A rally point takes the place of home, with its own altitude instead of {rtl_alt} and Q_RTL_ALT"
                 fix = (
                     "Give every rally point a safe altitude above home and send them again, or delete them so RTL uses "
                     "home (RALLY_INCL_HOME 1 lets home count as one)."
@@ -230,9 +231,9 @@ class ConfigSafetyCheck(Check):
                 title = f"RTL came down to Q_RTL_ALT, {height:.0f} m above home"
                 why = (
                     f"On this QuadPlane (Q_RTL_MODE {log.params.get('Q_RTL_MODE', 0):.0f}) the return ends at Q_RTL_ALT, "
-                    "whatever RTL_ALTITUDE says"
+                    f"whatever {rtl_alt} says"
                 )
-                fix = "Set Q_RTL_ALT (default 15 m) above every obstacle near home, or Q_RTL_MODE to 0 to circle at RTL_ALTITUDE."
+                fix = f"Set Q_RTL_ALT (default 15 m) above every obstacle near home, or Q_RTL_MODE to 0 to circle at {rtl_alt}."
             if height >= LOW_RETURN_M:
                 continue
             return [
