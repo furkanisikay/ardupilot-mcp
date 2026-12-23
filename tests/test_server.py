@@ -278,6 +278,44 @@ def test_list_events_skips_a_corrupt_record(monkeypatch):
     assert names == ["COMPASS error (ECode 2)", "FLIGHT_MODE: could not switch to STABILIZE"]
 
 
+def test_list_events_says_who_gave_a_command(monkeypatch):
+    from ardupilot_mcp import server
+    from tests.helpers import make_flight_log
+
+    def rec(t, **fields):
+        return {"TimeUS": int(t * 1e6), **fields}
+
+    log = make_flight_log(
+        {
+            "ARM": [rec(1, ArmState=1, Method=2, Forced=0), rec(9, ArmState=0, Method=1, Forced=1)],
+            "MODE": [rec(1.5, ModeNum=5, Rsn=1), rec(3, ModeNum=9, Rsn=2)],
+            "AUXF": [
+                rec(4, function=65, pos=2, source=1, result=1),
+                rec(5, function=9, pos=2, source=1, result=1),
+            ],
+            "MAVC": [
+                rec(6, Cmd=176, P1=1.0, P2=4.0, Res=0),
+                rec(7, Cmd=512, P1=0.0, P2=0.0, Res=0),
+                rec(8, Cmd=400, P1=0.0, P2=0.0, Res=4),
+                rec(8.9, Cmd=400, P1=0.0, P2=21196.0, Res=0),
+            ],
+        },
+        vehicle_kind="copter",
+    )
+    monkeypatch.setattr(server, "_load", lambda _p: log)
+    assert [e.name for e in list_events("x.bin").events] == [
+        "Armed (by RC switch)",
+        "Mode -> LOITER (by pilot)",
+        "Mode -> LAND (by ground station or companion computer)",
+        "GPS disable HIGH (by RC switch)",
+        "MAVLink command: mode GUIDED (done)",
+        "MAVLink command: disarm (failed)",
+        "MAVLink command: disarm, forced (done)",
+        "Disarmed (by MAVLink command), forced",
+    ]
+    assert [e.kind for e in list_events("x.bin", kinds=["auxf"]).events] == ["AUXF"]
+
+
 def test_recommend_tuning_accepts_an_area_with_spaces(mem_log):
     from ardupilot_mcp.server import recommend_tuning
 

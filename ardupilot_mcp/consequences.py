@@ -73,7 +73,13 @@ from .checks.param_audit import (
     WEAK_ROLL_TITLE,
 )
 from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE
-from .checks.rcin import DROP_TITLE, IDLE_IN_AIR_TITLE, PLANE_FAILSAFE_TITLE, THROTTLE_CUT_TITLE
+from .checks.rcin import (
+    DROP_TITLE,
+    IDLE_IN_AIR_TITLE,
+    PLANE_FAILSAFE_TITLE,
+    PROTOCOL_TITLE,
+    THROTTLE_CUT_TITLE,
+)
 from .checks.sensors import GYRO_TITLE
 from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG, DROPPED_CORNER_TITLE, corner_geometry
 from .checks.util import flown_after, wrap_180
@@ -204,6 +210,12 @@ RUNNING_CAUSES = (
         ("rcin", DROP_TITLE),
         "after a switch to Stabilize or Acro with the stick down (see that finding): the motors were at idle, where "
         "they hold the attitude only weakly.",
+    ),
+    (
+        ("attitude", "Attitude tracking failure"),
+        ("rcin", PROTOCOL_TITLE),
+        "after the RC receiver's signal was read as another protocol (see that finding): the stick values the autopilot flew were "
+        "no longer the pilot's.",
     ),
     (
         ("integrity", "in the air and under control"),

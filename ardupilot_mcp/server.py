@@ -282,7 +282,10 @@ def list_events(
     start_s: float | None = None,
     end_s: float | None = None,
 ) -> EventTimeline:
-    """Decoded ERR/MODE/EV/MSG timeline. ``kinds`` filters families (ERR, MODE, EV, MSG); times are seconds."""
+    """Decoded timeline of errors, modes, events, messages and the commands that changed the flight, with who gave them.
+
+    ``kinds`` filters families (ERR, MODE, EV, MSG, ARM, MAVC, AUXF); times are seconds.
+    """
     log = _load(path)
     wanted = {k.upper() for k in kinds} if kinds else None
     events: list[EventRecord] = []
@@ -315,7 +318,10 @@ def list_events(
                 name, raw = meta.mode_name(int(num), log.meta.vehicle_kind), {"Mode": int(num)}
             else:
                 continue
-            events.append(EventRecord(time_s=_rec_time(r), kind="MODE", name=f"Mode -> {name}", raw=raw))
+            rsn = meta.mode_reason(r.get("Rsn"), log.meta.vehicle_kind, log.meta.firmware_version)
+            who = meta.MODE_REASONS.get(rsn or 0)
+            name = f"Mode -> {name}" + (f" (by {who})" if who else "")
+            events.append(EventRecord(time_s=_rec_time(r), kind="MODE", name=name, raw=raw))
     if wanted is None or "EV" in wanted:
         for r in log.get("EV"):
             eid = r.get("Id")
@@ -324,6 +330,39 @@ def list_events(
             events.append(
                 EventRecord(time_s=_rec_time(r), kind="EV", name=meta.ev_name(int(eid)), raw={"Id": int(eid)})
             )
+    if wanted is None or "ARM" in wanted:
+        for r in log.get("ARM"):
+            state, method = r.get("ArmState"), r.get("Method")
+            if not _finite_number(state):
+                continue
+            raw = {"ArmState": int(state)}
+            name = "Armed" if state else "Disarmed"
+            if _finite_number(method):
+                raw["Method"] = int(method)
+                name += f" (by {meta.ARM_METHODS.get(int(method), f'method {int(method)}')})"
+            if _finite_number(r.get("Forced")):
+                raw["Forced"] = int(r["Forced"])
+                name += ", forced" if r["Forced"] else ""
+            events.append(EventRecord(time_s=_rec_time(r), kind="ARM", name=name, raw=raw))
+    if wanted is None or "MAVC" in wanted:
+        for r in log.get("MAVC"):
+            if r.get("Cmd") != meta.CMD_ARM_DISARM and r.get("Cmd") not in meta.FLIGHT_MAV_COMMANDS:
+                continue  # it asked for data or moved a camera
+            res = r.get("Res")
+            result = (meta.MAV_RESULTS.get(int(res)) if _finite_number(res) else None) or f"result {res}"
+            raw = {k: r[k] for k in ("Cmd", "P1", "P2", "Res", "SS", "SC") if _finite_number(r.get(k))}
+            name = f"MAVLink command: {meta.mav_command_name(r, log.meta.vehicle_kind)} ({result})"
+            events.append(EventRecord(time_s=_rec_time(r), kind="MAVC", name=name, raw=raw))
+    if wanted is None or "AUXF" in wanted:
+        for r in log.get("AUXF"):
+            function, pos, source = r.get("function"), r.get("pos"), r.get("source")
+            if function not in meta.FLIGHT_AUX_FUNCTIONS or pos not in (0, 1, 2):
+                continue
+            name = f"{meta.FLIGHT_AUX_FUNCTIONS[int(function)]} {meta.AUX_POSITIONS[int(pos)]}"
+            name += f" (by {meta.AUXF_SOURCES[int(source)]})" if source in meta.AUXF_SOURCES else ""
+            name += "" if r.get("result") else ", refused"
+            raw = {k: r[k] for k in ("function", "pos", "source", "result") if _finite_number(r.get(k))}
+            events.append(EventRecord(time_s=_rec_time(r), kind="AUXF", name=name, raw=raw))
     if wanted is None or "MSG" in wanted:
         for r in log.get("MSG"):
             text = r.get("Message") or r.get("Msg")

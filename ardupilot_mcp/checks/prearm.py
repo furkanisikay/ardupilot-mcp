@@ -24,6 +24,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .events import refused_mode_at
 from .firmware import verdict_for
 from .health import health_owns
 from .util import make_finding
@@ -43,6 +44,36 @@ NOTABLE_TOKENS: tuple[str, ...] = (
     " reset",
     "glitch",
     "denied",
+)
+
+# What the firmware says at MAV_SEVERITY_WARNING or above when it gives up, ends or takes over something in the air (Copter-4.6.3
+# sources: ArduCopter/events.cpp, mode_auto.cpp, mode_rtl.cpp; ArduPlane/parachute.cpp, is_flying.cpp, takeoff.cpp, tailsitter.cpp;
+# AP_SmartRTL, AC_PrecLand, AP_AdvancedFailsafe, AP_Mission, AP_ICEngine, AP_MotorsHeli_RSC, AP_Quicktune). Read only in flight.
+IN_FLIGHT_TOKENS: tuple[str, ...] = (
+    "smartrtl deactivated",
+    "smartrtl unavailable",
+    "trying rtl mode",
+    "trying land mode",
+    "parachute:",
+    "precland: target lost",
+    "not allowed in this mode",
+    "not available in",
+    "quicktune aborted",
+    "terminating due to",
+    "crash detected",
+    "hard landing detected",
+    "governor fault",
+    "engine stop",
+    "max crank attempts",
+    "unable to start",
+    "unable to restart landing",
+    "missing takeoff cmd",
+    "takeoff waypoint required",
+    "timeout auto",
+    "done, timeout",
+    "terrain data missing",
+    "avoid: performing action",
+    "mission changed, restarted",
 )
 
 # Of the notable lines, these signals make it a WARN (a real config/health
@@ -83,8 +114,8 @@ _PUT_AWAY = re.compile(
     re.IGNORECASE,
 )
 
-# Maximum number of findings emitted; if more distinct notable lines exist we
-# emit this many and note the overflow on the last finding.
+# Maximum number of findings emitted for the lines on the ground, and again for those in flight; if more distinct
+# notable lines exist we emit this many and note the overflow on the last finding.
 MAX_FINDINGS = 6
 
 # Matches an 8-hex-digit token (board id / silicon serial words).
@@ -112,6 +143,11 @@ def _is_routine(low: str) -> bool:
     if len(_HEX8.findall(low)) >= 2:
         return True
     return False
+
+
+def _in_flight(log: FlightLog, text: str, ts: float | None) -> bool:
+    airborne = log.flying_mask(np.array([ts])) if ts is not None else None
+    return airborne is not None and bool(airborne[0]) and not _is_arming_failure(text.strip().lower())
 
 
 def _is_notable(low: str) -> bool:
@@ -151,10 +187,15 @@ class StartupMessagesCheck(Check):
             return []
 
         total = len(notable)
-        capped = notable[:MAX_FINDINGS]
+        # A long list of startup lines must not push out what the firmware said in the air.
+        up = [_in_flight(log, text, ts) for text, ts, _ in notable]
+        kept = [
+            i for side in (False, True) for i in [k for k, u in enumerate(up) if u == side][:MAX_FINDINGS]
+        ]
+        capped = [(*notable[i], up[i]) for i in sorted(kept)]
         findings: list[Finding] = []
         arms = _arm_times(log)
-        for idx, (text, ts, sev) in enumerate(capped):
+        for idx, (text, ts, sev, in_flight) in enumerate(capped):
             label = self._label(text)
             cleared = _cleared_by(text, ts, arms, log)
             put_away = (
@@ -167,10 +208,6 @@ class StartupMessagesCheck(Check):
             if cleared is not None or put_away:
                 sev = Severity.INFO
             kind = "warning" if sev is Severity.WARN else "note"
-            airborne = log.flying_mask(np.array([ts])) if ts is not None else None
-            in_flight = (
-                airborne is not None and bool(airborne[0]) and not _is_arming_failure(text.strip().lower())
-            )
             explanation = f'The firmware logged: "{text}". ' + (
                 "This is a pre-arm / configuration / health message the autopilot "
                 "emitted itself; review it before flying."
@@ -189,11 +226,11 @@ class StartupMessagesCheck(Check):
             )
             samples: dict[str, float] = {"notable_messages": total}
             is_last = idx == len(capped) - 1
-            if is_last and total > MAX_FINDINGS:
+            if is_last and total > len(capped):
                 explanation += (
-                    f" ({total} notable startup/pre-arm message(s) found; showing the first {MAX_FINDINGS}.)"
+                    f" ({total} notable startup/pre-arm message(s) found; showing the first {len(capped)}.)"
                 )
-                samples["shown"] = MAX_FINDINGS
+                samples["shown"] = len(capped)
             findings.append(
                 make_finding(
                     self.id,
@@ -217,10 +254,14 @@ class StartupMessagesCheck(Check):
             if not stripped:
                 continue
             low = stripped.lower()
-            if not _is_notable(low):
+            if not _is_notable(low) and not (
+                any(tok in low for tok in IN_FLIGHT_TOKENS) and _in_flight(log, stripped, ts)
+            ):
                 continue
             if verdict_for(stripped) is not None:
                 continue  # reported by the firmware-verdicts check
+            if ts is not None and refused_mode_at(log, stripped, ts):
+                continue  # reported by the events check, with the mode and the reason
             if health_owns(stripped):
                 continue  # internal errors and watchdog lines: the health check decodes them
             if _is_arming_failure(low) and not low.split(":", 1)[1].strip():

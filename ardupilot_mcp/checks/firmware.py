@@ -28,7 +28,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..ardupilot_meta import least_cell_voltage, mode_name
+from ..ardupilot_meta import MODE_REASONS, least_cell_voltage, mode_name, mode_reason
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -228,22 +228,7 @@ FLEW_ON_S = 60.0
 # ModeReason values that mean "a failsafe or protection changed the mode", not the
 # pilot or GCS. libraries/AP_Vehicle/ModeReason.h (Copter-4.6.3).
 FAILSAFE_REASONS: dict[int, str] = {
-    3: "radio failsafe",
-    4: "battery failsafe",
-    5: "GCS failsafe",
-    6: "EKF failsafe",
-    7: "GPS glitch",
-    10: "fence breach",
-    11: "terrain failsafe",
-    17: "terminate",
-    19: "crash failsafe",
-    23: "failed VTOL transition",
-    24: "failed VTOL takeoff",
-    25: "failsafe",
-    28: "bad depth failsafe",  # Sub: depth sensor failed (ArduSub/failsafe.cpp)
-    29: "leak failsafe",
-    50: "dead-reckoning failsafe",
-    51: "takeoff failsafe",
+    n: MODE_REASONS[n] for n in (3, 4, 5, 6, 7, 10, 11, 17, 19, 23, 24, 25, 28, 29, 50, 51)
 }
 
 
@@ -442,8 +427,8 @@ class FirmwareVerdictsCheck(Check):
     def _failsafe_modes(self, log: FlightLog) -> list[Finding]:
         by_reason: dict[int, list[tuple[float | None, str]]] = {}
         for rec in log.get("MODE"):
-            rsn = rec.get("Rsn")
-            if not isinstance(rsn, (int, float)) or int(rsn) not in FAILSAFE_REASONS:
+            rsn = mode_reason(rec.get("Rsn"), log.meta.vehicle_kind, log.meta.firmware_version)
+            if rsn not in FAILSAFE_REASONS:
                 continue
             num = rec.get("ModeNum", rec.get("Mode"))
             if isinstance(num, str):
@@ -453,9 +438,7 @@ class FirmwareVerdictsCheck(Check):
             else:
                 name = "?"
             ts = rec.get("timestamp")
-            by_reason.setdefault(int(rsn), []).append(
-                (float(ts) if isinstance(ts, (int, float)) else None, name)
-            )
+            by_reason.setdefault(rsn, []).append((float(ts) if isinstance(ts, (int, float)) else None, name))
         out: list[Finding] = []
         for rsn, events in sorted(by_reason.items()):
             label = FAILSAFE_REASONS[rsn]
@@ -469,7 +452,7 @@ class FirmwareVerdictsCheck(Check):
                     f"Mode changed by {label}",
                     f"The {label} took control of the flight mode {len(events)} time(s)"
                     + (f", first at t={min(times):.1f}s" if times else "")
-                    + f" (to {', '.join(modes)}). MODE.Rsn={rsn} records that the firmware, not the pilot, "
+                    + f" (to {', '.join(modes)}). MODE.Rsn records that the firmware, not the pilot, "
                     "made this change.",
                     recommendation="Find what triggered the failsafe at that time (link, battery, EKF, fence) "
                     "before the next flight.",

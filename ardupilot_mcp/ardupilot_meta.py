@@ -8,6 +8,8 @@ subsystems, EV ids) is consistent everywhere. Sourced from ArduPilot's
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Mapping
 
 # ArduCopter flight modes (mode number -> name). Copter is the MVP focus.
@@ -288,10 +290,11 @@ ARM_METHODS: dict[int, str] = {
     100: "unknown",
 }
 # Disarms a person or a script commanded (their own choice, often an emergency stop).
-ARM_METHODS_COMMANDED = {0, 1, 2, 4}
+ARM_METHODS_COMMANDED = {0, 1, 2, 4, 35}
 # Disarms that are normal on the ground (after landing) or are the crash check itself,
 # which the firmware check already reports.
 ARM_METHODS_GROUND_OR_CRASH = {8, 12, 13, 17, 22, 28, 30, 31, 32}
+ARM_METHOD_MAVLINK = 1
 ARM_METHOD_AUXSWITCH = 2
 ARM_METHOD_CRASH = 12
 
@@ -303,6 +306,140 @@ ARM_DISARM_AUX = {153: "ArmDisarm", 154: "ArmDisarm with AirMode", 165: "Arm / E
 # 165 low only sets the motor emergency stop; it never disarms.
 DISARMING_AUX = {81: ("Disarm", "high"), 153: ("ArmDisarm", "low"), 154: ("ArmDisarm with AirMode", "low")}
 AUXF_SOURCE_MISSION = 4  # RC_Channel::AuxFuncTriggerSource: a DO_AUX_FUNCTION mission item
+AUXF_SOURCES = {1: "RC switch", 2: "button", 3: "MAVLink", 4: "mission item", 5: "script"}
+AUX_POSITIONS = ("LOW", "MIDDLE", "HIGH")  # RC_Channel::AuxSwitchPos
+# RC_Channel::AUX_FUNC (RC_Channel.h, Copter-4.6.3): the functions of an auxiliary switch that change how the vehicle flies. Left
+# out: the ones that disarm or stop the motors (reported on their own), camera, mount, relay, gripper, flaps and lights.
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/RC_Channel/RC_Channel.h
+FLIGHT_AUX_FUNCTIONS: dict[int, str] = {
+    2: "Flip",
+    3: "Simple mode",
+    4: "RTL",
+    5: "save trim",
+    10: "rangefinder",
+    11: "fence",
+    13: "Super Simple mode",
+    14: "acro trainer",
+    16: "AUTO",
+    17: "AutoTune",
+    18: "LAND",
+    21: "parachute enable",
+    22: "parachute release",
+    23: "parachute (3 positions)",
+    24: "mission reset",
+    25: "rate feed-forward",
+    26: "acceleration limits",
+    33: "BRAKE",
+    37: "THROW",
+    38: "ADS-B avoidance",
+    39: "precision loiter",
+    40: "proximity avoidance",
+    42: "Smart RTL",
+    43: "inverted flight",
+    46: "RC override",
+    51: "MANUAL",
+    52: "ACRO",
+    53: "STEERING",
+    54: "HOLD",
+    55: "GUIDED",
+    56: "LOITER",
+    57: "FOLLOW",
+    58: "clear waypoints",
+    59: "SIMPLE",
+    60: "ZIGZAG",
+    64: "reverse throttle",
+    65: "GPS disable",
+    68: "STABILIZE",
+    69: "POSHOLD",
+    70: "ALT_HOLD",
+    71: "FLOWHOLD",
+    72: "CIRCLE",
+    73: "DRIFT",
+    75: "surface tracking",
+    76: "standby",
+    77: "TAKEOFF",
+    82: "Q assist",
+    83: "ZigZag auto",
+    84: "AirMode",
+    86: "terrain following disable",
+    88: "soaring",
+    89: "landing flare",
+    90: "EKF source set",
+    92: "FBWA",
+    98: "TRAINING",
+    99: "AUTO RTL",
+    100: "IMU 1 disable",
+    101: "IMU 2 disable",
+    103: "EKF lane switch",
+    104: "EKF yaw reset",
+    105: "GPS yaw disable",
+    106: "airspeed sensor disable",
+    107: "fixed-wing autotune",
+    108: "QRTL",
+    109: "custom controller",
+    110: "IMU 3 disable",
+    112: "AHRS type",
+    150: "CRUISE",
+    151: "TURTLE",
+    155: "trim to current sticks",
+    157: "emergency landing",
+    159: "force flying",
+    160: "weathervaning",
+    170: "QSTABILIZE",
+    173: "landing abort",
+    176: "VTOL forward throttle",
+    178: "pause",
+    179: "engine start/stop",
+    180: "AutoTune test gains",
+    181: "QuickTune",
+    184: "SYSTEMID",
+}
+# MAV_CMD numbers GCS_Common.cpp and the vehicles' GCS_Mavlink.cpp (Copter-4.6.3) carry out that change how the vehicle flies
+# (MAVC.Cmd). 400 (arm, disarm) is reported on its own and 218 (auxiliary function) in AUXF.
+# https://mavlink.io/en/messages/common.html#mav_commands, https://mavlink.io/en/messages/ardupilotmega.html (42000 and up)
+FLIGHT_MAV_COMMANDS: dict[int, str] = {
+    17: "loiter",
+    20: "RTL",
+    21: "LAND",
+    22: "takeoff",
+    32: "follow",
+    84: "VTOL takeoff",
+    85: "VTOL landing",
+    115: "yaw",
+    176: "mode",
+    178: "speed",
+    179: "home position",
+    183: "servo output",
+    184: "repeat servo",
+    185: "flight termination",
+    186: "altitude",
+    188: "start of the return path",
+    189: "start of the landing sequence",
+    191: "go-around",
+    192: "reposition",
+    193: "pause or continue",
+    195: "region of interest",
+    197: "region of interest off",
+    201: "region of interest",
+    207: "fence",
+    208: "parachute",
+    209: "motor test",
+    212: "AutoTune",
+    223: "engine",
+    224: "mission item",
+    300: "mission start",
+    601: "jump in the mission",
+    3000: "VTOL transition",
+    42001: "Solo fly button",
+    42002: "Solo fly button held",
+    42003: "Solo pause button",
+    42007: "EKF source set",
+    43000: "guided speed",
+    43001: "guided altitude",
+    43002: "guided heading",
+    43003: "position estimate",
+    43005: "height above ground",
+}
 # RC_Channel.h: an aux switch reads low under 1200 us and high over 1800 us.
 AUX_SWITCH_PWM_LOW, AUX_SWITCH_PWM_HIGH = 1200.0, 1800.0
 # RC_Channel.h RC_MIN_LIMIT_PWM / RC_MAX_LIMIT_PWM: read_3pos_switch ignores a pulse at or past these.
@@ -341,6 +478,108 @@ def mode_name(mode_num: int | str, vehicle_kind: str | None = None) -> str:
         return mode_num.strip().upper() or "UNKNOWN"
     table = _MODES_BY_KIND.get(vehicle_kind or "", COPTER_MODES)
     return table.get(int(mode_num), f"MODE_{int(mode_num)}")
+
+
+# MAV_CMD_COMPONENT_ARM_DISARM, the P2 values that force it (GCS.h: 21196 both ways, 2989 arming only), and MAV_CMD_DO_SET_MODE, whose P2 is the mode.
+CMD_ARM_DISARM, FORCE_DISARM, FORCE_ARM, CMD_SET_MODE = 400, 21196, 2989, 176
+# MAV_RESULT, https://mavlink.io/en/messages/common.html#MAV_RESULT
+MAV_RESULTS = {
+    0: "done",
+    1: "refused for now",
+    2: "denied",
+    3: "not supported",
+    4: "failed",
+    5: "in progress",
+}
+
+
+def mav_command_name(rec: Mapping, vehicle_kind: str | None = None) -> str:
+    """What a MAVC record of :data:`FLIGHT_MAV_COMMANDS` or an arming command asked for."""
+    cmd, p1, p2 = int(rec["Cmd"]), rec.get("P1"), rec.get("P2")
+    if cmd == CMD_ARM_DISARM:
+        return (
+            "arm" + (", forced" if p2 in (FORCE_DISARM, FORCE_ARM) else "")
+            if p1
+            else ("disarm" + (", forced" if p2 == FORCE_DISARM else ""))
+        )
+    name = FLIGHT_MAV_COMMANDS[cmd]
+    if cmd == CMD_SET_MODE and isinstance(p2, (int, float)) and math.isfinite(p2):
+        return f"{name} {mode_name(int(p2), vehicle_kind)}"
+    return name
+
+
+# MODE.Rsn: who or what changed the mode. ModeReason, libraries/AP_Vehicle/ModeReason.h:
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Vehicle/ModeReason.h
+MODE_REASONS: dict[int, str] = {
+    1: "pilot",
+    2: "ground station or companion computer",
+    3: "radio failsafe",
+    4: "battery failsafe",
+    5: "GCS failsafe",
+    6: "EKF failsafe",
+    7: "GPS glitch",
+    8: "mission end",
+    9: "throttle raised in LAND",
+    10: "fence breach",
+    11: "terrain failsafe",
+    12: "end of BRAKE",
+    13: "end of FLIP",
+    14: "ADS-B avoidance",
+    15: "end of ADS-B avoidance",
+    16: "end of THROW",
+    17: "terminate",
+    18: "toy mode",
+    19: "crash failsafe",
+    20: "soaring: motor running",
+    21: "soaring: thermal found",
+    22: "soaring: thermal lost",
+    23: "failed VTOL transition",
+    24: "failed VTOL takeoff",
+    25: "failsafe",
+    26: "startup",
+    27: "surfaced",
+    28: "bad depth failsafe",
+    29: "leak failsafe",
+    30: "servo test",
+    31: "startup",
+    32: "script",
+    33: "mode unavailable",
+    34: "autorotation",
+    35: "end of autorotation",
+    36: "soaring: too high",
+    37: "soaring: too low",
+    38: "soaring: drifted too far",
+    39: "RTL arrived, VTOL landing",
+    40: "RTL arrived, fixed-wing autoland",
+    41: "mission item",
+    42: "FrSky telemetry command",
+    43: "fence return over",
+    44: "QRTL instead of RTL",
+    45: "end of AUTO RTL",
+    46: "loiter altitude reached, QLAND",
+    47: "already in VTOL flight",
+    48: "radio failsafe over",
+    49: "QLAND instead of RTL",
+    50: "dead-reckoning failsafe",
+    51: "takeoff failsafe",
+    52: "DDS command",
+    53: "auxiliary switch",
+    55: "fence enabled again",
+}
+MODE_REASON_PILOT, MODE_REASON_GCS, MODE_REASON_AUX = 1, 2, 53
+# Plane numbered them differently until 4.0.4 took the shared list over. mode_reason_t, ArduPlane/defines.h:
+# https://github.com/ArduPilot/ardupilot/blob/ArduPlane-4.0.0/ArduPlane/defines.h
+_OLD_PLANE_REASONS = {9: 10, 10: 14, 11: 15, 12: 20, 13: 21, 14: 21, 15: 22, 16: 23, 17: 33, 18: 24}
+
+
+def mode_reason(rsn: object, vehicle_kind: str | None, firmware_version: str | None) -> int | None:
+    """MODE.Rsn as a :data:`MODE_REASONS` number, whatever list the firmware numbered it by."""
+    if not isinstance(rsn, (int, float)) or isinstance(rsn, bool) or not math.isfinite(rsn):
+        return None
+    v = re.search(r"V(\d+)\.(\d+)(?:\.(\d+))?", firmware_version or "")
+    if vehicle_kind == "plane" and v and tuple(int(x or 0) for x in v.groups()) < (4, 0, 4):
+        return _OLD_PLANE_REASONS.get(int(rsn), int(rsn))
+    return int(rsn)
 
 
 def err_subsystem_name(subsys: int) -> str:

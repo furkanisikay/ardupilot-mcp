@@ -61,7 +61,7 @@ Bütün araçlar salt okunurdur.
 | `compare_logs` | İki uçuş arasında değişen parametreleri, firmware'i ve metrikleri yan yana koyar. |
 | `log_summary` | Araç, firmware, süre, uçuş modları ve log bütünlüğü. |
 | `vehicle_profile` | Frame, motor sayısı, batarya, hover gazı ve güç marjı. |
-| `list_events` | `ERR`, `MODE`, `EV` ve `MSG` kayıtlarının zaman çizelgesi. |
+| `list_events` | Hataların, modların, olayların, iletilerin ve uçuşu değiştiren komutların zaman çizelgesi; komutu kimin verdiğini de yazar (`ERR`, `MODE`, `EV`, `MSG`, `ARM`, `MAVC`, `AUXF`). |
 | `query_timeseries` | Bir bulgunun arkasındaki ham seri; çoklu sensörlerde instance seçilebilir. |
 | `get_params` | Logdaki parametreler ve o firmware sürümünde belgelenmiş aralık, birim ve değerler; varsayılandan değiştirilenler ayrıca işaretlenir. |
 | `load_param_file` | Dışa aktarılmış `.param` dosyasını okur. |

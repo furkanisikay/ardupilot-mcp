@@ -25,7 +25,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from .ardupilot_meta import ERR_EKF_PRIMARY, err_subsystem_name, ev_name, mode_name
+from .ardupilot_meta import (
+    ERR_EKF_PRIMARY,
+    MODE_REASONS,
+    err_subsystem_name,
+    ev_name,
+    mode_name,
+    mode_reason,
+)
 from .checks.attitude import NOISE_TITLE, SLOW_RATE_TITLE, SLUGGISH_TITLE, flew_on_level
 from .checks.firmware import FAILSAFE_REASONS, verdict_for
 from .checks.gps import FIX_3D
@@ -313,9 +320,10 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             name = mode_name(int(num), log.meta.vehicle_kind)
         else:
             name = "?"
-        rsn = _num(rec.get("Rsn"))
-        reason = FAILSAFE_REASONS.get(int(rsn)) if rsn is not None else None
-        label = f"Mode -> {name}" + (f" (by {reason})" if reason else "")
+        rsn = mode_reason(rec.get("Rsn"), log.meta.vehicle_kind, log.meta.firmware_version)
+        reason = FAILSAFE_REASONS.get(rsn or 0)
+        who = MODE_REASONS.get(rsn or 0)
+        label = f"Mode -> {name}" + (f" (by {who})" if who else "")
         events.append(
             TimelineEvent(
                 time_s=t, source="mode", label=label, severity=Severity.WARN if reason else None, phase=""

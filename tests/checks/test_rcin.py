@@ -502,3 +502,34 @@ def test_a_plane_that_never_gets_its_radio_back():
     assert not found((60.0, True), disarm=50.0)  # the transmitter switched off after the flight
     assert not found((20.0, True), kind="copter")
     assert not found((20.0, True), took_over=False)  # 145846_0: a mission flown on without a pilot
+
+
+def test_the_receiver_read_as_another_protocol_in_flight():
+    # 70766_0: the roll passed 30 deg 1 s after it. The first decode of a transmitter switched on on the ground is routine.
+    import numpy as np
+
+    from ardupilot_mcp.checks.rcin import PROTOCOL_TITLE
+
+    def found(at=30.0, rolls_at=31.0, signal=1500.0, name="SBUS"):
+        t = np.arange(0.0, 60.0, 0.1)
+        zero, live = np.zeros(t.size), np.where(t < at, signal, 1500.0)
+        log = make_flight_log(
+            {
+                "EV": [{"TimeUS": int(s * 1e6), "Id": i} for s, i in ((0, 15), (1, 10), (10, 28), (59, 11))],
+                "RCIN": build_series(0.0, 10.0, C1=live, C2=live, C3=live, C4=live),
+                "ATT": build_series(
+                    0.0, 10.0, DesRoll=zero, Roll=np.where(t < rolls_at, 0.0, 60.0), DesPitch=zero, Pitch=zero
+                ),
+                "MSG": [{"TimeUS": int(at * 1e6), "Message": f"RCInput: decoding {name}"}],
+            }
+        )
+        return [(f.severity, f.explanation) for f in RCInputCheck().run(log) if f.title == PROTOCOL_TITLE]
+
+    ((severity, text),) = found()
+    assert severity == Severity.CRITICAL and "as SBUS" in text and "within 1.0 s" in text
+    ((severity, text),) = found(rolls_at=99.0)
+    assert severity == Severity.INFO and "held its attitude" in text
+    ((severity, text),) = found(rolls_at=25.0, name="UNKNOWN")  # 30619_0: control was gone before it
+    assert severity == Severity.INFO and "before it" in text and "no protocol it knows" in text
+    assert found(at=5.0) == []  # on the ground
+    assert found(signal=0.0) == []  # nothing was received before

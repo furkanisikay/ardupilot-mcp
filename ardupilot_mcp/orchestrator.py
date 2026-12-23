@@ -102,6 +102,7 @@ _GUIDANCE = (
 _SYMPTOMS: tuple[tuple[str, str], ...] = (
     ("ekf", "EKF velocity variance"),
     ("events", "Error: "),
+    ("events", "Mode refused: "),
     ("attitude", "Heading not held"),
     ("attitude", "Sustained attitude tracking error (yaw)"),
     ("motors", "Overpowered"),
@@ -113,7 +114,11 @@ _SYMPTOMS: tuple[tuple[str, str], ...] = (
 )
 # What the firmware itself reported, and not what it measured: these wait among the critical findings too. Of the 551 labelled
 # forum logs 127 carry an ERR code and 53 such a report; where one fits the label (65365_4), a measured finding says the same.
-_REPORTS: tuple[tuple[str, str], ...] = (("events", "Error: "), ("firmware", "Firmware reported"))
+_REPORTS: tuple[tuple[str, str], ...] = (
+    ("events", "Error: "),
+    ("events", "Mode refused: "),
+    ("firmware", "Firmware reported"),
+)
 
 
 def _is_symptom(f: Finding, kinds: tuple[tuple[str, str], ...] = _SYMPTOMS) -> bool:
