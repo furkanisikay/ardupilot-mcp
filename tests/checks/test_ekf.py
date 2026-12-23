@@ -324,3 +324,17 @@ def test_a_compass_rejection_the_firmware_would_act_on_stays_critical():
         return next(f.severity for f in EKFCheck().run(_xkf4(recs)) if "SM" in f.title)
 
     assert severity(good=2) == Severity.CRITICAL and severity(good=6) == Severity.WARN
+
+
+def test_a_plane_without_the_ekf_check_is_not_told_about_it():
+    # Plane before 4.1 (65883_0) has no FS_EKF_THRESH and no ekf_check.cpp.
+    n = 50
+    recs = build_series(0.0, 10.0, SV=[0.2] * n, SP=[0.2] * n, SH=[0.1] * n, SM=[0.2] * 10 + [1.6] * 40)
+    log = _xkf4(recs)
+    log.meta.vehicle_kind = "plane"
+    (old,) = [x for x in EKFCheck().run(log) if "SM" in x.title]
+    log.params["FS_EKF_THRESH"] = 0.8
+    (new,) = [x for x in EKFCheck().run(log) if "SM" in x.title]
+    assert old.severity == new.severity == Severity.WARN
+    assert "FS_EKF_THRESH" not in old.explanation and "EKF check" not in old.explanation
+    assert "FS_EKF_THRESH 0.80" in new.explanation

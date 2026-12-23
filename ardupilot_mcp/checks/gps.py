@@ -406,6 +406,11 @@ class GpsCheck(Check):
             self._downgrade_if_covered(log, f, inst, receivers)
         return f
 
+    @staticmethod
+    def _receiver_param(log: FlightLog, inst: int, name: str) -> str:
+        """``GPS2_GNSS_MODE``, or ``GPS_GNSS_MODE2`` before 4.6 renamed the per-receiver parameters."""
+        return log.param_name(f"GPS{inst + 1}_{name}", f"GPS_{name}{inst + 1 if inst else ''}")
+
     def _rate_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
         """The receiver updating too slowly for AP_GPS's health test (GPA.Delta, 4.x)."""
         if not log.has("GPA") or inst not in (log.instances("GPA") or [0]):
@@ -422,7 +427,7 @@ class GpsCheck(Check):
         share = float(np.mean(bad))
         med = float(np.nanmedian(delta))
         if share < GPS_SLOW_SHARE:
-            return self._late_frames_finding(log, label, t, delta, bad, med)
+            return self._late_frames_finding(log, inst, label, t, delta, bad, med)
         return make_finding(
             self.id,
             Severity.WARN,
@@ -432,9 +437,10 @@ class GpsCheck(Check):
             f"twice in a row or average {GPS_AVG_DELTA_MAX_MS:.0f} ms or more (it expects 5 Hz); by that rule it was "
             f"unhealthy for {share * 100:.0f}% of the armed time.",
             recommendation=(
-                "Set the receiver to 5 Hz or faster. ArduPilot configures u-blox receivers itself (GPS_RATE_MS, "
+                "Set the receiver to 5 Hz or faster. ArduPilot configures u-blox receivers itself "
+                f"({self._receiver_param(log, inst, 'RATE_MS')}, "
                 "GPS_AUTO_CONFIG) but not NMEA ones, which must be set up with the maker's tool; enabling fewer "
-                "constellations (GPS_GNSS_MODE) can also restore the rate."
+                f"constellations ({self._receiver_param(log, inst, 'GNSS_MODE')}) can also restore the rate."
             ),
             # A share of the whole armed time, not an event: no time, so it does not lead the report.
             message_types=["GPA"],
@@ -442,7 +448,14 @@ class GpsCheck(Check):
         )
 
     def _late_frames_finding(
-        self, log: FlightLog, label: str, t: np.ndarray, delta: np.ndarray, bad: np.ndarray, med: float
+        self,
+        log: FlightLog,
+        inst: int,
+        label: str,
+        t: np.ndarray,
+        delta: np.ndarray,
+        bad: np.ndarray,
+        med: float,
     ) -> Finding | None:
         """Short bursts of the same timing failure, or late frames the EKF rejected position after."""
         late = t[delta > GPS_MAX_DELTA_MS]
@@ -475,7 +488,8 @@ class GpsCheck(Check):
             f"{label} update rate dropped below the autopilot's health limit",
             text,
             recommendation=(
-                "Make the receiver deliver 5 Hz with margin: enable fewer constellations (GPS_GNSS_MODE, or the "
+                "Make the receiver deliver 5 Hz with margin: enable fewer constellations "
+                f"({self._receiver_param(log, inst, 'GNSS_MODE')}, or the "
                 "maker's tool for a receiver ArduPilot does not configure) so its processor keeps up, or set a "
                 "higher rate where it supports one."
             ),

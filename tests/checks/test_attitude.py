@@ -1282,6 +1282,9 @@ def test_plane_rolled_over_is_critical_even_when_the_demand_followed_it():
     assert [(x.severity, x.title) for x in f] == [(Severity.CRITICAL, "Rolled over in flight")]
     assert f[0].evidence.samples["peak_bank_deg"] == 150
     assert f[0].evidence.time_start_s == pytest.approx(4.9)
+    assert "(ROLL_LIMIT_DEG, Q_ANGLE_MAX)" in f[0].explanation
+    old = AttitudeTrackingCheck().run(_rolled_over(150.0, params={"LIM_ROLL_CD": 4500.0}))
+    assert "(LIM_ROLL_CD, Q_ANGLE_MAX)" in old[0].explanation
 
 
 def test_plane_bank_inside_the_limits_or_a_glitch_is_not_rolled_over():

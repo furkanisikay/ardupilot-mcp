@@ -382,16 +382,19 @@ def test_a_level_copter_that_spins_against_its_yaw_output_in_flight():
 
 
 def test_a_hover_below_the_firmwares_hover_floor_is_overpowered():
-    def found(out):
+    def found(out, **params):
         msgs = {
             "CTUN": build_series(0.0, 10.0, ThO=[out] * 200, CRt=[0.0] * 200),
             "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [5.0] * 190),
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
-        log = make_flight_log(msgs, vehicle_kind="copter")
-        return [f.title for f in MotorsCheck().run(log) if f.title.startswith("Overpowered")]
+        log = make_flight_log(msgs, params=params, vehicle_kind="copter")
+        return [f for f in MotorsCheck().run(log) if f.title.startswith("Overpowered")]
 
-    assert found(0.06) == ["Overpowered: hovers at 6% throttle"] and found(0.12) == []
+    (new,), (old,) = found(0.06), found(0.06, PSC_ACCZ_P=0.5, PSC_ACCZ_I=1.0)
+    assert new.title == "Overpowered: hovers at 6% throttle" and found(0.12) == []
+    assert "PSC_D_ACC_P and PSC_D_ACC_I" in new.recommendation  # renamed in 4.7
+    assert "PSC_ACCZ_P and PSC_ACCZ_I" in old.recommendation
 
 
 def _quadplane_hover(out, *, speed=1.0, mode=19, alt=10.0, n=200, **params):

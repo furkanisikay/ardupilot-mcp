@@ -599,3 +599,15 @@ def test_a_pack_that_stays_low_or_a_configured_level_is_still_critical():
     critical = [(Severity.CRITICAL, "Battery reached critical voltage")]
     assert _sagged(10.2) == critical  # 3.4 V per cell: never back above the low level
     assert _sagged(11.4, params={"BATT_LOW_VOLT": 10.5, "BATT_CRT_VOLT": 9.9}) == critical
+
+
+def test_the_advice_names_only_the_parameters_this_monitor_has():
+    def advice(volt, curr, **params):
+        (f,) = PowerCheck().run(_flown([volt] * 300, [curr] * 300, params=params))
+        return f.recommendation
+
+    analog = {"BATT_CURR_PIN": 3.0, "BATT_AMP_PERVLT": 40.0, "BATT_AMP_OFFSET": 0.0}
+    assert "BATT_CURR_PIN / BATT_AMP_PERVLT / BATT_AMP_OFFSET" in advice(16.0, 0.05, **analog)
+    can = advice(16.0, 0.05, BATT_MONITOR=8.0, BATT_CURR_MULT=1.0)  # 146609_0
+    assert "and BATT_CURR_MULT, then" in can and "PIN" not in can
+    assert "BATT_" not in advice(0.11, 0.02, BATT_MONITOR=7.0)

@@ -157,7 +157,7 @@ def test_every_firmware_verdict_gets_a_recommendation_for_its_own_subject():
     from ardupilot_mcp.checks.firmware import VERDICTS, _recommendation
 
     for v in VERDICTS:
-        rec = _recommendation(v)
+        rec = _recommendation(v, make_flight_log({}))
         if rec.startswith("Check the sensors"):
             # Only estimator verdicts point at the sensors behind the estimate.
             assert any(k in v.title for k in ("EKF", "GPS", "dead reckoning")), v.title
@@ -265,3 +265,22 @@ def test_an_altitude_assist_on_a_planned_approach_is_a_note():
         return f.severity
 
     assert severity(65.0) == Severity.INFO and severity(100.0) == Severity.WARN
+
+
+def test_the_advice_names_the_parameters_this_firmware_has():
+    def text(msg, kind, **params):
+        log = make_flight_log({"MSG": _msgs((0, "boot"), (50, msg))}, params=params, vehicle_kind=kind)
+        (f,) = FirmwareVerdictsCheck().run(log)
+        return f.explanation + f.recommendation
+
+    plane = text("GCS Failsafe On: RTL", "plane")  # 143696_0
+    assert "FS_GCS_ENABL," in plane and "FS_LONG_TIMEOUT" in plane
+    assert "FS_GCS_ENABLE" not in plane and "FS_GCS_TIMEOUT" not in plane
+    copter = text("GCS Failsafe - RTL", "copter")
+    assert "FS_GCS_ENABLE" in copter and "FS_GCS_TIMEOUT" in copter and "FS_LONG" not in copter
+    new, old = (
+        text("Transition failed, exceeded time limit", "plane", **{n: 12.0})
+        for n in ("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    )
+    assert "AIRSPEED_MIN" in new and "ARSPD_FBW_MIN" not in new
+    assert "ARSPD_FBW_MIN" in old and "AIRSPEED_MIN" not in old

@@ -1649,7 +1649,7 @@ def _rolled_over_finding(log: FlightLog) -> Finding | None:
         "Rolled over in flight",
         f"At {iv.start_s:.1f} s the aircraft went past 90 deg of bank, to {peak:.0f} deg, and stayed there for "
         f"{iv.duration_s:.1f} s; its nose reached {nose:+.0f} deg around it. No bank limit of the mode it flew in allows that "
-        "(ROLL_LIMIT_DEG, Q_ANGLE_MAX), so nobody asked for it: control was lost, even if the aircraft recovered. The "
+        f"({log.param_name('ROLL_LIMIT_DEG', 'LIM_ROLL_CD')}, {log.param_name('Q_ANGLE_MAX', 'Q_A_ANGLE_MAX')}), so nobody asked for it: control was lost, even if the aircraft recovered. The "
         "error against the demand does not show it, because a pilot's switch to another mode there takes the actual "
         "attitude as the new demand.",
         recommendation="Look at the seconds before it: speed (a stall), the elevator and aileron outputs (AETR; a surface "

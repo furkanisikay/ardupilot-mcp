@@ -662,3 +662,14 @@ def test_an_outage_that_never_ends_and_a_gap_in_the_log():
     assert (
         f.severity == Severity.WARN and "sent nothing" not in f.explanation
     )  # nothing at all was logged then
+
+
+def test_the_rate_advice_names_the_parameter_of_this_receiver_and_firmware():
+    from ardupilot_mcp.checks.gps import GpsCheck
+
+    log = _rate_log([1000.0] * 60)
+    assert "GPS1_GNSS_MODE" in GpsCheck().run(log)[0].recommendation  # 4.6 and later
+    log.params.update(GPS_GNSS_MODE=0.0, GPS_GNSS_MODE2=0.0, GPS_RATE_MS=200.0)
+    text = GpsCheck().run(log)[0].recommendation
+    assert "(GPS_GNSS_MODE)" in text and "(GPS_RATE_MS," in text and "GPS1_" not in text
+    assert GpsCheck._receiver_param(log, 1, "GNSS_MODE") == "GPS_GNSS_MODE2"
