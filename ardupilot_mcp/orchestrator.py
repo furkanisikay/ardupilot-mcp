@@ -145,10 +145,10 @@ def _finding_sort_key(
     # eight forum logs with one the label names the vibration, the accelerometer or its calibration.
     if is_shifted_accelerometer(f):
         t = float("-inf")
-    if f.title.startswith(_NOTES):
-        t = float("inf")
     later = f.check_id == "prearm" or _is_symptom(f) or not critical.isdisjoint(f.explained_by)
     later = later or f.title in flown or (plane and f.title.startswith(NOISE_TITLE))
+    if f.title.startswith(_NOTES):
+        later, t = True, float("inf")
     later = later and (f.severity != Severity.CRITICAL or _is_symptom(f, _REPORTS))
     return (f.after_impact, -f.severity.rank, later, t)
 
