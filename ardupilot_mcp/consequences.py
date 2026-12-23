@@ -155,6 +155,31 @@ def downgrade_rejections_after_loss_of_control(findings: list[Finding]) -> list[
     return findings
 
 
+def downgrade_voltage_drop_after_loss_of_control(findings: list[Finding]) -> list[Finding]:
+    """A sudden voltage drop during a loss of control, with no current reading to clear the load, is a WARN.
+
+    The mixer throws the motors to full output to win the attitude back, which sags any pack.
+    """
+    for f in findings:
+        t = f.evidence.time_start_s
+        if (
+            f.check_id != "power"
+            or f.severity != Severity.CRITICAL
+            or t is None
+            or f.evidence.samples.get("load_compensated") != 0.0
+        ):
+            continue
+        hit = [(a, what) for a, b, what, _ in _loss_of_control(findings) if a < t <= b + SLACK_S]
+        if hit:
+            onset, what = min(hit)
+            f.severity = Severity.WARN
+            f.explanation += (
+                f" It came {t - onset:.1f} s after {what} at t={onset:.1f}s, while the motors were being driven hard to "
+                "recover, and the log has no current reading to tell sag under that load from a failing pack."
+            )
+    return findings
+
+
 def link_position_rejections_to_late_gps(findings: list[Finding]) -> list[Finding]:
     """EKF position rejections the GPS update-rate finding traced to its late frames name it."""
     for gps in findings:

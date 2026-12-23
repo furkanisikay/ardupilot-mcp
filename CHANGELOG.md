@@ -408,6 +408,7 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- A sudden voltage drop that comes while the motors fight a loss of control, in a log without a current reading, is a WARN.
 - A motor emergency stop whose clearing was not logged no longer hides every later flight in the log: arming again
   clears it.
 - A motor whose corner fell while it was at full output is reported as a `thrust_loss` CRITICAL that explains the attitude

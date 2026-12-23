@@ -580,3 +580,23 @@ def test_velocity_rejections_name_a_late_receiver_only_when_it_was_in_use():
 
     assert run(1.0) == ["GPS2 vertical velocity lags its altitude by 0.4 s"]
     assert run(0.1) == []
+
+
+def test_a_voltage_drop_while_the_motors_fight_for_the_attitude_is_a_warning():
+    # Forum log 98528_0: 6 V in 0.1 s, 18 s into a growing swing, with no current sensor.
+    from ardupilot_mcp.consequences import downgrade_voltage_drop_after_loss_of_control
+
+    def drop(t, compensated):
+        return make_finding(
+            "power",
+            Severity.CRITICAL,
+            "Sudden voltage drop",
+            "x.",
+            time_start_s=t,
+            samples={"load_compensated": compensated},
+        )
+
+    during, before, measured = drop(105.0, 0.0), drop(90.0, 0.0), drop(105.0, 1.0)
+    downgrade_voltage_drop_after_loss_of_control([_att(100.0, 110.0), during, before, measured])
+    assert during.severity == Severity.WARN and "driven hard" in during.explanation
+    assert before.severity == measured.severity == Severity.CRITICAL

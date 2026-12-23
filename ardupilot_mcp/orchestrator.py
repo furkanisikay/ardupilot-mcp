@@ -16,6 +16,7 @@ from .consequences import (
     downgrade_rc_loss_before_return_disarm,
     downgrade_rejections_after_loss_of_control,
     downgrade_vibration_from_thrust_loss,
+    downgrade_voltage_drop_after_loss_of_control,
     explanations_first,
     link_attitude_loss_to_control_setup,
     link_attitude_loss_to_running_fault,
@@ -87,6 +88,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = merge_duplicates(findings, log.params)
     # An EKF rejection that began during a loss of control is its consequence, not a cause.
     findings = downgrade_rejections_after_loss_of_control(findings)
+    # So does a pack that sags while the motors fight for the attitude.
+    findings = downgrade_voltage_drop_after_loss_of_control(findings)
     # An EKF position rejection the GPS rate finding traced to late frames names it as its cause.
     findings = link_position_rejections_to_late_gps(findings)
     # EKF rejections of a GPS that lost its altitude while it was the height source name it.
