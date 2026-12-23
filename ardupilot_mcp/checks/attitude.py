@@ -1217,9 +1217,9 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
 def _other_cause_open(log: FlightLog, lost: float) -> bool:
     """Whether a hit came just before ``lost``, or the log cannot show a failed motor: then no oscillation is to blame."""
     from ..timeline import hard_hits  # late: the timeline and the thrust-loss check read this module
-    from .thrust_loss import frame_geometry
+    from .thrust_loss import corner_geometry
 
-    unseen = log.meta.vehicle_kind != "heli" and (not log.has("RCOU") or frame_geometry(log) is None)
+    unseen = log.meta.vehicle_kind != "heli" and (not log.has("RCOU") or corner_geometry(log) is None)
     return unseen or any(lost - OSC_HIT_S <= h <= lost for h in hard_hits(log))
 
 
@@ -1960,7 +1960,7 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
         SPIN_MIN_DEFAULT,
         SPIN_MIN_MARGIN,
         _hold,
-        frame_geometry,
+        corner_geometry,
         motor_channel,
         motor_prefix,
         not_that_motor,
@@ -1971,7 +1971,7 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
         same_side_txt,
     )
 
-    geo = frame_geometry(log)
+    geo = corner_geometry(log)
     if t0 is None or geo is None or not log.has_all("RATE", "RCOU", "ATT"):
         return None
     chans = [motor_channel(log, k + 1) for k in range(len(geo))]

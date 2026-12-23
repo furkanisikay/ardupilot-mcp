@@ -636,7 +636,9 @@ def _motor_setup(log: FlightLog) -> tuple[list[str], float, float, float] | None
     if (
         not log.params.get("Q_ENABLE")
         or not by_config
-        or not any(int(log.params.get(f"SERVO{n}_FUNCTION", -1)) in MOTOR_FUNCTIONS for n in range(1, 33))
+        or not any(
+            log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION") in MOTOR_FUNCTIONS for n in range(1, 33)
+        )
     ):
         return None
     pmin, pmax = pwm_range(log)
