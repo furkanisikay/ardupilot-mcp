@@ -39,7 +39,7 @@ from ..logging_advice import logging_disabled
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .util import Interval, intervals_above, make_finding
-from .vibration import flies_on_ekf2, lane_imu
+from .vibration import VIBE_NORMAL_MS2, flies_on_ekf2, lane_imu
 
 # Parameters that declare a rangefinder on the first instance. >0 means "a
 # rangefinder of this driver type is configured". Modern firmware uses
@@ -79,8 +79,6 @@ GYRO_TITLE = "Gyro failed"
 # 94668_0, 136738_0) the label names vibration, the accelerometer or its calibration; on the four that did not (87049_0, 89664_0,
 # 113381_0, 128352_0) it names something else.
 ACCEL_BIAS_LIMIT, ACCEL_FLOWN_S = 1.0, 20.0
-# "normal levels which are below 15m/s/s" (https://ardupilot.org/copter/docs/common-measuring-vibration.html)
-VIBE_NORMAL_MS2 = 15.0
 # After a crash the attitude is wrong, and so is the vertical taken from it. The angle of crash_check.cpp
 # (CRASH_CHECK_ANGLE_DEVIATION_DEG, Copter-4.6.3); design choice: held for LEAN_LOST_S, where the firmware waits 2 s to disarm.
 LEAN_LOST_DEG, LEAN_LOST_S = 30.0, 0.5

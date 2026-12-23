@@ -29,6 +29,9 @@ from .base import Check, register_check
 from .util import fraction_above, intervals_above, longest_run_above, make_finding
 
 WARN_MS2 = 30.0
+# "normal levels which are below 15m/s/s but occasionally peak to 30m/s/s" (same page). A median above it raises no
+# finding of its own: of the 12 forum logs that have one and never pass 30, four have a label that names vibration.
+VIBE_NORMAL_MS2 = 15.0
 CRIT_MS2 = 60.0
 # Fraction of the flight above WARN that turns a marginal note into a warning, and above
 # CRIT that makes it critical.
@@ -56,6 +59,15 @@ CLIP_STEADY_SPAN_S = 8.0
 # long of its landing, is the "hard landing" the wiki allows for.
 CLIP_LANDING_S = 1.0
 
+# Where to look first for each axis: https://ardupilot.org/copter/docs/common-measuring-vibration.html
+AXIS_HINTS = {
+    "Z": "Vibration along the vertical points to a propeller or rotor blade that is bent or runs out of track, or to vertical "
+    "play in a motor.",
+    "XY": "High on both horizontal axes, it points to a motor bearing or the balance of the propellers, or to too little damping "
+    "under the autopilot.",
+    "X or Y": "High on one horizontal axis only, it points to the autopilot's mounting, such as a cable that touches or pulls it.",
+}
+
 # A helicopter that holds its height with a collective running from one end of its travel to the other and back. Design
 # choice: the 10th to 90th percentile of CTUN.ThO spans COLLECTIVE_SWING of the travel over COLLECTIVE_WINDOW_S while it
 # crosses the middle COLLECTIVE_CROSSINGS times, for COLLECTIVE_FOR_S, in a mode that holds the height. Of the four forum helicopters with such a flight 145101_0 (a failed bearing in the rotor head)
@@ -64,6 +76,15 @@ CLIP_LANDING_S = 1.0
 COLLECTIVE_SWING, COLLECTIVE_WINDOW_S, COLLECTIVE_CROSSINGS, COLLECTIVE_FOR_S = 0.5, 3.0, 6, 3.0
 COLLECTIVE_BEFORE_S = 10.0
 COLLECTIVE_SWING_TITLE = "Collective swings end to end while holding height"
+
+# Shaken accelerometers put the EKF's climb rate off, and every mode that holds height follows it
+# (https://ardupilot.org/copter/docs/vibration-failsafe.html). Design choice: the climb rate of the lane flying the vehicle
+# differs from the barometer's by UPSET_CLIMB_MS for UPSET_FOR_S while its IMU shakes above WARN_MS2. Of the 12 forum copters
+# and helicopters with such a stretch ten are labelled with vibration. From 15 m/s^2 on it is 11 of 16.
+UPSET_CLIMB_MS, UPSET_FOR_S = 1.5, 3.0
+# Design choice: both climb rates are compared as means over UPSET_MEAN_S, on a grid of UPSET_STEP_S. The first UPSET_FOR_S
+# of the flight do not count, when the ground effect moves the barometer.
+UPSET_STEP_S, UPSET_MEAN_S = 0.2, 2.0
 
 
 def _collective_swing_finding(log: FlightLog) -> Finding | None:
@@ -131,6 +152,74 @@ def _collective_swing_finding(log: FlightLog) -> Finding | None:
     )
 
 
+def _smooth(values: np.ndarray, n: int) -> np.ndarray:
+    return np.convolve(np.pad(values, n // 2, "edge"), np.ones(n) / n, "valid")
+
+
+def _note_upset_estimate(log: FlightLog, findings: list[Finding]) -> None:
+    """Copter, heli: say in the finding of the IMU that flew the vehicle that the EKF's climb rate went wrong while it shook.
+
+    That makes it CRITICAL, unless another vibration finding already is.
+    """
+    from .sensors import _lean_lost  # it reads lane_imu from here
+
+    state, lanes = ("NKF1", "NKF4") if flies_on_ekf2(log) else ("XKF1", "XKF4")
+    tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    tb, alt = tb[np.isfinite(alt)], alt[np.isfinite(alt)]
+    tl, lane = log.series(lanes, "PI", min(log.instances(lanes), default=None))
+    if log.meta.vehicle_kind not in ("copter", "heli") or not findings or tb.size < 2 or not tl.size:
+        return
+    n = round(UPSET_MEAN_S / UPSET_STEP_S)
+    t = np.arange(tb[0], tb[-1], UPSET_STEP_S)
+    flying = log.flying_mask(t)
+    if t.size <= 2 * n or flying is None or not flying.any():
+        return
+    use = flying & (t > t[flying][0] + UPSET_FOR_S) & (t < _lean_lost(log) - 1.0)
+    height = _smooth(np.interp(t, tb, alt), n // 2)
+    climb = np.zeros(t.size)
+    climb[n // 2 : -(n // 2)] = (height[n:] - height[:-n]) / UPSET_MEAN_S
+    imus = log.instances("VIBE")
+    flown = np.nan_to_num(lane[np.maximum(np.searchsorted(tl, t) - 1, 0)]).astype(int)
+    spells: dict[int, list[tuple[float, float, float, float]]] = {}
+    for core in log.instances(state) or [0]:
+        tv, down = log.series(state, "VD", core if log.instances(state) else None)
+        imu = lane_imu(log, core)
+        imu = imu if imu in imus else primary_imu(log, imus)
+        ts, (vx, vy, vz) = log.series_many("VIBE", ["VibeX", "VibeY", "VibeZ"], imu)
+        if tv.size < 2 or not ts.size:
+            continue
+        shake = np.interp(t, ts, np.fmax(np.fmax(vx, vy), vz))
+        off = np.where(use & (flown == core), climb + _smooth(np.interp(t, tv, down), n + 1), 0.0)
+        for sign in (1.0, -1.0):
+            for run in intervals_above(t, sign * off, UPSET_CLIMB_MS, UPSET_FOR_S):
+                during = (t >= run.start_s) & (t <= run.end_s)
+                level = float(np.median(shake[during]))
+                if level >= WARN_MS2:
+                    spells.setdefault(imu, []).append((run.start_s, run.end_s, sign * run.peak, level))
+    if not spells:
+        return
+    imu = max(spells, key=lambda i: sum(b - a for a, b, _, _ in spells[i]))
+    shaken = [f for f in findings if f.evidence.samples.get("imu") == imu]
+    if not shaken:
+        return
+    # Among equals the vertical axis is named.
+    f = max(shaken, key=lambda v: (v.severity.rank, "VibeZ" in v.title))
+    a, b, peak, level = max(spells[imu], key=lambda x: x[1] - x[0])
+    f.explanation = f.explanation.replace(SECONDARY_NOTE, "") + (
+        f" It upset the navigation: from t={a:.1f}s to t={b:.1f}s, at {level:.0f} m/s^2, the EKF lane flying the vehicle had its "
+        f"climb rate up to {abs(peak):.1f} m/s {'below' if peak > 0 else 'above'} the barometer's ({state}.VD against BARO.Alt; "
+        f"{len(spells[imu])} such stretch(es) in the flight). In a mode that holds height the controller follows the EKF, so "
+        f"the vehicle can {'climb' if peak > 0 else 'sink'} without being asked to."
+    )
+    f.evidence.samples |= {"climb_rate_off_ms": round(peak, 1), "climb_rate_off_s": round(b - a, 1)}
+    f.evidence.message_types += [state, "BARO"]
+    if all(v.severity != Severity.CRITICAL for v in findings):
+        f.severity = Severity.CRITICAL
+        f.recommendation = "Do not fly it in a mode that holds height until the vibration is down. " + (
+            f.recommendation or ""
+        )
+
+
 @register_check
 class VibrationCheck(Check):
     id = "vibration"
@@ -143,6 +232,7 @@ class VibrationCheck(Check):
         findings: list[Finding] = []
         findings.extend(self._axis_findings(log))
         findings.extend(self._clip_findings(log))
+        _note_upset_estimate(log, findings)
         if (swing := _collective_swing_finding(log)) is not None:
             findings.append(swing)
         from .sensors import accel_shift_finding  # it reads lane_imu from here
@@ -178,6 +268,13 @@ class VibrationCheck(Check):
                 and (main is None or side.severity.rank > main.severity.rank)
             ):
                 out.append(side)
+        # Those above the normal level; a passing peak carries no advice.
+        raised = [f for f in out if f.recommendation]
+        high = {a for a in "XYZ" for f in raised if f"Vibe{a}" in f.title}
+        # The page is about propellers that turn level: a plane's thrust line lies on another axis.
+        for f in raised if log.meta.vehicle_kind != "plane" else []:
+            key = "Z" if "VibeZ" in f.title else "XY" if {"X", "Y"} <= high else "X or Y"
+            f.recommendation = f"{f.recommendation} {AXIS_HINTS[key]}"
         return out
 
     def _axis_finding(self, log: FlightLog, axis: str, imu: int, *, multi: bool) -> Finding | None:
@@ -192,6 +289,7 @@ class VibrationCheck(Check):
         if vals.size == 0:
             return None
         vmax = float(np.max(vals))
+        typical = float(np.median(vals))
         if vmax <= WARN_MS2:
             return None
         frac_warn = fraction_above(vals, WARN_MS2)
@@ -220,6 +318,14 @@ class VibrationCheck(Check):
                 f"{frac_warn * 100:.0f}% of the flight above {WARN_MS2:.0f} m/s^2."
             )
             rec = "Inspect mounting/balance; consider the harmonic notch filter (see recommend_tuning)."
+        elif typical > VIBE_NORMAL_MS2:
+            sev = Severity.INFO
+            msg = (
+                f"{axis} vibration{where} is above the normal level for most of the flight: median {typical:.0f} m/s^2, peak "
+                f"{vmax:.0f} (normal is below {VIBE_NORMAL_MS2:.0f} with peaks to {WARN_MS2:.0f}). A level below "
+                f"{WARN_MS2:.0f} is normally acceptable."
+            )
+            rec = "If the height hold is poor or the EKF changes lanes, reduce this vibration first."
         else:
             sev = Severity.INFO
             spike = (
@@ -245,6 +351,7 @@ class VibrationCheck(Check):
             message_types=["VIBE"],
             samples={
                 f"max_{axis}": round(vmax, 1),
+                f"median_{axis}": round(typical, 1),
                 f"frac_above_{int(WARN_MS2)}": round(frac_warn, 3),
                 f"longest_above_{int(CRIT_MS2)}_s": round(longest_crit, 2),
                 "imu": imu,
