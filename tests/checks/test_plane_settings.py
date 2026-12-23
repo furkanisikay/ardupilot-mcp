@@ -122,7 +122,7 @@ def test_roll_limit_in_the_wrong_unit():
         return _found(messages, p, FBWA, "Roll limit of", "ArduPlane V3.7.1")
 
     [f] = found(0.35, LIM_ROLL_CD=35.0)  # 18167_0
-    assert f.severity == Severity.WARN and "35 deg is 3500" in f.recommendation
+    assert f.severity == Severity.CRITICAL and "35 deg is 3500" in f.recommendation
     assert found(0.0, LIM_ROLL_CD=35.0) == []  # nobody asked for a turn
     assert found(35.0, LIM_ROLL_CD=3500.0) == []
     assert found(35.0, ROLL_LIMIT_DEG=35.0) == []

@@ -32,7 +32,7 @@ All notable changes to this project are documented here. The format is based on
   all (ATC_RAT_xxx_I and _ILMI 0; forum log 81252).
 - `param_audit` (Plane, QuadPlane): **settings the flight shows to be wrong**. Warnings, each with the effect measured in the log: lift motors that
   keep helping because Q_ASSIST_SPEED is above the speed flown; a VTOL landing that overshoots because the plane brakes less than Q_TRANS_DECEL
-  assumes; a roll limit given in degrees where the parameter takes centidegrees; STALL_PREVENTION that holds the bank down in a long turn; a loiter
+  assumes; a roll limit given in degrees where the parameter takes centidegrees (critical); STALL_PREVENTION that holds the bank down in a long turn; a loiter
   radius the roll limit cannot fly; a tilt-rotor with Q_TILT_TYPE 2 and no Q_TILT_YAW_ANGLE; yaw left out of AUTOTUNE by ACRO_YAW_RATE 0.
   A note: Q_ASSIST_SPEED above AIRSPEED_MIN (forum logs 103296, 94698, 135525, 29581, 79479, 18167,
   28875, 56689, 104226, 141417, 138468).
