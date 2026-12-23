@@ -22,7 +22,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .motors import OVERPOWERED_HOVER, THST_HOVER_MIN, measured_hover
-from .util import intervals_above, make_finding
+from .util import intervals_above, make_finding, wrap_180
 
 # Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
 # AC_AttitudeControl_Multi.h). Not used for a helicopter: its default is 0.024 and its
@@ -97,6 +97,17 @@ HOVER_SET_RATIO = 2.0
 # 140907_0 0.04, 142278_0 0.02 and 135358_0 0.4 s in a tip-over.
 SPIN_MIN_HIGH = 0.25
 SPIN_FLOOR_SHARE, SPIN_FLOOR_S, SPIN_FLOOR_US, SPIN_FLOOR_LEAN_DEG = 0.05, 1.0, 2.0, 30.0
+# With the floor at any value, a craft that needs little thrust runs out of room below: at a low throttle the mixer can slow no
+# motor any further, so a roll or pitch demand has only half of its effect. Design choice: the lean error grows from under
+# FLOOR_CALM_DEG to FLOOR_LOST_DEG or more while a motor is on the floor, no motor is above FLOOR_OTHERS_MAX and the rate
+# controller asks for FLOOR_DEMAND of its full output, and is gone again FLOOR_BACK_S later (a failed part does not heal);
+# FLOOR_LOST_TIMES times in a log. Of 256 forum copters 141307_0 and 83840_0 (both labelled MOT_SPIN_MIN too high) and
+# 130062_0 (overpowered) do this three times or more.
+FLOOR_CALM_DEG, FLOOR_LOST_DEG, FLOOR_OTHERS_MAX, FLOOR_DEMAND = 10.0, 30.0, 0.6, 0.3
+FLOOR_LEAD_S, FLOOR_PEAK_S, FLOOR_BACK_S, FLOOR_LOST_TIMES = 1.5, 0.6, 3.0, 3
+FLOOR_ALOFT_M = (
+    2.0  # a copter that tips against the ground is another fault (105866_0, motors in the wrong order)
+)
 # EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
 HEIGHT_SRC_RANGEFINDER = 2
 HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
@@ -283,7 +294,7 @@ def _hover_throttle_below_floor(log: FlightLog) -> list[Finding]:
 
 
 def _spin_min_too_high(log: FlightLog) -> list[Finding]:
-    """MOT_SPIN_MIN at the value ArduPilot calls high or above, and motors that sat on it in flight."""
+    """Motors that sat on MOT_SPIN_MIN in flight: a value ArduPilot calls high, or attitude lost there again and again."""
     from .attitude import height_over_takeoff
     from .esc import _motor_setup
     from .thrust_loss import on_motor_range
@@ -291,8 +302,6 @@ def _spin_min_too_high(log: FlightLog) -> list[Finding]:
     if not log.has("RCOU") or (setup := _motor_setup(log)) is None:
         return []
     channels, pmin, pmax, spin_min = setup
-    if spin_min < SPIN_MIN_HIGH - 0.005:
-        return []
     channels = [c for c in channels if c in log.fields("RCOU")]
     t, outs = log.series_many("RCOU", channels)
     flying = log.flying_mask(t)
@@ -312,9 +321,41 @@ def _spin_min_too_high(log: FlightLog) -> list[Finding]:
     up = np.ones(t.size, dtype=bool) if height is None else np.abs(height) > 1.0
     held = flying & up & upright & on_floor.any(axis=0) & (np.median(pwm, axis=0) > floor + SPIN_FLOOR_US)
     total = float(np.count_nonzero(held) * np.median(np.diff(t)))
-    if total < SPIN_FLOOR_S or int(np.count_nonzero(held)) < SPIN_FLOOR_SHARE * int(np.count_nonzero(flying)):
-        return []
+    high = (
+        spin_min >= SPIN_MIN_HIGH - 0.005
+        and total >= SPIN_FLOOR_S
+        and int(np.count_nonzero(held)) >= SPIN_FLOOR_SHARE * int(np.count_nonzero(flying))
+    )
     name = "Q_M_SPIN_MIN" if log.meta.vehicle_kind == "plane" else "MOT_SPIN_MIN"
+    lost = _lost_on_the_floor(log, t, (pwm - pmin) / (pmax - pmin), spin_min, flying)
+    if not high and lost:
+        return [
+            make_finding(
+                "param_audit",
+                Severity.WARN,
+                f"Attitude lost {len(lost)} times with a motor at its minimum output ({name} {spin_min:.2f})",
+                f"At {', '.join(f'{a:.1f}' for a, _ in lost)} s the lean error jumped to {', '.join(f'{e:.0f}' for _, e in lost)} deg "
+                f"and came back within {FLOOR_BACK_S:.0f} s. Each time at least one motor was at the floor {name} sets "
+                f"({spin_min:.2f} of its range, {floor:.0f} us) and none was above {FLOOR_OTHERS_MAX:.0%}, while the rate controller "
+                "asked for a strong correction. At such a low throttle the motors on the light side cannot be slowed any further, "
+                "so the correction comes out too weak and the craft swings. It has far more thrust than it needs, or the floor "
+                "is higher than its motors need.",
+                recommendation=f"Find the lowest output at which every motor turns reliably (motor test, no propellers) and set "
+                f"{name.replace('MIN', 'ARM')} just under and {name} just above it. Raising ATC_THR_MIX_MAN lets the mixer add throttle to "
+                "keep attitude control. On a very light or strong craft add weight or fit smaller props or a battery with "
+                "fewer cells, and tune the rate gains again afterwards.",
+                time_start_s=lost[0][0],
+                time_end_s=lost[-1][0] + FLOOR_BACK_S,
+                message_types=["ATT", "RCOU", "RATE", "PARM"],
+                samples={
+                    "spin_min": round(spin_min, 3),
+                    "times": len(lost),
+                    "peak_error_deg": round(max(e for _, e in lost), 1),
+                },
+            )
+        ]
+    if not high:
+        return []
     return [
         make_finding(
             "param_audit",
@@ -332,6 +373,45 @@ def _spin_min_too_high(log: FlightLog) -> list[Finding]:
             samples={"spin_min": round(spin_min, 3), "at_floor_s": round(total, 1)},
         )
     ]
+
+
+def _lost_on_the_floor(
+    log: FlightLog, t: np.ndarray, out: np.ndarray, spin_min: float, flying: np.ndarray
+) -> list[tuple[float, float]]:
+    """(time, peak lean error) of each recovered loss of attitude at a motor's floor; [] under FLOOR_LOST_TIMES of them."""
+    from .attitude import height_over_takeoff
+
+    tr, demand = log.aligned("RATE", ["ROut", "POut"])
+    ta, angles = log.aligned("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    if log.meta.vehicle_kind != "copter" or not tr.size or not ta.size:
+        return []
+    asked = np.interp(t, tr, np.maximum(np.abs(demand["ROut"]), np.abs(demand["POut"])))
+    error = np.maximum(
+        np.abs(wrap_180(angles["Roll"] - angles["DesRoll"])), np.abs(angles["Pitch"] - angles["DesPitch"])
+    )
+    height = height_over_takeoff(log, t)
+    if height is None:
+        return []
+    slack = 0.01  # RCOU is a whole microsecond, and a motor under the floor is stopped
+    at_floor = np.abs(out.min(axis=0) - spin_min) <= slack
+    lost: list[tuple[float, float]] = []
+    for at in t[
+        flying
+        & at_floor
+        & (height >= FLOOR_ALOFT_M)
+        & (out.max(axis=0) <= FLOOR_OTHERS_MAX)
+        & (asked >= FLOOR_DEMAND)
+    ].tolist():
+        if lost and at - lost[-1][0] <= FLOOR_LEAD_S:
+            continue
+        before = error[(ta >= at - FLOOR_LEAD_S) & (ta < at)]
+        during = error[(ta >= at) & (ta <= at + FLOOR_PEAK_S)]
+        after = error[(ta > at + FLOOR_PEAK_S) & (ta <= at + FLOOR_BACK_S)]
+        if min(before.size, during.size, after.size) == 0:
+            continue
+        if before.min() < FLOOR_CALM_DEG and during.max() >= FLOOR_LOST_DEG and after.min() < FLOOR_CALM_DEG:
+            lost.append((float(at), float(during.max())))
+    return lost if len(lost) >= FLOOR_LOST_TIMES else []
 
 
 def _angle_gains(p: dict[str, float]) -> list[Finding]:

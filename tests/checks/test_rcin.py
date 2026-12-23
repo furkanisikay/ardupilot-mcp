@@ -382,6 +382,29 @@ def test_a_switch_to_stabilize_with_the_throttle_down_that_drops_the_copter():
     assert title not in [t for _, t in found(stick=875.0, others=875.0)]  # the link was lost
 
 
+def test_a_switch_to_stabilize_with_the_throttle_up_that_leaps_off_the_ground():
+    def found(idle=0.0, sink=-0.2, thrust=0.21, climb=4.0, before=9, after=0, kind="copter"):
+        log = make_flight_log(
+            {
+                "RCIN": build_series(0.0, 10.0, C3=[1500.0] * 200),
+                "CTUN": build_series(
+                    0.0, 10.0, ThO=[idle] * 100 + [thrust] * 100, CRt=[sink] * 100 + [climb] * 100
+                ),
+                "MODE": [{"TimeUS": 0, "ModeNum": before}, {"TimeUS": 9_950_000, "ModeNum": after}],
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            params={"MOT_THST_HOVER": 0.2},
+            vehicle_kind=kind,
+        )  # fmt: skip
+        return [f.severity for f in RCInputCheck().run(log) if f.title.startswith("Leapt off the ground")]
+
+    assert found() == [Severity.WARN]  # forum log 144835_1: Land, then Stabilize with the stick up
+    assert found(idle=0.2, sink=1.5) == []  # it flew already
+    assert found(sink=-0.7) == []  # still coming down
+    assert found(thrust=0.05, climb=0.0) == [] and found(climb=0.3) == []  # it stayed on the ground
+    assert found(before=0) == [] and found(after=5) == [] and found(kind="heli") == []
+
+
 def test_the_manual_throttle_drop_is_not_a_descent_or_an_rc_loss_that_was_over():
     title = "Switched to a manual throttle mode with the throttle stick at zero"
 

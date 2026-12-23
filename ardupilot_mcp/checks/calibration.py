@@ -130,6 +130,15 @@ RUDDER_REVERSED_TITLE = "Rudder works backwards"
 # median output over the last 20 s within half a metre of the ground against the median while it climbed at 1 m/s or
 # more above 2 m for at least 5 s, 0.1 of the range apart (94127_0: 0.59 and 0.39).
 COLLECTIVE_REVERSED_TITLE = "Collective works backwards"
+# A helicopter that hovers off its commanded lean angle. Below "dynamic flight" the rate integrator leaks down to ATC_RAT_xxx_ILMI
+# (AC_HELI_PID::update_leaky_i), so what a swashplate out of level, the centre of gravity or a wrong trim needs beyond it stays as
+# an angle error, and the helicopter drifts (hover trim and "Setting IMAX and ILMI":
+# https://ardupilot.org/copter/docs/traditional-helicopter-tuning-other-topics.html). Design choice: the median of target less
+# actual angle over HOVER_OFFSET_S of hover is HOVER_OFFSET_DEG or more, and four fifths of the samples lie on that side. Of 18
+# forum helicopters with such a hover five have it (4.3 to 14 deg), four with ILMI at 0 and one at 0.05; the next is at 3.1 deg.
+HOVER_OFFSET_DEG, HOVER_OFFSET_S, HOVER_OFFSET_SIDE = 4.0, 20.0, 0.8
+HOVER_OFFSET_HEIGHT_M, HOVER_OFFSET_SPEED_MS = 0.7, 2.0
+ILMI_LARGEST = 0.1  # the same page: "recommended that this value is no larger than 0.1"
 COLLECTIVE_GROUND_S, COLLECTIVE_GROUND_M, COLLECTIVE_ALOFT_M = 20.0, 0.5, 2.0
 COLLECTIVE_CLIMB_S, COLLECTIVE_CLIMB_MS, COLLECTIVE_MIN_S, COLLECTIVE_DROP = 1.0, 1.0, 5.0, 0.1
 # Plane aileron and elevator direction. A stabilised plane with either reversed is lost within seconds. It takes
@@ -205,6 +214,7 @@ class CalibrationCheck(Check):
             _nose_rises_finding(log),
             _rolls_against_finding(log),
             _collective_reversed_finding(log),
+            _hover_offset_finding(log),
             _elevator_offset_finding(log),
         ):
             if extra is not None:
@@ -678,6 +688,70 @@ def _collective_reversed_finding(log: FlightLog) -> Finding | None:
             samples={"ground_collective": round(high, 2), "climb_collective": round(low, 2)},
         )
     return None
+
+
+def _hover_offset_finding(log: FlightLog) -> Finding | None:
+    """Helicopter: in a hover the pitch or roll stands off its target by a constant angle."""
+    from .attitude import height_over_takeoff
+
+    if log.meta.vehicle_kind != "heli" or not log.has("ATT"):
+        return None
+    t, angles = log.aligned("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    flying, height = log.flying_mask(t), height_over_takeoff(log, t)
+    if t.size < 2 or flying is None or height is None:
+        return None
+    hover = flying & (height > HOVER_OFFSET_HEIGHT_M)
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    if tg.size:
+        hover &= np.interp(t, tg, speed) < HOVER_OFFSET_SPEED_MS
+    if np.count_nonzero(hover) * float(np.median(np.diff(t))) < HOVER_OFFSET_S:
+        return None
+    found = []
+    for axis, param in (("Pitch", "PIT"), ("Roll", "RLL")):
+        error = wrap_180(angles[f"Des{axis}"] - angles[axis])[hover]
+        offset = float(np.median(error))
+        if abs(offset) >= HOVER_OFFSET_DEG and np.mean(error * offset > 0) >= HOVER_OFFSET_SIDE:
+            found.append((abs(offset), offset, axis, param))
+    if not found:
+        return None
+    size, offset, axis, param = max(found)
+    lies = {
+        ("Pitch", False): "nose higher than asked, which makes it drift backwards",
+        ("Pitch", True): "nose lower than asked, which makes it drift forwards",
+        ("Roll", False): "further right than asked, which makes it drift right",
+        ("Roll", True): "further left than asked, which makes it drift left",
+    }[axis, offset > 0]
+    ilmi = f"ATC_RAT_{param}_ILMI"
+    leaks = (
+        int(log.params.get("H_OPTIONS", 1) or 0) & 1
+    )  # bit 0: the leaky integrator, the only kind before H_OPTIONS
+    limit = log.params.get(ilmi) if leaks else None
+    return make_finding(
+        "calibration",
+        Severity.WARN,
+        f"Constant {axis.lower()} offset in hover ({size:.0f} deg off the target)",
+        f"In {np.count_nonzero(hover) * float(np.median(np.diff(t))):.0f} s of hover the {axis.lower()} angle stood {size:.1f} deg "
+        f"off its target (median of ATT.Des{axis} less {axis}): {lies}. A constant error means the swashplate has to stay tilted to "
+        "hold the hover, because it is not level, the centre of gravity is off the mast, or the level calibration does not match "
+        "the mast"
+        + (
+            f", and the rate integrator, which would take it up, keeps only {ilmi} ({limit:.2g} here) in a hover."
+            if limit is not None
+            else "."
+        ),
+        recommendation="Level the swashplate with the servos at their centre (H_SV_MAN), check the centre of gravity under the mast, and "
+        "calibrate the accelerometers and level with the mast upright. Then set the hover trim (ATC_HOVR_ROL_TRM, AHRS_TRIM_Y)"
+        + (
+            f", and raise {ilmi} towards {ILMI_LARGEST:.2g} if the error remains."
+            if limit is not None and limit < ILMI_LARGEST
+            else "."
+        ),
+        message_types=[
+            "ATT",
+            "PARM",
+        ],  # undated, like other faults of the installation: it holds in every hover
+        samples={"offset_deg": round(offset, 1)} | ({"ilmi": round(limit, 3)} if limit is not None else {}),
+    )
 
 
 def _surface_reversed_finding(log: FlightLog, axis: str) -> Finding | None:

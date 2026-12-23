@@ -26,6 +26,7 @@ import re
 import numpy as np
 
 from ..ardupilot_meta import (
+    ARM_DISARM_AUX,
     ARM_METHOD_AUXSWITCH,
     AUX_SWITCH_PWM_HIGH,
     AUX_SWITCH_PWM_LOW,
@@ -87,6 +88,13 @@ PLANE_RTL_MODES = {11, 21}  # RTL, QRTL
 RALLY_FRAME_ABOVE_HOME = 1
 M_PER_DEG = 111319.5
 STICK_ARM_TITLE = "Arm/disarm switch on a stick channel"
+# The flight-mode channel must carry no RCn_OPTION: AP_Arming::rc_arm_checks refuses it ("Mode channel and RC%d_OPTION
+# conflict", from Copter 4.1). RC_Channel::read_6pos_switch (the mode) and read_aux (the option) debounce on one shared
+# switch_state, so each sees the other's position as a change and neither may ever settle (RC_Channel.cpp, Copter-4.5.7).
+MODE_CHANNEL_PARAMS = ("FLTMODE_CH", "MODE_CH")  # Copter and Plane; Rover
+# RC_Channel::read_6pos_switch: the upper ends of the first five of the six mode positions.
+MODE_SWITCH_PWM = (1231.0, 1361.0, 1491.0, 1621.0, 1750.0)
+MODE_CHANNEL_TITLE = "Flight mode channel shared with another switch function"
 RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
 
 
@@ -150,7 +158,7 @@ class ConfigSafetyCheck(Check):
     requires: set[str] = set()  # reads params; always runs, guards each param inside run()
     description = (
         "Risky safety configuration in parameters (ARMING_CHECK or ARMING_SKIPCHK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
-        "switch on a stick channel or one that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low)."
+        "switch on a stick channel, a switch function on the flight mode channel, an arm/disarm switch that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low)."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -159,6 +167,7 @@ class ConfigSafetyCheck(Check):
         findings.extend(self._batt_monitor(log))
         findings.extend(self._fs_thr_enable(log))
         findings.extend(self._stick_arm_switch(log))
+        findings.extend(self._shared_mode_channel(log))
         findings.extend(self._disarm_as_rc_returned(log))
         findings.extend(self._reversed_flap_input(log))
         findings.extend(self._low_return(log))
@@ -366,6 +375,49 @@ class ConfigSafetyCheck(Check):
                 ),
                 message_types=["PARM"],
                 samples={"channel": ch},
+            )
+        ]
+
+    def _shared_mode_channel(self, log: FlightLog) -> list[Finding]:
+        """The channel that selects the flight mode also carries an RCn_OPTION function."""
+        name = log.param_name(*MODE_CHANNEL_PARAMS)
+        ch = int(log.params.get(name, 0) or 0)
+        option = int(log.params.get(f"RC{ch}_OPTION", 0) or 0)
+        if ch <= 0 or option == 0:
+            return []
+        label = {k: f for k, (f, _) in DISARMING_AUX.items()} | ARM_DISARM_AUX
+        func = f"{option} ({label[option]})" if option in label else f"{option}"
+        twins = [
+            f"RC{c}_OPTION"
+            for c in range(1, 17)
+            if c != ch and int(log.params.get(f"RC{c}_OPTION", 0) or 0) == option
+        ]
+        t, pwm = log.series("RCIN", f"C{ch}")
+        armed = log.armed_mask(t)
+        position = np.digitize(pwm if armed is None else pwm[armed], MODE_SWITCH_PWM)
+        moves = int(np.count_nonzero(np.diff(position)))
+        changes = len({r.get("ModeNum", r.get("Mode")) for r in log.get("MODE")})
+        stuck = moves > 0 and changes == 1
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"{MODE_CHANNEL_TITLE} (RC{ch}_OPTION {func})",
+                f"{name} is {ch}, so RC{ch} selects the flight mode, and RC{ch}_OPTION {func} gives the same channel a second "
+                "job. The firmware reads both from one switch state, so each function can swallow the other's switch "
+                "movements: the flight mode may not change, and a movement meant for the mode can work the other function"
+                + (", here arming or disarming the vehicle" if option in label else "")
+                + "."
+                + (
+                    f" In this log RC{ch} moved to another mode position {moves} time(s) while armed and the flight mode never changed."
+                    if stuck
+                    else ""
+                )
+                + (f" The same function is also set on {', '.join(twins)}." if twins else ""),
+                recommendation=f"Set RC{ch}_OPTION to 0, or move {name} to a channel of its own, and give every function one "
+                "switch. Keep the arming checks on: from 4.1 the firmware refuses to arm with this conflict.",
+                message_types=["PARM"] + (["RCIN", "MODE"] if stuck else []),
+                samples={"channel": ch, "option": option, "mode_switch_moves": moves},
             )
         ]
 

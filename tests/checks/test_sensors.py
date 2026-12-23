@@ -261,3 +261,34 @@ def test_an_airspeed_sensor_the_firmware_keeps_disabling():
     assert (f.evidence.time_start_s, f.evidence.time_end_s) == (20.0, 50.0)
     assert not found((20.0, True), (40.0, False))  # once: 121573_0, in its crash
     assert not found((2.0, True), (5.0, True), (20.0, True))  # the others on the ground
+
+
+def test_an_accelerometer_that_does_not_average_one_g_in_flight():
+    def found(second=-7.2, first=-9.8, height=5.0, seconds=60, roll=0.0, kind="copter", **params):
+        n = seconds * 10
+        imus = [
+            {"TimeUS": i * 100_000, "I": k, "AccX": 0.0, "AccY": 0.0, "AccZ": -9.8 if i < 100 else z}
+            for i in range(n)
+            for k, z in ((0, first), (1, second))
+        ]
+        log = make_flight_log(
+            {
+                "IMU": imus,
+                "ATT": build_series(0.0, 10.0, Roll=[roll] * n, Pitch=[0.0] * n),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 110 + [height] * (n - 110)),
+                "EV": [{"TimeUS": 10_000_000, "Id": 10}],
+            },
+            params=params,
+            vehicle_kind=kind,
+        )
+        return [f for f in SensorsCheck().run(log) if f.title.startswith("Accelerometer of IMU")]
+
+    (f,) = found()  # forum log 113381_0; 54194_0 has it on its only IMU
+    assert f.severity == Severity.WARN and f.title == "Accelerometer of IMU 2 reads 2.6 m/s^2 off in flight"
+    assert "landing it read 9.8" in f.explanation and "IMU 1 9.8" in f.explanation
+    assert found(kind="heli") and not found(kind="plane")
+    assert not found(second=-9.0)  # the EKF can learn that
+    assert not found(EK3_ACC_BIAS_LIM=2.8)
+    assert not found(height=0.3)  # it stands on the ground
+    assert not found(seconds=25)  # too short to judge
+    assert not found(roll=40.0)

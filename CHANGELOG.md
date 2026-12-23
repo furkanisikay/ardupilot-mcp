@@ -17,6 +17,17 @@ All notable changes to this project are documented here. The format is based on
   (forum logs 69913, 113718).
 - Helicopter builds of Copter 3.6 ("ArduHeli V3.6.7") and vendor builds of Copter under another name are known as what they are; before,
   no copter or helicopter check ran on them. `integrity` no longer calls a craft that shakes at the end of the log under control.
+- `sensors` (Copter, heli): **an accelerometer that does not average 1 g along the vertical in flight**, further off than the bias the EKF can
+  learn (EK3_ACC_BIAS_LIM, 1 m/s^2): vibration or a failing sensor behind a height that runs away (forum logs 54194, 17916, 94668).
+- `config`: **a flight mode channel that also carries a switch function** (FLTMODE_CH or MODE_CH and RCn_OPTION on one channel): each can
+  swallow the other's switch movements, and firmware from 4.1 refuses to arm with it. The finding counts the mode positions the switch
+  went through when the mode never changed (forum log 134888).
+- `rcin` (Copter): **a leap off the ground after a switch to Stabilize or Acro with the throttle stick up**, in the moment after an automatic
+  landing before the firmware has declared it complete (forum log 144835).
+- `param_audit` (Copter): **attitude lost again and again with a motor at MOT_SPIN_MIN**, also when that parameter is at its default: at a
+  low throttle the mixer has no room below (forum logs 141307, 130062).
+- `calibration` (heli): **a hover that stands 4 degrees or more off its target in roll or pitch**: a swashplate out of level, the centre of
+  gravity or the level calibration, with what ATC_RAT_xxx_ILMI keeps of the integrator (forum log 100626).
 - `attitude` (heli): **roll and pitch that follow their targets 0.15 s or more late** are a warning, with the gains and the order in which
   ArduPilot's helicopter guide tunes them (forum logs 138486, 135104). Helicopter findings link to that guide, not to the multirotor pages.
 - `attitude` (Copter): **a rate output that oscillates on a light copter is found**: the jump also counts from 30% of the hover throttle on,

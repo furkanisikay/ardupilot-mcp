@@ -710,3 +710,32 @@ def test_a_plane_whose_sticks_rest_well_off_their_trims():
     assert not found(1537.0)  # 100406_0: outside the deadzone, but worth 2 % of the input
     assert not found(1537.0, {"RC1_DZ": 5.0})
     assert not found(1700.0)  # a held stick
+
+
+def test_a_helicopter_that_hovers_off_its_target_angle():
+    def found(offset=-5.0, sway=0.0, speed=0.5, height=5.0, seconds=60, kind="heli", axis="Pitch", **params):
+        n = seconds * 10
+        angles = {k: [0.0] * n for k in ("DesRoll", "Roll", "DesPitch", "Pitch")}
+        angles[axis] = [-offset + (sway if i // 10 % 2 else -sway) for i in range(n)]
+        log = make_flight_log(
+            {
+                "ATT": build_series(0.0, 10.0, **angles),
+                "GPS": build_series(0.0, 5.0, Spd=[speed] * (n // 2), Status=[3] * (n // 2)),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [height] * (n - 10)),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            params={"ATC_RAT_PIT_ILMI": 0.05} | params,
+            vehicle_kind=kind,
+        )
+        return [f for f in CalibrationCheck().run(log) if f.title.startswith("Constant ")]
+
+    (f,) = found()  # forum log 100626_0: the swashplate was out of level
+    assert f.severity == Severity.WARN and f.title == "Constant pitch offset in hover (5 deg off the target)"
+    assert "nose higher" in f.explanation and "ATC_RAT_PIT_ILMI (0.05 here)" in f.explanation
+    assert "further left" in found(offset=6.0, axis="Roll")[0].explanation
+    assert "ATC_RAT_PIT_ILMI" not in found(H_OPTIONS=0.0)[0].explanation  # that integrator does not leak
+    assert not found(offset=-3.0)
+    assert not found(sway=9.0)  # it swings about the target
+    assert not found(speed=8.0)  # forward flight
+    assert not found(height=0.2) and not found(seconds=15)
+    assert not found(kind="copter")
