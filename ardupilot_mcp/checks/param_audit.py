@@ -16,6 +16,8 @@ means "disabled" (not a contradiction), so those are not flagged.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
@@ -91,6 +93,9 @@ NOTCH_MODE_ESC = 3
 # be half the frequency" then but start at a quarter, "else oscillation and a poorer tune will result" (ArduPilot wiki,
 # Throttle Based and ESC Telemetry Based Harmonic Notch Setup). Only half of FREQ and more is reported.
 NOTCH_OPT_PER_MOTOR = 1 << 1
+# In throttle mode the option does nothing before 4.6 (AP_Vehicle::update_throttle_notch; its release notes: "Harmonic notch
+# supports per-motor throttle-based harmonic notch").
+NOTCH_THROTTLE_PER_MOTOR = (4, 6)
 # Design choice: a throttle notch's REF at this many times MOT_THST_HOVER or more does not follow the
 # motors through ordinary flight. On the real copter logs with a throttle notch REF is 0.7-1.4 times
 # the hover throttle, except forum 139585_0 (1.0 against 0.31), whose helper named the reference.
@@ -273,12 +278,16 @@ def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
 def _wide_motor_notches(log: FlightLog) -> list[Finding]:
     """A harmonic notch on every motor with the bandwidth meant for a single one."""
     p = log.params
-    _, rpm = log.series("ESC", "RPM")
+    escs = sum(bool(np.any(log.series("ESC", "RPM", i)[1] > 0)) for i in log.instances("ESC"))
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    throttle_per_motor = m is not None and (int(m[1]), int(m[2])) >= NOTCH_THROTTLE_PER_MOTOR
     out: list[Finding] = []
     for pre in ("INS_HNTCH_", "INS_HNTC2_"):
         freq, width, mode = _p(p, pre + "FREQ"), _p(p, pre + "BW"), _p(p, pre + "MODE")
         per_motor = int(_p(p, pre + "OPTS") or 0) & NOTCH_OPT_PER_MOTOR
-        follows = mode == NOTCH_MODE_THROTTLE or (mode == NOTCH_MODE_ESC and np.any(rpm > 0))
+        follows = (mode == NOTCH_MODE_THROTTLE and throttle_per_motor) or (
+            mode == NOTCH_MODE_ESC and escs > 1
+        )
         if (
             not _p(p, pre + "ENABLE")
             or not _p(p, pre + "REF")

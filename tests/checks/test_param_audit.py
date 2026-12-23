@@ -788,19 +788,26 @@ def test_a_notch_on_every_motor_needs_a_narrow_bandwidth():
     notch = {
         "INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 3, "INS_HNTCH_REF": 1, "INS_HNTCH_OPTS": 2, "INS_HNTCH_FREQ": 60, "INS_HNTCH_BW": 30,
     }  # fmt: skip
-    esc = {"ESC": build_series(0.0, 1.0, RPM=[6000.0, 6100.0])}
+    esc = {"ESC": build_series(0.0, 1.0, RPM=[6000.0, 6100.0], Instance=[0, 1])}
+    one_esc = {"ESC": build_series(0.0, 1.0, RPM=[6000.0, 6100.0], Instance=[0, 0])}
 
-    def run(kind="copter", msgs=esc, **changed):
+    def run(kind="copter", msgs=esc, firmware="ArduCopter V4.6.0", **changed):
         log = make_flight_log(msgs, params={**notch, **changed}, vehicle_kind=kind)
+        log.meta.firmware_version = firmware
         return [f for f in ParamAuditCheck().run(log) if "every motor" in f.title]
 
     (f,) = run()
     assert f.severity == Severity.INFO and "(15)" in f.recommendation
     assert run(INS_HNTCH_FREQ=45, INS_HNTCH_BW=22)  # half, entered as a whole number
-    assert run(msgs={}, INS_HNTCH_MODE=1, INS_HNTCH_REF=0.2)
+    throttle = {"INS_HNTCH_MODE": 1, "INS_HNTCH_REF": 0.2}
+    assert run(msgs={}, **throttle)
+    assert (
+        run(msgs={}, firmware="ArduCopter V4.5.7", **throttle) == []
+    )  # one notch there, whatever the option says
+    assert run(msgs={}, firmware=None, **throttle) == []
     assert run(INS_HNTCH_BW=20) == []
     assert run(INS_HNTCH_OPTS=4) == []  # one notch
-    assert run(msgs={}) == []  # no motor speeds, so no notch per motor
+    assert run(msgs={}) == run(msgs=one_esc) == []  # a notch per motor needs the speed of each
     assert run(INS_HNTCH_REF=0) == []  # static
     assert run("heli") == []
 

@@ -95,7 +95,7 @@ MODE_CHANNEL_PARAMS = ("FLTMODE_CH", "MODE_CH")  # Copter and Plane; Rover
 # RC_Channel::read_6pos_switch: the upper ends of the first five of the six mode positions.
 MODE_SWITCH_PWM = (1231.0, 1361.0, 1491.0, 1621.0, 1750.0)
 MODE_CHANNEL_TITLE = "Flight mode channel shared with another switch function"
-# Settings the firmware's own arming checks refuse, so a log that has them was armed with those checks off or forced:
+# Settings the firmware's own arming checks refuse:
 # AP_Arming::rc_arm_checks ("Duplicate Aux Switch Options"), AP_Arming_Copter::parameter_checks ("Check FS_THR_VALUE") and
 # AP_Arming_Plane::quadplane_checks ("Q_ASSIST_SPEED is not set", tailsitters excepted), read in Copter-4.6.3.
 RC_CHANNELS = 16  # NUM_RC_CHANNELS
@@ -454,8 +454,7 @@ class ConfigSafetyCheck(Check):
                     Severity.INFO,
                     f"One switch function on {len(on)} channels ({names} {func})",
                     f"{names} are all {func}. The firmware acts on whichever of the channels moved last, so one switch can undo "
-                    "what the other was set to. It refuses to arm like this (Duplicate Aux Switch Options), so its parameter "
-                    "check was off or the arming was forced.",
+                    "what the other was set to. Its arming checks refuse this (Duplicate Aux Switch Options).",
                     recommendation="Keep the function on one switch and set the other RCn_OPTION to 0.",
                     message_types=["PARM"],
                     samples={"option": option, **{f"channel_{i + 1}": c for i, c in enumerate(on)}},
