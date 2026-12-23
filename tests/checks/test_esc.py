@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ardupilot_mcp.checks.esc import EscCheck
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -236,14 +238,16 @@ def test_the_telemetry_of_all_escs_stopping_before_the_tumble_makes_the_power_lo
 
     f = run(142, 142, 142, 142)
     assert f.severity == Severity.CRITICAL and "tumbled_at_s" not in f.evidence.samples
-    assert f.evidence.time_start_s == 14.1 and "all 4 ESCs" in f.explanation
+    assert f.evidence.time_start_s == pytest.approx(14.2) and "all 4 ESCs" in f.explanation
     assert run(148, 148, 148, 148).severity == Severity.WARN  # it stopped with the tumble
     assert run(N, N, N, N).severity == Severity.WARN  # it never stopped
     assert run(142, N, N, N).severity == Severity.WARN  # one ESC only
     assert run(142).severity == Severity.WARN  # a single ESC reports
 
 
-def _glide_log(*, sink=2.5, throttle=80.0, des_pitch=10.0, roll=10.0, climbed=60.0, curr=None, regain=False):
+def _glide_log(
+    *, dive=0.0, sink=2.5, throttle=80.0, des_pitch=10.0, roll=10.0, climbed=60.0, curr=None, regain=False
+):
     """20 s of climb, 40 s of cruise, then 20 s with the throttle at ``throttle`` in which the plane sinks (121573_0)."""
     n, on = 1000 if regain else 800, 600
     after = [climbed - sink * k / 10 for k in range(200)]
@@ -251,7 +255,7 @@ def _glide_log(*, sink=2.5, throttle=80.0, des_pitch=10.0, roll=10.0, climbed=60
     alt = [climbed * k / 200 for k in range(200)] + [climbed] * (on - 200)
     msgs = {
         "MODE": [{"TimeUS": 0, "ModeNum": 10}],
-        "CTUN": build_series(0.0, 10.0, ThO=[80.0] * 200 + [50.0] * 400 + [throttle] * (n - on), As=[15.0] * n),
+        "CTUN": build_series(0.0, 10.0, ThO=[80.0] * 200 + [50.0] * 400 + [throttle] * (n - on), As=[15.0] * on + [15.0 + dive] * (n - on)),
         "BARO": build_series(0.0, 10.0, Alt=alt + after),
         "GPS": build_series(0.0, 10.0, Spd=[14.0] * n),
         "ATT": build_series(0.0, 10.0, Roll=[roll] * n, DesRoll=[roll] * n, Pitch=[0.0] * n, DesPitch=[des_pitch] * n)
@@ -276,6 +280,7 @@ def test_a_plane_that_glides_down_with_the_throttle_open_lost_its_motor():
     assert not EscCheck().run(_glide_log(climbed=5.0))  # it had never climbed on that throttle
     assert not EscCheck().run(_glide_log(regain=True))  # it climbed again: a gust or a hard turn (145690_12)
     assert not EscCheck().run(_glide_log(des_pitch=None))  # the demand is not logged
+    assert not EscCheck().run(_glide_log(dive=8.0))  # out of a dive, with drag to pay for its speed
     assert not EscCheck().run(_glide_log(curr=40.0))  # the motor still drew its current
 
 

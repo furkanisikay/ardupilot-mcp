@@ -119,8 +119,16 @@ CALM_FROM_S, CALM_TO_S, CALM_AFTER_S = 4.0, 1.2, 0.5
 # without ever having turned back at UNANSWERED_BACK_DPS, that corner gave no thrust.
 UNANSWERED_S, UNANSWERED_LEAD, UNANSWERED_FULL = 0.5, 0.3, 0.8
 UNANSWERED_TILT_DEG, UNANSWERED_BACK_DPS = 10.0, 50.0
+UNANSWERED_ASKED_DEG = (
+    30.0  # design choice: the lean asked for toward that motor in the CORNER_FLYING_S before
+)
 # The rates of the first UNANSWERED_LAG_S belong to what came before the correction.
 UNANSWERED_LAG_S = 0.1
+# What clears the motor of a falling corner (not_that_motor). Design choices: a craft that came down by LANDING_DROP_M
+# in LANDING_S (Copter's LAND_SPEED makes 2.5 m of it) to under CORNER_HEIGHT_M is landing: 42527_0, 134912_0 and
+# 138968_0 lost a motor that low, in a hover. One within LEVEL_ERR_DEG of its demand from LEVEL_FROM_S to LEVEL_TO_S later has recovered.
+CORNER_HEIGHT_M, LANDING_S, LANDING_DROP_M = 1.0, 5.0, 1.5
+LEVEL_FROM_S, LEVEL_TO_S, LEVEL_ERR_DEG = 5.0, 10.0, 15.0
 # QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
 # quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
 HOVER_SPEED_SHARE = 0.5
@@ -200,8 +208,14 @@ def motor_prefix(log: FlightLog) -> str:
     return "Q_M_" if log.meta.vehicle_kind == "plane" else "MOT_"
 
 
-def pwm_range(log: FlightLog) -> tuple[float, float]:
-    """PWM the motors output at actuator 0 and 1.
+def same_side_txt(geo: tuple[tuple[float, float], ...], motor: int) -> str:
+    """The 1-based motors at the position of 0-based ``motor``: "3", or "1/6" on a coaxial frame, whose outputs cannot
+    tell which of the two gave no thrust."""
+    return "/".join(str(j + 1) for j in same_side(geo, motor))
+
+
+def pwm_range(log: FlightLog, channel: str | None = None) -> tuple[float, float]:
+    """PWM the motors output at actuator 0 and 1. ``channel``: the output asked about, motor 1's by default.
 
     Copter 4.6 refuses to arm unless 1 <= MOT_PWM_MIN < MOT_PWM_MAX ("Check MOT_PWM_MIN and
     MOT_PWM_MAX"), so an armed flight with 0 here comes from older firmware, where 0 meant
@@ -210,7 +224,8 @@ def pwm_range(log: FlightLog) -> tuple[float, float]:
     mot = motor_prefix(log)
     if int(log.params.get(mot + "PWM_TYPE", 0) or 0) in PWM_TYPES_SERVO_RANGE:
         # The firmware forces MOT_PWM_MIN/MAX to 1000/2000 and maps those onto each output's own SERVOn_MIN/MAX.
-        n = motor_channel(log, 1)[1:]
+        # shortcut: type 9 is taken as linear, right for a SERVOn_TRIM in the middle; read the trim if a log needs it.
+        n = (channel or motor_channel(log, 1))[1:]
         smin, smax = (
             float(log.params.get(f"SERVO{n}_{k}", v))
             for k, v in (("MIN", SERVO_MIN_DEFAULT), ("MAX", SERVO_MAX_DEFAULT))
@@ -225,6 +240,17 @@ def pwm_range(log: FlightLog) -> tuple[float, float]:
     if rmin is not None and rmax is not None and 1 <= float(rmin) < float(rmax):
         return float(rmin), float(rmax)
     return PWM_MIN_DEFAULT, PWM_MAX_DEFAULT
+
+
+def on_motor_range(log: FlightLog, channel: str, pwm: np.ndarray) -> np.ndarray:
+    """``pwm`` of a motor output as it would read on motor 1's range (pwm_range), so that motors compare.
+
+    They differ only with MOT_PWM_TYPE 8 and 9, where each output has its own SERVOn_MIN/MAX.
+    """
+    (low, high), (own_low, own_high) = pwm_range(log), pwm_range(log, channel)
+    if (own_low, own_high) == (low, high):
+        return pwm
+    return low + (pwm - own_low) * (high - low) / (own_high - own_low)
 
 
 def undriven_spans(log: FlightLog) -> list[tuple[float, float]]:
@@ -251,6 +277,7 @@ def slowing_descent(log: FlightLog, ts: float) -> tuple[float, float, float, boo
         last = pwm[(t >= ts - 1.0) & (t <= ts)]
         if not last.size:
             return None
+        last = on_motor_range(log, motor_channel(log, motor), last)
         out.append(float(np.mean(last - pmin)) / (pmax - pmin))
     balance = max(out) / max(float(np.mean(out)), 1e-6)
     if was - now < SLOWING_MS or balance > BALANCED or _one_motor_stands(log, ts):
@@ -289,7 +316,40 @@ def motor_channel(log: FlightLog, motor: int) -> str:
     return configured_channel(log, motor) or f"C{motor}"
 
 
-def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, float], int] | None:
+def not_that_motor(log: FlightLog, start: float, channel: str) -> bool:
+    """Whether what came at and after ``start`` clears the motor on ``channel`` that a falling corner points at.
+
+    The craft was touching down then (a leg that catches tips it the same way), or it flew on level afterwards without
+    driving that motor to its maximum, as only a craft with all its motors does.
+    """
+    from .attitude import height_over_takeoff
+
+    # Barometers read in decimetres, so half a second on either end of the descent.
+    height = height_over_takeoff(log, np.r_[start - LANDING_S, start] + np.linspace(-0.5, 0.0, 6)[:, None])
+    if height is not None:
+        above, now = (float(np.median(h)) for h in height.T)
+        if abs(now) < CORNER_HEIGHT_M and above - now >= LANDING_DROP_M:
+            return True
+    t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    a, b = start + LEVEL_FROM_S, start + LEVEL_TO_S
+    later = (t >= a) & (t <= b)
+    flying = log.flying_mask(t)
+    if not later.any() or t[-1] < b or flying is None or not flying[later].all():
+        return False
+    if height is not None and np.abs(height_over_takeoff(log, t[later])).min() < CORNER_HEIGHT_M:
+        return False
+    to, pwm = log.series("RCOU", channel)
+    pwm = pwm[(to >= a) & (to <= b)]
+    low, high = pwm_range(log, channel)
+    spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
+    return (
+        pwm.size > 0
+        and float(np.hypot(wrap_180(r - dr), p - dp)[later].max()) < LEVEL_ERR_DEG
+        and float(np.median(pwm)) < low + (spin_max - SATURATED_MARGIN) * (high - low)
+    )
+
+
+def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, float], str] | None:
     """A craft hovering calmly that falls straight at one motor while that motor is driven to full output.
 
     ``lost_at``: when the attitude was lost; an earlier lean that the craft recovered from is another event.
@@ -325,7 +385,7 @@ def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, floa
         return None
     pmin, pmax = pwm_range(log)
     tc, pwm = log.series("RCOU", ch)
-    act = (pwm - pmin) / (pmax - pmin)
+    act = (on_motor_range(log, ch, pwm) - pmin) / (pmax - pmin)
     near = (tc > t0 - 0.6) & (tc < t0 + 0.4)
     usual = act[(tc > t0 - CALM_FROM_S) & (tc < t0 - CALM_TO_S)]
     tr, (rr, ro, pr, po) = log.series_many("RATE", ["R", "ROut", "P", "POut"])
@@ -348,9 +408,12 @@ def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, floa
     if turn.size and (turn < CORNER_SLOWED * np.maximum.accumulate(turn)).any():
         return None  # the correction worked: something else had turned the craft
     start = float(tc[near][np.argmax(act[near] >= was + CALM_RISE / 2)])
+    if not_that_motor(log, start, ch):
+        return None
+    name = same_side_txt(geo, motor)
     text = (
-        f" It began at motor {motor + 1}'s corner: out of a calm hover (tilt error under {CALM_ERR_DEG:.0f} deg) the craft "
-        f"fell toward motor {motor + 1} from {start:.1f} s, passing {CALM_TILT_DEG:.0f} deg at {t0:.1f} s, while motor "
+        f" It began at motor {name}'s corner: out of a calm hover (tilt error under {CALM_ERR_DEG:.0f} deg) the craft "
+        f"fell toward motor {name} from {start:.1f} s, passing {CALM_TILT_DEG:.0f} deg at {t0:.1f} s, while motor "
         f"{motor + 1} ({ch}) went from {was * 100:.0f}% to {full * 100:.0f}% output and the rate controller asked for "
         f"{min(push, 1.0) * 100:.0f}% of full correction the other way (RCOU, RATE). A corner that falls while its motor is "
         "driven that hard was not producing its thrust: a failed motor, ESC, signal or propeller."
@@ -363,10 +426,10 @@ def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, floa
         "output_before": round(was, 2),
         "output_peak": round(full, 2),
     }
-    return text, samples, motor + 1
+    return text, samples, name
 
 
-def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, float], int] | None:
+def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, float], str] | None:
     """The first motor driven to its maximum, far above its opposite, without turning the craft back.
 
     ``lost_at``: when the attitude was lost; the correction starts within CORNER_LOOKBACK_S before it.
@@ -379,13 +442,14 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
     chans = [motor_channel(log, k + 1) for k in range(len(geo))]
     if not set(chans) <= set(log.fields("RCOU")):
         return None
-    t, pwm = log.series_many("RCOU", chans)
+    t, outputs = log.series_many("RCOU", chans)
     near = (t >= lost_at - CORNER_LOOKBACK_S) & (t <= lost_at + CORNER_AFTER_S + UNANSWERED_S)
     t = t[near]
     if t.size < 3:
         return None
     pmin, pmax = pwm_range(log)
-    out = (np.asarray(pwm)[:, near] - pmin) / (pmax - pmin)
+    pwm = np.vstack([on_motor_range(log, c, v[near]) for c, v in zip(chans, outputs, strict=True)])
+    out = (pwm - pmin) / (pmax - pmin)
     spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
     ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
     err = np.vstack([wrap_180(r - dr), p - dp])
@@ -402,6 +466,7 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
         # A motor's factors point where its thrust turns the craft, so it falls the other way.
         side = -np.array(geo[k], dtype=float) / float(np.hypot(*geo[k]))
         tilt, turn = side @ err, side @ np.asarray(rates)
+        asked = side @ np.vstack([dr, dp])
         high, low = out[group].max(axis=0), out[opp].mean(axis=0)
         full = high >= spin_max - SATURATED_MARGIN
         for a in t[full & ~np.r_[False, full[:-1]]]:
@@ -420,6 +485,8 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
                 or ta[0] > a - CORNER_FLYING_S
                 or not flying[flown].all()
                 or size[before].max() >= CRASH_CHECK_ANGLE_DEVIATION_DEG
+                # A stick thrown over to that side turned it there, and a heavy craft swings past the new angle.
+                or np.interp(a, ta, asked) - asked[flown].min() >= UNANSWERED_ASKED_DEG
             ):
                 continue
             lead = float((high - low)[held].mean())
@@ -428,6 +495,7 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
                 lead >= UNANSWERED_LEAD
                 and now >= max(UNANSWERED_TILT_DEG, was)
                 and turn[during].min() >= -UNANSWERED_BACK_DPS
+                and not not_that_motor(log, float(a), chans[k])
             ):
                 found.append((float(a), k, lead, was, now, float(low[held].mean())))
                 break
@@ -435,12 +503,13 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
         return None
     a, k, lead, was, now, low_mean = min(found)
     opp_txt = "/".join(str(j + 1) for j in opposite_side(geo, k))
+    name = same_side_txt(geo, k)
     text = (
-        f" It began at motor {k + 1}'s corner: from {a:.1f} s motor {k + 1} ({chans[k]}) ran at its maximum output and motor "
+        f" It began at motor {name}'s corner: from {a:.1f} s motor {name} ({chans[k]}) ran at its maximum output and motor "
         f"{opp_txt} at {low_mean * 100:.0f}%, a correction that turns a healthy craft back at once, yet in the next "
-        f"{UNANSWERED_S:.1f} s the tilt error toward motor {k + 1} went from {max(was, 0.0):.0f} to {now:.0f} deg (RCOU, ATT, "
+        f"{UNANSWERED_S:.1f} s the tilt error toward motor {name} went from {max(was, 0.0):.0f} to {now:.0f} deg (RCOU, ATT, "
         "RATE). That corner was not producing its thrust: a failed motor, ESC, signal or propeller. Something that "
-        "holds the craft at that corner, such as a branch or a line, would look the same."
+        "holds the craft at that corner, such as a branch, a line or the ground, would look the same."
     )
     samples = {
         "corner_motor": float(k + 1),
@@ -450,7 +519,7 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
         "tilt_before_deg": round(was, 1),
         "tilt_after_deg": round(now, 1),
     }
-    return text, samples, k + 1
+    return text, samples, name
 
 
 @register_check
@@ -497,7 +566,7 @@ class ThrustLossCheck(Check):
             pinned = [
                 e["run_start"]
                 for e in (self._signature_episodes(log, firmware_gate=False) if t0 is not None else [])
-                if e["motor"] in firmware["motors"]
+                if set(e["group"]) & set(firmware["motors"])
                 and len(firmware["motors"]) == 1
                 and e["start"] <= t0 <= e["end"] + DETECTION_SLACK_S
             ]
@@ -512,6 +581,7 @@ class ThrustLossCheck(Check):
             if e["peak_err_deg"] > CRASH_CHECK_ANGLE_DEVIATION_DEG
             and e["controlled_before"]
             and (e["toward"] or e["rebound"])
+            and not not_that_motor(log, e["run_start"], e["channel"])
         ]
         if plane:
             lost = [e for e in lost if _hovering(log, e["run_start"])]
@@ -547,23 +617,27 @@ class ThrustLossCheck(Check):
         cut_first = cut is not None and cut.severity == Severity.CRITICAL  # a WARN came with the tumble
         if cut is not None and cut_first and (cut.evidence.time_start_s or 0.0) <= t0 + LOST_AFTER_S:
             return []
-        text, s, motor = corner
+        text, s, name = corner
         level = np.flatnonzero((t < t0) & (lean_err <= WARN_DEG))
         start = min(s["corner_start_s"], float(t[level[-1]]) if level.size else t0)
         return [
             make_finding(
                 self.id,
                 Severity.CRITICAL,
-                f"Thrust loss on motor {motor}",
+                f"Thrust loss on motor {name}",
                 "The loss of attitude began at one corner." + text.replace(" It began at", " At", 1),
                 recommendation=(
-                    f"Inspect motor {motor}, its ESC (solder joints, signal wire, desync) and propeller before "
+                    f"Inspect motor {name}, its ESC (solder joints, signal wire, desync) and propeller before "
                     "flying again; confirm the motor order matches the frame type."
                 ),
                 time_start_s=start,
                 time_end_s=s["corner_start_s"] + s["corner_held_s"],
                 message_types=["RCOU", "RATE", "ATT"],
-                samples={**s, "motor": motor, "peak_err_deg": round(float(lean_err[lost].max()), 1)},
+                samples={
+                    **s,
+                    "motor": s["corner_motor"],
+                    "peak_err_deg": round(float(lean_err[lost].max()), 1),
+                },
             )
         ]
 
@@ -679,9 +753,9 @@ class ThrustLossCheck(Check):
         if named:
             samples["motor"] = named[0]
         if sig is not None:
-            agree = not named or sig["motor"] in named
+            agree = not named or bool(set(sig["group"]) & set(named))
             explanation += (
-                f" The motor outputs show the same pattern on motor {sig['motor']} ({sig['channel']} at maximum, "
+                f" The motor outputs show the same pattern on motor {sig['name']} ({sig['channel']} at maximum, "
                 f"opposite motor {sig['opposite_txt']} lowest)"
                 + ("." if agree else f", not on the motor the firmware named ({motor_txt.strip()}).")
             )
@@ -754,7 +828,9 @@ class ThrustLossCheck(Check):
         pmin, pmax = pwm_range(log)
         spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
         spin_min = float(log.params.get(motor_prefix(log) + "SPIN_MIN", SPIN_MIN_DEFAULT))
-        act = np.vstack([(cols[c] - pmin) / (pmax - pmin) for c in chans])  # motors x samples
+        act = np.vstack(
+            [(on_motor_range(log, c, cols[c]) - pmin) / (pmax - pmin) for c in chans]
+        )  # motors x samples
 
         ta, aa = log.aligned("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
         dr, r, dp, p = (_hold(ta, aa[k], t) for k in ("DesRoll", "Roll", "DesPitch", "Pitch"))
@@ -823,6 +899,8 @@ class ThrustLossCheck(Check):
                 episodes.append(
                     {
                         "motor": k + 1,
+                        "group": [j + 1 for j in group],
+                        "name": same_side_txt(geo, k),
                         "channel": chans[k],
                         "opposite_txt": "/".join(str(j + 1) for j in opp),
                         "start": iv.start_s,
@@ -914,7 +992,11 @@ class ThrustLossCheck(Check):
         top = pmin + (pmax - pmin) * (
             float(log.params.get("MOT_SPIN_MAX", SPIN_MAX_DEFAULT)) - SATURATED_MARGIN
         )
-        full = [k + 1 for k, c in enumerate(chans) if near.any() and float(np.median(cols[c][near])) >= top]
+        full = [
+            k + 1
+            for k, c in enumerate(chans)
+            if near.any() and float(np.median(on_motor_range(log, c, cols[c][near]))) >= top
+        ]
         return full[0] if len(full) == 1 else None
 
     def _lost_control_finding(self, sig: dict) -> Finding:
@@ -929,9 +1011,9 @@ class ThrustLossCheck(Check):
         return make_finding(
             self.id,
             Severity.CRITICAL,
-            f"Thrust loss on motor {sig['motor']}",
+            f"Thrust loss on motor {sig['name']}",
             (
-                f"From t={sig['run_start']:.1f}s motor {sig['motor']} ({sig['channel']}) was driven to maximum output "
+                f"From t={sig['run_start']:.1f}s motor {sig['name']} ({sig['channel']}) was driven to maximum output "
                 f"while the vehicle was still under control, and held there for {sig['duration']:.1f} s while the other "
                 f"motors had headroom and the opposite motor ({sig['opposite_txt']}) was the lowest. The attitude error "
                 f"then passed {CRASH_CHECK_ANGLE_DEVIATION_DEG:.0f} deg {how} The motor, its ESC or its propeller "
@@ -940,7 +1022,7 @@ class ThrustLossCheck(Check):
                 "silent here."
             ),
             recommendation=(
-                f"Inspect motor {sig['motor']}, its ESC (solder joints, signal wire, desync) and propeller before "
+                f"Inspect motor {sig['name']}, its ESC (solder joints, signal wire, desync) and propeller before "
                 "flying again; confirm the motor order matches the frame type."
             ),
             time_start_s=sig["run_start"],
@@ -957,9 +1039,9 @@ class ThrustLossCheck(Check):
         return make_finding(
             self.id,
             Severity.WARN,
-            f"Thrust-loss pattern on motor {sig['motor']}",
+            f"Thrust-loss pattern on motor {sig['name']}",
             (
-                f"For {sig['duration']:.1f} s from t={sig['start']:.1f}s motor {sig['motor']} ({sig['channel']}) was at "
+                f"For {sig['duration']:.1f} s from t={sig['start']:.1f}s motor {sig['name']} ({sig['channel']}) was at "
                 f"maximum output while the other motors had headroom and the opposite motor "
                 f"({sig['opposite_txt']}) was the lowest, and the vehicle sank with the throttle at "
                 f"{THRUST_LOSS_CHECK_MINIMUM_THROTTLE:.0%} or more, near level and under control. These are the "
@@ -967,7 +1049,7 @@ class ThrustLossCheck(Check):
                 "disabled by FLIGHT_OPTIONS, or this firmware predates it)."
             ),
             recommendation=(
-                f"Inspect motor {sig['motor']}, its ESC and propeller; confirm the motor order matches the frame "
+                f"Inspect motor {sig['name']}, its ESC and propeller; confirm the motor order matches the frame "
                 "type and the craft is not overweight."
             ),
             time_start_s=sig["start"],

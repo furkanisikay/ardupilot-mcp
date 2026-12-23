@@ -533,6 +533,14 @@ All notable changes to this project are documented here. The format is based on
 - `thrust_loss`, `attitude`: a motor is named from its corner only when the log covers the 3 s of flight before; a log that began just
   before a tip-over skipped that condition.
 
+- `thrust_loss`, `attitude`: **no motor is blamed for a tip-over at touchdown**, nor for a gust after which the craft flew on level, nor
+  for a lean the pilot asked for. On a coaxial frame the finding names both motors of the arm ("motor 1/6").
+- `thrust_loss`, `motors`, `esc`, `rcin`, `health`: with MOT_PWM_TYPE 8 or 9 each motor is judged on its own SERVOn_MIN/MAX.
+- A battery just under its critical voltage no longer explains a failed motor: it must have fallen under 90% of that level.
+- `attitude`: a plane that turns over on the runway after touchdown no longer "rolled over in flight".
+- `esc`: a plane that slows down after a dive no longer glides; a motor that stopped before the telemetry of all ESCs did is not
+  contradicted. `motors`: a tip-over reads each motor's speed from its own output, and a motor that spins without a propeller stays
+  the suspect. A hit that pushes a flying plane forward counts, also when the first IMU has frozen.
 - `firmware`, `events`: a radio failsafe that only disarmed a copter standing on the ground is a warning, not a critical in front of a
   later crash (forum log 120347). A "GPS Glitch or Compass error" message while disarmed no longer counts (forum log 135798).
 - `gps`: a fix or satellite loss after which the vehicle flew on for a minute is a warning (forum logs 129644 and 108252).

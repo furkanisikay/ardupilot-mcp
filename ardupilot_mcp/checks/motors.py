@@ -114,6 +114,7 @@ TIP_OVER_TITLE = "Tipped over at takeoff against the controller"
 # Design choice: the fall points at one motor within half the 45 deg between a quad's arms and its axes, and that motor,
 # driven hardest of all, led its opposite by a quarter of the output range.
 TIP_TOWARD_COS, TIP_TOWARD_LEAD = 0.92, 0.25
+TIP_NO_PROP = 1.2  # design choice
 
 # Fraction of the flight a motor may spend saturated before it is a concern.
 SATURATION_WARN_FRACTION = 0.20
@@ -162,12 +163,16 @@ class MotorsCheck(Check):
             lift = (tip, yaw, _lift_motor_at_maximum_finding(log), _quadplane_hover_finding(log))
             return [f for f in lift if f is not None]
         # Collect aligned (times, values) for every motor channel that is logged and active.
+        from .thrust_loss import on_motor_range
+
         channels, configured = self._motor_channels(log)
         active: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         for ch in channels:
             times, vals = log.series("RCOU", ch)
             if vals.size == 0:
                 continue
+            if configured:
+                vals = on_motor_range(log, ch, vals)
             armed = log.armed_mask(times)
             if armed is not None:
                 times, vals = times[armed], vals[armed]
@@ -370,7 +375,14 @@ def _window_mean(t: np.ndarray, x: np.ndarray, width_s: float) -> np.ndarray:
 
 def _tipped_toward(log: FlightLog, start: float, at: float) -> tuple[int, str, float] | None:
     """(motor, its channel, its output 0-1) when a tip-over turned straight at a motor that was driven hardest."""
-    from .thrust_loss import frame_geometry, motor_channel, opposite_side, pwm_range, same_side
+    from .thrust_loss import (
+        frame_geometry,
+        motor_channel,
+        on_motor_range,
+        opposite_side,
+        pwm_range,
+        same_side,
+    )
 
     geo = frame_geometry(log)
     if geo is None:
@@ -386,7 +398,8 @@ def _tipped_toward(log: FlightLog, start: float, at: float) -> tuple[int, str, f
         return None
     turn = np.array([roll[turning].mean(), pitch[turning].mean()])
     low, high = pwm_range(log)
-    out = np.array([(float(np.max(p[driven])) - low) / (high - low) for p in pwm])
+    pwm = [on_motor_range(log, c, p[driven]) for c, p in zip(chans, pwm, strict=True)]
+    out = np.array([(float(np.max(p)) - low) / (high - low) for p in pwm])
     # A motor's factors point where its thrust turns the body, so the body falls at it along the opposite.
     arms = np.array(geo, dtype=float)
     cos = -(arms @ turn) / (np.linalg.norm(arms, axis=1) * np.linalg.norm(turn) + 1e-9)
@@ -395,10 +408,15 @@ def _tipped_toward(log: FlightLog, start: float, at: float) -> tuple[int, str, f
         return None
     if any(out[k] - out[j] < TIP_TOWARD_LEAD for j in opposite_side(geo, k)):
         return None
-    speeds = [log.series("ESC", "RPM", i) for i in range(len(geo))]
+    speeds = [
+        log.series("ESC", "RPM", int(c[1:]) - 1) for c in chans
+    ]  # an ESC is logged under its output's number
     now = [float(np.median(r[w])) if (w := (ts >= start) & (ts <= at)).any() else 0.0 for ts, r in speeds]
-    if min(now) > 0 and now[k] >= float(np.median(now)):
-        return None  # that motor turned as fast as the others: something held the craft down
+    usual = float(np.median(now))
+    # Thrust grows with the output and with the square of the speed; faster than that, it turns without its propeller.
+    loaded = usual * float(np.sqrt(out[k] / max(float(np.median(out)), 1e-3))) * TIP_NO_PROP
+    if min(now) > 0 and usual <= now[k] <= loaded:
+        return None  # that motor turned its propeller as fast as the others: something held the craft down
     return k + 1, chans[k], float(out[k])
 
 
@@ -794,7 +812,7 @@ def _quadplane_hover_finding(log: FlightLog) -> Finding | None:
 
 def _esc_range_finding(log: FlightLog, channels: list[str]) -> Finding | None:
     """Copter: the motors stood still until far into their output range, so the ESCs never learned it."""
-    from .thrust_loss import pwm_range
+    from .thrust_loss import on_motor_range, pwm_range
 
     if log.meta.vehicle_kind != "copter" or log.params.get("MOT_PWM_TYPE", 0) not in ESC_ANALOG_TYPES:
         return None
@@ -806,6 +824,7 @@ def _esc_range_finding(log: FlightLog, channels: list[str]) -> Finding | None:
     if t.size < 10 or to.size < 10:
         return None
     low, high = pwm_range(log)
+    pwm = [on_motor_range(log, c, p) for c, p in zip(channels, pwm, strict=True)]
     lowest = (np.min(pwm, axis=0) - low) / (high - low)
     out = np.interp(t, to, lowest)
     shake = np.max(vibe, axis=0)

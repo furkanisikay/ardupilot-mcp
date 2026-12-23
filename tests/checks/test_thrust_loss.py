@@ -526,6 +526,7 @@ def _unanswered(
         "EV": [{"TimeUS": 0, "Id": 10}],
         "CTUN": build_series(0.0, 10.0, ThO=[0.4] * n),
     }  # fmt: skip
+    msgs |= {m: changes.pop(m) for m in ("BARO", "ATT") if m in changes}
     msgs = {m: rows for m, rows in msgs.items() if m not in drop}
     params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0} | changes
     return make_flight_log(msgs, params=params, vehicle_kind="copter")
@@ -564,3 +565,51 @@ def test_pwm_range_type_outputs_reach_the_servo_limits():
     log = _unanswered(MOT_PWM_TYPE=8.0, SERVO5_FUNCTION=33.0, SERVO5_MIN=1050.0, SERVO5_MAX=1950.0)
     assert pwm_range(log) == (1050.0, 1950.0)
     assert pwm_range(_unanswered(MOT_PWM_TYPE=9.0)) == (1100.0, 1900.0)
+    # Each output has its own range: 1700 us is full output for motor 2 here, and far from it with motor 1's range.
+    own = {
+        "MOT_PWM_TYPE": 8.0,
+        "SERVO1_MIN": 1000.0,
+        "SERVO1_MAX": 2000.0,
+        "SERVO2_MIN": 1100.0,
+        "SERVO2_MAX": 1700.0,
+    }
+    (f,) = ThrustLossCheck().run(_unanswered(outputs=outputs | {"C2": 1680.0}, **own))
+    assert f.title == "Thrust loss on motor 2"
+
+
+def test_a_craft_that_touched_down_or_flew_on_level_has_all_its_motors():
+    def names(**kw):
+        return [f.title for f in ThrustLossCheck().run(_unanswered(**kw))]
+
+    # A leg that catches at touchdown tips a healthy copter over; 42527_0 lost a motor that low, in a hover.
+    landing = build_series(
+        0.0, 10.0, Alt=[0.0] * 5 + [6.0] * 25 + [6.0 - 0.12 * k for k in range(50)] + [0.0] * 20
+    )
+    hover = build_series(0.0, 10.0, Alt=[0.0] * 5 + [6.0] * 20 + [0.3] * 75)
+    assert names(BARO=landing) == [] and names(BARO=hover) == ["Thrust loss on motor 2"]
+    # A gust tipped it: it came back and flew on without that motor at its maximum.
+    n, gust = 250, _unanswered()
+
+    def back(rows, **level):
+        return rows + [rows[-1] | {"TimeUS": k * 100_000, "timestamp": k / 10} | level for k in range(100, n)]
+
+    msgs = {"ATT": back(gust.get("ATT"), Roll=0.0, Pitch=0.0), "RATE": gust.get("RATE"), "EV": gust.get("EV")}
+    for full, title in (
+        (1600.0, []),
+        (1950.0, ["Thrust loss on motor 2"]),
+    ):  # a hexacopter flies on with a dead one
+        log = make_flight_log(
+            msgs | {"RCOU": back(gust.get("RCOU"), C2=full)}, params=gust.params, vehicle_kind="copter"
+        )
+        assert [f.title for f in ThrustLossCheck().run(log)] == title
+    # A stick thrown over to that side.
+    thrown = [r | {"DesRoll": 45.0 if r["TimeUS"] < 7_500_000 else 0.0} for r in gust.get("ATT")]
+    assert names(ATT=[r | {"Roll": r["DesRoll"] + r["Roll"]} for r in thrown]) == []
+
+
+def test_a_coaxial_arm_names_both_of_its_motors():
+    from ardupilot_mcp.checks.thrust_loss import same_side_txt
+
+    assert (
+        same_side_txt(FRAME_GEOMETRY[(4, 1)], 0) == "1/6" and same_side_txt(FRAME_GEOMETRY[(1, 1)], 0) == "1"
+    )

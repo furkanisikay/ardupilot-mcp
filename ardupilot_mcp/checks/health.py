@@ -31,7 +31,14 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .esc import _lying_still
-from .thrust_loss import SPIN_MAX_DEFAULT, SPIN_MIN_DEFAULT, motor_channel, motor_prefix, pwm_range
+from .thrust_loss import (
+    SPIN_MAX_DEFAULT,
+    SPIN_MIN_DEFAULT,
+    motor_channel,
+    motor_prefix,
+    on_motor_range,
+    pwm_range,
+)
 from .util import make_finding
 
 # AP_InternalError::error_t bit -> name (AP_InternalError.h, Copter-4.6.3).
@@ -304,7 +311,7 @@ def _outputs_frozen(log: FlightLog, mask: int) -> Finding | None:
     flying = log.flying_mask(t)
     if t.size < 2 or flying is None:
         return None
-    pwm = np.stack(outputs)
+    pwm = np.stack([on_motor_range(log, c, v) for c, v in zip(motors, outputs, strict=True)])
     held = flying & (pwm.min(axis=0) > 0) & (np.ptp(pwm, axis=0) > 0)
     for start, end in log.motor_stops():
         held &= (t < start) | (t >= end)

@@ -56,6 +56,7 @@ STOP_WINDOW_S = 2.5
 STOP_JOLT_MS2 = 40.0
 # Design choice: a jolt that size is a hit, not vibration, when the 2 s before it stayed under half of it.
 HIT_CALM_S = 2.0
+LAUNCH_S = 0.5  # design choice: a plane that the firmware called flying (STAT.isFlying) this long before is not being launched
 STOP_SINK_MS = 4.0
 STOP_SINK_LOOKBACK_S = 3.0
 # Design choice: a plane log that stops while the plane is still flying and sinking stopped within
@@ -414,9 +415,16 @@ def _plane_ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never
 
 
 def hard_hits(log: FlightLog) -> list[float]:
-    """When the armed vehicle was hit hard: a jolt of STOP_JOLT_MS2 out of a calm HIT_CALM_S on the first live IMU."""
-    imus = [log.series_many("IMU", ["AccX", "AccY", "AccZ"], i) for i in log.instances("IMU") or [0]]
-    t, (x, y, z) = next((s for s in imus if s[0].size and np.ptp(s[1][2]) > 0), imus[0])
+    """When the armed vehicle was hit hard: a jolt of STOP_JOLT_MS2 out of a calm HIT_CALM_S on the first IMU still alive."""
+    t, (x, y, z) = np.empty(0), (np.empty(0),) * 3
+    for i in log.instances("IMU") or [0]:
+        ti, acc = log.series_many("IMU", ["AccX", "AccY", "AccZ"], i)
+        moved = np.flatnonzero(np.any(np.diff(acc, axis=1) != 0, axis=0)) if ti.size > 1 else np.empty(0, int)
+        # Up to its last change, and after the last change of the units before it.
+        live = np.arange(ti.size) <= (moved[-1] + 1 if moved.size else -1)
+        live &= ti > (t[-1] if t.size else -np.inf)
+        t = np.append(t, ti[live])
+        x, y, z = (np.append(old, new[live]) for old, new in zip((x, y, z), acc, strict=True))
     armed = log.armed_mask(t)
     if t.size < 2 or armed is None:
         return []
@@ -429,8 +437,13 @@ def hard_hits(log: FlightLog) -> list[float]:
     hits = []
     for i in shaken[calm]:
         at = i + int(np.argmax(jolt[i : np.searchsorted(t, t[i] + 0.1, side="right")]))
-        # A catapult or a throw pushes a plane forward, a crash pushes it back.
-        launched = log.meta.vehicle_kind == "plane" and x[at] > jolt[at] / 2
+        # A catapult or a throw pushes a plane that does not fly yet forward.
+        flying = log.flying_mask(np.array([t[i] - LAUNCH_S]))
+        launched = (
+            log.meta.vehicle_kind == "plane"
+            and x[at] > jolt[at] / 2
+            and not (log.has("STAT") and flying is not None and flying[0])
+        )
         if armed[i] and jolt[at] >= STOP_JOLT_MS2 and not launched:
             hits.append(float(t[i]))
     return hits

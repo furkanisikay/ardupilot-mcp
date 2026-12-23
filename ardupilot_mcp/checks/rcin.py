@@ -468,7 +468,7 @@ def _glitches(
 def _idle_in_air_finding(log: FlightLog) -> Finding | None:
     """Copter: a switch out of Stabilize or Acro with the throttle down leaves the motors at idle while it falls."""
     from .motors import MotorsCheck
-    from .thrust_loss import pwm_range
+    from .thrust_loss import on_motor_range, pwm_range
 
     ch = int(log.params.get("RCMAP_THROTTLE", 3))
     low, high = log.params.get(f"RC{ch}_MIN"), log.params.get(f"RC{ch}_MAX")
@@ -486,7 +486,7 @@ def _idle_in_air_finding(log: FlightLog) -> Finding | None:
     down = stick >= high - dz if log.params.get(f"RC{ch}_REVERSED") else stick <= low + dz
     pwm_low, pwm_high = pwm_range(log)
     idle = pwm_low + log.params.get("MOT_SPIN_ARM", SPIN_ARM_DEFAULT) * (pwm_high - pwm_low)
-    highest = np.max(pwm, axis=0)
+    highest = np.max([on_motor_range(log, c, p) for c, p in zip(motors, pwm, strict=True)], axis=0)
     at_idle = highest <= idle + 2.0
     modes = sorted(
         (float(m["timestamp"]), int(m.get("ModeNum", m.get("Mode", -1))))

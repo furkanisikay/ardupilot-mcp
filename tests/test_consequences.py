@@ -19,7 +19,7 @@ from ardupilot_mcp.consequences import (
 )
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.timeline import hard_hits
-from tests.helpers import build_series, make_flight_log
+from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
 def _att(t0, t1):
@@ -839,6 +839,11 @@ def test_a_motor_at_maximum_on_a_collapsed_battery_names_the_battery():
     outputs, before = _crit("thrust_loss", "Thrust loss on motor 3", 1162.6, 1163.3), _crit("thrust_loss", "Thrust loss on motor 3", 1100.0, 1101.0)  # fmt: skip
     detected = _crit("thrust_loss", "Thrust loss on motor 3", 1162.6, 1163.3)
     detected.evidence.samples["messages"] = 1  # the firmware's own verdict
+    held = _crit("power", "Battery reached critical voltage", 5.0, 9.0)
+    held.evidence.samples |= {"min_volt": 13.0, "crit_volt": 14.0}
+    alone = _crit("thrust_loss", "Thrust loss on motor 1", 7.0, 8.0)
+    link_to_running_cause([held, alone])  # enough voltage left to turn every motor
+    assert (alone.severity, alone.explained_by) == (Severity.CRITICAL, [])
     link_to_running_cause([pack, outputs, before, detected])
     assert (outputs.severity, outputs.explained_by) == (Severity.WARN, [pack.title])
     assert (before.severity, before.explained_by) == (Severity.CRITICAL, [])
@@ -890,6 +895,17 @@ def test_a_hard_hit_is_a_jolt_out_of_a_calm_flight_while_armed():
     assert len(hits(calm + [30.0, 90.0, 60.0] + [0.0] * 20)) == 1
     crash, launch = calm + [-60.0] * 3 + [0.0] * 20, calm + [60.0] * 3 + [0.0] * 20
     assert len(hits(crash, "plane")) == 1 and hits(launch, "plane") == []  # the catapult
+    n = 273
+    rows = {i: build_series(0.0, 50.0, AccX=[0.0] * n, AccY=[0.0] * n, AccZ=z) for i, z in (
+        (0, [-9.8, -9.7] * 50 + [-9.8] * 173), (1, [-9.8, -9.7] * 125 + [-90.0] * 3 + [-9.8] * 20))}  # fmt: skip
+    msgs = {"IMU": interleave_instances("I", rows), "EV": [{"TimeUS": 1_000_000, "Id": 10}]}
+    assert len(hard_hits(make_flight_log(msgs))) == 1  # the first unit froze after two seconds
+    msgs = {"IMU": build_series(0.0, 50.0, AccX=launch, AccY=[0.0] * n, AccZ=[-9.8] * n), "EV": msgs["EV"]}
+    for flying, count in ((0, 0), (1, 1)):
+        msgs["STAT"] = build_series(0.0, 10.0, isFlying=[flying] * 55)
+        assert (
+            len(hard_hits(make_flight_log(msgs, vehicle_kind="plane"))) == count
+        )  # flying, it slid into something
     assert hits(calm + [25.0] * 3 + [0.0] * 20) == []  # a firm landing
     assert hits([40.0, 0.0] * 100 + [90.0] + [0.0] * 20) == []  # vibration before it
     assert hits([0.0] * 10 + [90.0] + calm) == []  # carried around before arming

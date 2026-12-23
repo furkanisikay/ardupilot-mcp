@@ -148,8 +148,8 @@ ROLLED_OVER_LEAD_S = 3.0
 PLANE_ACRO_MODES = {23}  # QACRO: the pilot commands rates, so rolling over is allowed
 INVERTED_COMMANDS = {210, 42702}  # MAV_CMD_DO_INVERTED_FLIGHT, MAV_CMD_NAV_SCRIPT_TIME (aerobatics)
 ALLOW_SWITCH_REV = 1 << 7  # RC_OPTIONS: RCn_REVERSED turns switches round too (RC_Channel.h)
-# Design choice: lower and slower than this in the last seconds is a plane tipped on the ground (130573_0).
-ALOFT_M, ALOFT_MS, ALOFT_S = 2.0, 5.0, 3.0
+# Design choice: a plane this close to its takeoff height as the roll began tipped over on the ground (130573_0).
+ALOFT_M, ALOFT_MS = 2.0, 5.0
 PLANE_AUTO = 10
 INVERTED_OPTION = 43  # RC_Channel.h AUX_FUNC INVERTED: upside down on purpose
 TAILSITTER_FRAME_CLASS = 10  # AP_Motors_Class.h MOTOR_FRAME_TAILSITTER
@@ -1667,7 +1667,7 @@ def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
     return text, samples, axis, advice
 
 
-def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], int] | None:
+def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
     """One motor at full output, or its opposite at minimum, while the body rotated toward it, before a lean."""
     from .thrust_loss import (
         SPIN_MAX_DEFAULT,
@@ -1677,9 +1677,12 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
         frame_geometry,
         motor_channel,
         motor_prefix,
+        not_that_motor,
+        on_motor_range,
         opposite_side,
         pwm_range,
         same_side,
+        same_side_txt,
     )
 
     geo = frame_geometry(log)
@@ -1698,7 +1701,7 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
         return None
     t, cols = t[win], {c: v[win] for c, v in cols.items()}
     pmin, pmax = pwm_range(log)
-    out = np.vstack([(cols[c] - pmin) / (pmax - pmin) for c in chans])
+    out = np.vstack([(on_motor_range(log, c, cols[c]) - pmin) / (pmax - pmin) for c in chans])
     spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
     spin_min = float(log.params.get(motor_prefix(log) + "SPIN_MIN", SPIN_MIN_DEFAULT))
     tr, rr = log.aligned("RATE", ["R", "RDes", "P", "PDes"])
@@ -1738,20 +1741,23 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
     before = log.flying_mask(tf[(tf >= first - CORNER_FLYING_S) & (tf < first)])
     if before is None or before.size == 0 or tf[0] > first - CORNER_FLYING_S or not bool(before.all()):
         return None
+    if not_that_motor(log, first, chans[k]):
+        return None
+    name = same_side_txt(geo, k)
     opp_txt = "/".join(str(j + 1) for j in opposite_side(geo, k))
     held = float(mask.sum() * step)
     peak = float(np.max(out[same_side(geo, k)][:, mask]))
     text = (
-        f" It began at motor {k + 1}'s corner: from {first:.1f} s motor {k + 1} ({chans[k]}) was driven up to "
+        f" It began at motor {name}'s corner: from {first:.1f} s motor {name} ({chans[k]}) was driven up to "
         f"{peak * 100:.0f}% output and motor {opp_txt} far below it, a strong correction, yet for {held:.1f} s the body kept turning "
-        f"toward motor {k + 1} at up to {float(-turn[mask].min()):.0f} deg/s against a demand of "
+        f"toward motor {name} at up to {float(-turn[mask].min()):.0f} deg/s against a demand of "
         f"{float(demand[mask].max()):.0f} deg/s the other way (RCOU, RATE). A corner that falls while its motor is driven that hard was "
         "not producing its thrust: a failed motor, ESC or propeller, or a loose or twisted motor mount. Copter's own "
         "thrust-loss check stops judging past 30 deg of attitude error, so it does not report a loss this sudden."
     )
     if peak < spin_max - CORNER_FULL_MARGIN:
         text += (
-            f" Motor {k + 1} was not at full output yet: a motor {opp_txt} that kept pushing at its minimum command, such as a "
+            f" Motor {name} was not at full output yet: a motor {opp_txt} that kept pushing at its minimum command, such as a "
             "stuck ESC, turns the craft the same way, so check both."
         )
     samples = {
@@ -1761,7 +1767,7 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
         "corner_turn_dps": round(float(-turn[mask].min()), 0),
         "corner_demand_dps": round(float(demand[mask].max()), 0),
     }
-    return text, samples, k + 1
+    return text, samples, name
 
 
 def _body_axes(roll: np.ndarray, pitch: np.ndarray, yaw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -2171,32 +2177,25 @@ def _wing_drop_deg(log: FlightLog, t0: float) -> float:
     return float(np.max(side * (des[after] - act[after])))
 
 
-def _off_the_ground(log: FlightLog, t: np.ndarray) -> np.ndarray:
-    """Whether the vehicle was ALOFT_M above its takeoff point, or as fast as ALOFT_MS, in the ALOFT_S before each ``t``.
+def height_over_takeoff(log: FlightLog, t: np.ndarray) -> np.ndarray | None:
+    """Height over the takeoff point at each ``t`` by the first barometer that moves, or None without one."""
+    for i in log.instances("BARO") or [0]:
+        tb, alt = log.series("BARO", "Alt", i)
+        if tb.size and np.ptp(alt) > 0:
+            arms = np.array([a for a, _ in log.armed_intervals()] or [float(t[0])])
+            armed_at = arms[np.maximum(np.searchsorted(arms, t, side="right") - 1, 0)]
+            return np.interp(t, tb, alt) - np.interp(armed_at, tb, alt)
+    return None
 
-    Without a barometer that moves and a GPS, everywhere.
-    """
-    seen = []
-    tb, alt = next(
-        (
-            s
-            for i in log.instances("BARO") or [0]
-            if (s := log.series("BARO", "Alt", i))[0].size and np.ptp(s[1]) > 0
-        ),
-        (np.empty(0), np.empty(0)),
-    )
-    if tb.size:
-        arms = np.array([a for a, _ in log.armed_intervals()] or [float(t[0])])
-        armed_at = arms[np.maximum(np.searchsorted(arms, tb, side="right") - 1, 0)]
-        seen.append(tb[alt - np.interp(armed_at, tb, alt) >= ALOFT_M])
+
+def _aloft(log: FlightLog, at: float) -> bool:
+    """Whether a plane was off the ground at ``at``: ALOFT_M away from its takeoff height, without a barometer as fast as
+    ALOFT_MS, without either yes."""
+    height = height_over_takeoff(log, np.array([at]))
+    if height is not None:
+        return abs(float(height[0])) >= ALOFT_M
     tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
-    if tg.size:
-        seen.append(tg[speed >= ALOFT_MS])
-    if not seen:
-        return np.ones(t.shape, dtype=bool)
-    when = np.sort(np.concatenate(seen))
-    last = np.searchsorted(when, t, side="right") - 1
-    return (last >= 0) & (t - np.append(when, -np.inf)[last] <= ALOFT_S)
+    return not tg.size or float(np.interp(at, tg, speed)) >= ALOFT_MS
 
 
 def _rolled_over_finding(log: FlightLog) -> Finding | None:
@@ -2223,23 +2222,20 @@ def _rolled_over_finding(log: FlightLog) -> Finding | None:
             log.params.get(f"RC{n}_REVERSED") and int(log.params.get("RC_OPTIONS", 0)) & ALLOW_SWITCH_REV
         )
         on_purpose |= now <= AUX_SWITCH_PWM_LOW if backwards else now >= AUX_SWITCH_PWM_HIGH
-    aloft = _off_the_ground(log, t)
+    level = np.maximum(np.abs(roll), np.abs(pitch)) <= LEAN_CRIT_DEG
     runs = []
     for iv in intervals_above(
         t, (flying & (np.abs(roll) > ROLLED_OVER_DEG)).astype(float), 0.5, min_duration_s=ROLLED_OVER_S
     ):
         k = int(np.searchsorted(t, iv.start_s))
+        before = t[level & (t >= iv.start_s - ROLLED_OVER_LEAD_S) & (t < iv.start_s)]
+        began = float(before[-1]) if before.size else iv.start_s
         # Turned over on purpose, it takes a second to turn back after the switch.
-        if aloft[k] and not on_purpose[k]:
-            runs.append(iv)
+        if not on_purpose[k] and _aloft(log, began):
+            runs.append((iv, began))
     if not runs:
         return None
-    iv = runs[0]
-    level = (np.maximum(np.abs(roll), np.abs(pitch)) <= LEAN_CRIT_DEG) & (
-        t >= iv.start_s - ROLLED_OVER_LEAD_S
-    )
-    before = t[level & (t < iv.start_s)]
-    t0 = float(before[-1]) if before.size else iv.start_s
+    iv, t0 = runs[0]
     around = (t >= t0) & (t <= iv.end_s)
     peak = float(np.max(np.abs(roll[around])))
     nose = float(pitch[around][np.argmax(np.abs(pitch[around]))])

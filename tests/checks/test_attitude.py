@@ -1368,6 +1368,10 @@ def test_plane_upside_down_on_the_ground_or_by_command_is_not_rolled_over():
         assert titles(mode=10, CMD=[{"TimeUS": 0, "CId": command}]) == []
     assert titles(params={"TRIK_ENABLE": 1.0}) == []
     fast = build_series(0.0, 10.0, Spd=[15.0] * 90)
+    landed = build_series(
+        0.0, 10.0, Alt=[0.0] * 5 + [30.0] * 20 + [30.0 - 1.5 * k for k in range(20)] + [0.2] * 45
+    )
+    assert titles(BARO=landed, GPS=fast) == []  # it turned over on the runway half a second after touchdown
     assert titles(up_m=-10.0, GPS=fast) == ["Rolled over in flight"]  # over a valley
     back = build_series(0.0, 10.0, C7=[1900.0] * 51 + [1000.0] * 39)  # it turns back after the switch
     assert titles(mode=5, params={"RC7_OPTION": 43.0}, RCIN=back) == []

@@ -12,7 +12,7 @@ from ardupilot_mcp.checks.motors import (
     _tipped_toward,
 )
 from ardupilot_mcp.model import CheckStatus, Severity
-from tests.helpers import build_series, make_flight_log
+from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
 def _log(rcou_records):
@@ -344,7 +344,7 @@ def test_a_correction_that_works_or_a_copter_that_flew_is_not_a_wrong_setup():
 
 def test_a_tip_over_that_falls_at_the_hardest_driven_motor_names_it():
     # Forum log 89417_0: motor 2 gave little thrust; the quad rolled left and pitched up onto it.
-    def tipped(roll_dps, c2):
+    def tipped(roll_dps, c2, rpm=None, **params):
         n = 20
         ramp = [i / n for i in range(n)]
         msgs = {
@@ -358,13 +358,23 @@ def test_a_tip_over_that_falls_at_the_hardest_driven_motor_names_it():
                 C4=[1680.0] * n,
             ),
         }
-        params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+        if rpm:
+            msgs["ESC"] = interleave_instances(
+                "Instance", {i: build_series(0.0, 10.0, RPM=[r] * n) for i, r in rpm.items()}
+            )
+        params |= {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
         found = _tipped_toward(make_flight_log(msgs, params=params, vehicle_kind="copter"), 0.0, 1.9)
         return found and found[0]
 
     assert tipped(-60.0, 1950.0) == 2
     assert tipped(0.0, 1950.0) is None  # it fell backwards, between two motors
     assert tipped(-60.0, 1600.0) is None  # the correction went to another motor: a wrong motor order
+    # The speed is logged under the output's number. A propeller as fast as the others: something held the craft down.
+    assert tipped(-60.0, 1950.0, {0: 6000.0, 1: 6200.0, 2: 6000.0, 3: 6000.0}) is None
+    assert tipped(-60.0, 1950.0, {0: 6000.0, 1: 300.0, 2: 6000.0, 3: 6000.0}) == 2
+    assert (
+        tipped(-60.0, 1950.0, {0: 6000.0, 1: 11000.0, 2: 6000.0, 3: 6000.0}) == 2
+    )  # it had thrown its propeller
 
 
 def test_a_quadplane_that_turns_slowly_but_steadily_against_the_controller_at_takeoff():

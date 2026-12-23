@@ -745,6 +745,8 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
             why = next((w for c, title, w in RUNNING_FAULTS if c == m.check_id and title in m.title), None)
             if why is None or m is f or m.severity != Severity.CRITICAL or m0 is None or m1 is None:
                 continue
+            if m.check_id == "power" and _battery_held(m):
+                continue
             if m.check_id == "rcin" and "RCI2" not in m.evidence.message_types:
                 continue  # only values the receiver sent as good input were flown as sticks
             last = m.evidence.samples.get("last_start_s")
@@ -777,6 +779,15 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
 # Design choice: vibration explains a yaw spin only when it ran for this long before; a propeller or a motor that breaks
 # starts both within a fraction of a second.
 SHAKEN_LEAD_S = 1.0
+# Design choice: a pack takes the motors' thrust away when it falls this far under its critical voltage (3.0 V per cell for
+# a level of 3.3). The packs of the forum logs that did are at 0.02 to 0.71 of it.
+BATTERY_COLLAPSED = 0.9
+
+
+def _battery_held(f: Finding) -> bool:
+    """Whether a "critical voltage" finding's pack stayed near its critical level: too much voltage left to stop a motor."""
+    low, crit = f.evidence.samples.get("min_volt"), f.evidence.samples.get("crit_volt")
+    return low is not None and crit is not None and low > BATTERY_COLLAPSED * crit
 
 
 def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
@@ -792,6 +803,8 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
                 if c.check_id != cause_check or cause_title not in c.title or c0 is None or c1 is None:
                     continue
                 if c.severity != Severity.CRITICAL and cause_check != "param_audit":
+                    continue
+                if cause_check == "power" and _battery_held(c):
                     continue
                 lead = SHAKEN_LEAD_S if cause_check == "vibration" else 0.0
                 if c0 + lead < t <= c1 + SLACK_S and c.title not in f.explained_by:

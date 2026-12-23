@@ -102,6 +102,9 @@ FORWARD_GRID_S = 0.5
 # plane that slows down in a hard turn passes (145690_12), without the nose and bank limits a tumble (116493_0).
 GLIDE_S, GLIDE_THROTTLE, GLIDE_BANK_DEG, GLIDE_REFERENCE_S = 10.0, 70.0, 60.0, 5.0
 GLIDE_LOSS_MS, GLIDE_GAIN_MS, GLIDE_REGAIN_MS = 1.0, 2.0, 0.5
+GLIDE_FAST = (
+    1.15  # design choice: a window that begins this much faster than the plane flew in those shows its drag
+)
 FORWARD_POWER_LOSS_TITLE = "Forward motor lost power while still commanded"
 
 # --- temperature -----------------------------------------------------------------
@@ -161,6 +164,8 @@ class EscCheck(Check):
         if armed is None:
             armed = np.ones(times.shape, dtype=bool)
 
+        from .thrust_loss import on_motor_range
+
         setup = _motor_setup(log)
         if setup is None:
             return None
@@ -168,6 +173,10 @@ class EscCheck(Check):
         commanded_pwm = pmin + (spin_min + COMMAND_MARGIN) * (pmax - pmin)
 
         per_channel = [log.series("RCOU", ch) for ch in channels]
+        if log.meta.vehicle_kind != "heli":
+            per_channel = [
+                (rt, on_motor_range(log, ch, rv)) for ch, (rt, rv) in zip(channels, per_channel, strict=True)
+            ]
         per_channel = [(rt, rv) for rt, rv in per_channel if rt.size]
         if not per_channel:
             return None
@@ -435,6 +444,8 @@ def _held_up(log: FlightLog, t: float) -> bool:
 
 def _free_fall(log: FlightLog) -> Finding | None:
     """Copter: the accelerometer shows free fall, without a yaw spin, while the outputs ask for thrust."""
+    from .thrust_loss import on_motor_range
+
     setup = (
         _motor_setup(log)
         if log.meta.vehicle_kind == "copter" and log.has_all("IMU", "RCOU", "RATE")
@@ -443,7 +454,9 @@ def _free_fall(log: FlightLog) -> Finding | None:
     if setup is None:
         return None
     channels, pmin, pmax, spin_min = setup
-    tr, pwm = log.series_many("RCOU", [c for c in channels if c in log.fields("RCOU")])
+    channels = [c for c in channels if c in log.fields("RCOU")]
+    tr, pwm = log.series_many("RCOU", channels)
+    pwm = [on_motor_range(log, c, v) for c, v in zip(channels, pwm, strict=True)]
     ids: list[int | None] = [*log.instances("IMU")] or [None]
     imus = [log.series_many("IMU", ["AccX", "AccY", "AccZ"], i) for i in ids]
     t = max((ti for ti, _ in imus), key=lambda ti: ti.size)
@@ -525,12 +538,23 @@ def _tumbled_at(log: FlightLog, t: float) -> float | None:
 
 
 def _telemetry_stopped(log: FlightLog, t: float) -> float | None:
-    """When the telemetry of every ESC (two or more) stopped for good, just before ``t``."""
-    last = [float(times[-1]) for i in log.instances("ESC") if (times := log.times("ESC", i)).size]
+    """The latest moment the telemetry of every ESC (two or more) can have stopped for good, just before ``t``.
+
+    None when one motor had stopped before the telemetry did: the failure began there.
+    """
+    last, step, speeds = [], 0.0, []
+    for i in log.instances("ESC"):
+        times, rpm = log.series("ESC", "RPM", i)
+        if times.size:
+            last.append(float(times[-1]))
+            step = max(step, float(np.median(np.diff(times[-50:])))) if times.size > 1 else step
+            speeds.append((float(rpm[-1]), float(np.max(rpm))))
+    if any(now == 0 < top for now, top in speeds) and any(now > 0 for now, _ in speeds):
+        return None
     if len(last) < 2 or max(last) - min(last) > SILENT_TOGETHER_S or not t - SILENT_LEAD_S <= max(last) <= t:
         return None
     end = max((float(x[-1]) for m in ("ATT", "RCOU") if (x := log.times(m)).size), default=t)
-    return max(last) if end - max(last) >= SILENT_S else None
+    return min(max(last) + step, t) if end - max(last) >= SILENT_S else None
 
 
 def _no_lift(log: FlightLog) -> list[Finding]:
@@ -595,7 +619,7 @@ def _motor_setup(log: FlightLog) -> tuple[list[str], float, float, float] | None
     without Q_ENABLE has no multicopter motors to judge.
     """
     from .motors import MOTOR_FUNCTIONS, MotorsCheck
-    from .thrust_loss import PWM_MAX_DEFAULT, PWM_MIN_DEFAULT, pwm_range
+    from .thrust_loss import pwm_range
 
     if log.meta.vehicle_kind == "heli":
         n = next((n for n in range(1, 33) if int(log.params.get(f"SERVO{n}_FUNCTION", -1)) == HELI_RSC), None)
@@ -615,10 +639,7 @@ def _motor_setup(log: FlightLog) -> tuple[list[str], float, float, float] | None
         or not any(int(log.params.get(f"SERVO{n}_FUNCTION", -1)) in MOTOR_FUNCTIONS for n in range(1, 33))
     ):
         return None
-    pmin = float(log.params.get("Q_M_PWM_MIN", PWM_MIN_DEFAULT) or PWM_MIN_DEFAULT)
-    pmax = float(log.params.get("Q_M_PWM_MAX", PWM_MAX_DEFAULT) or PWM_MAX_DEFAULT)
-    if not 1 <= pmin < pmax:
-        pmin, pmax = PWM_MIN_DEFAULT, PWM_MAX_DEFAULT
+    pmin, pmax = pwm_range(log)
     return channels, pmin, pmax, float(log.params.get("Q_M_SPIN_MIN", MOT_SPIN_MIN_DEFAULT))
 
 
@@ -759,6 +780,8 @@ def _forward_motor_glide(log: FlightLog) -> Finding | None:
         best = earlier[opened[earlier] >= opened[k] - FORWARD_SAME_THROTTLE]
         if best.size * FORWARD_GRID_S < GLIDE_REFERENCE_S:
             continue
+        if speeds[-1][k] > GLIDE_FAST * float(np.median(mean(speeds[-1])[best])):
+            continue  # it came out of a dive: drag eats the extra speed at any throttle
         gained = float(np.median(rates.min(axis=0)[best]))
         if gained < GLIDE_GAIN_MS:
             continue
