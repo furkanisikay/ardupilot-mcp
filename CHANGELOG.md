@@ -7,6 +7,23 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- **Who gave each command that changed the flight.** The mode timeline of `events`, `list_events` and `incident_timeline` name the source of
+  every mode change (MODE.Rsn): pilot, ground station or companion computer, auxiliary switch, mission, script or the failsafe. Plane up to 4.0.3
+  numbers these reasons differently and is read by its own list.
+- `list_events`: the families `ARM` (who armed or disarmed, and whether by force), `MAVC` (MAVLink commands that change the flight, with their
+  result) and `AUXF` (auxiliary switches that change the flight).
+- `events`: a note lists the **flight commands given in the air**: auxiliary switches (AUXF, on older firmware the channel RCn_OPTION or
+  CHn_OPT names) and executed MAVLink commands, with who gave them and when.
+- `events`: a **forced disarm by a MAVLink command** in flight is named as such, and is critical when it dropped a vehicle under control (forum log 75604).
+- `events` (Plane): **the arm switch turned off at height** is critical when the plane was flying under control (forum log 91619).
+- `events`: a warning when **a ground station or companion computer keeps commanding a mode against the pilot's switch** (forum log 43291).
+- `events`: **AUTO switched on with an empty mission** (a warning in flight), and mission items skipped as invalid (forum log 42859).
+- `events`: **AutoTune gains not saved** because AutoTune was left before the disarm, as a note (forum log 88939).
+- `events`: an **arming by force**, which skips the arming checks, as a note.
+- `rcin`: **the RC receiver read as another protocol in flight**, critical when the attitude was lost right after it; the attitude finding then
+  names it (forum log 70766).
+- `prearm`: what the firmware gives up or takes over in flight (SmartRTL, parachute, precision landing, landing sequence, engine, QuickTune) is
+  told, and a long list of startup messages leaves room for the messages in flight.
 - `calibration` (Plane): **a stick off its trim that steered the automatic modes**, with the bank and pitch it added through STICK_MIXING. A
   warning, measured over the automatic flight alone, so a stick far off its trim counts too (forum log 68946).
 - `param_audit` (Plane): **a throttle stick above the middle that sped up the whole automatic flight** (THROTTLE_NUDGE), as a note with the
@@ -737,6 +754,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `events`: a disarm is not "in flight" when the accelerometer felt the vehicle's full weight as the motors stopped, the barometer and the GPS
+  saw no movement and the vehicle was near its arming height: the land detector lags the landing (forum logs 144054, 109568, 141495).
 - `esc`: no **loss of motor power** is reported for a craft that is still in the air half a minute later: a current that reads zero for a
   moment at low throttle, or a monitor that does not see the lift motors (forum logs 91678, 20763).
 - `motors`: **a tip-over at takeoff against the controller** is also found in a slow log whose last sample comes after the tumble (forum log 9118).
@@ -1302,6 +1321,8 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `events`: a refused mode change is titled with the mode and the firmware's reason, "Mode refused: LOITER, it needs a position estimate (GPS)",
+  and the message of the same instant is not repeated by `prearm` (forum log 33234).
 - `rcin` (Copter): the titles of a switch with the throttle stick at zero, or up on the ground, name the modes (**Stabilize or Acro**).
 - **A passing fault that the vehicle flew on from for a minute is a warning**: an EKF rejection, the firmware's EKF variance message, a
   fence breach, a battery at its critical level or a climb with the throttle closed that was over 60 s or more before a flight in which
