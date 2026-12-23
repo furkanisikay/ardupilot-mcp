@@ -34,6 +34,8 @@ Record = dict[str, float | int | str]
 # pause in the attitude record at least this long, before the first AUTO_ARMED (15) or NOT_LANDED
 # (28) event of a log that opens disarmed, is that wait, and the arming is at its end.
 ARM_PERSIST_GAP_S = 5.0
+# ArduPlane/is_flying.cpp: isFlying falls 3.0 s after movement ends; 1.5 m/s of ground speed is movement.
+IS_FLYING_LAG_S, GPS_MOVING_MS = 3.0, 1.5
 ARM_RESUME_GAP_S, ARM_MODE_TOL_S = 0.5, 0.3  # Copter: a pause that ends at the MODE record written on arming
 
 #: Field that carries the sensor/core instance for multi-instance messages. Modern
@@ -708,7 +710,8 @@ class FlightLog:
         (ArduCopter/land_detector.cpp). When the log has them, armed time before a
         NOT_LANDED and after a LAND_COMPLETE is ground time: spool-up, touch-down and
         a crashed airframe lying on its side are not flight. Without them this is the
-        armed mask.
+        armed mask. ``isFlying`` lags a landing by up to 3 s; that time on the ground is
+        not flight either.
         """
         armed = self.armed_mask(times)
         if armed is None:
@@ -720,6 +723,8 @@ class FlightLog:
             known = idx >= 0
             flying_now = np.zeros(times.shape, dtype=bool)
             flying_now[known] = is_flying[idx[known]] > 0
+            for t0, t1 in self._stopped_before_flag(st, is_flying):
+                flying_now &= (times <= t0) | (times > t1)
             return armed & flying_now
         edges = sorted(
             (float(r["timestamp"]), r.get("Id") == 28)
@@ -736,6 +741,34 @@ class FlightLog:
                 flying |= (times >= last) & (times < t)
             state, last = airborne, t
         return armed & flying
+
+    def _stopped_before_flag(self, st: np.ndarray, is_flying: np.ndarray) -> list[tuple[float, float]]:
+        """Spans in which a fixed-wing had already stopped while ``STAT.isFlying`` still read 1.
+
+        The flag is a low-passed test of movement, so it falls up to IS_FLYING_LAG_S after the
+        last sample above GPS_MOVING_MS (Plane::update_is_flying_5Hz). Falling counts as moving.
+        A VTOL can hover without ground speed, so a QuadPlane has none.
+        """
+        if self.meta.vehicle_kind != "plane" or self.params.get("Q_ENABLE"):
+            return []
+        gps = self.instances("GPS")
+        inst = gps[0] if gps else None
+        t, v = self.series("GPS", "Spd", inst)
+        tz, vz = self.series("GPS", "VZ", inst)
+        tf, fix = self.series("GPS", "Status", inst)
+        if t.size and tz.size:
+            v = np.hypot(v, np.interp(t, tz, vz))
+        falls = st[1:][(is_flying[1:] <= 0) & (is_flying[:-1] > 0)].tolist()
+        falls += [end for _, end in self.armed_intervals()]  # a disarm ends the flight before the flag does
+        out = []
+        for fall in falls:
+            before = (t >= fall - IS_FLYING_LAG_S) & (t < fall)
+            fixed = fix[(tf >= fall - IS_FLYING_LAG_S) & (tf < fall)]
+            if not before.any() or v[before][-1] >= GPS_MOVING_MS or not fixed.size or fixed.min() < 3:
+                continue  # still moving at the end, or no fix to tell
+            moving = t[before & (v >= GPS_MOVING_MS)]
+            out.append((float(moving[-1]) if moving.size else fall - IS_FLYING_LAG_S, float(fall)))
+        return out
 
     def mode_mask(self, times: np.ndarray, modes: set[int]) -> np.ndarray:
         """``times`` at which the flight mode (last MODE record at or before) is in ``modes``.

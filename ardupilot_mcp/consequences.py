@@ -34,6 +34,9 @@ SLACK_S = 2.0
 # this long of the thrust loss beginning. On the real logs the linked ones start 1.0-2.1 s after
 # it; the next one starts 18.9 s after, while thrust boost was still logged, a separate event.
 THRUST_LOSS_ATTITUDE_S = 5.0
+# The controller saturates a dead motor in answer to the lean it causes, so the attitude error can
+# pass its limit one 10 Hz sample earlier; the jolt of the failure shakes the IMU before either.
+THRUST_LOSS_LEAD_S, THRUST_LOSS_SHAKE_S = 0.1, 0.5
 # The findings that report the RC link loss itself (rcin, firmware and events checks).
 RC_LOSS_TITLES = {"RC signal loss", "Firmware triggered a radio failsafe", "Error: FAILSAFE_RADIO (ECode 1)"}
 # CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
@@ -56,6 +59,11 @@ RUNNING_FAULTS = (
         "Yaw spin against the controller",
         "the yaw began to spin against the controller (see that finding): the spin uses up the motors' "
         "authority, so fix the yaw first.",
+    ),
+    (
+        "esc",
+        "Motors lost power while still commanded",
+        "the motors lost power while still commanded (see that finding): without them nothing holds the attitude.",
     ),
     (
         "attitude",
@@ -230,15 +238,37 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             if (
                 m0 is None
                 or m1 is None
-                or not m0 <= t <= min(m1 + SLACK_S, m0 + THRUST_LOSS_ATTITUDE_S)
+                or not m0 - THRUST_LOSS_LEAD_S <= t <= min(m1 + SLACK_S, m0 + THRUST_LOSS_ATTITUDE_S)
                 or m.title in f.explained_by
             ):
                 continue
             f.explained_by.append(m.title)
+            when = f"had begun {t - m0:.1f} s before" if t - m0 >= 0.05 else "began at the same moment"
             f.explanation += (
-                f" The thrust loss had begun {t - m0:.1f} s before (see the thrust-loss finding): the attitude "
+                f" The thrust loss {when} (see the thrust-loss finding): the attitude "
                 "was lost because that motor stopped producing its share of thrust."
             )
+    return findings
+
+
+def downgrade_vibration_from_thrust_loss(findings: list[Finding]) -> list[Finding]:
+    """A vibration CRITICAL that starts with a motor's thrust loss is its effect: a WARN naming it."""
+    losses = [f for f in findings if f.check_id == "thrust_loss" and f.severity == Severity.CRITICAL]
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id != "vibration" or f.severity != Severity.CRITICAL or t is None:
+            continue
+        for m in losses:
+            m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
+            if m0 is None or m1 is None or not m0 - THRUST_LOSS_SHAKE_S <= t <= m1 + SLACK_S:
+                continue
+            f.severity = Severity.WARN
+            f.explained_by.append(m.title)
+            f.explanation += (
+                f" It began with the thrust loss at t={m0:.1f}s and not before: a failing motor or prop, and the "
+                "tumble after it, shake the airframe. Fix the motor first."
+            )
+            break
     return findings
 
 
@@ -258,6 +288,9 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
                 continue
             if m.check_id == "rcin" and "RCI2" not in m.evidence.message_types:
                 continue  # only values the receiver sent as good input were flown as sticks
+            last = m.evidence.samples.get("last_spin_start_s")
+            if last is not None and t > last:  # the yaw spin came back in a later flight
+                m0, m1 = last, m.evidence.samples["last_spin_end_s"]
             if m0 < t <= m1 + SLACK_S and m.title not in f.explained_by:
                 f.explained_by.append(m.title)
                 f.explanation += f" It began {t - m0:.1f} s after {why}"

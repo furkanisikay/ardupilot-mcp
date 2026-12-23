@@ -15,6 +15,7 @@ from .checks.base import Check, get_checks
 from .consequences import (
     downgrade_rc_loss_before_return_disarm,
     downgrade_rejections_after_loss_of_control,
+    downgrade_vibration_from_thrust_loss,
     explanations_first,
     link_attitude_loss_to_running_fault,
     link_attitude_loss_to_steep_launch,
@@ -86,6 +87,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_thrust_loss_to_underpowered(findings)
     # An attitude loss that starts while a motor's thrust loss is under way is its consequence.
     findings = link_attitude_loss_to_thrust_loss(findings)
+    # Vibration that starts with a motor's thrust loss is its effect.
+    findings = downgrade_vibration_from_thrust_loss(findings)
     # An attitude loss inside a running battery, RC, yaw-spin or attitude fault is its consequence.
     findings = link_attitude_loss_to_running_fault(findings)
     # An attitude loss after a launch too steep to fly is the stall that launch caused.

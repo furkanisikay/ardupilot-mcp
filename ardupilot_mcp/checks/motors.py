@@ -344,6 +344,8 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
             "flights": len(spins),
             "peak_yaw_rate_dps": round(peak),
             "after_takeoff_s": round(spins[0][0], 1),
+            "last_spin_start_s": round(float(spins[-1][1].start_s), 2),
+            "last_spin_end_s": round(float(spins[-1][1].end_s), 2),
         },
     )
 

@@ -232,6 +232,55 @@ def test_an_attitude_loss_during_a_thrust_loss_names_it():
     assert late.explained_by == []
 
 
+def test_an_attitude_loss_one_sample_before_the_motor_saturates_names_the_thrust_loss():
+    # Benchmark log 142364_0: lean past the limit at 317.81 s, motor 4 at maximum from 317.85 s.
+    from ardupilot_mcp.consequences import link_attitude_loss_to_thrust_loss
+
+    loss = make_finding(
+        "thrust_loss",
+        Severity.CRITICAL,
+        "Thrust loss on motor 4",
+        "x.",
+        time_start_s=317.85,
+        time_end_s=325.4,
+    )
+    att, earlier = _att(317.81, 319.3), _att(317.5, 319.3)
+    link_attitude_loss_to_thrust_loss([att, earlier, loss])
+    assert att.explained_by == [loss.title] and "began at the same moment" in att.explanation
+    assert earlier.explained_by == []
+
+
+def test_vibration_that_starts_with_a_thrust_loss_is_its_effect():
+    from ardupilot_mcp.consequences import downgrade_vibration_from_thrust_loss
+
+    loss = make_finding(
+        "thrust_loss", Severity.CRITICAL, "Thrust loss on motor 4", "x.", time_start_s=317.8, time_end_s=325.4
+    )
+    with_it, before = (
+        make_finding("vibration", Severity.CRITICAL, "Elevated VibeX vibration", "x.", time_start_s=t)
+        for t in (317.7, 314.9)
+    )
+    downgrade_vibration_from_thrust_loss([with_it, before, loss])
+    assert with_it.severity == Severity.WARN and with_it.explained_by == [loss.title]
+    assert before.severity == Severity.CRITICAL and before.explained_by == []  # it may be the cause
+
+
+def test_an_attitude_loss_after_the_motors_lost_power_names_it():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
+
+    dead = make_finding(
+        "esc",
+        Severity.CRITICAL,
+        "Motors lost power while still commanded",
+        "x.",
+        time_start_s=271.8,
+        time_end_s=272.9,
+    )
+    att = _att(272.6, 274.0)
+    link_attitude_loss_to_running_fault([att, dead])
+    assert att.explained_by == [dead.title]
+
+
 def test_the_disarm_event_names_the_switch_on_rc_return_finding():
     from ardupilot_mcp.checks.config import RC_RETURN_DISARM_TITLE
     from ardupilot_mcp.consequences import link_disarm_to_rc_return
@@ -294,6 +343,18 @@ def test_an_attitude_loss_names_the_running_fault_it_began_in():
         att = _att(345.3, 347.4)
         link_attitude_loss_to_running_fault([loss, att])
         assert att.explained_by == expected
+
+
+def test_an_attitude_loss_in_a_later_flight_names_the_yaw_spin_of_that_flight():
+    from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
+
+    # Benchmark log 144952_0: spins at 4.8 s and, two flights later, at 97.2 s.
+    spin = _crit("motors", "Yaw spin against the controller right after takeoff", 4.8, 6.1)
+    spin.evidence.samples.update(last_spin_start_s=97.2, last_spin_end_s=98.0)
+    during, between = _att(97.5, 99.5), _att(50.0, 51.0)
+    link_attitude_loss_to_running_fault([spin, during, between])
+    assert during.explained_by == [spin.title] and "0.3 s after" in during.explanation
+    assert between.explained_by == []
 
 
 def test_a_second_axis_names_the_first_attitude_loss_only():

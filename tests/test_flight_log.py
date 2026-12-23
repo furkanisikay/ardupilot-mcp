@@ -182,6 +182,25 @@ def test_logging_from_boot_without_arm_records_means_never_armed(log_disarmed, f
     assert (mask is not None and not mask.any()) if never_armed else (mask is None or bool(mask.all()))
 
 
+@pytest.mark.parametrize(
+    ("params", "sink", "flying_until"),
+    [
+        ({}, 0.0, 6.0),  # stopped at 6 s, the flag falls at 8 s
+        ({"Q_ENABLE": 1}, 0.0, 8.0),  # a QuadPlane can hover
+        ({}, 5.0, 8.0),  # no ground speed because it falls vertically
+    ],
+)
+def test_a_plane_that_stopped_is_on_the_ground_before_is_flying_says_so(params, sink, flying_until):
+    # Benchmark log 142129_0: still from 99.3 s, isFlying 0 at 101.9 s.
+    t = np.arange(0.0, 10.0, 0.2)
+    gps = build_series(0.0, 5.0, Spd=np.where(t <= 6.0, 15.0, 0.0), VZ=[sink] * t.size, Status=[3] * t.size)
+    stat = [{"TimeUS": 0, "isFlying": 1}, {"TimeUS": 8_000_000, "isFlying": 0}]
+    log = make_flight_log(
+        {"GPS": gps, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]}, params=params, vehicle_kind="plane"
+    )
+    assert float(t[log.flying_mask(t)][-1]) == pytest.approx(flying_until, abs=0.21)
+
+
 def test_flying_mask_uses_plane_is_flying():
     att = build_series(0.0, 10.0, Roll=[0.0] * 100)
     stat = [

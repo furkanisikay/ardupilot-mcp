@@ -321,6 +321,14 @@ All notable changes to this project are documented here. The format is based on
   lost. A disarm right after a LAND_COMPLETE_MAYBE is a landing, not flight.
 
 ### Fixed
+- **A plane that has stopped is no longer judged as flying.** The firmware's flying flag falls up to
+  3 s after a fixed-wing comes to rest, and in that time a plane lying on the ground was reported with
+  attitude losses, EKF rejections, an RC loss and an in-flight disarm. Forum logs 142129_0, 142491_0,
+  142491_1 and 128317_1 lose five such criticals between them.
+- **Vibration that starts with a motor's thrust loss is its effect.** It is a warning naming the
+  thrust loss, and an attitude loss that starts at the same moment names it too, so 142364 now leads
+  with motor 4. An attitude loss after the motors lost power, or in a yaw spin of a later flight,
+  names that finding.
 - **What brought the vehicle down is no longer listed after a fault it survived.** An RC loss the
   failsafe flew through until the returning link disarmed the vehicle is a warning that names that
   disarm (forum logs 135872 and 141707). A VTOL thrust-loss message whose descent stopped with
