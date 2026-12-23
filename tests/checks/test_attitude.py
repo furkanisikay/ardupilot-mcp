@@ -10,6 +10,7 @@ import pytest
 from ardupilot_mcp.checks.attitude import (
     NOISE_TITLE,
     OSC_AT_LOSS,
+    SLUGGISH_TITLE,
     THROTTLE_NOISE_TITLE,
     AttitudeTrackingCheck,
     _jump_level,
@@ -1070,6 +1071,49 @@ def test_an_oscillation_names_rate_gains_left_at_the_firmware_defaults():
     assert "firmware defaults" not in f.explanation
     (f,) = _output_log(0.07, parm=rates[:3])  # the pitch defaults are not logged
     assert "firmware defaults" not in f.explanation
+
+
+def _late_heli(late_roll, late_pitch, *, seconds=90, size=6.0, vehicle="heli", **params):
+    """Lean targets that wander at 0.1 to 0.35 Hz, followed the given times later."""
+    t = np.arange(seconds * 20) / 20.0
+    want = lambda x: size * (np.sin(0.7 * x) + np.sin(1.3 * x + 1) + 0.7 * np.sin(2.2 * x))  # noqa: E731
+    att = {
+        "DesRoll": want(t),
+        "Roll": want(t - late_roll),
+        "DesPitch": want(t + 9),
+        "Pitch": want(t + 9 - late_pitch),
+    }
+    zero = [0.0] * t.size
+    msgs = {
+        "ATT": build_series(0.0, 20.0, **{k: v.tolist() for k, v in att.items()}, DesYaw=zero, Yaw=zero),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    log = make_flight_log(msgs, vehicle_kind=vehicle, params=params)
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title == SLUGGISH_TITLE]
+
+
+def test_a_helicopter_that_follows_its_targets_late_is_sluggish():
+    # Forum log 138486_0: 0.25 s on both axes with feed-forward 0.15 and P and D at zero.
+    gains = {"ATC_RAT_RLL_FF": 0.15, "ATC_RAT_PIT_FF": 0.2, "ATC_RAT_RLL_P": 0.0, "ATC_ANG_RLL_P": 4.5}
+    (f,) = _late_heli(0.25, 0.20, **gains)
+    assert f.severity is Severity.WARN
+    assert f.evidence.samples["roll_lag_s"] == 0.25 and f.evidence.samples["pitch_lag_s"] == 0.2
+    assert "about 0.22 s" in f.explanation and "RLL_FF 0.15 (the firmware default), " in f.explanation
+    assert "PIT_FF 0.2, " in f.explanation and f.explanation.count("default") == 1
+    assert "First ATC_RAT_RLL_FF and ATC_RAT_PIT_FF" in f.recommendation
+    (f,) = _late_heli(
+        0.25, 0.25, ATC_RAT_RLL_VFF=0.06, ATC_RAT_PIT_VFF=0.06, ATC_RAT_RLL_P=0.024
+    )  # Copter 3.4.6
+    assert "ATC_RAT_RLL_VFF 0.06" in f.explanation and "default" not in f.explanation
+
+
+def test_a_helicopter_that_tracks_well_or_shows_too_little_is_not_sluggish():
+    assert _late_heli(0.10, 0.10) == []  # the slowest healthy forum helicopter
+    assert _late_heli(0.25, 0.05) == []  # one axis only
+    assert _late_heli(0.25, 0.25, seconds=40) == []
+    assert _late_heli(0.25, 0.25, size=0.5) == []  # hardly asked to move
+    assert _late_heli(0.25, 0.25, ATC_RATE_FF_ENAB=0.0) == []  # lags by design
+    assert _late_heli(0.25, 0.25, vehicle="copter") == []
 
 
 def test_an_output_that_oscillates_all_flight_is_a_warning():

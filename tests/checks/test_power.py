@@ -32,6 +32,18 @@ def test_clean_flight_no_findings():
     assert findings == []
 
 
+def test_a_voltage_scaled_up_from_noise_is_not_judged():
+    # Forum log 106024_0: BATT_VOLT_MULT 9671, 20 V at rest and 35 V in flight: noise on an open pin.
+    recs = build_series(0.0, 10.0, Volt=[20.0] * 100 + [35.0] * 100 + [20.0] * 100, Curr=[0.1] * 300)
+    params = {"BATT_MONITOR": 4.0, "BATT_VOLT_MULT": 9671.0, "BATT_CRT_VOLT": 30.0}
+    (f,) = PowerCheck().run(_log(recs, params=params))
+    assert f.severity is Severity.WARN and "9671" in f.explanation and "BATT_VOLT_PIN" in f.recommendation
+    # The largest real one (108252_0), and a monitor that does not use the scale, are judged as before.
+    for other in ({"BATT_VOLT_MULT": 138.5}, {"BATT_MONITOR": 8.0}):
+        titles = [f.title for f in PowerCheck().run(_log(recs, params={**params, **other}))]
+        assert "Battery reached critical voltage" in titles
+
+
 def test_critical_below_crt_volt():
     # Voltage sags below the configured critical threshold -> CRITICAL.
     volt = [16.0] * 30 + [13.0] * 20  # ends at 13.0, below BATT_CRT_VOLT=13.2

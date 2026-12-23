@@ -170,3 +170,9 @@ def test_the_cell_count_says_which_battery_it_is():
     )
     p = build_profile(make_flight_log({"BAT": two}, vehicle_kind="plane"))
     assert any(a.startswith("Battery 1 of 2: ") for a in p.assessment)
+
+
+def test_helicopter_tuning_links_are_the_helicopter_guides():
+    assert "traditional-helicopter-manual-tuning" in docs.references_for("attitude", "heli")[0].url
+    assert "traditional-helicopter-autotune" in docs.tuning_references("autotune", "heli")[0].url
+    assert "helicopter" not in docs.references_for("attitude", "copter")[0].url
