@@ -251,3 +251,37 @@ def test_a_message_in_flight_is_no_startup_note():
     }
     (f,) = StartupMessagesCheck().run(make_flight_log(msgs, vehicle_kind="plane"))
     assert f.title.startswith("In-flight note: RC Short Failsafe") and "informational" not in f.explanation
+
+
+def _in_flight_titles(*lines, at=30, **messages):
+    msgs = {
+        "MSG": [{"TimeUS": int(t * 1e6), "Message": m} for t, m in lines],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "STAT": build_series(0.0, 10.0, isFlying=[0] * 100 + [1] * 500),
+        **messages,
+    }
+    return [f.title for f in StartupMessagesCheck().run(make_flight_log(msgs, vehicle_kind="plane"))]
+
+
+def test_what_the_firmware_gives_up_in_flight_is_told():
+    text = "PrecLand: Target Lost"
+    assert _in_flight_titles((30, text)) == [f"In-flight note: {text}"]
+    assert _in_flight_titles((3, text)) == []  # on the ground it changes nothing
+    assert _in_flight_titles((30, "No Crash Detected!")) == []
+
+
+def test_a_long_list_of_startup_lines_does_not_hide_one_in_flight():
+    ground = [(1 + i / 10, f"PreArm: problem number {i}") for i in range(8)]
+    titles = _in_flight_titles(*ground, (30, "Parachute: Released"))
+    assert titles[-1] == "In-flight note: Parachute: Released" and len(titles) == 7
+    routine = [
+        (20 + i, f"IMU0 fast fifo reset {i}") for i in range(4)
+    ]  # says nothing about the flight's course
+    assert len(_in_flight_titles(*ground, *routine)) == 6
+
+
+def test_a_refused_mode_with_its_error_record_is_left_to_the_events_check():
+    line = (30, "Mode change to LOITER failed: requires position")
+    err = [{"TimeUS": 30_000_000, "Subsys": 10, "ECode": 5}]
+    assert _in_flight_titles(line, ERR=err) == []
+    assert _in_flight_titles(line) == ["In-flight warning: Mode change to LOITER failed: requires position"]

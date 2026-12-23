@@ -199,3 +199,13 @@ def test_a_gps_and_compass_that_never_came_back_are_not_over():
         Stopped.said = said
         (f,) = diagnose(make_flight_log({"EV": events}), checks=[Stopped()]).findings
         assert ("flew on" in f.explanation) == over  # forum log 105481_2
+
+
+def test_a_note_of_what_was_commanded_does_not_push_a_finding_down():
+    # 115708_1a: the switch moved at 40 s, the slow loops the label names came at 58 s.
+    notes = [
+        make_finding("events", Severity.INFO, title, "x", time_start_s=1.0)
+        for title in ("Flight commands given in the air", "Armed by force: the arming checks were skipped")
+    ]
+    loops = make_finding("timing", Severity.INFO, "Scheduler recorded long loops", "x", time_start_s=58.0)
+    assert min([*notes, loops], key=lambda f: _finding_sort_key(f, set())) is loops

@@ -32,7 +32,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .power import lean_error_before
-from .util import intervals_above, make_finding
+from .util import intervals_above, make_finding, wrap_180
 
 # Below this PWM a primary channel is outside its normal range (min stick ~1000).
 NO_SIGNAL_US = 1000.0
@@ -111,6 +111,14 @@ LEAP_IDLE, LEAP_STILL_MS, LEAP_CLIMB_MS = 0.05, 0.5, 2.0
 LEAP_BEFORE_S, LEAP_THROTTLE_S, LEAP_WITHIN_S = 0.5, 0.6, 1.5
 HOVER_DEFAULT = 0.35  # AP_MOTORS_THST_HOVER_DEFAULT (AP_MotorsMulticopter.h)
 LEAP_TITLE = "Leapt off the ground: switched to Stabilize or Acro with the throttle stick up"
+# The receiver decoder says which protocol it reads only when the protocol, or the port it comes in on, changes ("RCInput: decoding
+# %s", severity DEBUG). In flight that is never the transmitter's doing: the decoder took a damaged or noisy signal for another protocol.
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_HAL_ChibiOS/RCInput.cpp
+_DECODING = re.compile(r"RCInput: decoding (\S+)")
+PROTOCOL_TITLE = "RC receiver signal read as another protocol in flight"
+# Design choice: the attitude was lost to it when the lean error passed 30 deg (Copter's loss-of-control angle,
+# ArduCopter/crash_check.cpp) within PROTOCOL_LOSS_S, and not in the same time before.
+PROTOCOL_LOSS_S, PROTOCOL_LEAN_DEG = 10.0, 30.0
 RECOVERED_TXT = (
     f" The link came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after the last loss, "
     "so the loss did not end the flight."
@@ -147,7 +155,7 @@ class RCInputCheck(Check):
             ):
                 found.append(drop)
         leap = _switched_with_throttle_up(log)
-        return found + ([leap] if leap else [])
+        return found + ([leap] if leap else []) + _protocol_changed(log)
 
     def _link_findings(self, log: FlightLog) -> list[Finding]:
         if log.has("RCI2"):
@@ -631,6 +639,57 @@ def _switched_with_throttle_down(log: FlightLog) -> Finding | None:
             },
         )
     return None
+
+
+def _protocol_changed(log: FlightLog) -> list[Finding]:
+    """The receiver decoder locked on to another protocol while the vehicle was flying on RC."""
+    said = [
+        (float(r["timestamp"]), m[1])
+        for r in log.get("MSG")
+        if isinstance(r.get("timestamp"), (int, float)) and (m := _DECODING.match(str(r.get("Message", ""))))
+    ]
+    tr, cols = log.series_many("RCIN", list(_PRIMARY))
+    ta, (dr, roll, dp, pitch) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    lean = np.hypot(wrap_180(roll - dr), pitch - dp)
+    for t, name in said:
+        flying = log.flying_mask(np.array([t]))
+        live = (tr < t) & (tr >= t - PROTOCOL_LOSS_S)
+        if (
+            flying is None
+            or not flying[0]
+            or not live.any()
+            or np.max(np.array(cols)[:, live]) <= NO_SIGNAL_US
+        ):
+            continue  # on the ground, or the transmitter was switched on only now
+        before = lean[(ta >= t - PROTOCOL_LOSS_S) & (ta < t)]
+        after = (ta >= t) & (ta <= t + PROTOCOL_LOSS_S)
+        already = np.max(before, initial=0.0) >= PROTOCOL_LEAN_DEG
+        lost = not already and np.max(lean[after], initial=0.0) >= PROTOCOL_LEAN_DEG
+        what = "no protocol it knows" if name == "UNKNOWN" else name
+        return [
+            make_finding(
+                RCInputCheck.id,
+                Severity.CRITICAL if lost else Severity.INFO,
+                PROTOCOL_TITLE,
+                f"At t={t:.1f}s, in flight, the autopilot began to read the RC receiver as {what} (MSG 'RCInput: decoding {name}'). A receiver "
+                "does not change its protocol in flight: the decoder took a disturbed signal for another one, so the channel values after "
+                "that need not be what the pilot's sticks asked for, and no radio failsafe starts while they look valid."
+                + (
+                    f" The roll and pitch error then passed {PROTOCOL_LEAN_DEG:.0f} deg within "
+                    f"{float(ta[after][np.argmax(lean[after] >= PROTOCOL_LEAN_DEG)]) - t:.1f} s."
+                    if lost
+                    else f" The roll and pitch error had passed {PROTOCOL_LEAN_DEG:.0f} deg before it, so it did not start the loss of control."
+                    if already
+                    else " The vehicle held its attitude after it."
+                ),
+                recommendation="Where the firmware has RC_PROTOCOLS, set it to the one protocol your receiver sends, so that the decoder cannot pick another, and check the "
+                "receiver's wiring, supply and antenna.",
+                time_start_s=t,
+                time_end_s=t + PROTOCOL_LOSS_S,
+                message_types=["MSG", "RCIN"] + (["ATT"] if lost else []),
+            )
+        ]
+    return []
 
 
 def _switched_with_throttle_up(log: FlightLog) -> Finding | None:

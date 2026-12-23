@@ -495,3 +495,228 @@ def test_a_disarm_that_moved_nothing_was_on_the_ground():
         for x in EventsCheck().run(_aloft_disarm_log(height=0.0, falls=False))
         if x.title.startswith("Disarmed in flight")
     ]
+
+
+def _at(t: float, **fields) -> dict:
+    return {"TimeUS": int(t * 1e6), **fields}
+
+
+def _titles(log) -> list[tuple[str, Severity]]:
+    return [(f.title, f.severity) for f in EventsCheck().run(log)]
+
+
+def _flight(modes=(), *, kind="copter", version="ArduCopter V4.5.7", params=None, disarm=60.0, **messages):
+    """Armed at 1 s, in the air from 2 s, disarmed at ``disarm``; ``modes`` are (time s, mode number, reason)."""
+    ev = [_at(0, Id=15), _at(1, Id=10), _at(2, Id=28), _at(disarm, Id=11), *messages.pop("EV", [])]
+    mode = [_at(t, Mode=n, ModeNum=n, Rsn=r) for t, n, r in modes]
+    return make_flight_log(
+        {"EV": sorted(ev, key=lambda r: r["TimeUS"]), "MODE": mode, **messages},
+        vehicle_kind=kind,
+        firmware_version=version,
+        params=params,
+    )
+
+
+def test_a_forced_disarm_by_a_mavlink_command_names_the_command():
+    # 75604_0: MAV_CMD_COMPONENT_ARM_DISARM with P2 21196 at 10 m. A refused one (Res 4) did not disarm.
+    def found(p2=21196, res=0, height=8.0, arm=True):
+        log = _aloft_disarm_log(height=height)
+        msgs = {m: log.get(m) for m in ("EV", "BARO", "ATT")}
+        msgs["MAVC"] = [_at(20.0, Cmd=400, P1=0.0, P2=float(p2), Res=res)]
+        if arm:
+            msgs["ARM"] = [{**r, "Method": 1} for r in log.get("ARM")]
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        return [f for f in EventsCheck().run(log) if f.title.startswith("Disarmed in flight")]
+
+    (f,) = found()
+    assert (f.title, f.severity) == ("Disarmed in flight (MAVLink command, forced)", Severity.CRITICAL)
+    assert "21196" in f.explanation and "MAVC" in f.evidence.message_types
+    (f,) = found(p2=0)
+    assert (f.title, f.severity) == ("Disarmed in flight (MAVLink command)", Severity.INFO)
+    assert found(height=3.0)[0].severity == Severity.INFO
+    assert found(res=4)[0].title == "Disarmed in flight (MAVLink command)"
+    (f,) = found(arm=False)  # before ARM.Method existed the command alone says who
+    assert f.title == "Disarmed in flight (MAVLink command, forced)"
+
+
+def test_a_plane_disarmed_by_switch_at_height_is_critical():
+    # 91619_0: 78 m on the barometer, which Plane sets back to zero as it disarms. Out of control first, it is a note.
+    def severity(lean_err):
+        t = np.arange(0.0, 30.0, 0.1)
+        zero = np.zeros(t.size)
+        att = {"DesRoll": zero, "Roll": zero + lean_err, "DesPitch": zero, "Pitch": zero}
+        log = make_flight_log(
+            {
+                "ARM": [_at(0, ArmState=1, Method=2), _at(20, ArmState=0, Method=2)],
+                "STAT": build_series(0.0, 10.0, isFlying=((t > 2) & (t < 22)).astype(int)),
+                "BARO": build_series(0.0, 10.0, Alt=np.where(t <= 20.0, np.minimum(t * 8, 78.0), 0.0)),
+                "ATT": build_series(0.0, 10.0, **att, DesYaw=zero, Yaw=zero),
+            },
+            vehicle_type="ArduPlane",
+            vehicle_kind="plane",
+            firmware_version="ArduPlane V4.5.7",
+        )
+        (f,) = [x for x in EventsCheck().run(log) if x.title.startswith("Disarmed in flight")]
+        return f.severity
+
+    assert severity(20.0) == Severity.CRITICAL  # a bank a plane flies with
+    assert severity(93.0) == Severity.INFO
+
+
+def test_a_ground_station_that_commands_a_mode_against_the_pilot():
+    title = "Ground station or companion computer kept commanding LAND against the pilot's switch"
+
+    def found(*modes):
+        return (title, Severity.WARN) in _titles(_flight([(0, 5, 1), *modes]))
+
+    assert found((20, 9, 2), (20.1, 5, 1), (22.1, 9, 2))  # 43291_0
+    assert not found((20, 9, 2), (20.1, 5, 1), (30, 9, 2))  # asked again later: a new command
+    assert not found((20, 9, 1), (20.1, 5, 1), (22.1, 9, 1))  # the pilot's own switch
+    assert not found((20, 9, 2), (20.1, 5, 1), (22.1, 6, 2))  # another mode
+    assert not found((20, 9, 4), (20.1, 5, 1), (22.1, 9, 4))  # a failsafe
+
+
+def test_the_mode_timeline_says_who_changed_the_mode():
+    def text(*modes, **kw):
+        (f,) = [x for x in EventsCheck().run(_flight(modes, **kw)) if x.title == "Flight mode timeline"]
+        return f.explanation
+
+    said = text((0, 5, 1), (20, 9, 2), (30, 6, 53), (40, 5, 1))
+    assert "LAND (ground station or companion computer)" in said and "RTL (auxiliary switch)" in said
+    assert "In brackets" in said and "-> LOITER (ground" not in said and "Flight modes: LOITER ->" in said
+    assert "In brackets" not in text((0, 5, 1), (20, 9, 1))
+    # Plane numbered the reasons differently until 4.0.4: 9 was the fence there.
+    assert "RTL (fence breach)" in text((0, 5, 1), (20, 11, 9), kind="plane", version="ArduPlane V4.0.0")
+
+
+@pytest.mark.parametrize(
+    ("version", "kind", "mode", "message", "expected"),
+    [
+        ("ArduCopter V4.5.7", "copter", 5, "Mode change to LOITER failed: requires position", "LOITER, it needs a position estimate (GPS)"),
+        ("ArduCopter V4.0.7", "copter", 16, "Mode change failed: POSHOLD requires position", "POSHOLD, it needs a position estimate (GPS)"),
+        ("ArduCopter V3.6.12", "copter", 5, "Flight mode change failed", "LOITER, it needs a position estimate (GPS)"),
+        ("ArduCopter V3.6.12", "copter", 15, "Flight mode change failed", "AUTOTUNE"),  # several reasons, none given
+        ("ArduCopter V3.6.12", "heli", 5, "Flight mode change failed", "LOITER"),  # or the rotor was too slow
+        ("ArduCopter V4.5.7", "copter", 21, "Mode change to SMARTRTL failed: initialisation fai", "SMART_RTL"),
+        ("ArduCopter V4.5.7", "copter", 5, "", "LOITER"),
+    ],
+)  # fmt: skip
+def test_a_refused_mode_gives_the_firmwares_reason(version, kind, mode, message, expected):
+    log = _flight(
+        kind=kind,
+        version=version,
+        ERR=[_at(20, Subsys=10, ECode=mode)],
+        MSG=[_at(20, Message=message), _at(40, Message="Mode change to RTL failed: need alt estimate")],
+    )
+    assert (f"Mode refused: {expected}", Severity.WARN) in _titles(log)
+
+
+def test_a_mode_refused_while_the_pilot_had_the_gps_off_says_so():
+    # 125871_1: thirteen tests with the GPS Disable switch, LOITER asked for in one of them.
+    def title(on, off):
+        said = [(on, "RC7: GPSDisable HIGH"), (20, "Mode change to LOITER failed: requires position")]
+        msg = [_at(t, Message=m) for t, m in sorted([*said, (off, "RC7: GPSDisable LOW")])]
+        found = _titles(_flight(ERR=[_at(20, Subsys=10, ECode=5)], MSG=msg))
+        return next(t for t, _ in found if t.startswith("Mode refused"))
+
+    assert title(15, 25).endswith("needs a position estimate and the pilot had switched the GPS off")
+    assert title(10, 15).endswith("it needs a position estimate (GPS)")
+
+
+def test_auto_on_an_empty_mission():
+    # 42859_1: MIS_TOTAL copied from another vehicle, all items blank. 33873_0a has such items and never flew AUTO.
+    def found(ids, modes=((0, 5, 1), (20, 3, 1), (22, 5, 1)), **kw):
+        cmd = [_at(0.5, CTot=len(ids), CNum=i, CId=c) for i, c in enumerate(ids)]
+        return [
+            x for x in _titles(_flight(modes, CMD=cmd, params={"MIS_TOTAL": 4.0}, **kw)) if "ission" in x[0]
+        ]
+
+    skip = [_at(20.1, Message="Skipping invalid cmd #0")]
+    assert found([16, 0, 0, 0], MSG=skip) == [("AUTO switched on with an empty mission", Severity.WARN)]
+    assert found([16, 0, 0, 0], modes=((0, 5, 1),)) == []
+    assert found([16, 22, 16, 20]) == []
+    assert found([16, 22, 0, 20], MSG=skip) == [("Mission items skipped as invalid", Severity.INFO)]
+
+
+def test_autotune_left_before_the_disarm_did_not_save():
+    def found(*ev):
+        return "AutoTune gains not saved" in [
+            t for t, _ in _titles(_flight(EV=[_at(t, Id=i) for t, i in ev]))
+        ]
+
+    assert found((10, 30), (40, 33), (50, 31))  # finished, then the pilot changed the mode
+    assert found((10, 30), (30, 31))
+    assert not found((10, 30), (40, 33), (60, 37))  # disarmed in AutoTune: saved
+    assert not found((10, 30), (30, 31), (35, 30), (60, 37))  # resumed and saved
+    assert not found((10, 30), (40, 33))
+
+
+def _commands(log) -> str:
+    return next(
+        (f.explanation for f in EventsCheck().run(log) if f.title == "Flight commands given in the air"), ""
+    )
+
+
+def test_flight_commands_name_the_switch_and_the_mavlink_command():
+    auxf = [
+        _at(t, function=f, pos=2, source=s, result=1) for t, f, s in ((0.5, 65, 1), (20, 65, 1), (21, 90, 3))
+    ]
+    auxf.append(_at(22, function=9, pos=2, source=1, result=1))  # the camera does not change the flight
+    mavc = [_at(t, Cmd=c, P1=1.0, P2=4.0, Res=r) for t, c, r in ((30, 176, 0), (31, 22, 4), (32, 512, 0))]
+    said = _commands(_flight(AUXF=auxf, MAVC=mavc))
+    assert (
+        "GPS disable HIGH by RC switch at t=20.0;" in said
+        and "EKF source set HIGH by MAVLink at t=21.0" in said
+    )
+    assert "mode GUIDED by MAVLink command at t=30.0" in said
+    assert "takeoff" not in said and "camera" not in said and "512" not in said
+    assert _commands(_flight(AUXF=auxf[:1])) == ""  # on the ground
+
+
+def test_flight_commands_before_auxf_come_from_the_switch_channel():
+    def said(option, high=(20.0, 25.0), rtl_at=20.1, **params):
+        t = np.arange(0.0, 60.0, 0.1)
+        rcin = build_series(0.0, 10.0, C7=np.where((t >= high[0]) & (t < high[1]), 1900, 1100))
+        params = {"RC7_OPTION": float(option), **params}
+        modes = [(1, 5, 1), (rtl_at, 6, 1)]
+        return _commands(_flight(modes, version="ArduCopter V4.0.7", params=params, RCIN=rcin))
+
+    assert "RTL HIGH by RC switch at t=20.0; RTL LOW by RC switch at t=25.0" in said(4)
+    assert "RTL LOW by RC switch at t=20.0" in said(4, rtl_at=25.1, RC7_REVERSED=1.0, RC_OPTIONS=128.0)
+    assert said(9) == ""  # camera trigger
+    assert said(4, rtl_at=40.0) == ""  # 58366_0: a fork that uses the number for something else
+    assert said(4, high=(20.0, 20.1)) == ""  # shorter than the firmware's debounce
+
+
+def test_an_arming_by_force_is_a_note():
+    def found(forced):
+        arm = [_at(1, ArmState=1, Forced=forced, Method=1), _at(60, ArmState=0, Forced=0, Method=1)]
+        return ("Armed by force: the arming checks were skipped", Severity.INFO) in _titles(_flight(ARM=arm))
+
+    assert found(1) and not found(0)
+
+
+def test_a_disarm_whose_motors_carried_nothing_was_on_the_ground():
+    # 144054_0, 109568_0, 141495_1: isFlying lags the landing, the vehicle weighs on its wheels throughout.
+    def found(*, force=9.8, speed=0.0, drop=0.0, height=1.5, kind="copter", gps=True, hz=25.0):
+        log = _disarm_log(2, [])
+        t = np.arange(0.0, 30.0, 1 / hz)
+        # The propeller wash moves the barometer, so its height alone does not tell.
+        alt = np.where(t < 18.0, height + 1.0, np.where(t < 20.5, height, height - drop))
+        zero = np.zeros(t.size)
+        az = np.where((t > 20.0) & (t < 20.4), -force, -9.8)
+        msgs = {
+            "BARO": build_series(0.0, hz, Alt=np.where(t < 2.0, 0.0, alt)),
+            "IMU": build_series(0.0, hz, AccX=zero, AccY=zero, AccZ=az),
+        }
+        if gps:
+            msgs["GPS"] = build_series(0.0, hz, Spd=zero + speed)
+        log = make_flight_log({"EV": log.get("EV"), "ARM": log.get("ARM"), **msgs}, vehicle_kind=kind)
+        return any(t.startswith("Disarmed in flight") for t, _ in _titles(log))
+
+    assert not found()
+    assert found(force=1.0)  # it fell, from half a metre
+    assert found(drop=3.0) and found(speed=15.0) and found(height=30.0)
+    assert not found(gps=False) and found(gps=False, kind="plane")  # a wing carries the plane
+    assert not found(drop=3.0, kind="plane")  # Plane sets its height to zero as it disarms
+    assert found(hz=5.0)  # too few samples to see a short fall

@@ -107,6 +107,7 @@ _GUIDANCE = (
 _SYMPTOMS: tuple[tuple[str, str], ...] = (
     ("ekf", "EKF velocity variance"),
     ("events", "Error: "),
+    ("events", "Mode refused: "),
     ("attitude", "Heading not held"),
     ("attitude", "Sustained attitude tracking error (yaw)"),
     ("motors", "Overpowered"),
@@ -118,7 +119,15 @@ _SYMPTOMS: tuple[tuple[str, str], ...] = (
 )
 # What the firmware itself reported, and not what it measured: these wait among the critical findings too. Of the 551 labelled
 # forum logs 127 carry an ERR code and 53 such a report; where one fits the label (65365_4), a measured finding says the same.
-_REPORTS: tuple[tuple[str, str], ...] = (("events", "Error: "), ("firmware", "Firmware reported"))
+_REPORTS: tuple[tuple[str, str], ...] = (
+    ("events", "Error: "),
+    ("events", "Mode refused: "),
+    ("firmware", "Firmware reported"),
+)
+
+
+# Notes of what was commanded: they close the list, whenever the first command came.
+_NOTES = ("Flight commands given in the air", "Armed by force")
 
 
 def _is_symptom(f: Finding, kinds: tuple[tuple[str, str], ...] = _SYMPTOMS) -> bool:
@@ -142,6 +151,8 @@ def _finding_sort_key(
         t = float("-inf")
     later = f.check_id == "prearm" or _is_symptom(f) or not critical.isdisjoint(f.explained_by)
     later = later or f.title in flown or (plane and f.title.startswith(NOISE_TITLE))
+    if f.title.startswith(_NOTES):
+        later, t = True, float("inf")
     later = later and (f.severity != Severity.CRITICAL or _is_symptom(f, _REPORTS))
     return (f.after_impact, -f.severity.rank, later, t)
 

@@ -63,7 +63,7 @@ Frame class & type, motor count, battery cells/capacity, and — the key physica
 
 ### `list_events(path, kinds?, start_s?, end_s?, contains?)`
 
-Decoded ERR/MODE/EV/MSG timeline. ``kinds`` filters families (ERR, MODE, EV, MSG); times are seconds; ``contains`` keeps the events whose text has it (any case). Of the records that say the same, the third carries how many more there are (``more``) and when the last came (``last_s``): narrow ``start_s``/``end_s`` to see each one. Mode changes are always all listed.
+Decoded timeline of errors, modes, events, messages and the commands that changed the flight, with who gave them. ``kinds`` filters families (ERR, MODE, EV, MSG, ARM, MAVC, AUXF); times are seconds; ``contains`` keeps the events whose text has it (any case). Of the records that say the same, the third carries how many more there are (``more``) and when the last came (``last_s``): narrow ``start_s``/``end_s`` to see each one. Mode changes and arming are always all listed.
 
 | Argument | Type | Default |
 |---|---|---|

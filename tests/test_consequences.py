@@ -1914,3 +1914,17 @@ def test_vibration_that_lasts_as_long_as_a_fast_body_swing_names_it():
     assert not linked("Elevated VibeZ vibration", 24.4, 39.3, hz=3.5)  # the filter takes it out
     assert not linked("Elevated VibeZ vibration", 24.4, 39.3, rate=8.0)  # too weak: it needs an arm of 5 m
     assert not linked("Elevated VibeZ vibration", 24.4, 39.3, severity=Severity.CRITICAL)
+
+
+def test_an_attitude_loss_after_the_receiver_was_misread_names_it():
+    from ardupilot_mcp.checks.rcin import PROTOCOL_TITLE
+
+    def linked(t_att):
+        read = make_finding(
+            "rcin", Severity.CRITICAL, PROTOCOL_TITLE, "x", time_start_s=30.0, time_end_s=40.0
+        )
+        att = _att(t_att, t_att + 5)
+        link_to_running_cause([read, att])
+        return "read as another protocol" in att.explanation
+
+    assert linked(31.0) and not linked(10.0)

@@ -22,29 +22,52 @@ returns ``[]`` when the log carries none of ERR/MODE/EV.
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
 from ..ardupilot_meta import (
     ARM_METHOD_AUXSWITCH,
     ARM_METHOD_CRASH,
+    ARM_METHOD_MAVLINK,
     ARM_METHODS,
     ARM_METHODS_COMMANDED,
     ARM_METHODS_GROUND_OR_CRASH,
+    AUX_POSITIONS,
+    AUX_SWITCH_PWM_HIGH,
+    AUX_SWITCH_PWM_LOW,
     AUXF_SOURCE_MISSION,
+    AUXF_SOURCES,
+    CMD_ARM_DISARM,
+    COPTER_MODES,
     CRITICAL_ERR_SUBSYSTEMS,
     DISARMING_AUX,
     ERR_EKF_PRIMARY,
     ERR_FLIGHT_MODE,
+    FLIGHT_AUX_FUNCTIONS,
+    FLIGHT_MAV_COMMANDS,
+    FORCE_DISARM,
+    MODE_REASON_AUX,
+    MODE_REASON_GCS,
+    MODE_REASON_PILOT,
+    MODE_REASONS,
+    PLANE_MODES,
+    RC_OPTIONS_ALLOW_SWITCH_REV,
+    RC_PWM_INVALID_HIGH,
+    RC_PWM_INVALID_LOW_BEFORE_4_3,
+    ROVER_MODES,
     err_subsystem_name,
     ev_name,
+    mav_command_name,
     mode_name,
+    mode_reason,
     stick_arm_switch,
 )
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import low_battery_failsafe, vtol_climbed
+from .gps import gps_switched_off
 from .rcin import continued_auto, idled_by_the_stick, radio_failsafe_on_ground, radio_failsafe_recovered
 from .thrust_loss import H_RSC_RUNUP_DEFAULT_S
 from .util import make_finding
@@ -85,6 +108,13 @@ LAND_EVENT_WINDOW_S = 5.0
 # Design choice: a vehicle whose barometric height moved by less than STOOD_ALT_M from STOOD_BEFORE_S before its motors
 # stopped to STOOD_AFTER_S after, under DISARM_MIN_HEIGHT_M, stood on the ground, whatever the land detector says; a fall covers 4 m in the first second.
 STOOD_BEFORE_S, STOOD_AFTER_S, STOOD_ALT_M = 3.0, 3.0, 0.7
+# An accelerometer reads 9.8 m/s/s on the ground and next to nothing in a fall, so a vehicle whose motors stopped in the air reads
+# little for a moment, from half a metre up for 0.3 s. Design choice: FELL_ACC as the mean over FELL_MEAN_S within FELL_WITHIN_S.
+# Of 138 disarms in 108 of 783 forum logs that the land detector had not cleared, the 9 that dropped a hovering vehicle read 0.3
+# to 2.7. Not every fall shows there: three planes on their wings read 4.7 to 9.0 and 75604_0, 6 m up, 10.1. So
+# the barometer (STOOD_DROP_M) and the GPS speed (STOOD_SPEED_MS) must not say that it moved either.
+FELL_ACC, FELL_MEAN_S, FELL_WITHIN_S, FELL_MIN_SAMPLES = 7.0, 0.12, 1.0, 10
+STOOD_DROP_M, STOOD_SPEED_MS = 2.0, 2.0
 # Design choice: a helicopter whose sink stays under this over every second after its interlock went off autorotated.
 GLIDE_MS = 12.0
 # Design choice: a commanded disarm brought the vehicle down when it was this high above the place it armed at,
@@ -95,6 +125,56 @@ DISARM_FALL_M, DISARM_FALL_S = 5.0, 3.0
 # Design choice: a copter was no longer under control when it had sunk 3 m/s over the last second (past the 1.5 and
 # 2.5 m/s defaults of WPNAV_SPEED_DN and PILOT_SPEED_UP) or turned half a circle more than asked within CONTROLLED_S.
 SINK_MS, SINK_WINDOW_S, SPUN_DEG = 3.0, 1.0, 180.0
+# GCS_MAVLINK::handle_command_component_arm_disarm: MAV_CMD_COMPONENT_ARM_DISARM (400) with P1 0 disarms; P2 21196 forces it
+# past the test that the vehicle has landed. MAVC is written with the command's result (Res 0: done).
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/GCS_MAVLink/GCS_Common.cpp
+RESULT_ACCEPTED = 0
+# Design choice: a forced disarm needs less height to have dropped a controlled vehicle. The firmware refuses the same command
+# without the force until the vehicle has landed, so whoever sent it knew that it had not.
+FORCED_MIN_HEIGHT_M = 5.0
+# A plane rolls hard on purpose, so its limit is the angle Copter calls a loss of control (30 deg, ArduCopter/crash_check.cpp).
+PLANE_LEAN_DEG = 30.0
+# Plane sets its barometric height back to zero as it disarms (Plane::update_home, ArduPlane/commands.cpp), so a height that is
+# gone within REZERO_S at a speed nothing falls with is that, and the fall itself cannot be read from it.
+REZERO_S = 0.5
+# Design choice: whoever commands a mode again within CONTEST_S of the pilot leaving it, CONTEST_S or less after commanding it
+# the first time, is working against the pilot. Of 783 forum logs, 146 with a mode commanded from outside,
+# this happened in 43291_0 alone, twice: the pilot left LAND after 0.1 and 3.3 s, and it came back after 2.0 and 1.7 s. The next
+# nearest is 69983_0 (5.6 and 4.4 s), then 111627_2, a normal flight (20 and 7.1 s).
+CONTEST_S = 5.0
+COMMAND_LINES, COMMAND_TIMES = 12, 3  # design choice: how much of a long list the finding quotes
+MODE_NAMES = {
+    m.replace("_", "") for modes in (COPTER_MODES, PLANE_MODES, ROVER_MODES) for m in modes.values()
+}
+MODE_ANSWER_S = 1.0  # Design choice: a mode switch is answered at once; the RCIN log runs at 10 Hz.
+SWITCH_DEBOUNCE_S = 0.2  # RC_Channel.cpp SWITCH_DEBOUNCE_TIME_MS
+OUTSIDE_REASONS = (MODE_REASON_GCS, 32, 52)  # ground station, script, DDS
+CONTEST_TITLE = "against the pilot's switch"
+# Copter::mode_change_failed and Copter::set_mode (ArduCopter/mode.cpp): "Mode change to %s failed: %s" since 4.1, "Mode change
+# failed: %s requires position" and "Mode change failed: throttle too high" in 4.0, "Flight mode change failed" before; Plane:
+# "Mode change to %s denied, %s" (ArduPlane/system.cpp).
+_REFUSED = re.compile(
+    r"Mode change to \S+ (?:failed:|denied,) (?P<a>.+)|Mode change failed: (?:\S+ (?=requires))?(?P<b>.+)|(?P<c>Flight mode change failed)"
+)
+REFUSED_TITLE = "Mode refused: "
+REFUSED_WHY = {
+    "requires position": "it needs a position estimate (GPS)",
+    "need alt estimate": "it needs a height estimate",
+    "throttle too high": "the throttle stick was too high",
+    "runup not complete": "the rotor was not up to speed",
+}
+GPS_OFF_WHY = "it needs a position estimate and the pilot had switched the GPS off"
+# Up to Copter 3.6 the message gives no reason, but these modes have only one: init() returns false without a position
+# (LOITER, RTL, GUIDED, CIRCLE, DRIFT, POSHOLD, BRAKE). A helicopter's rotor speed is a second one.
+# https://github.com/ArduPilot/ardupilot/tree/Copter-3.6.12/ArduCopter
+POSITION_ONLY_MODES = {4, 5, 6, 7, 11, 16, 17}
+MODE_AUTO_COPTER = 3
+AUTOTUNE_INITIALISED, AUTOTUNE_OFF, AUTOTUNE_SUCCESS, AUTOTUNE_SAVED = (
+    30,
+    31,
+    33,
+    37,
+)  # LogEvent (AP_Logger.h)
 DISARMED_TITLE, MOTOR_STOP_TITLE = "Disarmed in flight", "Motors stopped in flight (emergency stop switch)"
 # With the "last value held" or preset outputs of a receiver, a lost link can move a switch channel by itself.
 LINK_DROP_TEST = (
@@ -107,7 +187,13 @@ INTERLOCK_AUX = {32: "Motor Interlock"}  # RC_Channel::AUX_FUNC::MOTOR_INTERLOCK
 SAME_INSTANT_S = 0.05
 
 
-def _dropped_from_control(log: FlightLog, t: float, idled: bool = False) -> tuple[float, float] | None:
+def _lean_limit(log: FlightLog) -> float:
+    return PLANE_LEAN_DEG if log.meta.vehicle_kind == "plane" else CONTROLLED_LEAN_DEG
+
+
+def _dropped_from_control(
+    log: FlightLog, t: float, idled: bool = False, forced: bool = False
+) -> tuple[float, float] | None:
     """(height above the arming point, end of the fall) when a disarm at ``t`` dropped a controlled vehicle."""
     tb, alt = log.series("BARO", "Alt", 0 if log.instances("BARO") else None)
     ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
@@ -117,9 +203,17 @@ def _dropped_from_control(log: FlightLog, t: float, idled: bool = False) -> tupl
         return None
     lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)[before]
     now = float(np.interp(t, tb, alt))
+    rezeroed = False
+    if log.meta.vehicle_kind == "plane" and (tb <= t).any():
+        last = float(alt[tb <= t][-1])
+        rezeroed = last - float(np.interp(t + REZERO_S, tb, alt)) >= DISARM_MIN_HEIGHT_M
+        now = last if rezeroed else now
     height = now - float(np.interp(armed[-1], tb, alt))
-    if not (height >= DISARM_MIN_HEIGHT_M and np.nanmax(lean_err) < CONTROLLED_LEAN_DEG):
+    least = FORCED_MIN_HEIGHT_M if forced else DISARM_MIN_HEIGHT_M
+    if not (height >= least and np.nanmax(lean_err) < _lean_limit(log)):
         return None
+    if rezeroed:
+        return height, t
     if log.meta.vehicle_kind != "plane":
         # Falling level or spinning flat is a loss of control too: the stop then ended a fall, not a flight.
         sank = float(np.interp(t - SINK_WINDOW_S, tb, alt)) - now
@@ -131,7 +225,7 @@ def _dropped_from_control(log: FlightLog, t: float, idled: bool = False) -> tupl
             return None
     after = alt[(tb >= t) & (tb <= t + DISARM_FALL_S)]  # it may still rise a little first
     fell = after.size > 0 and float(after.max() - after[-1]) >= DISARM_FALL_M
-    if not fell and tb[-1] >= t + DISARM_FALL_S:
+    if not fell and not forced and tb[-1] >= t + DISARM_FALL_S:
         return None
     end = t
     for i in np.flatnonzero((tb > t) & (alt < now) & (np.gradient(alt, tb) < -1.0)):
@@ -163,6 +257,11 @@ class EventsCheck(Check):
         findings: list[Finding] = []
         findings.extend(self._err_findings(log))
         findings.extend(self._mode_finding(log))
+        findings.extend(self._contested_mode(log))
+        findings.extend(self._flight_commands(log))
+        findings.extend(self._forced_arming(log))
+        findings.extend(self._invalid_mission(log))
+        findings.extend(self._autotune_not_saved(log))
         findings.extend(self._event_finding(log))
         findings.extend(self._inflight_disarms(log))
         findings.extend(self._inflight_motor_stops(log))
@@ -184,7 +283,7 @@ class EventsCheck(Check):
                 "the switch."
                 if dropped is None
                 else f"It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
-                f"{CONTROLLED_LEAN_DEG:.0f} deg, so the stop itself brought it down. If it was deliberate, look at "
+                f"{_lean_limit(log):.0f} deg, so the stop itself brought it down. If it was deliberate, look at "
                 "what led to it; if not, check which switch has the emergency stop (RCx_OPTION 31 or 165) and what the "
                 "receiver outputs on that channel when the link drops."
             )
@@ -283,7 +382,9 @@ class EventsCheck(Check):
                 method in ARM_METHODS_COMMANDED | {ARM_METHOD_UNKNOWN} and on_stick is None and not mission
             )
             idled = method == ARM_METHOD_RUDDER and idled_by_the_stick(log, t - CONTROLLED_S, t)
-            dropped = _dropped_from_control(log, t, idled)
+            command = _mavlink_disarm(log, t) if method == ARM_METHOD_MAVLINK else None
+            forced = command is not None and command.get("P2") == FORCE_DISARM
+            dropped = _dropped_from_control(log, t, idled, forced)
             where = ""
             by = f"by {name} (ARM.Method {method})"
             rec: str | None = None
@@ -293,12 +394,20 @@ class EventsCheck(Check):
             )
             if chute:
                 name, by = "parachute", "as it released the parachute (EV 51, EV 11)"
+            elif command is not None and not log.has("ARM"):
+                by = f"by {name} (MAVC.Cmd {CMD_ARM_DISARM})"
             elif not log.has("ARM"):
                 by = "(EV 11; this firmware does not log who did it)"
             msg = (
                 f"The vehicle was disarmed {by} at t={t:.1f}s while it was still "
                 "flying (the land detector had not reported a landing), so the motors stopped in the air."
             )
+            if forced:
+                name += ", forced"
+                msg += (
+                    " A ground station or a companion computer sent it with the force code (MAVC.P2 21196), which skips the test that "
+                    "the vehicle has landed; without it the firmware refuses to disarm in flight."
+                )
             if on_stick is not None:
                 ch, stick, func = on_stick
                 msg += (
@@ -315,7 +424,7 @@ class EventsCheck(Check):
             elif chute and dropped is not None:
                 msg += (
                     f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
-                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so no loss of attitude control had called for the parachute."
+                    f"{_lean_limit(log):.0f} deg, so no loss of attitude control had called for the parachute."
                 )
                 rec = (
                     "Find out what released it: the parachute switch (RCx_OPTION), a mission item, the ground station, or the "
@@ -324,7 +433,7 @@ class EventsCheck(Check):
             elif commanded and dropped is not None:
                 msg += (
                     f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
-                    f"{CONTROLLED_LEAN_DEG:.0f} deg, so "
+                    f"{_lean_limit(log):.0f} deg, so "
                     + ("" if idled else "the disarm itself brought it down: ")
                     + "no loss of attitude control had come first. If it was a deliberate emergency stop, look at what led to it."
                 )
@@ -343,6 +452,9 @@ class EventsCheck(Check):
                     if method == ARM_METHOD_AUXSWITCH
                     else "set ARMING_RUDDER to 1 (arming only), so that the yaw stick cannot disarm the vehicle."
                     if method == ARM_METHOD_RUDDER
+                    else "find out which ground station or companion computer sent it, and why: MAVC.SS and SC give the sender's system "
+                    "and component id where the firmware logs them."
+                    if command is not None
                     else "find out what gave the command: the arm/disarm switch (RCx_OPTION), rudder disarm (ARMING_RUDDER), the "
                     "ground station or a script."
                 )
@@ -370,6 +482,7 @@ class EventsCheck(Check):
                     time_start_s=t,
                     time_end_s=t if dropped is None else dropped[1],
                     message_types=["ARM" if log.has("ARM") else "EV"]
+                    + ([] if command is None else ["MAVC"])
                     + ([] if dropped is None else ["BARO", "ATT"]),
                     samples={"arm_method": float(method)}
                     | ({} if dropped is None else {"height_m": round(dropped[0], 1)}),
@@ -393,10 +506,11 @@ class EventsCheck(Check):
             if subsys == ERR_EKF_PRIMARY:
                 out.append(self._lane_switch(rec, ecode))
                 continue
-            if ecode == 0 and subsys != ERR_FLIGHT_MODE:
-                # ECode 0 clears a previously raised error -- not a finding. FLIGHT_MODE is
-                # the exception: its ECode is the mode, and mode 0 is STABILIZE / MANUAL.
+            if subsys == ERR_FLIGHT_MODE:  # its ECode is the mode, and mode 0 is STABILIZE / MANUAL
+                out.append(self._mode_refused(log, rec, ecode))
                 continue
+            if ecode == 0:
+                continue  # clears a previously raised error -- not a finding
             name = err_subsystem_name(subsys)
             critical = subsys in CRITICAL_ERR_SUBSYSTEMS
             sev = Severity.CRITICAL if critical else Severity.WARN
@@ -406,7 +520,6 @@ class EventsCheck(Check):
             # the log records arming, so an unknown state still counts as flight.
             disarmed = (
                 ts is not None
-                and subsys != ERR_FLIGHT_MODE
                 and bool(log.armed_intervals() or log.arming_complete)
                 and not log.was_armed_at(ts)
             )
@@ -443,11 +556,6 @@ class EventsCheck(Check):
                 if flying is not None and not flying[0]:
                     sev = Severity.WARN  # armed and still on the ground: nothing flew on that estimate yet
             kind = "failsafe/critical fault" if critical else "subsystem error"
-            detail = (
-                f" The vehicle could not switch to {mode_name(ecode, log.meta.vehicle_kind)}."
-                if subsys == ERR_FLIGHT_MODE
-                else ""
-            )
             out.append(
                 make_finding(
                     self.id,
@@ -456,7 +564,6 @@ class EventsCheck(Check):
                     f"ERR logged a {kind} on subsystem {name} (Subsys {subsys}) with "
                     f"ECode {ecode}"
                     + (f" at {ts:.1f}s." if ts is not None else ".")
-                    + detail
                     + (trigger_note(log, ts) if subsys == ERR_FAILSAFE_VIBE else "")
                     + (
                         " The vehicle was disarmed at the time, so it acted on nothing in flight."
@@ -481,6 +588,34 @@ class EventsCheck(Check):
             )
         return out
 
+    def _mode_refused(self, log: FlightLog, rec: dict, ecode: int) -> Finding:
+        """A mode somebody asked for and the firmware refused, with the reason it gave."""
+        ts = float(rec["timestamp"]) if "timestamp" in rec else None
+        mode = mode_name(ecode, log.meta.vehicle_kind)
+        why = _refusal(log, ts, ecode) if ts is not None else None
+        position = why == REFUSED_WHY["requires position"]
+        switched_off = position and ts is not None and bool(gps_switched_off(log, np.array([ts]))[0])
+        if switched_off:
+            why = GPS_OFF_WHY
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"{REFUSED_TITLE}{mode}" + (f", {why}" if why else ""),
+            f"The vehicle could not switch to {mode}"
+            + (f" at t={ts:.1f}s" if ts is not None else "")
+            + f": the firmware refused the change (ERR FLIGHT_MODE, ECode {ecode}) and the vehicle stayed in the mode it was in"
+            + (f", because {why}." if why else ". The log does not say why."),
+            recommendation="Turn the GPS Disable switch (RCx_OPTION 65) off before asking for that mode; the switch is meant for tests."
+            if switched_off
+            else "Fly only with a good GPS fix where that mode is the way out of trouble, and look at the GPS and EKF "
+            "findings for why there was no position; have a mode without GPS (AltHold, Stabilize) on the switch too."
+            if position
+            else "Correct what it lacked before relying on that mode; the mode switch does not try again by itself.",
+            time_start_s=ts,
+            message_types=["ERR"] + (["MSG"] if why else []),
+            samples={"Subsys": ERR_FLIGHT_MODE, "ECode": ecode},
+        )
+
     def _lane_switch(self, rec: dict, core: int) -> Finding:
         ts = float(rec["timestamp"]) if "timestamp" in rec else None
         return make_finding(
@@ -502,22 +637,18 @@ class EventsCheck(Check):
         if not log.has("MODE"):
             return []
         names: list[str] = []
-        first_ts: float | None = None
-        last_ts: float | None = None
-        for rec in log.get("MODE"):
-            label = self._mode_label(rec, log.meta.vehicle_kind)
-            if label is None:
-                continue
-            ts = float(rec["timestamp"]) if "timestamp" in rec else None
-            if ts is not None:
-                if first_ts is None:
-                    first_ts = ts
-                last_ts = ts
+        modes: list[str] = []
+        changes = _mode_changes(log)
+        for _, label, reason in changes:
             # Dedupe consecutive duplicates.
-            if not names or names[-1] != label:
-                names.append(label)
+            if not modes or modes[-1] != label:
+                modes.append(label)
+                who = MODE_REASONS.get(reason or 0)
+                noted = who is not None and reason != MODE_REASON_PILOT
+                names.append(f"{label} ({who})" if noted else label)
         if not names:
             return []
+        times = [t for t, _, _ in changes if t is not None]
         timeline = " -> ".join(names)
         return [
             make_finding(
@@ -525,30 +656,243 @@ class EventsCheck(Check):
                 Severity.INFO,
                 "Flight mode timeline",
                 f"Flight modes: {timeline} "
-                f"({len(names)} distinct consecutive mode(s) across {log.count('MODE')} MODE record(s)).",
-                time_start_s=first_ts,
-                time_end_s=last_ts,
+                f"({len(names)} distinct consecutive mode(s) across {log.count('MODE')} MODE record(s))."
+                + (
+                    " In brackets: who or what chose the mode (MODE.Rsn), where it was not the pilot's mode switch."
+                    if any(n.endswith(")") for n in names)
+                    else ""
+                ),
+                time_start_s=times[0] if times else None,
+                time_end_s=times[-1] if times else None,
                 message_types=["MODE"],
                 samples={"mode_changes": len(names), "mode_records": log.count("MODE")},
             )
         ]
 
-    @staticmethod
-    def _mode_label(rec: dict, kind: str | None = None) -> str | None:
-        """Decode a MODE record to a human-readable mode name.
+    def _contested_mode(self, log: FlightLog) -> list[Finding]:
+        """A ground station, companion computer or script that commands a mode again as soon as the pilot has left it."""
+        given: tuple[float, str, int] | None = None  # the outside command the pilot may answer
+        left: float | None = None  # when the pilot left that mode
+        fights: list[tuple[float, float, str, int]] = []
+        for t, label, reason in _mode_changes(log):
+            if t is None:
+                continue
+            if reason in OUTSIDE_REASONS:
+                if given and left is not None and given[1:] == (label, reason) and t - left <= CONTEST_S:
+                    fights.append((given[0], t, label, reason))
+                given, left = (t, label, reason), None
+            elif reason not in (MODE_REASON_PILOT, MODE_REASON_AUX):
+                given = None
+            elif given and left is None and label != given[1] and t - given[0] <= CONTEST_S:
+                left = t
+        if fights:
+            flying = log.flying_mask(np.array([again for _, again, _, _ in fights]))
+            fights = [f for f, up in zip(fights, flying, strict=True) if up] if flying is not None else []
+        if not fights:
+            return []
+        first, _, label, reason = fights[0]
+        who = MODE_REASONS[reason]
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"{who[0].upper()}{who[1:]} kept commanding {label} {CONTEST_TITLE}",
+                f"The {who} switched the vehicle to {label} at t={first:.1f}s (MODE.Rsn {reason}). The pilot switched back, and "
+                f"within {CONTEST_S:.0f} s the {who} commanded {label} again, {len(fights)} time(s) in flight. So the mode did not "
+                "change by itself and no failsafe chose it.",
+                recommendation="Find what sends the mode command: the ground station (a joystick or a script in it too), the companion "
+                "computer or the telemetry radio's own switches. Fly without it once to be sure. Copter and Plane 4.5 and later can refuse "
+                "chosen modes from it (FLTMODE_GCSBLOCK).",
+                time_start_s=first,
+                time_end_s=fights[-1][1],
+                message_types=["MODE"],
+                samples={"mode_reason": float(reason), "times": float(len(fights))},
+            )
+        ]
 
-        Prefer the numeric ``ModeNum`` decoded via the meta table; fall back to a
-        string ``Mode`` field, then to the raw ``Mode`` number.
-        """
-        if "ModeNum" in rec and _is_number(rec["ModeNum"]):
-            return mode_name(int(rec["ModeNum"]), kind)
-        if "Mode" in rec:
-            val = rec["Mode"]
-            if isinstance(val, str) and val:
-                return val
-            if _is_number(val):
-                return mode_name(int(val), kind)
-        return None
+    def _flight_commands(self, log: FlightLog) -> list[Finding]:
+        """Every auxiliary switch and executed MAVLink command that changed the flight, with who gave it."""
+        given = [
+            (t, f"{FLIGHT_AUX_FUNCTIONS[f]} {AUX_POSITIONS[pos]}", AUXF_SOURCES[source])
+            for t, f, pos, source in _switch_moves(log)
+        ]
+        for r in log.get("MAVC"):
+            cmd = r.get("Cmd")
+            if (
+                cmd not in FLIGHT_MAV_COMMANDS
+                or r.get("Res") != RESULT_ACCEPTED
+                or not _is_finite(r.get("timestamp"))
+            ):
+                continue
+            given.append(
+                (float(r["timestamp"]), mav_command_name(r, log.meta.vehicle_kind), "MAVLink command")
+            )
+        given.sort()
+        flying = log.flying_mask(np.array([t for t, _, _ in given])) if given else None
+        if flying is None or not flying.any():
+            return []
+        given = [g for g, up in zip(given, flying, strict=True) if up]
+        times: dict[tuple[str, str], list[float]] = {}
+        for t, what, who in given:
+            times.setdefault((what, who), []).append(t)
+        lines = [
+            f"{what} by {who} at t={', '.join(f'{t:.1f}' for t in at[:COMMAND_TIMES])}"
+            + (f" and {len(at) - COMMAND_TIMES} more" if len(at) > COMMAND_TIMES else "")
+            for (what, who), at in times.items()
+        ]
+        more = len(lines) - COMMAND_LINES
+        switched = any(who != "MAVLink command" for _, _, who in given)
+        return [
+            make_finding(
+                self.id,
+                Severity.INFO,
+                "Flight commands given in the air",
+                "Besides the mode switch, these were asked for in flight (seconds): "
+                + "; ".join(lines[:COMMAND_LINES])
+                + (f"; and {more} other kind(s)" if more > 0 else "")
+                + "."
+                + (
+                    " HIGH is the position that turns most functions on. A switch nobody meant to move shows here too."
+                    if switched
+                    else ""
+                ),
+                time_start_s=given[0][0],
+                time_end_s=given[-1][0],
+                message_types=[
+                    m
+                    for m, used in (
+                        (
+                            "AUXF" if log.has("AUXF") else "RCIN",
+                            switched,
+                        ),
+                        ("MAVC", any(who == "MAVLink command" for _, _, who in given)),
+                    )
+                    if used
+                ],
+                samples={"commands": float(len(given))},
+            )
+        ]
+
+    def _forced_arming(self, log: FlightLog) -> list[Finding]:
+        forced = [
+            r
+            for r in log.get("ARM")
+            if r.get("ArmState") == 1 and r.get("Forced") == 1 and _is_finite(r.get("timestamp"))
+        ]
+        if not forced:
+            return []
+        t, method = float(forced[0]["timestamp"]), forced[0].get("Method")
+        who = ARM_METHODS.get(int(method), "unknown") if isinstance(method, (int, float)) else "unknown"
+        return [
+            make_finding(
+                self.id,
+                Severity.INFO,
+                "Armed by force: the arming checks were skipped",
+                f"The vehicle was armed {len(forced)} time(s) with the force option, first at t={t:.1f}s by {who} (ARM.Forced 1). The "
+                "firmware then arms whatever its checks find, so a fault they would have caught can fly along.",
+                recommendation="Arm without the force option and correct what the PreArm message names.",
+                time_start_s=t,
+                time_end_s=float(forced[-1]["timestamp"]),
+                message_types=["ARM"],
+                samples={"forced_armings": float(len(forced))},
+            )
+        ]
+
+    def _invalid_mission(self, log: FlightLog) -> list[Finding]:
+        """AUTO flown on mission items the firmware does not know."""
+        changes = _mode_changes(log)
+        items = [(float(r["timestamp"]), r) for r in log.get("CMD") if _is_finite(r.get("timestamp"))]
+        for k, (t, label, _) in enumerate(changes):
+            if label != "AUTO" or t is None or not log.was_armed_at(t):
+                continue
+            end = next((u for u, other, _ in changes[k + 1 :] if u is not None and other != label), math.inf)
+            skipped = [
+                str(r.get("Message", ""))
+                for r in log.get("MSG")
+                if str(r.get("Message", "")).startswith("Skipping invalid cmd")
+                and t - SAME_INSTANT_S <= float(r.get("timestamp", -1.0)) <= end + 1.0
+            ]
+            # The mission as last loaded before the switch; item 0 is the home position.
+            starts = [u for u, r in items if u <= t and r.get("CNum") == 0]
+            loaded = {
+                int(r["CNum"]): r.get("CId")
+                for u, r in items
+                if starts and starts[-1] <= u <= t and _is_finite(r.get("CNum")) and int(r["CNum"]) >= 1
+            }
+            empty = bool(loaded) and not any(loaded.values())
+            if not skipped and not empty:
+                continue
+            flying = log.flying_mask(np.array([t]))
+            up = flying is not None and bool(flying[0])
+            total = log.params.get("MIS_TOTAL")
+            return [
+                make_finding(
+                    self.id,
+                    Severity.WARN if empty and up else Severity.INFO,
+                    "AUTO switched on with an empty mission" if empty else "Mission items skipped as invalid",
+                    f"The mode went to AUTO at t={t:.1f}s"
+                    + (
+                        f" with a mission of {len(loaded)} items that are all blank (CMD.CId 0): there was nothing to fly"
+                        if empty
+                        else ""
+                    )
+                    + (
+                        f"{'. The' if empty else ', and the'} firmware skipped {len(skipped)} item(s) it does not know "
+                        f"(MSG '{skipped[0]}')."
+                        if skipped
+                        else "."
+                    )
+                    + (
+                        f" MIS_TOTAL is {int(total)}: a count copied from another vehicle's parameters, without its mission, looks like this."
+                        if empty and total
+                        else ""
+                    ),
+                    recommendation="Set MIS_TOTAL to 0 or write the mission to the vehicle again, then read it back and compare it "
+                    "before switching to AUTO. Leave MIS_TOTAL out when you copy parameters."
+                    if empty
+                    else "Read the mission back from the vehicle and remove or replace the items this firmware does not support.",
+                    time_start_s=t,
+                    time_end_s=end if math.isfinite(end) else t,
+                    message_types=["MODE"] + (["CMD"] if loaded else []) + (["MSG"] if skipped else []),
+                    samples={
+                        "blank_items": float(len(loaded) if empty else 0),
+                        "skipped": float(len(skipped)),
+                    },
+                )
+            ]
+        return []
+
+    def _autotune_not_saved(self, log: FlightLog) -> list[Finding]:
+        """AutoTune left before the disarm: its gains are written at the disarm, and only from inside the mode."""
+        ev = [(float(r["timestamp"]), r.get("Id")) for r in log.get("EV") if _is_finite(r.get("timestamp"))]
+        for a, b in log.armed_intervals():
+            here = [(t, i) for t, i in ev if a <= t <= b + SAME_INSTANT_S]
+            started = [t for t, i in here if i == AUTOTUNE_INITIALISED]
+            off = [
+                t
+                for t, i in here
+                if i == AUTOTUNE_OFF and started and t > started[0] and t < b - SAME_INSTANT_S
+            ]
+            if not off or any(i == AUTOTUNE_SAVED and t >= started[0] for t, i in ev if t <= b + 1.0):
+                continue
+            done = any(i == AUTOTUNE_SUCCESS for _, i in here)
+            return [
+                make_finding(
+                    self.id,
+                    Severity.INFO,
+                    "AutoTune gains not saved",
+                    f"AutoTune started at t={started[0]:.1f}s and was left at t={off[-1]:.1f}s, before the disarm at t={b:.1f}s. "
+                    + ("It had finished (EV 33), but" if done else "It had not reported success, and")
+                    + " the log has no record of saved gains (EV 37): the vehicle flies on the gains it had before. The firmware "
+                    "writes the new gains at the disarm, and only for a vehicle still in AutoTune or testing them on the AutoTune switch.",
+                    recommendation="To keep a finished tune, land and disarm without leaving AutoTune.",
+                    time_start_s=started[0],
+                    time_end_s=off[-1],
+                    message_types=["EV"],
+                    samples={"finished": float(done)},
+                )
+            ]
+        return []
 
     # -- EV: one INFO finding counting key lifecycle events -------------------
 
@@ -595,6 +939,130 @@ class EventsCheck(Check):
         ]
 
 
+def _mode_changes(log: FlightLog) -> list[tuple[float | None, str, int | None]]:
+    """(time s, mode name, ModeReason) of every MODE record."""
+    meta = log.meta
+    return [
+        (
+            float(r["timestamp"]) if _is_finite(r.get("timestamp")) else None,
+            label,
+            mode_reason(r.get("Rsn"), meta.vehicle_kind, meta.firmware_version),
+        )
+        for r in log.get("MODE")
+        if (label := _mode_label(r, meta.vehicle_kind)) is not None
+    ]
+
+
+def _mode_label(rec: dict, kind: str | None = None) -> str | None:
+    """Decode a MODE record to a human-readable mode name.
+
+    Prefer the numeric ``ModeNum`` decoded via the meta table; fall back to a
+    string ``Mode`` field, then to the raw ``Mode`` number.
+    """
+    if "ModeNum" in rec and _is_number(rec["ModeNum"]):
+        return mode_name(int(rec["ModeNum"]), kind)
+    if "Mode" in rec:
+        val = rec["Mode"]
+        if isinstance(val, str) and val:
+            return val
+        if _is_number(val):
+            return mode_name(int(val), kind)
+    return None
+
+
+def _switch_moves(log: FlightLog) -> list[tuple[float, int, int, int]]:
+    """(time s, function, position 0-2, source) of every auxiliary switch move that changes how the vehicle flies.
+
+    From AUXF where the firmware writes it (4.1 and later), else from the channels RCn_OPTION or CHn_OPT names.
+    """
+    if log.has("AUXF"):
+        return [
+            (float(r["timestamp"]), int(r["function"]), int(r["pos"]), int(r["source"]))
+            for r in log.get("AUXF")
+            if r.get("function") in FLIGHT_AUX_FUNCTIONS
+            and r.get("pos") in (0, 1, 2)
+            and r.get("source") in AUXF_SOURCES
+            and r.get("result")
+            and _is_finite(r.get("timestamp"))
+        ]
+    out: list[tuple[float, int, int, int]] = []
+    for ch in range(5, 17):
+        function = int(log.params.get(f"RC{ch}_OPTION", log.params.get(f"CH{ch}_OPT", 0)) or 0)
+        t, pwm = (
+            log.series("RCIN", f"C{ch}") if function in FLIGHT_AUX_FUNCTIONS else (np.array([]), np.array([]))
+        )
+        seen = (pwm > RC_PWM_INVALID_LOW_BEFORE_4_3) & (pwm < RC_PWM_INVALID_HIGH)
+        t, pwm = t[seen], pwm[seen]
+        at = np.where(pwm < AUX_SWITCH_PWM_LOW, 0, np.where(pwm > AUX_SWITCH_PWM_HIGH, 2, 1))
+        if (
+            log.params.get(f"RC{ch}_REVERSED")
+            and int(log.params.get("RC_OPTIONS", 0)) & RC_OPTIONS_ALLOW_SWITCH_REV
+        ):
+            at = 2 - at
+        starts = np.flatnonzero(np.r_[True, np.diff(at) != 0]) if t.size else np.array([], dtype=int)
+        ends = np.r_[t[starts[1:]], t[-1:]]
+        now: int | None = None
+        for i, end in zip(starts, ends, strict=True):
+            if end - t[i] < SWITCH_DEBOUNCE_S or at[i] == now:
+                continue
+            if now is not None:
+                out.append((float(t[i]), function, int(at[i]), 1))
+            now = int(at[i])
+        # A build may use an option number for something else (58366_0, a sprayer fork): when no HIGH of a mode switch
+        # brought the mode or a refusal, the channel does not work as its option says.
+        name = FLIGHT_AUX_FUNCTIONS.get(function, "").upper().replace(" ", "").replace("_", "")
+        highs = [m[0] for m in out if m[1] == function and m[2] == 2]
+        if highs and name in MODE_NAMES and not any(_mode_answered(log, name, high) for high in highs):
+            out = [m for m in out if m[1] != function]
+    return out
+
+
+def _mode_answered(log: FlightLog, name: str, t: float) -> bool:
+    """The vehicle was in mode ``name``, took it or was refused a mode within MODE_ANSWER_S of ``t``."""
+    if any(
+        r.get("Subsys") == ERR_FLIGHT_MODE and abs(float(r.get("timestamp", math.inf)) - t) <= MODE_ANSWER_S
+        for r in log.get("ERR")
+    ):
+        return True
+    changes = [(ts, mode.replace("_", "")) for ts, mode, _ in _mode_changes(log) if ts is not None]
+    before = [mode for ts, mode in changes if ts <= t - MODE_ANSWER_S][-1:]
+    return name in before + [mode for ts, mode in changes if abs(ts - t) <= MODE_ANSWER_S]
+
+
+def _refusal(log: FlightLog, t: float, mode: int) -> str | None:
+    """Why the firmware refused ``mode`` at ``t``, from its message or from the one reason that mode has."""
+    said = [
+        m
+        for r in log.get("MSG")
+        if abs(float(r.get("timestamp", math.inf)) - t) <= SAME_INSTANT_S
+        and (m := _REFUSED.match(str(r.get("Message", ""))))
+    ]
+    if not said:
+        return None
+    text = (said[0]["a"] or said[0]["b"] or "").strip()
+    if text and not text.startswith(
+        "init"
+    ):  # "init failed", "initialisation failed" (cut short in the log): no reason
+        return REFUSED_WHY.get(text, text)
+    kind = log.meta.vehicle_kind
+    version = re.search(r"V(\d+)\.", log.meta.firmware_version or "")
+    old = version is not None and int(version[1]) < 4
+    if kind == "copter" and old and mode in POSITION_ONLY_MODES:
+        return REFUSED_WHY["requires position"]
+    if kind == "copter" and version and not old and mode == MODE_AUTO_COPTER:
+        # ModeAuto::init: more than one stored command, and on the ground one that starts with a takeoff.
+        return "no mission is loaded, or on the ground one that does not start with a takeoff"
+    return None
+
+
+def refused_mode_at(log: FlightLog, text: str, t: float) -> bool:
+    """``text`` is the message of a refused mode change that an ERR record at ``t`` reports too."""
+    return _REFUSED.match(text) is not None and any(
+        r.get("Subsys") == ERR_FLIGHT_MODE and abs(float(r.get("timestamp", math.inf)) - t) <= SAME_INSTANT_S
+        for r in log.get("ERR")
+    )
+
+
 def fence_breach_landed(log: FlightLog, ts: float) -> bool:
     """The fence breach at ``ts`` cleared (ECode 0) and that flight ended with a disarm on the ground."""
     cleared = any(
@@ -633,6 +1101,21 @@ def _mission_disarmed(log: FlightLog, t: float) -> bool:
     )
 
 
+def _mavlink_disarm(log: FlightLog, t: float) -> dict | None:
+    """The MAVLink command that disarmed the vehicle at ``t``, if the log holds it (MAVC, Copter/Plane 4.0+)."""
+    return next(
+        (
+            r
+            for r in log.get("MAVC")
+            if r.get("Cmd") == CMD_ARM_DISARM
+            and r.get("P1") == 0
+            and r.get("Res") == RESULT_ACCEPTED
+            and abs(float(r.get("timestamp", math.inf)) - t) <= SAME_INSTANT_S
+        ),
+        None,
+    )
+
+
 def _airborne_at(log: FlightLog, t: float) -> bool:
     """The land detector had the vehicle flying just before ``t``, and it was not settling on the ground."""
     if not log.flight_state_logged:
@@ -656,17 +1139,40 @@ def _airborne_at(log: FlightLog, t: float) -> bool:
     tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
     near = (tb >= t - STOOD_BEFORE_S) & (tb <= t + STOOD_AFTER_S)
     armed = [a for a, _ in log.armed_intervals() if a < t]
+    if armed and _stood_through(log, t, tb, alt, armed[-1]):
+        return False
     if not armed or not near.any() or tb[near][-1] < t + STOOD_AFTER_S - 1.0:
         return True
     height = float(np.max(alt[near])) - float(np.interp(armed[-1], tb, alt))
     return not (np.ptp(alt[near]) < STOOD_ALT_M and height < DISARM_MIN_HEIGHT_M)
 
 
+def _stood_through(log: FlightLog, t: float, tb: np.ndarray, alt: np.ndarray, armed: float) -> bool:
+    """The accelerometer felt the full weight of the vehicle as its motors stopped at ``t``: something else carried it."""
+    ti, axes = log.series_many("IMU", ["AccX", "AccY", "AccZ"], min(log.instances("IMU"), default=None))
+    after = (ti >= t) & (ti <= t + FELL_WITHIN_S)
+    fell_to = alt[(tb >= t) & (tb <= t + STOOD_AFTER_S)]
+    if after.sum() < FELL_MIN_SAMPLES or ti[-1] < t + FELL_WITHIN_S or not fell_to.size:
+        return False
+    force = np.sqrt(sum(a**2 for a in axes))
+    least = min(float(np.mean(force[np.abs(ti - x) <= FELL_MEAN_S / 2])) for x in ti[after])
+    height = float(np.interp(t, tb, alt))
+    if least < FELL_ACC or height - float(np.interp(armed, tb, alt)) >= DISARM_MIN_HEIGHT_M:
+        return False
+    # Plane sets its barometric height to zero as it disarms, so a drop says nothing there.
+    if log.meta.vehicle_kind != "plane" and height - float(np.min(fell_to)) >= STOOD_DROP_M:
+        return False
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    around = speed[np.abs(tg - t) <= 1.0]
+    # A wing goes on carrying a plane without its motor, so there only the speed tells.
+    return bool(np.median(around) < STOOD_SPEED_MS) if around.size else log.meta.vehicle_kind != "plane"
+
+
 def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:
     """(time s, ARM.Method) of every disarm the land detector had not cleared (crash disarms excluded).
 
     Firmware without the ARM message (Copter up to 4.0) says only when it disarmed, not who did it: such a disarm counts
-    when it dropped a vehicle flying under control.
+    when a MAVLink command made it (MAVC), or when it dropped a vehicle flying under control.
     """
     from .power import lean_error_before
 
@@ -681,10 +1187,12 @@ def inflight_disarms(log: FlightLog) -> list[tuple[float, int]]:
             > CRASH_LEAN_DEG  # else it opened in good flight
         ]
         ends = [float(r["timestamp"]) for r in log.get("EV") if r.get("Id") == EV_DISARMED]
-        return [
+        by_command = [t for t in ends if _mavlink_disarm(log, t) and _airborne_at(log, t)]
+        return [(t, ARM_METHOD_MAVLINK) for t in by_command] + [
             (t, ARM_METHOD_UNKNOWN)
             for t in ends
-            if _airborne_at(log, t)
+            if t not in by_command
+            and _airborne_at(log, t)
             and _dropped_from_control(log, t) is not None
             and all(abs(t - c) > 1.0 for c in crashed)
         ]
