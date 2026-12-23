@@ -126,6 +126,20 @@ def test_a_vendor_build_of_copter_is_known_by_its_parameters(tmp_path):
     assert kind(FRAME_CONFIG=1.0, ATC_RAT_RLL_P=0.135) == "unknown"  # Sub
 
 
+def test_a_plane_that_names_no_firmware_is_known_by_its_parameters(tmp_path):
+    # Forum log 134825_0 has neither a VER message nor a boot line, so none of the plane checks ran on it.
+    def kind(firmware, **params):
+        p = str(tmp_path / "plane.bin")
+        build_bin(p, _basic_messages(), firmware=firmware, params=params)
+        return parse_bin(p).meta.vehicle_kind
+
+    assert kind("Button 1: executing", PTCH2SRV_TCONST=0.5) == "plane"
+    assert kind("Button 1: executing", ARMING_CHECK=1.0) == "unknown"  # every vehicle has it
+    assert (
+        kind("ArduCopter V4.5.7 (2a3dc4b7)", PTCH2SRV_TCONST=0.5) == "copter"
+    )  # the firmware's own name wins
+
+
 def test_garbage_tail_flagged_truncated(tmp_path):
     # A power loss / crash often leaves a zero-padded tail that DFReader reports
     # as bad headers; that must be surfaced as a truncated-integrity flag, and

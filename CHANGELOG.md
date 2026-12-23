@@ -51,6 +51,8 @@ All notable changes to this project are documented here. The format is based on
 - Helicopter builds of Copter 3.6 ("ArduHeli V3.6.7") and vendor builds of Copter under another name are known as what they are; before,
   no copter or helicopter check ran on them. `integrity` no longer calls a craft that shakes at the end of the log under control:
   a log that stops in the air like that is critical as a craft that shook, most likely, to pieces (forum log 45544).
+- A plane whose log names no firmware is known by its parameters, so the plane checks and the plane's mode names apply to it: the pitch
+  oscillation of forum log 134825 is found.
 - `sensors` (Copter, heli): **an accelerometer that does not average 1 g along the vertical in flight**, further off than the bias the EKF can
   learn (EK3_ACC_BIAS_LIM, 1 m/s^2): vibration or a failing sensor behind a height that runs away (forum logs 54194, 17916, 94668).
   When the EKF flew on that IMU the finding opens the warnings and explains the height and velocity rejections of its core. One that
