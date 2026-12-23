@@ -2468,6 +2468,280 @@
    "labelled_by": "andyp1per",
    "label_post": "https://discuss.ardupilot.org/t/118420/7",
    "rationale": "A logging-settings question with a flight log that the developer said looks OK; the complaint came from the web filter tool, not from the aircraft."
+  },
+  {
+   "id": "105866_0",
+   "topic_url": "https://discuss.ardupilot.org/t/105866",
+   "title": "Flipping on takeoff - Tried everything!",
+   "source_url": "https://drive.usercontent.google.com/download?id=1SbSdVSfkms3SrvOGu2C9PcrxrsGmr-QM&export=download&confirm=t",
+   "sha256": "47b180e4b5b2250992d3d456d43e097482c2a9329487b7dcf6b47ce15ccf7f44",
+   "bytes": 5881856,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "MyMusic_Records",
+   "label_post": "https://discuss.ardupilot.org/t/105866/6",
+   "rationale": "Octaquad X8 whose motors were plugged in in the wrong order; the OP reordered part of them and it then tested and flew correctly, after Yuri_Rage (post 4) and Rolf (post 2) pointed at it.",
+   "cause": [
+    [
+     "motors",
+     "against the controller"
+    ]
+   ]
+  },
+  {
+   "id": "105866_1",
+   "topic_url": "https://discuss.ardupilot.org/t/105866",
+   "title": "Flipping on takeoff - Tried everything!",
+   "source_url": "https://drive.usercontent.google.com/download?id=1i42lEznj-EabsFehNO-d-yjqbzsFcNI1&export=download&confirm=t",
+   "sha256": "15f39b327570a758a3c8d09d38caa62e66d9e1cc64a42e5ae2f1aa25500b9ca9",
+   "bytes": 2416640,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "MyMusic_Records",
+   "label_post": "https://discuss.ardupilot.org/t/105866/6",
+   "rationale": "Same craft and same wrong motor order as 105866_0, an earlier flight: it flips within seconds of leaving the ground.",
+   "cause": [
+    [
+     "motors",
+     "against the controller"
+    ]
+   ]
+  },
+  {
+   "id": "69283_1",
+   "topic_url": "https://discuss.ardupilot.org/t/69283",
+   "title": "First Ardupilot drone - tilting forward on take off/crash",
+   "source_url": "https://drive.usercontent.google.com/download?id=1zh_NMjWeNnHr3PfjfHef-CwwKYYOqCkK&export=download&confirm=t",
+   "sha256": "5391f75789c4a52298a112d8c38f53048842ef0b3c52870939a3e26471c56a43",
+   "bytes": 1064816,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "NewbyPilot",
+   "label_post": "https://discuss.ardupilot.org/t/69283/6",
+   "rationale": "The motor order was wrong, so the quad flipped twice at takeoff with level attitude demanded; the OP corrected it (post 6) and reported it flying (post 7).",
+   "cause": [
+    [
+     "motors",
+     "against the controller"
+    ]
+   ]
+  },
+  {
+   "id": "25187_0",
+   "topic_url": "https://discuss.ardupilot.org/t/25187",
+   "title": "Quad Flip at takeoff",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/5/553d0af3bc77bbd0e0dff2b6d928b635e0643a33.bin",
+   "sha256": "49fd91827f8e85dea7352efe14549a8a7cbf57d7430d52d0938d45aae58705d2",
+   "bytes": 534395,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "Suopo",
+   "label_post": "https://discuss.ardupilot.org/t/25187/5",
+   "rationale": "The ESC signal wires of motors C and D were swapped at the flight controller, so the quad flipped at takeoff; APMMaster (post 4) and Anubis (post 2) read it from the log and the OP found the swap. The repaired craft had not been flown yet when he wrote.",
+   "cause": [
+    [
+     "motors",
+     "against the controller"
+    ]
+   ]
+  },
+  {
+   "id": "56965_0",
+   "topic_url": "https://discuss.ardupilot.org/t/56965",
+   "title": "Hex keeps flipping over on its back when taking off (RESOLVED)",
+   "source_url": "https://www.dropbox.com/s/mtks9bwd77axoli/2020-05-26%2016-38-46.bin?dl=1",
+   "sha256": "e5a5ae85692b14c12faa8eb62adf8b59103c0fae074e94cbb143689c1c770c14",
+   "bytes": 1429504,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "drone-av8r",
+   "label_post": "https://discuss.ardupilot.org/t/56965/35",
+   "rationale": "The flight controller was mounted turned 180 degrees with AHRS_ORIENTATION left at 0 (it needed 4, Yaw180), so the hexacopter flipped over backwards at every takeoff.",
+   "cause": [
+    [
+     "motors",
+     "against the controller"
+    ],
+    [
+     "calibration",
+     "orientation"
+    ]
+   ]
+  },
+  {
+   "id": "42009_0",
+   "topic_url": "https://discuss.ardupilot.org/t/42009",
+   "title": "Turn over during take off",
+   "source_url": "https://drive.usercontent.google.com/download?id=1Kbrp_2khdQ0pYFRPXc3YXe0ndtaHQvoF&export=download&confirm=t",
+   "sha256": "553717a1e106cacf1bf3d70054507c6f9c612a99e33a3d0952baf78ef9ac6374",
+   "bytes": 163467,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/42009/2",
+   "rationale": "After rewiring the motors the board sat 90 degrees off the new front (OP, post 1). He set AHRS_CUSTOM_YAW to 180 while AHRS_ORIENTATION stayed 0, so the custom angle was ignored; xfacta named it and the OP changed the setting, but never reported a flight afterwards.",
+   "cause": [
+    [
+     "motors",
+     "against the controller"
+    ],
+    [
+     "calibration",
+     "orientation"
+    ]
+   ]
+  },
+  {
+   "id": "34453_0",
+   "topic_url": "https://discuss.ardupilot.org/t/34453",
+   "title": "Help with log analysis after maiden crash in Autotune",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/3X/1/a/1a1737403bff58fa0f05677429109a8715080f87.bin",
+   "sha256": "d1097313ffbbef414a80a39058e6aae4039db02631c97e3c7d7d5bf69cd25031",
+   "bytes": 442368,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "tridge",
+   "label_post": "https://discuss.ardupilot.org/t/34453/6",
+   "rationale": "The elevator output was reversed (SERVO6_REVERSED=0 where 1 was needed, with RC2_REVERSED=0 hiding it in MANUAL); on switching to AUTOTUNE the plane pitched up against full down elevator, then dived. The OP accepted it.",
+   "cause": [
+    [
+     "calibration",
+     "Elevator"
+    ]
+   ]
+  },
+  {
+   "id": "123223_0",
+   "topic_url": "https://discuss.ardupilot.org/t/123223",
+   "title": "QuadPlane Crashed After FBWA Transition - Unusual Current Drop",
+   "source_url": "https://drive.usercontent.google.com/download?id=17tQMVT-vn6VUQwpXPmdoHm3F26bh5Z7d&export=download&confirm=t",
+   "sha256": "6b35874fc7a538960b80e0a83a19ef2e5a529d01c9579d0aa404ece2129f5147",
+   "bytes": 44654592,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Rolf",
+   "label_post": "https://discuss.ardupilot.org/t/123223/4",
+   "rationale": "Tilt-rotor quadplane with the ailerons acting in the wrong direction in FBWA (Rolf: double-reversed inputs and outputs; the log has RC1_REVERSED=0 and SERVO1_REVERSED=SERVO3_REVERSED=0), so it rolled away as soon as the transition ended.",
+   "cause": [
+    [
+     "calibration",
+     "Ailerons"
+    ]
+   ]
+  },
+  {
+   "id": "20896_0",
+   "topic_url": "https://discuss.ardupilot.org/t/20896",
+   "title": "Quadplane yaws left in hover",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/6/693a19c6279f02777a0fc1b9dd0744e484c7f11b.bin",
+   "sha256": "6e2a1c49d0b5fde7371bf42cd1eb4dd7ef973edb4e845ee8c3c5e9cef63c8a10",
+   "bytes": 449667,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "mechanical_frame"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "vgroove",
+   "label_post": "https://discuss.ardupilot.org/t/20896/5",
+   "rationale": "The quadplane was set up and wired as X on a frame that twists, so motor torque and arm twist cancelled and it yawed left without control; Q_FRAME_TYPE H with all motors and props reversed cured it.",
+   "cause": [
+    [
+     "motors|param_audit",
+     "Yaw|FRAME_TYPE"
+    ]
+   ]
+  },
+  {
+   "id": "137474_0",
+   "topic_url": "https://discuss.ardupilot.org/t/137474",
+   "title": "Crash analysis of hexacopter",
+   "source_url": "https://drive.usercontent.google.com/download?id=1yBojzcdNi0n-UGmyrLUPawqZYBlmmZnD&export=download&confirm=t",
+   "sha256": "10378a5650eb23ce535abd4951c5ee49de4df60043630bdeb5365f050b811480",
+   "bytes": 12305225,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "MaxBuzz",
+   "label_post": "https://discuss.ardupilot.org/t/137474/3",
+   "rationale": "The front-left motor (motor 3, RCOU.C11, ESC instance 2) lost speed at full command, judged a desync because it kept turning slowly and its current fell with the RPM.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 3"
+    ]
+   ]
+  },
+  {
+   "id": "139836_0",
+   "topic_url": "https://discuss.ardupilot.org/t/139836",
+   "title": "Crash after motor stopped",
+   "source_url": "https://drive.usercontent.google.com/download?id=1gWY-W3bOiUHE4ztQS7CwVAez7PJxDYyw&export=download&confirm=t",
+   "sha256": "1559bb35ea132ee9540002480ce6172bcba4a4f2a4b0901b6dbbc0f06f186455",
+   "bytes": 21143552,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/139836/2",
+   "rationale": "Motor 2 (RCOU.C3) was driven to maximum because it had lost thrust; the OP found a damaged motor wire (post 3). A stopped motor, not a desync.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 2"
+    ]
+   ]
+  },
+  {
+   "id": "142441_0",
+   "topic_url": "https://discuss.ardupilot.org/t/142441",
+   "title": "Quadcopter (28-inch Props): Motor-3 Stops Mid-Air After ~38 min Hover (ArduCopter 4.6.2)",
+   "source_url": "https://drive.usercontent.google.com/download?id=1bv2JTprtGj0VVqFCKXRep-mWEHXcUlO7&export=download&confirm=t",
+   "sha256": "bf858237304b9fc601c868a1ac0e4e07bdadefb16674b5d9a8e96b9f3697ef80",
+   "bytes": 68526080,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "YupsUAV",
+   "label_post": "https://discuss.ardupilot.org/t/142441/17",
+   "rationale": "Motor 3 stopped after about 38 minutes of hover with a current spike at the same moment; YupsUAV called a desync the most likely reason, Adam_Borowski (post 5) named the same motor.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 3"
+    ]
+   ]
   }
  ]
 }

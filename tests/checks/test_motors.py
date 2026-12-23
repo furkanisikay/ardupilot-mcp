@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.motors import MotorsCheck
+import numpy as np
+
+from ardupilot_mcp.checks.motors import TIP_OVER_TITLE, MotorsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -297,3 +299,38 @@ def test_a_hand_set_hover_throttle_is_not_called_capped():
 
 def test_a_hover_inside_the_usual_range_is_not_underpowered():
     assert not [f for f in MotorsCheck().run(_hover_log(0.49)) if f.title.startswith("Underpowered")]
+
+
+def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0):
+    """A copter lifting off with a small tilt; ``sign`` -1 makes its pitch correction act backwards."""
+    n, dt = int(seconds * 100), 0.01
+    pitch, rate, out = np.zeros(n), np.zeros(n), np.zeros(n)
+    pitch[0] = 1.0
+    for i in range(1, n):
+        out[i] = np.clip(0.004 * (-angle_p * pitch[i - 1] - rate[i - 1]), -1.5, 1.5)
+        rate[i] = rate[i - 1] + dt * sign * 900.0 * out[i]
+        pitch[i] = np.clip(pitch[i - 1] + dt * rate[i], -85, 85)
+    zero = np.zeros(n)
+    msgs = {
+        "RATE": build_series(
+            0.0, 100.0, R=zero, ROut=zero, P=rate, POut=out, Y=zero, YOut=zero, YDes=zero, AOut=zero + 0.2
+        ),
+        "ATT": build_series(0.0, 100.0, Roll=zero, DesRoll=zero, Pitch=pitch, DesPitch=zero),
+        "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [flown_m] * (n // 10 - 10)),
+        "RCOU": build_series(0.0, 10.0, **{f"C{k}": [1050.0] * (n // 10) for k in range(1, 5)}),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    log = make_flight_log(msgs, params={"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0}, vehicle_kind="copter")
+    return [f for f in MotorsCheck().run(log) if f.title == TIP_OVER_TITLE]
+
+
+def test_a_copter_tipped_over_by_its_own_correction_at_takeoff_is_critical():
+    # Forum logs 105866, 69283, 25187 (motor order) and 56965 (AHRS_ORIENTATION).
+    (f,) = _takeoff(sign=-1)
+    assert f.severity == Severity.CRITICAL
+    assert "AHRS_ORIENTATION" in f.explanation and "FRAME_TYPE 1" in f.explanation
+
+
+def test_a_correction_that_works_or_a_copter_that_flew_is_not_a_wrong_setup():
+    assert _takeoff(sign=1) == []
+    assert _takeoff(sign=-1, flown_m=5.0) == []

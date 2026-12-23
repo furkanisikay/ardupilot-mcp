@@ -439,7 +439,7 @@ def test_an_attitude_loss_in_a_later_flight_names_the_yaw_spin_of_that_flight():
 
     # Benchmark log 144952_0: spins at 4.8 s and, two flights later, at 97.2 s.
     spin = _crit("motors", "Yaw spin against the controller right after takeoff", 4.8, 6.1)
-    spin.evidence.samples.update(last_spin_start_s=97.2, last_spin_end_s=98.0)
+    spin.evidence.samples.update(last_start_s=97.2, last_end_s=98.0)
     during, between = _att(97.5, 99.5), _att(50.0, 51.0)
     link_attitude_loss_to_running_fault([spin, during, between])
     assert during.explained_by == [spin.title] and "0.3 s after" in during.explanation

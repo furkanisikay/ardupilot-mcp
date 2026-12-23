@@ -115,6 +115,16 @@ RUDDER_AGAINST_ALONE = -0.1
 RUDDER_OWN_SHARE = 0.1
 RUDDER_FUNCTIONS = {21, 79, 80}  # SRV_Channel: rudder, V-tail left and right
 RUDDER_REVERSED_TITLE = "Rudder works backwards"
+# Plane aileron and elevator direction. A stabilised plane with either reversed is lost within seconds. It takes
+# both that loss (SURFACE_ERR_DEG off the demand, turning away against SURFACE_OUT of full travel) and, in the flight
+# above SURFACE_MIN_SPEED_MS before the surface went there, an effect that points the wrong way: the angular
+# acceleration per surface output, fitted with the damping by the rate itself. The loss is left out because the
+# surface follows the rate there, and a stalled wing would look reversed. Design choice: SURFACE_AGAINST_T standard
+# errors below zero, over at least SURFACE_MIN_SAMPLES of 50 ms. Forum log 34453_0 (elevator reversed) has -2.8; the
+# other 10 fixed-wing logs with such a loss have +0.4 to +57. A QuadPlane is not judged: its motors act on the same demand.
+SURFACE_ERR_DEG, SURFACE_OUT, SURFACE_MIN_SPEED_MS = 25.0, 0.66, 5.0
+SURFACE_AGAINST_T, SURFACE_MIN_SAMPLES = -2.0, 100
+SURFACE_TITLES = {"roll": "Ailerons work backwards", "pitch": "Elevator works backwards"}
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
 # The three compass instances and the param suffix that distinguishes them.
@@ -147,6 +157,8 @@ class CalibrationCheck(Check):
             _plane_orientation_finding(log),
             _compass_orientation_finding(log),
             _rudder_reversed_finding(log),
+            _surface_reversed_finding(log, "roll"),
+            _surface_reversed_finding(log, "pitch"),
         ):
             if extra is not None:
                 findings.append(extra)
@@ -483,6 +495,70 @@ def _compass_orientation_finding(log: FlightLog) -> Finding | None:
             samples={"heading_difference_deg": round(angle, 0)},
         )
     return None
+
+
+def _surface_reversed_finding(log: FlightLog, axis: str) -> Finding | None:
+    """Plane: attitude lost with the surface held against it, and the surface's effect points the wrong way."""
+    if log.meta.vehicle_kind != "plane" or log.params.get("Q_ENABLE") or not log.has_all("AETR", "ATT"):
+        return None
+    out_name, gyro_name, angle, name = (
+        ("Ail", "GyrX", "Roll", "aileron") if axis == "roll" else ("Elev", "GyrY", "Pitch", "elevator")
+    )
+    ta, out = log.series("AETR", out_name)
+    ti, gyro = log.series("IMU", gyro_name, min(log.instances("IMU"), default=None))
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    tt, (actual, wanted) = log.series_many("ATT", [angle, "Des" + angle])
+    if min(ta.size, ti.size, tg.size, tt.size) < 2:
+        return None
+    t = np.arange(max(ta[0], ti[0]), min(ta[-1], ti[-1]), RUDDER_LAG_S)
+    flying = log.flying_mask(t)
+    if flying is None or t.size < SURFACE_MIN_SAMPLES:
+        return None
+    flying = flying & (np.interp(t, tg, speed) > SURFACE_MIN_SPEED_MS)
+    demand, rate = np.interp(t, ta, out) / 4500.0, np.degrees(np.interp(t, ti, gyro))
+    error = np.interp(t, tt, actual - wanted)
+    lost = flying & (np.abs(error) > SURFACE_ERR_DEG) & (np.abs(demand) > SURFACE_OUT) & (demand * rate < 0)
+    accel = np.gradient(np.convolve(rate, np.ones(3) / 3, "same"), RUDDER_LAG_S)
+    if not lost.any():
+        return None
+    i = int(np.flatnonzero(lost)[0])
+    held = np.flatnonzero(np.abs(demand[:i]) <= SURFACE_OUT)
+    before = np.arange(t.size) < (held[-1] if held.size else 0)
+    use = flying[:-1] & before[1:]
+    if use.sum() < SURFACE_MIN_SAMPLES:
+        return None
+    y = accel[1:][use]
+    x = np.vstack([demand[:-1][use], rate[1:][use], np.ones(y.size)]).T
+    coef, _, rank, _ = np.linalg.lstsq(x, y, rcond=None)
+    if rank < 3:
+        return None
+    spread = float(np.sqrt((y - x @ coef).var() * np.linalg.inv(x.T @ x)[0, 0]))
+    if spread == 0.0 or coef[0] / spread > SURFACE_AGAINST_T:
+        return None
+    at = float(t[i])
+    return make_finding(
+        "calibration",
+        Severity.CRITICAL,
+        SURFACE_TITLES[axis],
+        f"At t={at:.1f}s the plane was {abs(error[i]):.0f} deg off its {axis} demand and turning further away at "
+        f"{abs(rate[i]):.0f} deg/s with the {name} output at {abs(demand[i]) * 100:.0f}% the other way. Over the "
+        f"{use.sum() * RUDDER_LAG_S:.0f} s of flight before that the {name} output accelerated the plane against its own direction "
+        f"({coef[0]:.0f} deg/s2 at full travel, {coef[0] / spread:.1f} standard errors; a surface that works is "
+        "positive). In MANUAL the transmitter's own reverse hides this; the first stabilised mode then steers the plane "
+        "into the ground.",
+        recommendation=(
+            f"On the ground in FBWA with the sticks centred, {'bank the plane right: the right aileron must go down and the left one up' if axis == 'roll' else 'lift the nose: the elevator must go down'}. "
+            f"If it moves the other way, flip SERVOn_REVERSED on the {name} output, then check in MANUAL that the stick "
+            "still moves it the right way and correct RCn_REVERSED if not."
+        ),
+        time_start_s=float(t[:-1][use][0]),
+        time_end_s=at,
+        message_types=["AETR", "IMU", "ATT", "GPS"],
+        samples={
+            "effect_dps2": round(float(coef[0])),
+            "effect_standard_errors": round(float(coef[0]) / spread, 1),
+        },
+    )
 
 
 def _rudder_reversed_finding(log: FlightLog) -> Finding | None:

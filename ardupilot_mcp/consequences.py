@@ -22,7 +22,7 @@ oscillation crosses zero every swing).
 from __future__ import annotations
 
 from .checks.attitude import LEAN_CRIT_DEG
-from .checks.calibration import RUDDER_REVERSED_TITLE
+from .checks.calibration import RUDDER_REVERSED_TITLE, SURFACE_TITLES
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE
 from .checks.events import DISARMED_TITLE, MOTOR_STOP_TITLE
@@ -66,6 +66,12 @@ RUNNING_FAULTS = (
         "Yaw spin against the controller",
         "the yaw began to spin against the controller (see that finding): the spin uses up the motors' "
         "authority, so fix the yaw first.",
+    ),
+    (
+        "motors",
+        "Tipped over at takeoff",
+        "the copter began to tip over against the controller (see that finding): the correction turned it over "
+        "instead of holding it, so check the motor order and directions first.",
     ),
     (
         "esc",
@@ -359,9 +365,9 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
                 continue
             if m.check_id == "rcin" and "RCI2" not in m.evidence.message_types:
                 continue  # only values the receiver sent as good input were flown as sticks
-            last = m.evidence.samples.get("last_spin_start_s")
-            if last is not None and t > last:  # the yaw spin came back in a later flight
-                m0, m1 = last, m.evidence.samples["last_spin_end_s"]
+            last = m.evidence.samples.get("last_start_s")
+            if last is not None and t > last:  # it came back in a later flight
+                m0, m1 = last, m.evidence.samples["last_end_s"]
             if m0 < t <= m1 + SLACK_S and m.title not in f.explained_by:
                 f.explained_by.append(m.title)
                 f.explanation += f" It began {t - m0:.1f} s after {why}"
@@ -370,13 +376,19 @@ def link_attitude_loss_to_running_fault(findings: list[Finding]) -> list[Finding
 
 def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding]:
     """The first attitude CRITICAL names a control path set up wrong: a dead integrator, a
-    reversed rudder, no cyclic, no tune at all (unless another fault already explains the loss)."""
+    reversed surface, no cyclic, no tune at all (unless another fault already explains the loss)."""
     texts = {
         DEAD_INTEGRATOR_TITLE: "with a rate integrator switched off (see the parameter finding): it could not trim out "
         "a steady disturbance",
         COLLECTIVE_RANGE_TITLE: "with a collective range that leaves no cyclic travel (see the parameter finding)",
         RUDDER_REVERSED_TITLE: "with a rudder that works backwards (see that finding): every rudder command turned the "
         "nose the wrong way",
+        SURFACE_TITLES[
+            "roll"
+        ]: "with ailerons that work backwards (see that finding): every correction rolled it further",
+        SURFACE_TITLES[
+            "pitch"
+        ]: "with an elevator that works backwards (see that finding): every correction pitched it further",
         # Last: the others are faults, this one only a missing step.
         UNTUNED_TITLE: "on firmware-default tuning (see the parameter finding), a starting point that may not hold "
         "this airframe",

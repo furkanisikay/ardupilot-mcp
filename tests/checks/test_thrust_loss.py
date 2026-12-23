@@ -300,3 +300,62 @@ def test_a_hovering_quadplane_tipped_over_by_a_pinned_motor():
     assert titles(12.0) == []  # near flying speed the wing can tip it over too
     assert titles(4.0, Q_TILT_MASK=3) == []
     assert titles(4.0, Q_ENABLE=0) == []
+
+
+def test_a_motor_that_grips_again_throws_the_copter_the_other_way():
+    # Forum log 137474_0: motor 3 at maximum for 1.2 s with its opposite at minimum, then the craft rolled away from it.
+    def run(opposite):
+        n_hover, n_fault, n_after = 200, 30, 20
+        cols = {
+            f"C{i + 1}": [1591.0] * n_hover + [v] * n_fault + [1591.0] * n_after
+            for i, v in enumerate((opposite, 1950.0, 1557.0, 1557.0))
+        }
+        n = n_hover + n_fault + n_after
+        zero = [0.0] * n
+        att = build_series(
+            0.0,
+            20.0,
+            DesRoll=zero,
+            Roll=[0.0] * (n_hover + n_fault) + [60.0] * n_after,
+            DesPitch=zero,
+            Pitch=zero,
+        )
+        msgs = {"RCOU": build_series(0.0, 20.0, **cols), "ATT": att, "EV": [{"TimeUS": 0, "Id": 10}]}
+        log = make_flight_log(msgs, params={**QUAD_PLUS, "MOT_SPIN_MIN": 0.15}, vehicle_kind="copter")
+        return [f.title for f in ThrustLossCheck().run(log)]
+
+    assert run(1160.0) == ["Thrust loss on motor 2"]
+    assert run(1521.0) == []  # there was correction left to make
+
+
+def test_a_level_copter_spinning_at_full_throttle_lost_a_motor():
+    # Forum log 139836_0: a broken motor wire; the craft stayed level, spun at 160 deg/s and sank.
+    def run(throttle, yaw=-150.0):
+        n_hover, n_fault = 100, 20
+        n = n_hover + n_fault
+        zero = [0.0] * n
+        rate = build_series(
+            0.0,
+            20.0,
+            Y=[0.0] * n_hover + [yaw] * n_fault,
+            YDes=[0.0] * n_hover + [75.0] * n_fault,
+            YOut=[0.0] * n_hover + [0.7] * n_fault,
+            AOut=[0.3] * n_hover + [throttle] * n_fault,
+        )
+        cols = {
+            f"C{i + 1}": [1591.0] * n_hover + [v] * n_fault
+            for i, v in enumerate((1850.0, 1950.0, 1250.0, 1250.0))
+        }
+        att = build_series(0.0, 20.0, DesRoll=zero, Roll=zero, DesPitch=zero, Pitch=zero)
+        msgs = {
+            "RATE": rate,
+            "ATT": att,
+            "RCOU": build_series(0.0, 20.0, **cols),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, params={"FRAME_CLASS": 1, "FRAME_TYPE": 1}, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in ThrustLossCheck().run(log)]
+
+    assert run(1.0) == [("Thrust loss on motor 2: yaw spin at full throttle", Severity.CRITICAL)]
+    assert run(0.4) == []  # a yaw fault, not a missing motor
+    assert run(1.0, yaw=150.0) == []  # turning the way it was told to

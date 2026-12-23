@@ -83,6 +83,17 @@ YAW_REV_MIN_DPS = 30.0
 YAW_REV_MIN_S = 0.3
 YAW_REV_TAKEOFF_S = 2.0
 YAW_REV_PEAK_DPS = 90.0
+# Tip-over at takeoff: with a motor on the wrong output, a prop turning or mounted the wrong way, or the
+# board's orientation set wrong, the roll or pitch correction pushes the craft further over. Design choices:
+# TIP_ERR_DEG off the demanded roll or pitch, turning further away at TIP_RATE_DPS against a rate-controller
+# output past TIP_OUT of full, which rose by TIP_OUT_RISE over the last TIP_WINDOW_S while rate and output
+# mirrored each other (correlation under TIP_CORR), in a log that never spent FLOWN_S above FLOWN_M.
+# Forum logs: the four copters wired or oriented wrong that tipped past TIP_ERR_DEG all match, and no
+# other copter does: the rest had flown before, and 135358_0, an untuned one, stays under TIP_OUT.
+TIP_ERR_DEG, TIP_RATE_DPS, TIP_OUT, TIP_OUT_RISE, TIP_CORR = 25.0, 30.0, 0.4, 0.3, -0.8
+TIP_WINDOW_S, TIP_LAG_S = 1.0, 0.15
+FLOWN_M, FLOWN_S = 2.0, 2.0
+TIP_OVER_TITLE = "Tipped over at takeoff against the controller"
 
 # Fraction of the flight a motor may spend saturated before it is a concern.
 SATURATION_WARN_FRACTION = 0.20
@@ -101,7 +112,7 @@ class MotorsCheck(Check):
     vehicles = {"copter"}
     description = (
         "Per-motor PWM output balance and saturation from RCOU, a constant yaw correction, a yaw loop "
-        "reversed at takeoff, and a hover throttle above the usual range (multirotor only)."
+        "reversed at takeoff, a tip-over at takeoff against the full correction, and a hover throttle above the usual range (multirotor only)."
     )
 
     @staticmethod
@@ -140,14 +151,17 @@ class MotorsCheck(Check):
                 active[ch] = (times, vals)
         # A configured motor that never left minimum is not spinning; ignore it too.
         active = {ch: tv for ch, tv in active.items() if float(np.mean(tv[1])) > ACTIVE_MIN_PWM}
-        if not active:
-            return []
-
         findings: list[Finding] = []
-        means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
-        findings.extend(self._imbalance_findings(means))
-        findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
-        for extra in (_yaw_reversed_finding(log), _yaw_bias_finding(log), _underpowered_finding(log)):
+        if active:
+            means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
+            findings.extend(self._imbalance_findings(means))
+            findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
+        for extra in (
+            _tip_over_finding(log),
+            _yaw_reversed_finding(log),
+            _yaw_bias_finding(log),
+            _underpowered_finding(log),
+        ):
             if extra is not None:
                 findings.append(extra)
         return findings
@@ -280,6 +294,73 @@ def _window_mean(t: np.ndarray, x: np.ndarray, width_s: float) -> np.ndarray:
     return (csum[hi] - csum[lo]) / np.maximum(hi - lo, 1)
 
 
+def _tip_over_finding(log: FlightLog) -> Finding | None:
+    """A copter that never flew and tips over while its rate controller pushes the other way."""
+    if not log.has("RATE") or not log.has("ATT"):
+        return None
+    t, rates = log.series_many("RATE", ["R", "ROut", "P", "POut", "AOut"])
+    ta, att = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    tips = []
+    for start, end in log.armed_intervals():
+        in_air = (tb >= start) & (tb <= end)
+        if in_air.sum() > 5:
+            height = alt[in_air] - np.median(alt[in_air][:5])
+            if float((height > FLOWN_M).mean()) * (end - start) > FLOWN_S:
+                return None
+        here = (ta >= start) & (ta <= end)
+        off = np.vstack([att[0] - att[1], att[2] - att[3]])[:, here]
+        over = np.flatnonzero(np.abs(off).max(axis=0) > TIP_ERR_DEG)
+        if not over.size:
+            continue
+        axis = int(np.argmax(np.abs(off[:, over[0]])))
+        side, at = float(np.sign(off[axis, over[0]])), float(ta[here][over[0]])
+        near = (t >= at - TIP_WINDOW_S) & (t <= at + TIP_LAG_S) & (rates[4] > 0.0)
+        rate, out = side * rates[2 * axis][near], side * rates[2 * axis + 1][near]
+        if (
+            rate.size >= 4
+            and rate[-1] >= TIP_RATE_DPS
+            and out[-1] <= -TIP_OUT
+            and out[-1] - out[0] <= -TIP_OUT_RISE
+            and float(np.corrcoef(rate, out)[0, 1]) <= TIP_CORR
+        ):
+            began = t[near][np.flatnonzero(rate < TIP_RATE_DPS / 3)[-1:]]
+            tips.append((float(began[0]) if began.size else at, at, axis, float(rate[-1]), float(-out[-1])))
+    if not tips:
+        return None
+    tip_from, tip_at, axis, rate_dps, share = tips[0]
+    name, frame_type = ("roll", "pitch")[axis], log.params.get("FRAME_TYPE")
+    frame_note = f" (FRAME_TYPE {frame_type:.0f})" if frame_type is not None else ""
+    often = f" It did so {len(tips)} times in this log." if len(tips) > 1 else ""
+    return make_finding(
+        "motors",
+        Severity.CRITICAL,
+        TIP_OVER_TITLE,
+        f"Lifting off, the copter tipped over in {name} at {rate_dps:.0f} deg/s while the rate controller called for "
+        f"{min(share, 1.0) * 100:.0f}% of full correction the other way (RATE.{name[0].upper()}Out), and the harder it "
+        f"pushed the faster the copter turned over.{often} It never flew in this log, so nothing shows that the correction "
+        "ever worked. That is what a motor on the wrong output, a motor or propeller turning the wrong way for the frame "
+        f"type{frame_note}, or a wrong AHRS_ORIENTATION does; a motor that does not spin up or a leg caught on the ground "
+        "can look the same.",
+        recommendation=(
+            "Take the propellers off. Run the motor test in the ground station and compare each motor's position and "
+            "direction with the motor diagram for FRAME_CLASS/FRAME_TYPE. Tilt the craft by hand and check that the "
+            "horizon in the ground station tilts the same way; if not, correct AHRS_ORIENTATION and redo the "
+            "accelerometer calibration. Then check that each propeller pushes air down."
+        ),
+        time_start_s=tip_from,
+        time_end_s=tip_at,
+        message_types=["RATE", "ATT"],
+        samples={
+            "tips": len(tips),
+            "rate_dps": round(rate_dps),
+            "opposing_output": round(share, 2),
+            "last_start_s": round(tips[-1][0], 2),
+            "last_end_s": round(tips[-1][1], 2),
+        },
+    )
+
+
 def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     """Every flight spinning up against the yaw demand right after takeoff."""
     if not log.has("RATE"):
@@ -344,8 +425,8 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
             "flights": len(spins),
             "peak_yaw_rate_dps": round(peak),
             "after_takeoff_s": round(spins[0][0], 1),
-            "last_spin_start_s": round(float(spins[-1][1].start_s), 2),
-            "last_spin_end_s": round(float(spins[-1][1].end_s), 2),
+            "last_start_s": round(float(spins[-1][1].start_s), 2),
+            "last_end_s": round(float(spins[-1][1].end_s), 2),
         },
     )
 

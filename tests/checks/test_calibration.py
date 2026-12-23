@@ -5,7 +5,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ardupilot_mcp.checks.calibration import LARGE_OFFSET_MGAUSS, RUDDER_REVERSED_TITLE, CalibrationCheck
+from ardupilot_mcp.checks.calibration import (
+    LARGE_OFFSET_MGAUSS,
+    RUDDER_REVERSED_TITLE,
+    SURFACE_TITLES,
+    CalibrationCheck,
+)
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, interleave_instances, make_flight_log
 
@@ -456,3 +461,41 @@ def test_a_rudder_that_yaws_the_plane_the_wrong_way_is_critical():
 )
 def test_a_working_or_absent_rudder_is_not_reversed(log):
     assert CalibrationCheck().run(log) == []
+
+
+# -- aileron and elevator direction ------------------------------------------------
+
+
+def _stabilised_plane(effect, *, kick=0.0, seconds=14):
+    """A plane with ``effect`` deg/s2 of roll acceleration per full travel, on autopilot for its last 4 s.
+
+    Before that the pilot flies it in MANUAL and steers the right way whatever the output's direction.
+    """
+    n, dt, rng = seconds * 50, 0.02, np.random.default_rng(3)
+    roll, rate = np.zeros(n), np.zeros(n)
+    ail = np.zeros(n)
+    for i in range(1, n):
+        side = 1 if i * dt > seconds - 4 else np.sign(effect)
+        ail[i] = np.clip(-side * (0.03 * roll[i - 1] + 0.005 * rate[i - 1]), -1, 1)
+        gust = rng.standard_normal() * 40 + (kick if i * dt > seconds - 1 else 0.0)
+        rate[i] = rate[i - 1] + dt * (effect * ail[i - 1] - 3 * rate[i - 1] + gust)
+        roll[i] = np.clip(roll[i - 1] + dt * rate[i], -170, 170)
+    zero = np.zeros(n)
+    msgs = {
+        "AETR": build_series(0.0, 50.0, Ail=4500 * ail, Elev=zero, Rudd=zero),
+        "IMU": build_series(0.0, 50.0, GyrX=np.radians(rate), GyrY=zero, GyrZ=zero),
+        "ATT": build_series(0.0, 50.0, Roll=roll, DesRoll=zero, Pitch=zero, DesPitch=zero),
+        "GPS": build_series(0.0, 5.0, Spd=[15.0] * (seconds * 5), Status=[3] * (seconds * 5)),
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    return [f.title for f in CalibrationCheck().run(make_flight_log(msgs, vehicle_kind="plane"))]
+
+
+def test_reversed_ailerons_that_roll_the_plane_over_are_critical():
+    # Forum log 34453_0 (elevator): lost within seconds of the first stabilised mode.
+    assert _stabilised_plane(-300.0) == [SURFACE_TITLES["roll"]]
+
+
+def test_a_plane_rolled_over_with_working_ailerons_is_not_reversed():
+    # A stalled wing drops against full opposite aileron too.
+    assert _stabilised_plane(300.0, kick=-1500.0) == []

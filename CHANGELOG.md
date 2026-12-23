@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `motors`: **a copter that its own correction tips over at takeoff** (CRITICAL): a motor on the wrong
+  output, a motor or propeller turning the wrong way, or a wrong AHRS_ORIENTATION. The craft leans
+  away faster the harder the roll or pitch controller pushes back, in a log where it never flew.
+  Five forum logs now lead with it. The yaw-spin, tip-over and hover findings no longer depend on the
+  motors having run fast enough for the balance test.
+- `calibration` (Plane): **ailerons or an elevator that work backwards** (CRITICAL): the attitude was lost
+  against a deflected surface, and in the flight before that the surface had pushed the plane the
+  wrong way. Forum log 34453 now leads with the reversed elevator. QuadPlanes are not judged.
+- `thrust_loss`: **a motor that stops while the copter stays level** shows as a yaw spin against the
+  controller at full throttle (forum log 139836, a broken motor wire), and **a motor that grips again**
+  after its opposite had run out of travel throws the craft the other way (forum log 137474).
 - `calibration`: **two compasses in use that point different ways** (CRITICAL). When they differ by
   more than the firmware's own 60 degree limit, steadily and with the craft disarmed on the ground,
   an orientation parameter is wrong. The finding names the compass and the missing turn when the
@@ -388,7 +399,8 @@ All notable changes to this project are documented here. The format is based on
   never reached 5 m/s while its flying flag was set was not flying. Forum logs 133889 and 98076 lose
   a false critical and now lead with the EKF.
 - `power`: **a voltage drop as the motors load up** is no longer called sudden on a vehicle without a
-  current sensor (forum log 107723, a VTOL takeoff).
+  current sensor (forum log 107723, a VTOL takeoff), nor is the end of a spike in the reading (forum log
+  137474, two samples of 112 V on a 43 V pack).
 - **A plane that has stopped is no longer judged as flying.** The firmware's flying flag falls up to
   3 s after a fixed-wing comes to rest, and in that time a plane lying on the ground was reported with
   attitude losses, EKF rejections, an RC loss and an in-flight disarm. Forum logs 142129_0, 142491_0,
@@ -730,6 +742,9 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `bench`: **twelve more labelled flights**, most of them setup errors, scored once before a check was
+  changed for them: top finding right on 2 of 12, labelled cause first on 1. `bench/README.md` has the
+  unseen scores.
 - `bench`: **sixteen more labelled flights**, scored once before anyone read their reports or changed
   a check for them: top finding right on 7 of 16, in the top three on 10; labelled cause first on 4
   of 12. `bench/README.md` keeps these unseen scores apart from the re-measured ones. A disarm by a

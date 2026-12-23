@@ -464,6 +464,9 @@ class PowerCheck(Check):
             lo, hi = int(post_lo[i]), int(post_hi[i])
             if hi > lo and float(np.max(volts[lo:hi])) >= float(volts[i - 1]) - drops[i - 1] / 2.0:
                 continue
+            earlier = volts[(times >= times[i] - 1.0) & (times < times[i])]
+            if float(np.median(earlier)) - volts[i] <= DROP_WARN_V:
+                continue  # the end of a spike: the voltage is back where it was before it
             if rest is not None and _resting_drop(times, rest, int(i)) < DROP_WARN_V / 2.0:
                 continue  # the resting voltage held: sag under load
             if rest is None and _throttle_rise(log, float(times[i])) >= DROP_THROTTLE_RISE:

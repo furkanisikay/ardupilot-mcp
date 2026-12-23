@@ -360,6 +360,13 @@ def test_a_zero_low_timer_still_requires_the_default_hold():
     assert not [f for f in findings if f.title == "Battery reached critical voltage"]
 
 
+def test_the_end_of_a_voltage_spike_is_not_a_sudden_drop():
+    # Forum log 137474_0: two samples of 111.6 V on a 43 V pack.
+    volt = [43.1] * 25 + [111.6] * 2 + [42.9] * 25
+    findings = PowerCheck().run(_log(build_series(0.0, 10.0, Volt=volt, Curr=[50.0] * 52)))
+    assert not [f for f in findings if "Sudden" in f.title]
+
+
 def test_without_a_current_sensor_a_drop_as_the_motors_load_up_is_not_a_sudden_drop():
     # Forum log 107723_3: a QuadPlane's VTOL takeoff, 33.1 -> 30.4 V on 8 cells, no current sensor.
     bat = build_series(0.0, 10.0, Volt=[33.1] * 25 + [30.4] * 25)

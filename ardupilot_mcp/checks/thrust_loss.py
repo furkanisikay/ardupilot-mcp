@@ -29,8 +29,9 @@ motor that quits on a copter with power to spare, or one that tips it over at on
 down before the check can fire. When neither the firmware nor the gated signature saw it, the
 same motor pattern (without the throttle, descent and attitude gates) is reported CRITICAL when
 the attitude was still under control as that motor first reached maximum and the lean error then
-passed ``CRASH_CHECK_ANGLE_DEVIATION_DEG`` tilting toward that motor's side, naming the first
-motor that showed it. A QuadPlane is judged by this last test alone, while it hovers.
+passed ``CRASH_CHECK_ANGLE_DEVIATION_DEG`` tilting toward that motor's side, or away from it as
+the motor gripped again, naming the first motor that showed it. A motor that stops on a copter
+that stays level shows as a yaw spin against the controller at full throttle instead. A QuadPlane is judged by this last test alone, while it hovers.
 
 Sources (Copter-4.6.3): ArduCopter/crash_check.cpp (thrust_loss_check and its
 constants), libraries/AP_Motors/AP_MotorsMatrix.cpp (frame geometry,
@@ -83,6 +84,13 @@ OPPOSITE_MAX_COS = -0.7
 # before the run started (the motor failed first, not a tumble that pinned it).
 LOST_AFTER_S = 1.0
 CONTROL_BEFORE_S = 0.5
+# Design choice: a motor that grips again after such an episode throws the craft the other way. That counts too
+# when the opposite motor had been within SPIN_MIN_MARGIN of its minimum, so no correction was left to make.
+SPIN_MIN_MARGIN = 0.03
+# Design choice: a yaw spin with the throttle output at maximum. The craft stays level while it turns at
+# SPIN_DPS or more against a yaw output past SPIN_OUT for SPIN_S, and the throttle output passes the firmware's
+# minimum for the thrust-loss check. Three forum copters under control until then did so, all with a dead motor.
+SPIN_DPS, SPIN_OUT, SPIN_S = 60.0, 0.4, 0.5
 # QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
 # quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
 HOVER_SPEED_SHARE = 0.5
@@ -238,12 +246,14 @@ class ThrustLossCheck(Check):
         lost = [
             e
             for e in self._signature_episodes(log, firmware_gate=False)
-            if e["peak_err_deg"] > CRASH_CHECK_ANGLE_DEVIATION_DEG and e["controlled_before"] and e["toward"]
+            if e["peak_err_deg"] > CRASH_CHECK_ANGLE_DEVIATION_DEG
+            and e["controlled_before"]
+            and (e["toward"] or e["rebound"])
         ]
         if plane:
             lost = [e for e in lost if _hovering(log, e["run_start"])]
         if not lost:
-            return []
+            return [] if plane else self._yaw_spin_findings(log)
         return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
 
     # -- the firmware's own detection -----------------------------------------
@@ -377,6 +387,7 @@ class ThrustLossCheck(Check):
             return []
         pmin, pmax = pwm_range(log)
         spin_max = float(log.params.get(motor_prefix(log) + "SPIN_MAX", SPIN_MAX_DEFAULT))
+        spin_min = float(log.params.get(motor_prefix(log) + "SPIN_MIN", SPIN_MIN_DEFAULT))
         act = np.vstack([(cols[c] - pmin) / (pmax - pmin) for c in chans])  # motors x samples
 
         ta, aa = log.aligned("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
@@ -436,6 +447,13 @@ class ThrustLossCheck(Check):
                 toward = bool(
                     past.size and float(np.dot([roll_err[past[0]], p[past[0]] - dp[past[0]]], geo[k])) < 0
                 )
+                during = (t >= iv.start_s) & (t <= iv.end_s)
+                rebound = bool(
+                    past.size
+                    and not toward
+                    and t[past[0]] > iv.end_s
+                    and float(np.median(opp_mean[during])) <= spin_min + SPIN_MIN_MARGIN
+                )
                 episodes.append(
                     {
                         "motor": k + 1,
@@ -448,11 +466,100 @@ class ThrustLossCheck(Check):
                         "run_start": run_start,
                         "controlled_before": controlled,
                         "toward": toward,
+                        "rebound": rebound,
                     }
                 )
         return episodes
 
+    def _yaw_spin_findings(self, log: FlightLog) -> list[Finding]:
+        """A level copter that spins against its yaw output with the throttle at maximum: a motor stopped.
+
+        The controller keeps the craft level by slowing the motors across from the dead one, so what is
+        left turns one way and the craft spins and sinks without ever leaning over.
+        """
+        if not log.has("RATE") or not log.has("ATT"):
+            return []
+        t, (yaw, demand, out, thr) = log.series_many("RATE", ["Y", "YDes", "YOut", "AOut"])
+        ta, (r, dr, p, dp) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+        flying = log.flying_mask(t)
+        if flying is None or t.size < 2 or ta.size < 2:
+            return []
+        lean = np.interp(t, ta, np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp))
+        level = lean < CRASH_CHECK_ANGLE_DEVIATION_DEG
+        spinning = (
+            flying
+            & level
+            & (yaw * out < 0)
+            & (np.abs(yaw) >= SPIN_DPS)
+            & (np.abs(yaw - demand) >= SPIN_DPS)
+            & (np.abs(out) >= SPIN_OUT)
+        )
+        for iv in intervals_above(t, spinning.astype(float), 0.5, SPIN_S):
+            during = (t >= iv.start_s) & (t <= iv.end_s)
+            before = (t >= iv.start_s - LOST_AFTER_S) & (t < iv.start_s)
+            if thr[during].max() < THRUST_LOSS_CHECK_MINIMUM_THROTTLE or not level[before].all():
+                continue
+            motor = self._only_motor_at_maximum(log, iv.start_s, iv.end_s)
+            peak = float(np.abs(yaw[during]).max())
+            which = (
+                f"Motor {motor} ({motor_channel(log, motor)}) was the only one driven to maximum, so it is the first suspect."
+                if motor
+                else "The outputs do not single out one motor."
+            )
+            return [
+                make_finding(
+                    self.id,
+                    Severity.CRITICAL,
+                    f"Thrust loss on motor {motor}: yaw spin at full throttle"
+                    if motor
+                    else "Thrust loss: yaw spin at full throttle",
+                    f"From t={iv.start_s:.1f}s the copter spun at up to {peak:.0f} deg/s against the yaw controller, "
+                    f"whose output stood at {float(np.median(np.abs(out[during]))) * 100:.0f}% the other way, while the "
+                    f"throttle output rose to {float(thr[during].max()) * 100:.0f}% and the attitude stayed level. A motor "
+                    "that stops takes its lift and its yaw torque with it: the controller slows the motors across from it "
+                    f"to stay level, and the rest turn the craft and cannot carry it. {which}",
+                    recommendation=(
+                        "Inspect that motor, its three phase wires and connectors, its ESC and its propeller before flying "
+                        "again; spin each motor by hand and in the motor test, and move the wires while it runs."
+                    ),
+                    time_start_s=iv.start_s,
+                    time_end_s=iv.end_s,
+                    message_types=["RATE", "ATT", "RCOU"],
+                    samples={
+                        "motor": motor or 0,
+                        "peak_yaw_rate_dps": round(peak),
+                        "signature_s": round(iv.duration_s, 2),
+                    },
+                )
+            ]
+        return []
+
+    @staticmethod
+    def _only_motor_at_maximum(log: FlightLog, start: float, end: float) -> int | None:
+        geo = frame_geometry(log)
+        if geo is None:
+            return None
+        chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+        if not set(chans) <= set(log.fields("RCOU")):
+            return None
+        t, cols = log.aligned("RCOU", chans)
+        near = (t >= start) & (t <= end)
+        pmin, pmax = pwm_range(log)
+        top = pmin + (pmax - pmin) * (
+            float(log.params.get("MOT_SPIN_MAX", SPIN_MAX_DEFAULT)) - SATURATED_MARGIN
+        )
+        full = [k + 1 for k, c in enumerate(chans) if near.any() and float(np.median(cols[c][near])) >= top]
+        return full[0] if len(full) == 1 else None
+
     def _lost_control_finding(self, sig: dict) -> Finding:
+        how = (
+            f"tilting toward that motor's side and reached {sig['peak_err_deg']:.0f} deg: the controller asked that "
+            "motor for everything it had and its side still dropped."
+            if sig["toward"]
+            else f"the moment that motor came off its maximum and reached {sig['peak_err_deg']:.0f} deg: the opposite motor "
+            "had been at its minimum all along, so no correction was left, and a motor that grips again throws "
+            "the craft the other way."
+        )
         return make_finding(
             self.id,
             Severity.CRITICAL,
@@ -461,9 +568,8 @@ class ThrustLossCheck(Check):
                 f"From t={sig['run_start']:.1f}s motor {sig['motor']} ({sig['channel']}) was driven to maximum output "
                 f"while the vehicle was still under control, and held there for {sig['duration']:.1f} s while the other "
                 f"motors had headroom and the opposite motor ({sig['opposite_txt']}) was the lowest. The attitude error "
-                f"then passed {CRASH_CHECK_ANGLE_DEVIATION_DEG:.0f} deg tilting toward that motor's side and reached "
-                f"{sig['peak_err_deg']:.0f} deg: the controller asked that motor for everything it had and its side "
-                "still dropped. The motor, its ESC or its propeller stopped producing thrust. The firmware's own "
+                f"then passed {CRASH_CHECK_ANGLE_DEVIATION_DEG:.0f} deg {how} The motor, its ESC or its propeller "
+                "stopped producing thrust. The firmware's own "
                 "thrust-loss check only judges a level, controlled vehicle sinking at high throttle, so it stayed "
                 "silent here."
             ),
