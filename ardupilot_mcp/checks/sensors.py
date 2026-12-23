@@ -99,7 +99,7 @@ AIRSPEED_DISABLED_MIN = 2
 # read off the forum logs; the changes are taken within JUMP_WITHIN_S.
 JUMP_WITHIN_S, JUMP_APART_S = 0.25, 0.5
 # Barometer: 200 m/s. Before control is lost, propeller wash, take-off and landing move it by 23 m at most in 783 logs; past
-# that come only wrong values (126100_0 5106 m, 51345_0 2214 m, 132168_1 2067 m, 47984_0 382 m, 134825_0 81 m).
+# that come only wrong values (126100_0 5106 m, 51345_0 2214 m, 132168_1 2067 m, 47984_0 226 m, 134825_0 81 m).
 BARO_JUMP_M = 50.0
 # A smaller step, 20 m/s, counts when the GPS did not move, the craft had held its height and its throttle, and both the
 # height estimate and the throttle answered it (20157_0: 9 m, and the copter sank into the ground).
@@ -112,8 +112,8 @@ BARO_JUMP_TITLE = "Barometer height jumped in flight"
 RFND_GOOD, RFND_UP_M, RFND_ZERO_S = 4, 3.0, 2.0
 # AC_WPNav::get_terrain_offset (Copter-4.2.0): the ground is the height less the rangefinder's distance. Design choice: 10 m.
 RFND_CLIMB_M, RFND_TARGET_MODES = 10.0, {3, 6, 9}  # AUTO, RTL, LAND
-# Airspeed: 40 m/s^2 along the flight path. Of the forum planes 32941_0 does it 82 times on the wing and 143068_0 25 times, every
-# other one twice at most.
+# Airspeed: 40 m/s^2 along the flight path. Of the forum planes 32941_0 does it 92 times on the wing and 143068_0 39 times, every
+# other one fewer than five times.
 ARSPD_JUMP_MS, ARSPD_GROUND_MS, ARSPD_JUMPS = 10.0, 5.0, 5
 AIRSPEED_JUMP_TITLE = "Airspeed sensor reading jumps in flight"
 # AP_Arming::ins_accels_consistent refuses to arm from 0.75 m/s^2 between two units (ARMING_ACCTHRESH, AP_Arming.cpp,
@@ -736,7 +736,6 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
             "barometer": inst,
             "jump_m": round(by, 1),
             "jump_at_s": round(at, 1),
-            "in_use": float(inst == primary),
             "jumps": len(found),
         },
     )

@@ -1813,11 +1813,11 @@ def link_height_rejections_to_barometer(findings: list[Finding]) -> list[Finding
 
 
 def link_to_barometer_jump(findings: list[Finding]) -> list[Finding]:
-    """Lane switches and height rejections that begin while the barometer in use jumps name it."""
+    """Lane switches and height rejections that begin with a barometer jump the flight answered name it."""
     jump = next((f for f in findings if f.check_id == "sensors" and f.title == BARO_JUMP_TITLE), None)
     if (
         jump is None
-        or not jump.evidence.samples.get("in_use")
+        or jump.severity == Severity.INFO
         or jump.evidence.time_start_s is None
         or jump.evidence.time_end_s is None
     ):
