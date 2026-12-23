@@ -186,7 +186,42 @@ LAND_ALOFT_M = 10.0
 # ... and one after which it goes on down by this much within this time (a roof is a landing place too).
 LAND_FALL_M, LAND_FALL_S = 3.0, 10.0
 HAND_MODES = {0, 1}  # STABILIZE and ACRO: the collective follows the stick
-EV_LAND_COMPLETE = 18  # LogEvent::LAND_COMPLETE, AP_Logger.h
+AUTOROTATE = 26  # Copter mode: it lowers the collective on purpose
+EV_ARMED, EV_DISARMED, EV_LAND_COMPLETE = 10, 11, 18  # LogEvent, AP_Logger.h
+LANDED_ALOFT_TITLE = "Landing detected in the air"
+COLLECTIVE_FLOOR_TITLE = "Lowest collective in flight set above the hover collective"
+# The same floor had other names before 4.2: H_COL_MID in 4.0 and 4.1, H_LAND_COL_MIN (a tenth of a percent of the travel) up to
+# 3.6 (AP_MotorsHeli_Single::move_actuators, calculate_scalars). It holds until the helicopter has moved at 2.5 m/s for 2 s
+# (HELI_DYNAMIC_FLIGHT_SPEED_MIN, heli.cpp; 5 m/s in 3.5). Design choice: the median collective of at least FLOOR_HAND_S flown by
+# hand is below it, or the height controller asked for less for FLOOR_HELD_S while the helicopter, slower than that and
+# FLOOR_ALOFT_M up, sank at under FLOOR_SINK_MS. Over the forum helicopters: 31 s and 57 s in 75270_0 and 68137_0,
+# 3 s or less in every other one whose blade angles are entered.
+DYNAMIC_FLIGHT_MS = 2.5
+FLOOR_ALOFT_M, FLOOR_SINK_MS, FLOOR_HAND_S, FLOOR_HELD_S = 2.0, 0.5, 5.0, 10.0
+# A rotor whose speed is held loses at most 1% from low to high collective in flight in 13 of 14 forum helicopters with a
+# governor at work, the ESC's or ArduPilot's (H_RSC_MODE 2 and 4, AP_MotorsHeli_RSC.cpp), and 4% in the other. Design choice:
+# ROTOR_SAG of the speed lost between the lowest and the highest tenth of the collective it flew on for ROTOR_BIN_S each, after the
+# run-up (13%, 21% and 27% in 111928_0, 129104_0 and 132302_0).
+# In mode 4 the firmware calls a rotor H_RSC_GOV_RANGE (100 rpm) below H_RSC_GOV_RPM an underspeed fault.
+ROTOR_SPEED_TITLE = "Rotor speed not held in flight"
+ROTOR_SAG, ROTOR_BIN_S = 0.10, 5.0
+EV_RUNUP_COMPLETE, EV_BELOW_CRITICAL, EV_INTERLOCK_OFF = 58, 59, 56  # LogEvent, AP_Logger.h
+RSC_MODES = {
+    1: "the transmitter channel",
+    2: "a fixed setpoint",
+    3: "the throttle curve",
+    4: "the governor",
+}
+# AC_AutoTune_Heli::test_run gives up once the next test frequency leaves AUTOTUNE_FRQ_MIN..AUTOTUNE_FRQ_MAX (10 and 70 rad/s).
+AUTOTUNE_RANGE_MSG = "AutoTune: Exceeded frequency range"
+AUTOTUNE_RANGE_TITLE = "Helicopter AutoTune ran out of its frequency range"
+# AC_PosControl limits the horizontal acceleration to what ANGLE_MAX (or a smaller PSC_ANGLE_MAX) gives, so the speed ends where
+# the drag equals it. Design choice: in AUTO, GUIDED or RTL the lean target stays at LEAN_AT_LIMIT of the limit for
+# LEAN_LIMIT_S on end while the craft flies LEAN_SHORT_MS or more slower than asked. Among 141 forum flights in these modes
+# the longest such run is 30 to 36 s in 146624_0 and 146624_1 and 7 s in 132302_0, 4 s or less in the others.
+LEAN_LIMIT_TITLE = "Lean angle limit holds the speed down"
+LEAN_AT_LIMIT, LEAN_LIMIT_S, LEAN_SHORT_MS = 0.97, 5.0, 1.0
+ROUTE_MODES = {3, 4, 6}  # AUTO, GUIDED, RTL
 # A plane whose first loss of control is in pitch while the autopilot hardly used the elevator. The
 # elevator command (AETR.Elev, centidegrees, constrained to +-4500 in AP_PitchController::_get_rate_out)
 # follows the error in every loss, so a full elevator proves nothing (a stall, a broken linkage and a
@@ -568,6 +603,267 @@ def _rotor_runup(p: dict[str, float]) -> list[Finding]:
     ]
 
 
+def _landed_aloft(log: FlightLog) -> list[tuple[float, float]]:
+    """(time, height) of every land event a flying helicopter logged LAND_ALOFT_M up before it went on down."""
+    t, alt = log.series("CTUN", "Alt")
+    events = [(float(e["timestamp"]), e.get("Id")) for e in log.get("EV")]
+    disarms = [at for at, k in events if k == EV_DISARMED]  # disarming logs a land event of its own
+    return [
+        (at, float(alt[k - 1]))
+        for at, event in events
+        if event == EV_LAND_COMPLETE
+        and not any(abs(at - d) < 1.0 for d in disarms)
+        and (k := int(np.searchsorted(t, at))) > 0
+        and alt[k - 1] >= LAND_ALOFT_M
+        and alt[k - 1] - np.min(alt[k - 1 : np.searchsorted(t, at + LAND_FALL_S) + 1]) >= LAND_FALL_M
+    ]
+
+
+def _landed_in_the_air(log: FlightLog) -> list[Finding]:
+    """Helicopter with believable blade angles that took itself for landed while it was up (LAND_ALOFT_M)."""
+    aloft = _landed_aloft(log)
+    if not aloft:
+        return []
+    at, height = aloft[0]
+    given = {
+        k: log.params[k]
+        for k in ("H_COL_LAND_MIN", "H_COL_ANG_MIN", "H_COL_MID", "H_LAND_COL_MIN")
+        if k in log.params
+    }
+    names = ", ".join(f"{k} {v:g}" for k, v in given.items())
+    return [
+        make_finding(
+            "param_audit",
+            Severity.CRITICAL,
+            f"{LANDED_ALOFT_TITLE}, {height:.0f} m up",
+            f"At t={at:.0f}s the autopilot logged that the helicopter had landed (EV LAND_COMPLETE) while it was {height:.0f} m up and "
+            "still going down. The firmware takes a helicopter for landed when the collective stays at its lower limit and it "
+            "hardly accelerates or sinks. In rising air, or when the lowest blade angle is too high to come down on, "
+            f"that happens in flight too{f' ({names})' if names else ''}.",
+            recommendation="Lower H_COL_LAND_MIN, and H_COL_MIN with H_COL_ANG_MIN if the blades cannot reach that angle, until the "
+            "helicopter comes down well before the collective reaches its limit. Until then watch every descent in RTL, LAND and AUTO "
+            "and be ready to take over in Stabilize.",
+            time_start_s=at,
+            message_types=["EV", "CTUN", "PARM"],
+            samples={"landed_at_height_m": round(height, 1), **{k.lower(): v for k, v in given.items()}},
+        )
+    ]
+
+
+def _collective_floor(log: FlightLog) -> list[Finding]:
+    """Helicopter whose lowest collective in a hover (DYNAMIC_FLIGHT_MS) is more than it hovers on."""
+    p = log.params
+    low, high = p.get("H_COL_ANG_MIN"), p.get("H_COL_ANG_MAX")
+    bottom, top = p.get("H_COL_MIN", 0.0), p.get("H_COL_MAX", 0.0)
+    if low is not None and high is not None and high > low:
+        name, value = "H_COL_LAND_MIN", p.get("H_COL_LAND_MIN", -2.0)
+        floor = (value - low) / (high - low)
+    elif "H_LAND_COL_MIN" in p:
+        name, value = "H_LAND_COL_MIN", p["H_LAND_COL_MIN"]
+        floor = value / 1000
+    elif "H_COL_MID" in p and top > bottom:
+        name, value = "H_COL_MID", p["H_COL_MID"]
+        floor = (value - bottom) / (top - bottom)
+    else:
+        return []
+    floor = min(max(floor, 0.0), 1.0)
+    t, (out, alt) = log.series_many("CTUN", ["ThO", "Alt"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 2:
+        return []
+    aloft = flying & (alt > FLOOR_ALOFT_M)
+    period = float(np.median(np.diff(t)))
+    by_hand = aloft & log.mode_mask(t, HAND_MODES)
+    hover = float(np.median(out[by_hand])) if by_hand.sum() * period >= FLOOR_HAND_S else None
+    held = aloft & ~log.mode_mask(t, HAND_MODES | {AUTOROTATE}) & (out < floor)
+    held &= np.interp(t + 1, t, alt) - np.interp(t - 1, t, alt) > -2 * FLOOR_SINK_MS
+    gps = log.instances("GPS")
+    tg, speed = log.series("GPS", "Spd", min(gps) if gps else None)
+    if tg.size:
+        held &= np.interp(t, tg, speed) < DYNAMIC_FLIGHT_MS
+    held_s = float(held.sum() * period)
+    below = hover is not None and hover < floor
+    if not below and held_s < FLOOR_HELD_S:
+        return []
+    return [
+        make_finding(
+            "param_audit",
+            Severity.CRITICAL,
+            f"{COLLECTIVE_FLOOR_TITLE}: {name} is {value:g}",
+            f"{name} {value:g} is {floor:.0%} of the collective's travel. In a hover or a landing no mode that holds the height goes "
+            "below that, and a helicopter that stays on it is taken for landed."
+            + (f" Flown by hand this one stayed up on a median of {hover:.0%} (CTUN.ThO)." if below else "")
+            + (
+                f" For {held_s:.0f} s in such a mode the height controller asked for less than that floor and the helicopter "
+                "did not come down."
+                if held_s >= FLOOR_HELD_S
+                else ""
+            )
+            + " Above the floor it cannot descend, whatever the controller asks for, and it can shut its controls down as landed "
+            "while it is in the air.",
+            recommendation="Set the blades with a pitch gauge. "
+            + (
+                "H_COL_LAND_MIN belongs a little below zero degrees, well under the hover collective."
+                if name == "H_COL_LAND_MIN"
+                else "H_COL_MID is the PWM at zero blade pitch, well under the hover collective."
+                if name == "H_COL_MID"
+                else "H_LAND_COL_MIN belongs well under the hover collective."
+            )
+            + " Do not fly a mode that holds the height, RTL included, before that.",
+            message_types=["PARM", "CTUN", "MODE"],
+            samples={
+                name.lower(): value,
+                "floor_share": round(floor, 2),
+                "asked_below_floor_s": round(held_s, 1),
+                **({"hover_collective": round(hover, 2)} if hover is not None else {}),
+            },
+        )
+    ]
+
+
+def _rotor_speed(log: FlightLog) -> list[Finding]:
+    """Helicopter whose rotor slows as the collective rises, or never reaches the governor's speed (ROTOR_SAG)."""
+    p = log.params
+    field = next((f for f in ("rpm1", "RPM") if f in log.fields("RPM")), None)
+    if field is None:
+        return []
+    t, rpm = log.series("RPM", field, next(iter(log.instances("RPM")), None))
+    tc, out = log.series("CTUN", "ThO")
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 2 or not tc.size:
+        return []
+    events = [
+        (float(e["timestamp"]), e["Id"])
+        for e in log.get("EV")
+        if e.get("Id") in (EV_RUNUP_COMPLETE, EV_BELOW_CRITICAL, EV_INTERLOCK_OFF, EV_DISARMED)
+    ]
+    ready = np.zeros(t.size, bool)
+    for k, (start, event) in enumerate(events):
+        if event == EV_RUNUP_COMPLETE:
+            end = next((at for at, e in events[k + 1 :] if e != EV_RUNUP_COMPLETE), t[-1])
+            ready |= (t >= start) & (t <= end)
+    use = flying & ready & (rpm > 0)
+    share, period = np.interp(t, tc, out), float(np.median(np.diff(t)))
+    bins = []
+    for tenth in range(10):
+        here = use & (share >= tenth / 10) & (share < tenth / 10 + 0.1 + (tenth == 9))
+        if here.sum() * period >= ROTOR_BIN_S:
+            bins.append((tenth, float(np.median(rpm[here]))))
+    if not bins:
+        return []
+    (low, fast), (high, slow) = bins[0], bins[-1]
+    flight = float(np.median(rpm[use]))
+    mode, target = int(p.get("H_RSC_MODE", 0)), p.get("H_RSC_GOV_RPM", 0.0)
+    sags = slow <= (1 - ROTOR_SAG) * fast
+    short = mode == 4 and flight < target - p.get("H_RSC_GOV_RANGE", 100.0)
+    if not sags and not short:
+        return []
+    source = RSC_MODES.get(mode, "an unknown source")
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            f"{ROTOR_SPEED_TITLE}: "
+            + (
+                f"governor set to {target:.0f} rpm, rotor at {flight:.0f}"
+                if short
+                else f"it drops from {fast:.0f} to {slow:.0f} rpm as the collective rises"
+            ),
+            (
+                f"The rotor turned at {fast:.0f} rpm on {low * 10}-{low * 10 + 10}% collective and {slow:.0f} rpm on "
+                f"{high * 10}-{high * 10 + 10}% (RPM, CTUN.ThO). "
+                if sags
+                else ""
+            )
+            + (
+                f"H_RSC_GOV_RPM asks for {target:.0f} rpm and the median in flight was {flight:.0f}. The governor takes over only once "
+                "the rotor gets there on the throttle curve. "
+                if short
+                else ""
+            )
+            + f"The motor or engine is driven by {source} (H_RSC_MODE {mode}). A slower rotor gives less lift and slower roll, "
+            "pitch and tail control for the same blade angle, so gains tuned at one speed do not fit at the other.",
+            recommendation="Set the throttle curve (H_RSC_THRCRV_0 to _100) so that the rotor holds its speed from low to high "
+            "collective, then let the governor (H_RSC_MODE 4, or the ESC's own) hold it. If the speed still falls at full throttle, "
+            "the power system is too weak for that blade pitch.",
+            message_types=["RPM", "CTUN", "EV", "PARM"],
+            samples={
+                "rpm_low_collective": round(fast),
+                "rpm_high_collective": round(slow),
+                "rpm_flight": round(flight),
+            },
+        )
+    ]
+
+
+def _autotune_range(log: FlightLog) -> list[Finding]:
+    """Helicopter AutoTune that failed because its next test frequency was outside the set range (AUTOTUNE_RANGE_MSG)."""
+    at = next(
+        (m["timestamp"] for m in log.get("MSG") if AUTOTUNE_RANGE_MSG in str(m.get("Message", ""))), None
+    )
+    if at is None:
+        return []
+    low, high = log.params.get("AUTOTUNE_FRQ_MIN", 10.0), log.params.get("AUTOTUNE_FRQ_MAX", 70.0)
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            f"{AUTOTUNE_RANGE_TITLE}: AUTOTUNE_FRQ_MIN is {low:g}, AUTOTUNE_FRQ_MAX {high:g} rad/s",
+            f'At t={at:.0f}s the autopilot wrote "{AUTOTUNE_RANGE_MSG}" and went back to the gains from before. It tests the rotor at '
+            f"rising frequencies, and the next one it needed was outside {low:g} to {high:g} rad/s. A small, fast rotor answers at "
+            "higher frequencies than the default limit covers.",
+            recommendation="For a rotor under 1.2 m across ArduPilot's guide advises AUTOTUNE_FRQ_MAX 100. Raise it, then run the same "
+            "AutoTune step again.",
+            time_start_s=float(at),
+            message_types=["MSG", "PARM"],
+            samples={"autotune_frq_min": low, "autotune_frq_max": high},
+        )
+    ]
+
+
+def _lean_limit(log: FlightLog) -> list[Finding]:
+    """Copter or helicopter that cannot reach its route speed because the lean target sits at its limit (LEAN_AT_LIMIT)."""
+    p = log.params
+    units = {"ANGLE_MAX": 100, "ATC_ANGLE_MAX": 1, "PSC_ANGLE_MAX": 1}  # centidegrees up to 4.6, then degrees
+    limits = {k: p[k] / unit for k, unit in units.items() if p.get(k)}
+    if not limits:
+        return []
+    name = min(limits, key=lambda k: limits[k])
+    t, (droll, dpitch) = log.series_many("ATT", ["DesRoll", "DesPitch"])
+    flying = log.flying_mask(t)
+    axes = [log.series_many(m, [f"DV{m[-1]}", f"V{m[-1]}"]) for m in ("PSCN", "PSCE")]
+    if flying is None or any(ta.size < 2 for ta, _ in axes):
+        return []
+    (dvn, vn), (dve, ve) = ([np.interp(t, ta, v) for v in values] for ta, values in axes)
+    asked, flown = np.hypot(dvn, dve), np.hypot(vn, ve)
+    short = asked - (vn * dvn + ve * dve) / np.maximum(asked, 0.1)
+    lean = np.degrees(np.arccos(np.cos(np.radians(droll)) * np.cos(np.radians(dpitch))))
+    held = flying & log.mode_mask(t, ROUTE_MODES) & (lean >= LEAN_AT_LIMIT * limits[name])
+    held &= (short >= LEAN_SHORT_MS) & (flown < asked)
+    runs = intervals_above(t, held.astype(float), 0.5, LEAN_LIMIT_S)
+    if not runs:
+        return []
+    run = max(runs, key=lambda r: r.duration_s)
+    here = (t >= run.start_s) & (t <= run.end_s)
+    want, got = float(np.median(asked[here])), float(np.median(flown[here]))
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN,
+            f"{LEAN_LIMIT_TITLE}: {name} is {limits[name]:g} deg",
+            f"For {run.duration_s:.0f} s on end in AUTO, GUIDED or RTL the lean target stood at the {limits[name]:g} deg limit while the "
+            f"position controller asked for {want:.1f} m/s and the craft flew {got:.1f} (PSCN, PSCE, ATT). At that lean the "
+            "drag, or a headwind, takes all the push there is, so it cannot get faster.",
+            recommendation=f"Raise {name} if the frame and its power margin allow a steeper lean (the default is 30 deg), or set the "
+            "route speed to what it can reach.",
+            time_start_s=run.start_s,
+            time_end_s=run.end_s,
+            message_types=["ATT", "PSCN", "PSCE", "MODE", "PARM"],
+            samples={"lean_limit_deg": limits[name], "asked_ms": round(want, 1), "flown_ms": round(got, 1)},
+        )
+    ]
+
+
 def _collective_angles(log: FlightLog) -> list[Finding]:
     """Helicopter: H_COL_ANG_MIN and H_COL_ANG_MAX are not blade angles, so the lowest collective in flight is wrong (COL_ANG_*)."""
     p = log.params
@@ -576,20 +872,12 @@ def _collective_angles(log: FlightLog) -> list[Finding]:
         return []
     land = p.get("H_COL_LAND_MIN", -2.0)
     floor = (min(max(land, low), high) - low) / (high - low)
-    t, (out, alt) = log.series_many("CTUN", ["ThO", "Alt"])
+    t, out = log.series("CTUN", "ThO")
     flying = log.flying_mask(t)
     # A mode that holds the height logs what its controller asks for, not what is left of it at the floor.
     by_hand = flying & log.mode_mask(t, HAND_MODES) if flying is not None else np.zeros(t.size, bool)
     hover = float(np.median(out[by_hand])) if by_hand.any() else None
-    aloft = [
-        (float(e["timestamp"]), float(alt[k - 1]))
-        for e in log.get("EV")
-        if e.get("Id") == EV_LAND_COMPLETE
-        and (k := int(np.searchsorted(t, e["timestamp"]))) > 0
-        and alt[k - 1] >= LAND_ALOFT_M
-        and alt[k - 1] - np.min(alt[k - 1 : np.searchsorted(t, float(e["timestamp"]) + LAND_FALL_S) + 1])
-        >= LAND_FALL_M
-    ]
+    aloft = _landed_aloft(log)
     climbs = hover is not None and hover < floor
     unset = (low, high) == COL_ANG_DEFAULTS
     checks = p.get("ARMING_CHECK")
@@ -672,11 +960,14 @@ class ParamAuditCheck(Check):
             out.extend(_rotor_runup(p))
             out.extend(self._collective_range(p))
             out.extend(_flybar_gains(p))
-            out.extend(_collective_angles(log))
+            out.extend(_collective_angles(log) or _landed_in_the_air(log) + _collective_floor(log))
+            out.extend(_rotor_speed(log))
+            out.extend(_autotune_range(log))
         out.extend(self._height_source(p))
         out.extend(self._unused_custom_mounting(log))
         if log.meta.vehicle_kind in ("copter", "heli"):
             out.extend(self._compassless_yaw_source(p, log))
+            out.extend(_lean_limit(log))
         return out
 
     def _compassless_yaw_source(self, p: dict[str, float], log: FlightLog) -> list[Finding]:
