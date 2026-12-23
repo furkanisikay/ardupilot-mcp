@@ -74,6 +74,8 @@ only then did it join the benchmark. These rows are never re-measured.
 | 25 forum flights, 13 of them without a crash, December 2026 | `129494b` | 9 / 22 | 11 / 22 | 8 / 25 | 10 / 25 | 30 |
 | 20 Plane and QuadPlane forum flights, December 2026 | `2b84b95` | 5 / 14 | 8 / 14 | 6 / 19 | 9 / 19 | 18 |
 | 25 multicopter forum flights, December 2026 | `4e5a1fb` | 14 / 25 | 18 / 25 | 11 / 25 | 14 / 25 | 14 |
+| 30 forum flights, most of them multicopters, December 2026 | `c6a696d` | 12 / 29 | 16 / 29 | 5 / 29 | 8 / 29 | 13 |
+| 28 forum flights, December 2026 | `c6a696d` | 13 / 27 | 17 / 27 | 13 / 28 | 16 / 28 | 12 |
 
 Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
 
@@ -85,13 +87,13 @@ The changelog notes how each change moved these numbers. CI checks this table ag
 which renders this table from `bench/results.json`.
 
 <!-- gen:results -->
-Measured on ardupilot-mcp 1.0.0 (34a0948).
+Measured on ardupilot-mcp 1.0.0 (c6a696d).
 
 | Scorable logs | Top-1 | Top-3 | Logs with a false critical | False criticals |
 |---|---|---|---|---|
-| 206 | 157 | 172 | 77 / 238 | 124 |
+| 206 | 161 | 175 | 76 / 238 | 118 |
 
-False criticals by check: `attitude` 72, `ekf` 19, `firmware` 7, `vibration` 6, `power` 6, `motors` 4, `thrust_loss` 3, `events` 3, `gps` 2, `rcin` 2. 117 of the 124 start before the impact, so they reach the top of the report rather than the after-impact tail. In 79 of them the report itself names another finding as the cause.
+False criticals by check: `attitude` 71, `ekf` 19, `firmware` 6, `vibration` 6, `motors` 4, `power` 4, `thrust_loss` 3, `events` 3, `gps` 1, `rcin` 1. 113 of the 118 start before the impact, so they reach the top of the report rather than the after-impact tail. In 78 of them the report itself names another finding as the cause.
 
-Strict score: the finding that states the labelled cause itself is first on 149 of the 212 logs with a cause pattern and in the first three on 165.
+Strict score: the finding that states the labelled cause itself is first on 158 of the 212 logs with a cause pattern and in the first three on 171.
 <!-- /gen:results -->

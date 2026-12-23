@@ -2,30 +2,30 @@
  "summary": {
   "logs": 238,
   "scored": 206,
-  "top1_hits": 157,
-  "top3_hits": 172,
-  "logs_with_false_critical": 77,
-  "false_criticals_total": 124,
+  "top1_hits": 161,
+  "top3_hits": 175,
+  "logs_with_false_critical": 76,
+  "false_criticals_total": 118,
   "false_criticals_by_check": {
-   "attitude": 72,
+   "attitude": 71,
    "ekf": 19,
-   "firmware": 7,
+   "firmware": 6,
    "vibration": 6,
-   "power": 6,
    "motors": 4,
+   "power": 4,
    "thrust_loss": 3,
    "events": 3,
-   "gps": 2,
-   "rcin": 2
+   "gps": 1,
+   "rcin": 1
   },
-  "false_criticals_before_impact": 117,
-  "false_criticals_explained": 79,
+  "false_criticals_before_impact": 113,
+  "false_criticals_explained": 78,
   "cause_scored": 212,
-  "cause_top1": 149,
-  "cause_top3": 165,
+  "cause_top1": 158,
+  "cause_top3": 171,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "34a0948"
+   "revision": "c6a696d"
   },
   "unavailable": [
    "144203_1",
@@ -2123,19 +2123,16 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "firmware",
+   "top_check": "power",
    "hit": false,
    "top3": false,
    "onset_check": "firmware",
    "false_criticals": [
-    "firmware",
     "rcin",
     "attitude",
-    "power",
-    "power",
     "attitude"
    ],
-   "false_criticals_before_impact": 1,
+   "false_criticals_before_impact": 0,
    "false_criticals_explained": 2,
    "cause_top1": false,
    "cause_top3": false
@@ -2623,11 +2620,9 @@
    "top3": false,
    "onset_check": "ekf",
    "false_criticals": [
-    "gps",
-    "rcin",
     "attitude"
    ],
-   "false_criticals_before_impact": 3,
+   "false_criticals_before_impact": 1,
    "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
@@ -3263,8 +3258,8 @@
    ],
    "false_criticals_before_impact": 1,
    "false_criticals_explained": 1,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "99897_0",
@@ -3618,15 +3613,15 @@
     "attitude",
     "motors"
    ],
-   "top_check": "motors",
-   "hit": true,
+   "top_check": "calibration",
+   "hit": false,
    "top3": true,
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "31535_1",
@@ -3639,15 +3634,15 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "power",
-   "hit": false,
-   "top3": false,
+   "top_check": "calibration",
+   "hit": true,
+   "top3": true,
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "145846_0",
@@ -3866,15 +3861,15 @@
    "expected": [
     "attitude"
    ],
-   "top_check": null,
-   "hit": false,
-   "top3": false,
+   "top_check": "attitude",
+   "hit": true,
+   "top3": true,
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "130573_0",
@@ -3891,11 +3886,9 @@
    "hit": true,
    "top3": true,
    "onset_check": "timing",
-   "false_criticals": [
-    "attitude"
-   ],
-   "false_criticals_before_impact": 1,
-   "false_criticals_explained": 1,
+   "false_criticals": [],
+   "false_criticals_before_impact": 0,
+   "false_criticals_explained": 0,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -3955,14 +3948,14 @@
    "expected": [
     "attitude"
    ],
-   "top_check": "thrust_loss",
-   "hit": false,
+   "top_check": "attitude",
+   "hit": true,
    "top3": true,
    "onset_check": "thrust_loss",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -3971,15 +3964,15 @@
    "expected": [
     "attitude"
    ],
-   "top_check": "ekf",
-   "hit": false,
-   "top3": false,
+   "top_check": "attitude",
+   "hit": true,
+   "top3": true,
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "113149_0",
@@ -4178,15 +4171,15 @@
     "attitude",
     "motors"
    ],
-   "top_check": "firmware",
+   "top_check": "motors",
    "hit": true,
    "top3": true,
    "onset_check": "firmware",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "90253_0",
@@ -4233,7 +4226,7 @@
     "prearm",
     "sensors"
    ],
-   "top_check": "gps",
+   "top_check": "attitude",
    "hit": false,
    "top3": false,
    "onset_check": "attitude",
@@ -4350,17 +4343,17 @@
     "motors",
     "thrust_loss"
    ],
-   "top_check": "motors",
+   "top_check": "thrust_loss",
    "hit": true,
    "top3": true,
-   "onset_check": "motors",
+   "onset_check": "thrust_loss",
    "false_criticals": [
     "ekf",
     "firmware"
    ],
    "false_criticals_before_impact": 2,
    "false_criticals_explained": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -4412,8 +4405,8 @@
     "motors",
     "thrust_loss"
    ],
-   "top_check": "vibration",
-   "hit": false,
+   "top_check": "thrust_loss",
+   "hit": true,
    "top3": true,
    "onset_check": "err",
    "false_criticals": [
@@ -4423,7 +4416,7 @@
    ],
    "false_criticals_before_impact": 3,
    "false_criticals_explained": 2,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   }
  ]
