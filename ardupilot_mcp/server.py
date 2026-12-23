@@ -427,7 +427,7 @@ def _json_numbers(values: np.ndarray) -> list[float | None]:
     with np.errstate(over="ignore"):
         single = values.astype(np.float32)
     return [
-        None if not math.isfinite(v) else float(str(s)) if float(s) == v else v
+        None if not math.isfinite(v) else float(str(s)) if float(s) == v and abs(v) < 2**24 else v
         for v, s in zip(values.tolist(), single, strict=True)
     ]
 

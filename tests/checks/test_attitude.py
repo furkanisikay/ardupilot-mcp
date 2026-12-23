@@ -2110,7 +2110,7 @@ def test_a_slow_plane_off_the_ground_or_leaning_is_judged():
         assert found and found[0].severity != Severity.INFO, case
 
 
-def _copter_on_the_ground(*, roll=1.0, throttle=0.0, acc_z=-9.8, since=20.0, rock=0.0):
+def _copter_on_the_ground(*, roll=1.0, throttle=0.0, acc_z=-9.8, since=20.0, rock=0.0, sink=0.0):
     """30 s at 10 Hz: level and hovering until ``since``, then ``roll`` while the demand stands at 34 deg the other way."""
     time = np.arange(0, 30, 0.1)
     down = time >= since
@@ -2131,8 +2131,10 @@ def _copter_on_the_ground(*, roll=1.0, throttle=0.0, acc_z=-9.8, since=20.0, roc
         0.0, 10.0, ThO=np.where(down, throttle, 0.25).tolist(), Alt=np.where(down, 0.1, 9.0).tolist()
     )
     imu = build_series(0.0, 10.0, AccX=level, AccY=level, AccZ=np.where(down, acc_z, -9.8).tolist())
+    baro = build_series(0.0, 10.0, Alt=(200 - sink * np.maximum(time - since, 0.0)).tolist())
     log = make_flight_log(
-        {"ATT": att, "CTUN": ctun, "IMU": imu, "EV": build_series(0.0, 10.0, Id=[10])}, vehicle_kind="copter"
+        {"ATT": att, "CTUN": ctun, "IMU": imu, "BARO": baro, "EV": build_series(0.0, 10.0, Id=[10])},
+        vehicle_kind="copter",
     )
     return [f.severity for f in AttitudeTrackingCheck().run(log) if "Attitude tracking failure" in f.title]
 
@@ -2152,6 +2154,7 @@ def test_a_copter_that_stands_on_the_ground_is_not_out_of_control():
         {"roll": 40.0},  # it lies on its side after a crash
         {"throttle": 0.25},  # it hovers and does not follow
         {"acc_z": -1.0},  # it falls with the motors at idle
+        {"sink": 15.0},  # it falls at a steady speed
     ],
 )
 def test_a_copter_that_flies_falls_or_lies_on_its_side_is_judged(case):

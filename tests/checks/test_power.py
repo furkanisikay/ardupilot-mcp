@@ -69,6 +69,10 @@ def test_an_unset_critical_voltage_is_given_for_the_cell_count():
     # Forum log 25581_0, Copter 3.5: the older name, with one level.
     old = advice(FS_BATT_VOLTAGE=10.5)
     assert "FS_BATT_VOLTAGE to about 14.0 V (4 cells)" in old and "BATT_LOW_VOLT" not in old
+    assert (
+        "FS_BATT_ENABLE to 1" in advice(FS_BATT_VOLTAGE=10.5, FS_BATT_ENABLE=0)
+        and "FS_BATT_ENABLE" not in old
+    )
 
 
 def test_warn_below_low_volt_only():

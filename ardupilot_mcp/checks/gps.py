@@ -174,7 +174,7 @@ ALT_APART_TITLE = "altitude and the barometer moved apart"
 ALT_RUNAWAY_M, ALT_RUNAWAY_WINDOW_S = 40.0, 10.0
 # The receiver is named as the wrong one only when it doubted itself then: EKF3 stops calling the GPS speed accuracy
 # good above this (m/s, sAccFilterState2 in NavEKF3_core::calcGpsGoodForFlight, AP_NavEKF3_VehicleStatus.cpp,
-# Copter-4.6.3), or, when it logs no accuracy, when its position stepped GPS_STEP_M past its own speed. https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_NavEKF3/AP_NavEKF3_VehicleStatus.cpp
+# Copter-4.6.3), or when its position stepped GPS_STEP_M past its own speed. https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_NavEKF3/AP_NavEKF3_VehicleStatus.cpp
 ALT_DOUBT_SACC = 1.5
 
 
@@ -671,7 +671,8 @@ class GpsCheck(Check):
         near = acc[(ta >= t[k] - ALT_RUNAWAY_WINDOW_S) & (ta <= end) & (acc > 0)]
         worst = float(near.max()) if near.size else None
         stepped = gps_position_step(log, inst, float(t[k]) - ALT_RUNAWAY_WINDOW_S, end) or 0.0
-        doubted = stepped >= GPS_STEP_M if worst is None else worst > ALT_DOUBT_SACC
+        rated_bad = worst is not None and worst > ALT_DOUBT_SACC
+        doubted = rated_bad or stepped >= GPS_STEP_M
         # A receiver began to go wrong when its speed accuracy was last good for a whole second.
         good = intervals_above(ta[ta <= t[k]], -acc[ta <= t[k]], -SPEED_ACC_BAD, LOSS_MIN_DURATION_S)
         if doubted and good:
@@ -682,9 +683,9 @@ class GpsCheck(Check):
             "window_s": ALT_RUNAWAY_WINDOW_S,
             "height_source": int(fused),
         }
-        if worst is None:
+        if worst is None or stepped >= GPS_STEP_M:
             samples["position_step_m"] = round(stepped, 1)
-        else:
+        if worst is not None:
             samples["worst_speed_accuracy_mps"] = round(worst, 2)
         return make_finding(
             self.id,
@@ -698,7 +699,7 @@ class GpsCheck(Check):
                 + (
                     f"it rated its own speed accuracy at {worst:.1f} m/s (GPA.SAcc; EKF3 calls it bad above "
                     f"{ALT_DOUBT_SACC:.1f})"
-                    if worst is not None
+                    if rated_bad
                     else f"its position stepped {stepped:.0f} m further than its own speed allows"
                 )
                 + ", as with jamming, a blocked antenna or a failing receiver. "

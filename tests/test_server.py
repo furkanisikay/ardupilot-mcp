@@ -177,8 +177,8 @@ def test_query_timeseries_writes_a_sample_as_it_was_logged():
 
     from ardupilot_mcp.server import _json_numbers
 
-    values = np.array([float(np.float32(0.02)), 0.1 + 0.2, float("nan"), 1e300, 1500.0])
-    assert _json_numbers(values) == [0.02, 0.1 + 0.2, None, 1e300, 1500.0]
+    values = np.array([float(np.float32(0.02)), 0.1 + 0.2, float("nan"), 1e300, 1500.0, 42118208.0])
+    assert _json_numbers(values) == [0.02, 0.1 + 0.2, None, 1e300, 1500.0, 42118208.0]
 
 
 # ---- query_timeseries: instances and alignment (in-memory logs) ----

@@ -85,7 +85,7 @@ _KIND_VEHICLE = {
 _HEARTBEAT_FRAME = {2: 1, 4: 6, 15: 7, 29: 12}
 # HEARTBEAT.system_status -> flying: MAV_STATE_ACTIVE in the air, STANDBY on the ground, EMERGENCY crashed (vehicle_system_status
 # in ArduCopter and ArduPlane GCS_Mavlink.cpp, Copter-3.5.7 to 4.5.7, Plane 3.4.0 to 4.5.7). MAV_STATE_CRITICAL (a failsafe) hides
-# it: the last state holds. Rover says STANDBY for its Hold mode, so its status is not read.
+# it: in the air the last state holds, on the ground an armed craft may have taken off since. Rover says STANDBY for its Hold mode, so its status is not read.
 _FLYING = {3: 0, 4: 1, 6: 0}
 _FLYING_KINDS = ("copter", "heli", "plane")
 # ArduPilot sends instance 0 as RAW_IMU, already scaled (GCS_Common.cpp send_raw_imu).
@@ -234,7 +234,7 @@ def parse_tlog(path: str) -> FlightLog:
                 add("ARM", t, ArmState=int(now_armed))
             armed = now_armed
             if flies:
-                flying = _FLYING.get(int(m.system_status), flying)
+                flying = _FLYING.get(int(m.system_status), flying or int(now_armed))
                 add("STAT", t, isFlying=flying)
             if m.custom_mode != mode:
                 add("MODE", t, Mode=int(m.custom_mode), ModeNum=int(m.custom_mode))

@@ -1227,9 +1227,7 @@ def _airspeed_scale_finding(log: FlightLog) -> Finding | None:
         number = (sensor or 0) + 1
         name = "ARSPD_RATIO" if number == 1 else f"ARSPD{number}_RATIO"
         ratio = log.params.get(name)
-        odd = ratio is not None and any(
-            not RATIO_NORMAL[0] <= r <= RATIO_NORMAL[1] for r in (ratio, ratio * factor**2)
-        )
+        odd = ratio is not None and not RATIO_NORMAL[0] <= ratio * factor**2 <= RATIO_NORMAL[1]
         # USE 2 is "only when throttle = 0", and the autopilot flies by the primary sensor alone.
         used = (
             number == primary + 1

@@ -68,6 +68,8 @@ SPIN_UP_STEP_M, SPIN_UP_GROUND_M = 6.0, 3.0
 SPIN_UP_GROUND_S = 2.0  # the log must show at least this much of the ground before the take-off
 # The height the copter flies on (CTUN.Alt) followed when it left the GPS altitude by half of that, up to 4 s later.
 SPIN_UP_FOLLOW_S = 4.0
+# Design choice: how far the GPS altitude may lag behind the barometer in a climb.
+SPIN_UP_LAGS_S = (0.5, 1.0, 1.5)
 SPIN_UP_TITLE = "Barometer altitude jumped as the propellers spun up"
 GRAVITY = 9.80665
 SPEED_TITLE = "Barometer altitude changes with the airspeed"
@@ -183,6 +185,11 @@ def _spin_up_findings(log: FlightLog) -> list[Finding]:
             float(np.median(x[after][j : j + hold]) - np.median(x[before])) for x in (baro, alt)
         )
         if steps[j] < SPIN_UP_STEP_M or abs(moved) <= 2 * abs(climbed) or (best and steps[j] <= best[0]):
+            continue
+        # A GPS altitude that shows the same move a little later only lags behind a fast climb.
+        late = [np.interp(tg[after] + lag, tg, alt) - np.median(alt[before]) for lag in SPIN_UP_LAGS_S]
+        rose = baro[after] - np.median(baro[before])
+        if min(float(np.max(np.abs(rose - x)[j : j + hold])) for x in late) < SPIN_UP_STEP_M / 2:
             continue
         ground = (te > t0 - SPIN_UP_BEFORE_S[0]) & (te < t0 - SPIN_UP_BEFORE_S[1])
         up = (te >= t0) & (te < t0 + SPIN_UP_AFTER_S + SPIN_UP_FOLLOW_S)

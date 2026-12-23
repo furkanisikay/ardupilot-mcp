@@ -684,6 +684,8 @@ def test_an_airspeed_ratio_outside_the_normal_range_sends_to_the_tube_first():
     # Forum log 101680_0: ratio 4.0, "a sure sign of an extremely bad airspeed setup".
     [f] = _circles(0.85, ARSPD_RATIO=4.0)
     assert f.recommendation.startswith("An ARSPD_RATIO is normally between 1.5 and 3")
+    [f] = _circles(0.85, ARSPD_RATIO=1.4)  # 77959_1: the setting is off, the 1.94 asked for is not
+    assert f.recommendation.startswith("Calibrate the sensor before relying on it")
     [f] = _circles(0.85)  # 2.0 now, 2.77 asked for
     assert f.recommendation.startswith("Calibrate the sensor before relying on it")
 

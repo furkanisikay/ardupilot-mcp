@@ -662,6 +662,7 @@ class AttitudeTrackingCheck(Check):
             moved = (times >= armed) & (np.hypot(*tilt) > STANDING_MAX_DEG)
             upright |= (times >= armed) & (np.cumsum(moved) == 0)  # it lies as it was armed
         ti, acc = log.series_many("IMU", ["AccX", "AccY", "AccZ"])
+        tb, height = log.series("BARO", "Alt", next(iter(log.instances("BARO")), None))
         for iv in intervals_above(times, lean_err, WARN_DEG, STANDING_MIN_S):
             at = np.flatnonzero((times >= iv.start_s) & (times <= iv.end_s) & idle & upright)
             first = 0
@@ -675,6 +676,10 @@ class AttitudeTrackingCheck(Check):
                     continue
                 still, first = at[first:k], k
                 if times[still[-1]] - times[still[0]] < STANDING_MIN_S:
+                    continue
+                # Falling at a steady speed feels like standing: the land detector asks for under 1 m/s too.
+                ends = times[still[[0, -1]]]
+                if tb.size and abs(np.diff(np.interp(ends, tb, height))[0]) > STANDING_MAX_MS * np.ptp(ends):
                     continue
                 during = (ti >= times[still[0]]) & (ti <= times[still[-1]])
                 felt = math.sqrt(sum(float(a[during].mean()) ** 2 for a in acc)) if during.any() else None

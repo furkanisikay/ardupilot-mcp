@@ -814,6 +814,12 @@ def test_a_receiver_that_doubted_itself_is_named_for_an_altitude_that_ran_away()
     assert _apart(5.0, gps_step=20.0) == []
 
 
+def test_a_receiver_that_jumps_is_named_even_when_it_rates_itself_good():
+    [f] = _apart(0.4, gps_step=80.0, jump_deg=3e-3, params={"EK3_SRC1_POSZ": 3})
+    assert (f.severity, f.title) == (Severity.CRITICAL, "GPS altitude ran away from the barometer")
+    assert "its position stepped" in f.explanation and f.evidence.samples["position_step_m"] > 300
+
+
 def test_a_barometer_that_moves_away_from_a_good_receiver_does_not_blame_the_gps():
     # Forum logs 85880_0 (barometer under tape, SAcc 1.2 at worst) and 134825_0 (0.4).
     [f] = _apart(1.2, baro_step=80.0, params={"EK3_SRC1_POSZ": 3})

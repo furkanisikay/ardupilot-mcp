@@ -280,7 +280,7 @@ def test_the_heartbeat_tells_flying_from_armed_on_the_ground(tmp_path):
     """Attitude after the landing or the crash is not flight (forum log 12728)."""
     states = [(3, 4), (4, 8), (5, 10), (3, 14)]  # standby, active, a failsafe in the air, standby again
 
-    def fly(kind):
+    def fly(kind, states=states):
         msgs, t = [], 0
         for status, until in states:
             while t < until:
@@ -292,6 +292,8 @@ def test_the_heartbeat_tells_flying_from_armed_on_the_ground(tmp_path):
 
     for kind in (mav.MAV_TYPE_QUADROTOR, mav.MAV_TYPE_FIXED_WING):
         assert np.flatnonzero(fly(kind)).tolist() == list(range(4, 10))
+    # A failsafe from before the take-off hides it: armed is all that is known.
+    assert fly(mav.MAV_TYPE_QUADROTOR, [(3, 2), (5, 14)])[2:].all()
     # A rover's status says Hold, not standing still: armed is all that is known.
     assert fly(mav.MAV_TYPE_GROUND_ROVER).all()
 
