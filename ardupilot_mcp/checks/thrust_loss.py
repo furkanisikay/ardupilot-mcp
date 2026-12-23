@@ -336,7 +336,8 @@ def not_that_motor(log: FlightLog, start: float, channel: str) -> bool:
     flying = log.flying_mask(t)
     if not later.any() or t[-1] < b or flying is None or not flying[later].all():
         return False
-    if height is not None and np.abs(height_over_takeoff(log, t[later])).min() < CORNER_HEIGHT_M:
+    level_height = height_over_takeoff(log, t[later])
+    if level_height is not None and np.abs(level_height).min() < CORNER_HEIGHT_M:
         return False
     to, pwm = log.series("RCOU", channel)
     pwm = pwm[(to >= a) & (to <= b)]
