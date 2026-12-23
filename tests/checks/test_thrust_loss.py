@@ -20,6 +20,7 @@ from ardupilot_mcp.checks.thrust_loss import (
     not_that_motor,
     opposite_side,
     pwm_range,
+    spin_pairs_at_limit,
 )
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.motor_geometry import FRAME_GEOMETRY
@@ -734,3 +735,76 @@ def test_the_frame_class_of_an_old_quadplane():
     assert motor_channel(plane("3.6.0", 0.0, RC9_FUNCTION=33.0), 1) == "C9"
     log = make_flight_log(params={f"RC{n}_FUNCTION": 24.0 + n for n in range(9, 13)}, vehicle_kind="plane")
     assert MotorsCheck._motor_channels(log) == (["C9", "C10", "C11", "C12"], True)
+
+
+def _named_by_firmware(outputs, hover_pwm=1591.0, climb=-0.5):
+    """A level quad X whose firmware names motor 3 while its motors run at ``outputs``."""
+    n, k = 200, 40
+    cols = {f"C{i + 1}": [hover_pwm] * n + [outputs[i]] * k for i in range(4)}
+    m = n + k
+    log = make_flight_log(
+        {
+            "RCOU": build_series(0.0, 20.0, **cols),
+            "CTUN": build_series(0.0, 20.0, ThI=[0.6] * m, ThO=[0.6] * m, CRt=[0.0] * n + [climb] * k),
+            "ATT": build_series(
+                0.0, 20.0, DesRoll=[0.0] * m, Roll=[0.0] * m, DesPitch=[0.0] * m, Pitch=[0.0] * m
+            ),
+            "BARO": build_series(0.0, 20.0, Alt=[0.0] * 10 + [5.0] * (m - 10)),
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 500_000, "Id": 28}],
+            "MSG": [{"TimeUS": 11_500_000, "Message": "Potential Thrust Loss (3)"}],
+        },
+        params={
+            "FRAME_CLASS": 1,
+            "FRAME_TYPE": 1,
+            "MOT_SPIN_MIN": 0.15,
+            "MOT_SPIN_MAX": 0.95,
+            "MOT_THST_EXPO": 0.65,
+        },
+        vehicle_kind="copter",
+    )
+    (f,) = ThrustLossCheck().run(log)
+    assert f.severity == Severity.CRITICAL
+    return f
+
+
+def test_a_copter_that_hovers_near_its_limit_has_no_failed_motor_in_the_firmware_message():
+    f = _named_by_firmware((1780.0, 1790.0, 1900.0, 1830.0), hover_pwm=1800.0)
+    assert f.title == "Thrust loss with every motor near its limit"
+    assert (
+        "needs 71% of its thrust just to hover" in f.explanation
+        and "Inspect that motor" not in f.recommendation
+    )
+
+
+def test_two_opposite_motors_above_the_others_are_a_yaw_torque_and_no_failed_motor():
+    f = _named_by_firmware((1550.0, 1510.0, 1920.0, 1810.0))  # forum log 51962_1
+    assert f.title == "Thrust loss for lack of headroom: one spin direction at its limit"
+    assert "motors 3 and 4 both ran above the other two" in f.explanation
+
+
+def test_a_motor_far_above_its_opposite_or_in_a_fast_fall_is_still_named():
+    for outputs, climb in (
+        (
+            (1420.0, 1530.0, 1950.0, 1660.0),
+            -0.4,
+        ),  # 137629_0: motor 3 stopped, its opposite is second but far below
+        ((1550.0, 1510.0, 1920.0, 1420.0), -0.4),  # the opposite lowered, as the mixer does for a dead motor
+        ((1550.0, 1510.0, 1920.0, 1810.0), -4.0),  # falling: the outputs no longer show what the weight takes
+    ):
+        assert _named_by_firmware(outputs, climb=climb).title == "Thrust loss on motor 3"
+
+
+def test_two_spin_directions_that_take_turns_at_the_limit_are_not_called_a_steady_torque():
+    # Forum log 144337_0: motors 3 and 4 lead at the first warning, 1 and 2 at the later ones.
+    n = 40
+    up, down = [1940.0] * n, [1330.0] * n
+    log = make_flight_log(
+        {
+            "RCOU": build_series(0.0, 20.0, C1=down + up, C2=down + up, C3=up + down, C4=up + down),
+            "CTUN": build_series(0.0, 20.0, CRt=[-0.5] * 2 * n),
+        },
+        params={"FRAME_CLASS": 1, "FRAME_TYPE": 1},
+        vehicle_kind="copter",
+    )
+    assert spin_pairs_at_limit(log, [1.5]) == [(3, 4)]
+    assert spin_pairs_at_limit(log, [1.5, 3.5]) == [(3, 4), (1, 2)]

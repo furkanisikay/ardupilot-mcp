@@ -70,7 +70,10 @@ def build_profile(log: FlightLog) -> VehicleProfile:
     max_v = _max_voltage(log)
     cells = meta.estimate_cells(max_v, params)
     capacity = params.get("BATT_CAPACITY")
-    hover, hover_estimated = _hover_throttle(log)
+    from .checks.motors import hover_thrust
+
+    measured = hover_thrust(log)
+    hover, hover_estimated = (measured[0], True) if measured else _hover_throttle(log)
     power_margin = (1.0 - hover) * 100.0 if hover is not None else None
     t2w = (1.0 / hover) if (hover and hover > 0) else None
     motor_count = meta.motor_count_for_frame(fc)
@@ -96,7 +99,13 @@ def build_profile(log: FlightLog) -> VehicleProfile:
 
     if hover is not None and kind == "copter":
         pct = hover * 100.0
-        src = " (estimated from throttle, no MOT_THST_HOVER)" if hover_estimated else ""
+        src = (
+            " (measured from the motor outputs in level hover)"
+            if measured
+            else " (estimated from throttle, no MOT_THST_HOVER)"
+            if hover_estimated
+            else " (MOT_THST_HOVER; this log has no level hover to check it)"
+        )
         if hover >= HOVER_UNDERPOWERED:
             assessment.append(
                 f"Underpowered/heavy: hovers at {pct:.0f}% throttle{src} — only {power_margin:.0f}% "

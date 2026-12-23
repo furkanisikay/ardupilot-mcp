@@ -413,7 +413,8 @@ class VehicleProfile(BaseModel):
     nominal_voltage_v: float | None = None
     max_voltage_v: float | None = None
     hover_throttle: float | None = Field(
-        default=None, description="Throttle (0..1) needed to hover; from MOT_THST_HOVER or measured."
+        default=None,
+        description="Throttle (0..1) needed to hover; measured in level hover, else from MOT_THST_HOVER.",
     )
     power_margin_pct: float | None = Field(
         default=None, description="Spare throttle above hover (100*(1-hover)); low = underpowered."

@@ -53,7 +53,7 @@ from ..model import Finding, Severity
 from ..motor_geometry import FRAME_DEFAULT, FRAME_GEOMETRY
 from .base import Check, register_check
 from .firmware import VERDICTS
-from .motors import yaws_by_torque
+from .motors import HOVER_UNDERPOWERED, hover_thrust, yaws_by_torque
 from .util import intervals_above, make_finding, wrap_180
 
 # ArduCopter/crash_check.cpp
@@ -102,6 +102,13 @@ SPIN_MIN_MARGIN = 0.03
 # SPIN_DPS or more against a yaw output past SPIN_OUT for SPIN_S, and the throttle output passes the firmware's
 # minimum for the thrust-loss check. Three forum copters under control until then did so, all with a dead motor.
 SPIN_DPS, SPIN_OUT, SPIN_S = 60.0, 0.4, 0.5
+# The firmware names the motor with the highest output, whatever drove it there. When one motor of a quad fails, the mixer
+# lowers the one opposite it; both of them above the other two is a yaw torque, since opposite motors turn the same way.
+# Design choice: at every detection the second of the pair is within PAIR_SLACK (output range) of the first, and the craft
+# sinks by PAIR_SINK_MS at most, so its thrust still carries nearly all of its weight. Of the forum quads whose firmware
+# named a motor and that hover below HOVER_UNDERPOWERED 120157_0, 144337_0 and 51962_1 do, each labelled too heavy for its motors. The nearest failed
+# motors, 137629_0 and 80581_0, lead their opposite by 0.29 and 0.44.
+PAIR_SLACK, PAIR_SINK_MS = 0.2, 1.5
 # H_RSC_RUNUP_TIME's default (AP_MotorsHeli_RSC.h, AP_MOTORS_HELI_RSC_RUNUP_TIME).
 H_RSC_RUNUP_DEFAULT_S = 10.0
 # AP_MotorsMatrix::check_for_failed_motor calls the thrust balanced while the highest output is at most BALANCED times
@@ -350,6 +357,33 @@ def _one_motor_stands(log: FlightLog, ts: float) -> bool:
         if any(now < line < peak for now, peak in levels):
             return True
     return False
+
+
+def spin_pairs_at_limit(log: FlightLog, times: list[float]) -> list[tuple[int, int]] | None:
+    """The 1-based pairs of motors that led at ``times``, when a quad's two highest motors were opposite at each of them."""
+    geo = frame_geometry(log)
+    if geo is None or len(geo) != 4 or not times or not yaws_by_torque(log):
+        return None
+    chans = [motor_channel(log, k + 1) for k in range(4)]
+    tc, climb = log.series("CTUN", "CRt")
+    if tc.size == 0 or not set(chans) <= set(log.fields("RCOU")):
+        return None
+    t, pwm = log.series_many("RCOU", chans)
+    low, high = pwm_range(log)
+    level = np.array(
+        [(on_motor_range(log, c, p) - low) / (high - low) for c, p in zip(chans, pwm, strict=True)]
+    )
+    pairs: list[tuple[int, int]] = []
+    for ts in times:
+        last, sink = (t >= ts - 1.0) & (t <= ts), (tc >= ts - 1.0) & (tc <= ts)
+        if not last.any() or not sink.any() or -float(climb[sink].mean()) > PAIR_SINK_MS:
+            return None
+        out = level[:, last].mean(axis=1)
+        first, second = (int(k) for k in np.argsort(-out)[:2])
+        if opposite_side(geo, first) != [second] or out[first] - out[second] > PAIR_SLACK:
+            return None
+        pairs.append((min(first, second) + 1, max(first, second) + 1))
+    return list(dict.fromkeys(pairs))
 
 
 def configured_channel(log: FlightLog, motor: int) -> str | None:
@@ -847,6 +881,15 @@ class ThrustLossCheck(Check):
         wired = {m: configured_channel(log, m) for m in named}
         outputs = ", ".join(f"motor {m} = output {c}" for m, c in wired.items() if c)
         assumed = ", ".join(f"motor {m} = output C{m}" for m, c in wired.items() if not c)
+        # What the outputs say against one failed motor: a craft that hovers near its limit, or a spin direction at it.
+        heavy = hover_thrust(log) if named and not even and sig is None else None
+        if heavy is not None and heavy[0] < HOVER_UNDERPOWERED:
+            heavy = None
+        pairs = (
+            spin_pairs_at_limit(log, fw["times"])
+            if named and not even and sig is None and not heavy
+            else None
+        )
         parts = []
         if fw["text"]:
             parts.append(
@@ -865,6 +908,25 @@ class ThrustLossCheck(Check):
                 "the rotor gave less lift than asked. The motor number in the message is always 1 on a helicopter and "
                 "names nothing; look at the rotor's drive (motor, ESC, engine, belt), the rotor speed and the collective."
                 if heli
+                else f"every motor was near its limit. The copter needs {heavy[0]:.0%} of its thrust just to hover (all motor "
+                "outputs, RCOU), so it runs out in ordinary flight. The message names the motor with the highest output, "
+                f"{named[0]} here, and that is no sign that this motor failed."
+                if heavy
+                else (
+                    "motors {} and {} both ran above the other two (RCOU). They sit".format(*pairs[0])
+                    if len(pairs) == 1
+                    else "at one warning motors {} and {} both ran above the other two, at another motors {} and {} (RCOU). "
+                    "The motors of a pair sit".format(*pairs[0], *pairs[1])
+                )
+                + " opposite each other and turn the same way, so a yaw correction on top of the weight used up their "
+                "headroom. When one motor fails, the mixer lowers the one opposite it; here that one was high too. The message "
+                "names only the motor with the highest output. The copter is too heavy for "
+                + (
+                    "a yaw torque of this size, or something (a twisted mount or arm) turns it all the time."
+                    if len(pairs) == 1
+                    else "the yaw corrections it makes, to either side."
+                )
+                if pairs
                 else "one motor is no longer producing its share of thrust."
                 if not even
                 else "the check does not ask whether the sink grows. Here it was shrinking, from "
@@ -892,6 +954,8 @@ class ThrustLossCheck(Check):
         }
         if named:
             samples["motor"] = named[0]
+        if heavy:
+            samples["hover_throttle"] = round(heavy[0], 2)
         if sig is not None:
             agree = not named or bool(set(sig["group"]) & set(named))
             explanation += (
@@ -920,6 +984,10 @@ class ThrustLossCheck(Check):
                 else "Thrust-loss warning in a descent, no failed motor"
             )
             if even
+            else "Thrust loss with every motor near its limit"
+            if heavy
+            else "Thrust loss for lack of headroom: one spin direction at its limit"
+            if pairs
             else f"Thrust loss{motor_txt}",
             explanation,
             recommendation="Find what stopped the rotor's drive or its collective before flying again."
@@ -928,6 +996,12 @@ class ThrustLossCheck(Check):
             if full
             else "Find what made the craft fall; no motor needs to be replaced for this message."
             if even
+            else "Raise the thrust-to-weight ratio: less weight, or more thrust (props, motors, battery cell count). Check "
+            "single motors only if the message comes back on a copter that hovers at 60% of its thrust or less."
+            if heavy
+            else "Raise the thrust-to-weight ratio (less weight or more thrust), and check that all motors stand straight, that "
+            "the arms do not twist and that the propellers match."
+            if pairs
             else (
                 "Inspect that motor, its ESC, propeller (cracked, loose, wrong pitch) and wiring, and check the "
                 "craft is not overweight for its motors. Confirm the motor order matches the frame type."

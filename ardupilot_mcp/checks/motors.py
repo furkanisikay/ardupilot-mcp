@@ -29,7 +29,7 @@ import numpy as np
 from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
-from ..profile import HOVER_UNDERPOWERED, _hover_throttle
+from ..profile import HOVER_UNDERPOWERED
 from .attitude import PLANE_Q_MODES, height_over_takeoff
 from .base import Check, register_check
 from .util import Interval, fraction_at_or_above, intervals_above, make_finding
@@ -693,13 +693,14 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
 
 
 UNDERPOWERED_TITLE = "Underpowered: hovers at"
-# The learned MOT_THST_HOVER is clamped to at most this (AP_MotorsMulticopter.h AP_MOTORS_THST_HOVER_MAX).
-THST_HOVER_MAX = 0.6875
-# ... and to at least this (AP_MOTORS_THST_HOVER_MIN), the throttle every altitude-holding mode adds its corrections to.
+# The least hover throttle the firmware uses (AP_MotorsMulticopter.h AP_MOTORS_THST_HOVER_MIN), the one every altitude-holding
+# mode adds its corrections to.
 THST_HOVER_MIN = 0.125
 # Design choice: a median hover throttle (at least 1.5 m up, climb rate within 0.5 m/s) a fifth below that floor, over
 # HOVER_MIN_SAMPLES samples.
 OVERPOWERED_HOVER, HOVER_MIN_SAMPLES = 0.1, 50
+# Design choice: leaning this far (Copter's own limit for a level copter in thrust_loss_check, 15 deg) takes extra thrust.
+HOVER_LEAN_DEG = 15.0
 # Without thrust a craft at v rises v^2/2g at most, its speed over the ground included (145555_0 traded a dash at 74 deg of
 # pitch for height). Design choice: a climb that goes on for ZERO_CLIMB_S at ZERO_CLIMB_MS or more with the throttle output
 # under ZERO_THROTTLE, and gains ZERO_CLIMB_M more than that by barometer and EKF, is lifted by the motors' minimum.
@@ -736,33 +737,92 @@ DIAGONAL_SLACK, DIAGONAL_OTHERS_MAX, DIAGONAL_S = 0.03, 0.80, 5.0
 DIAGONAL_YAW_DPS = 20.0
 
 
-def _underpowered_finding(log: FlightLog) -> Finding | None:
-    """A hover throttle above the range ArduPilot calls usual (0.2-0.6): little thrust headroom."""
-    hover, estimated = _hover_throttle(log)
-    if hover is None or hover < HOVER_UNDERPOWERED:
+def _hover_mask(log: FlightLog, t: np.ndarray) -> np.ndarray | None:
+    """At which of ``t`` a copter is off the ground and neither climbing nor sinking (None without the data for it)."""
+    tb, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
+    tc, climb = log.series("CTUN", "CRt")
+    flying, armed = log.flying_mask(t), log.armed_intervals()
+    if t.size == 0 or tb.size == 0 or tc.size == 0 or flying is None or not armed:
         return None
-    source = "the median CTUN.ThO in flight" if estimated else "MOT_THST_HOVER"
-    # The learned value stops at its ceiling, so there it only says "at least".
-    # A hand-set value (MOT_HOVER_LEARN 0) is not clamped, so it means what it says.
-    capped = (
-        not estimated
-        and hover >= THST_HOVER_MAX - 1e-4
-        and int(log.params.get("MOT_HOVER_LEARN", 2) or 0) != 0
+    up: np.ndarray = np.interp(t, tb, alt) - np.interp(armed[0][0], tb, alt) > 1.5
+    return flying & up & (np.abs(np.interp(t, tc, climb)) < 0.5)
+
+
+def hover_thrust(log: FlightLog) -> tuple[float, float, float] | None:
+    """(share of their full thrust the motors give, first time, last time) in a copter's level hover, from RCOU.
+
+    The inverse of the firmware's own thrust curve (thrust_to_actuator). CTUN.ThO is taken before the firmware raises it for a
+    battery below MOT_BAT_VOLT_MAX and for thin air, so it reads low by as much; the outputs carry both.
+    """
+    from .thrust_loss import on_motor_range, pwm_range
+
+    params = log.params
+    channels, configured = MotorsCheck._motor_channels(log)
+    if (
+        log.meta.vehicle_kind != "copter"
+        or not configured
+        or not {"MOT_SPIN_MIN", "MOT_SPIN_MAX", "MOT_THST_EXPO"} <= set(params)
+        or not set(channels) <= set(log.fields("RCOU"))
+    ):
+        return None
+    t, pwm = log.series_many("RCOU", channels)
+    hover = _hover_mask(log, t)
+    ta, lean = log.series_many("ATT", ["Roll", "Pitch"])
+    if hover is None or ta.size == 0:
+        return None
+    roll, pitch = (np.interp(t, ta, a) for a in lean)
+    hover &= np.hypot(roll, pitch) < HOVER_LEAN_DEG
+    low, high = pwm_range(log)
+    out = np.array(
+        [(on_motor_range(log, c, p) - low) / (high - low) for c, p in zip(channels, pwm, strict=True)]
     )
-    at_least, only = ("at least ", "at most ") if capped else ("", "only ")
+    spin_min, spin_max, expo = (params[f"MOT_{k}"] for k in ("SPIN_MIN", "SPIN_MAX", "THST_EXPO"))
+    if not spin_min < spin_max:
+        return None
+    x = np.clip((out - spin_min) / (spin_max - spin_min), 0.0, 1.0)
+    thrust = ((1.0 - expo) * x + expo * x * x).mean(axis=0)
+    hover &= thrust > 0.05  # the motors of a craft that touched down idle
+    if np.count_nonzero(hover) < HOVER_MIN_SAMPLES:
+        return None
+    return float(np.median(thrust[hover])), float(t[hover][0]), float(t[hover][-1])
+
+
+def _underpowered_finding(log: FlightLog) -> Finding | None:
+    """A hover above the range ArduPilot calls usual (0.2-0.6 of full thrust), measured: little thrust headroom.
+
+    MOT_THST_HOVER alone says nothing here: a short flight leaves it at its default, and it keeps what an earlier build taught it.
+    """
+    outputs = hover_thrust(log)
+    hover = outputs or measured_hover(log)
+    if hover is None or hover[0] < HOVER_UNDERPOWERED:
+        return None
+    level, start, end = hover
+    param = log.params.get("MOT_THST_HOVER")
     return make_finding(
         "motors",
         Severity.WARN,
-        f"{UNDERPOWERED_TITLE} {hover * 100:.0f}% throttle",
-        f"The copter needs {at_least}{hover * 100:.0f}% throttle to hover ({source}"
-        + (", which the firmware stops learning at this ceiling" if capped else "")
-        + f"); ArduPilot gives 0.2-0.6 as the usual range. That leaves {only}{(1 - hover) * 100:.0f}% for "
-        "climbing, wind and attitude corrections, so the motors reach their maximum in ordinary manoeuvres: "
-        "that can trip the firmware's thrust-loss check and leave the copter short of authority to hold attitude.",
+        f"{UNDERPOWERED_TITLE} {level * 100:.0f}% " + ("of its thrust" if outputs else "throttle"),
+        f"In level hover the copter needs {level * 100:.0f}% of the thrust its motors can give ("
+        + (
+            "median of all motor outputs, RCOU, through MOT_SPIN_MIN, MOT_SPIN_MAX and MOT_THST_EXPO"
+            if outputs
+            else "median CTUN.ThO"
+        )
+        + "); ArduPilot gives 0.2-0.6 as the usual range. "
+        f"That leaves only {(1 - level) * 100:.0f}% for climbing, wind and attitude corrections, so the motors reach their "
+        "maximum in ordinary manoeuvres: the copter is too heavy for them. That can trip the firmware's thrust-loss check and "
+        "leave it short of authority to hold attitude."
+        + (
+            f" MOT_THST_HOVER says {param:.2f}, but it is learned slowly and only in flight."
+            if param is not None and param < HOVER_UNDERPOWERED
+            else ""
+        ),
         recommendation="Reduce the weight or fit more thrust (props, motors, battery cell count) until it "
         "hovers at 0.6 or less.",
-        message_types=["PARM"] if not estimated else ["CTUN"],
-        samples={"hover_throttle": round(hover, 2), "threshold": HOVER_UNDERPOWERED},
+        time_start_s=start,
+        time_end_s=end,
+        message_types=["RCOU", "CTUN", "BARO", "ATT"] if outputs else ["CTUN", "BARO"],
+        samples={"hover_throttle": round(level, 2), "threshold": HOVER_UNDERPOWERED},
     )
 
 
@@ -1060,19 +1120,13 @@ def _zero_throttle_climb_finding(log: FlightLog) -> Finding | None:
 
 def measured_hover(log: FlightLog) -> tuple[float, float, float] | None:
     """(median CTUN.ThO, first time, last time) of a copter's level hover off the ground, None without enough of it."""
-    if log.meta.vehicle_kind != "copter" or not (log.has("CTUN") and log.has("BARO")):
+    if log.meta.vehicle_kind != "copter":
         return None
     t, out = log.series("CTUN", "ThO")
-    tb, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
-    flying, armed = log.flying_mask(t), log.armed_intervals()
-    if t.size == 0 or tb.size == 0 or flying is None or not armed:
+    hover = _hover_mask(log, t)
+    if hover is None:
         return None
-    tc, climb = log.series("CTUN", "CRt")
-    if tc.size == 0:
-        return None
-    climb = np.interp(t, tc, climb)
-    up = np.interp(t, tb, alt) - np.interp(armed[0][0], tb, alt) > 1.5
-    hover = flying & up & (np.abs(climb) < 0.5) & (out > 0.02)
+    hover &= out > 0.02
     if np.count_nonzero(hover) < HOVER_MIN_SAMPLES:
         return None
     return float(np.median(out[hover])), float(t[hover][0]), float(t[hover][-1])
