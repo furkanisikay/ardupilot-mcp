@@ -86,8 +86,15 @@ _COMPASS_USE = ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3")
 # copter with no yaw source, the risk the finding names (the heading jumps once the EKF finds it) was
 # observed, so it is critical and placed at the reset. Benchmark 138886_0: 166 deg jump at 267.7 s,
 # then a 49 deg roll against a 20 deg target.
+# The reset itself moves nothing: the attitude controller shifts its target with the heading
+# (AC_AttitudeControl::inertial_frame_reset, Copter-4.3.6). So it is a warning when the lean error then stayed
+# under ArduCopter's 15 deg "controlled" limit (THRUST_LOSS_CHECK_ANGLE_DEVIATION_CD) in a mode where the pilot
+# leans the copter (Stabilize, Acro, AltHold). Modes that fly to a position steer by the wrong heading before
+# the jump, with no lean error to show for it, and stay critical.
 EKF_YAW_RESET_EV = 62
 YAW_JUMP_WINDOW_S = 1.0
+YAW_RESET_LEAN_DEG, YAW_RESET_SETTLE_S = 15.0, 2.0
+PILOT_LEAN_MODES = {0, 1, 2}
 
 DEAD_INTEGRATOR_TITLE = "Rate integrator switched off"
 UNTUNED_TITLE = "Initial tuning parameters never set"
@@ -244,6 +251,15 @@ class ParamAuditCheck(Check):
             samples["yaw_reset_s"] = round(when, 1)
             if jump is not None:
                 samples["yaw_jump_deg"] = round(jump, 1)
+            lean = _lean_error_after_reset(log, when)
+            if lean is not None:
+                samples["lean_error_after_reset_deg"] = round(lean, 1)
+                if lean < YAW_RESET_LEAN_DEG:
+                    severity = Severity.WARN
+                    msg += (
+                        f" The copter flew through it: the pilot was leaning it by hand and it stayed within {lean:.0f} "
+                        f"deg of the commanded roll and pitch for the next {YAW_RESET_SETTLE_S:.0f} s."
+                    )
         return [
             make_finding(
                 self.id,
@@ -794,6 +810,16 @@ def _inflight_yaw_reset(log: FlightLog) -> tuple[float, float | None] | None:
         return when, None
     jump = abs((float(after[0]) - float(before[-1]) + 180.0) % 360.0 - 180.0)
     return when, jump
+
+
+def _lean_error_after_reset(log: FlightLog, when: float) -> float | None:
+    """Worst roll or pitch error (deg) just after a yaw reset in a pilot-leaned mode; None elsewhere or unknown."""
+    t, (r, dr, p, dp) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    after = (t >= when) & (t <= when + YAW_RESET_SETTLE_S)
+    if not log.mode_mask(np.array([when]), PILOT_LEAN_MODES)[0] or not after.any():
+        return None
+    roll = (r - dr + 180.0) % 360.0 - 180.0
+    return float(max(np.max(np.abs(roll[after])), np.max(np.abs((p - dp)[after]))))
 
 
 def _weak_pitch_control(log: FlightLog) -> list[Finding]:

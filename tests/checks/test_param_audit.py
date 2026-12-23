@@ -251,6 +251,25 @@ def test_compassless_yaw_reset_on_the_ground_stays_a_warning():
     assert f and f[0].severity == Severity.WARN and f[0].evidence.time_start_s is None
 
 
+def test_a_yaw_reset_flown_through_by_hand_is_a_warning():
+    # Forum log 102748: 126 deg jump in Stabilize, roll and pitch within 2 deg, then 60 s of normal flight.
+    # 138886 rolled 30 deg off its target at the jump; in Loiter the wrong heading itself is the danger.
+    for mode, roll, severity in (
+        (0, 2.0, Severity.WARN),
+        (0, 30.0, Severity.CRITICAL),
+        (5, 2.0, Severity.CRITICAL),
+    ):
+        log = _yaw_reset_log(4.95)
+        att = [{**r, "Roll": roll, "DesRoll": 0.0, "Pitch": 0.0, "DesPitch": 0.0} for r in log.get("ATT")]
+        log = make_flight_log(
+            {"EV": log.get("EV"), "ATT": att, "MODE": [{"TimeUS": 0, "timestamp": 0.0, "ModeNum": mode}]},
+            params=log.params,
+            vehicle_kind="copter",
+        )
+        f = [x for x in ParamAuditCheck().run(log) if "compass-less" in x.title]
+        assert [x.severity for x in f] == [severity]
+
+
 def _slow_plane(slow_s, params):
     # Forum log 143696: airspeed sensor at ~16 m/s, AIRSPEED_MIN 22, throttle at 100% for 46 s.
     n = 400
@@ -374,7 +393,7 @@ def _pitch_loss_log(*, elev=300.0, aspd=26.0, rate=-5.0, mode=5, i_term=0.0, par
     level, lost = [0.0] * t, n - t
     return make_flight_log(
         {
-            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "MODE": [{"TimeUS": 0, "timestamp": 0.0, "ModeNum": mode}],
             "ATT": build_series(0.0, 10.0, DesRoll=[0.0] * n, Roll=[0.0] * n, DesPitch=level + [10.0] * lost,
                                 Pitch=level + [-20.0] * lost),
             "AETR": build_series(0.0, 10.0, Ail=[0.0] * n, Elev=level + [elev] * lost, SS=[0.5] * n),
