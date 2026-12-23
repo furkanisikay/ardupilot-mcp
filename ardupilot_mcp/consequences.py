@@ -85,6 +85,9 @@ SLACK_S = 2.0
 # this long of the thrust loss beginning. On the real logs the linked ones start 1.0-2.1 s after
 # it; the next one starts 18.9 s after, while thrust boost was still logged, a separate event.
 THRUST_LOSS_ATTITUDE_S = 5.0
+# Design choice: ... or as it ends, when it had run for no longer than this: 10 to 20 s on the three forum logs that did so
+# (83521_0, 72610_0, 137629_0). A longer one is several boosts in one finding (144361_0, six over 333 s).
+THRUST_LOSS_HELD_S = 60.0
 # The controller saturates a dead motor in answer to the lean it causes, so the attitude error can
 # pass its limit one 10 Hz sample earlier; the jolt of the failure shakes the IMU before either.
 THRUST_LOSS_LEAD_S, THRUST_LOSS_SHAKE_S = 0.1, 0.5
@@ -941,7 +944,7 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
                 else min(m1 + SLACK_S, m.evidence.samples.get("message_s", m0) + THRUST_LOSS_ATTITUDE_S)
             )
             # Held level against the weak motor to the end, and lost as that ended (83521_0, 72610_0): one failure.
-            held_to_the_end = abs(t - m1) <= SLACK_S and t > m0
+            held_to_the_end = abs(t - m1) <= SLACK_S and 0 < t - m0 <= THRUST_LOSS_HELD_S
             during = m0 - THRUST_LOSS_LEAD_S <= t <= last or held_to_the_end
             if not during and not same_motor:
                 continue
@@ -955,8 +958,12 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding]) -> list[Finding]:
             what = "the heading" if f.check_id == "motors" else "the attitude"
             when = f"had begun {t - m0:.1f} s before" if t - m0 >= 0.05 else "began at the same moment"
             f.explanation += (
-                f" The thrust loss {when} (see the thrust-loss finding): {what} "
-                "was lost because that motor stopped producing its share of thrust."
+                f" The thrust loss {when} (see the thrust-loss finding): {what} was lost because "
+                + (
+                    "that motor stopped producing its share of thrust."
+                    if m.title.startswith("Thrust loss on motor")
+                    else "the motors had nothing left to hold it with."
+                )
             )
     return findings
 

@@ -372,6 +372,12 @@ def test_an_attitude_loss_during_a_thrust_loss_names_it():
     at_its_end = _att(831.5, 834.0)
     link_attitude_loss_to_thrust_loss([at_its_end, long_loss])
     assert at_its_end.explained_by == [long_loss.title]
+    assert "that motor stopped producing" in at_its_end.explanation
+    # Forum log 144361_0: six boosts over 333 s in one finding, with a landing between them.
+    long_loss.evidence.time_start_s = 497.0
+    again = _att(831.5, 834.0)
+    link_attitude_loss_to_thrust_loss([again, long_loss])
+    assert again.explained_by == []
     after = _att(832.5, 835.0)
     link_attitude_loss_to_thrust_loss([after, long_loss])
     assert after.explained_by == []

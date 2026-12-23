@@ -219,7 +219,7 @@ def test_a_gyro_that_claims_a_fast_turn_the_other_one_does_not_see():
     assert _gyros(still, lambda t: float("nan")) == []
 
 
-def test_a_gyro_that_is_switched_off_contradicts_nobody():
+def test_a_gyro_that_is_switched_off_is_a_witness_and_no_suspect():
     # Forum log 103657_1: IMU1 of the board reads every turn with the opposite sign, and INS_USE is 0.
     def turn(t):
         return 2.0 + 0.01 * (int(t * 10) % 3) if t >= 10 else 0.01 * (int(t * 10) % 3)
@@ -231,8 +231,21 @@ def test_a_gyro_that_is_switched_off_contradicts_nobody():
     assert _gyros(turn, mirrored, params={"INS_USE": 1.0, "INS_USE2": 0.0}) == []
     (f,) = _gyros(mirrored, turn, params={"INS_USE": 1.0, "INS_USE2": 1.0})  # both fly the craft
     assert f.severity == Severity.CRITICAL
-    (f,) = _gyros(mirrored, turn, mirrored, params={"INS_USE3": 0.0})  # the third one has no vote either
-    assert f.title == "Gyro failed in flight (IMU0 or IMU1)"
+    (f,) = _gyros(mirrored, turn, mirrored, params={"INS_USE3": 0.0})  # it still measures: two against one
+    assert f.title == "Gyro failed in flight (IMU1)"
+
+    def still(t):
+        return 0.01 * (int(t * 10) % 3)
+
+    def stuck(t):
+        return 9.0 if t >= 10 else still(t)
+
+    (f,) = _gyros(stuck, still, params={"INS_USE2": 0.0})  # the only one in use fails
+    assert (f.title, f.severity) == ("Gyro failed in flight (IMU0)", Severity.CRITICAL)
+    (f,) = _gyros(
+        still, stuck, lambda t: 3.0 + still(t), params={"INS_USE3": 0.0}
+    )  # a bad spare hides nothing
+    assert f.title == "Gyro failed in flight (IMU1)"
 
 
 def test_the_gyro_that_froze_is_named_while_the_craft_really_spins():

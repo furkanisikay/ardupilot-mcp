@@ -452,16 +452,17 @@ def _vibe_level(log: FlightLog, imu: int) -> float | None:
 
 
 def _switched_off(log: FlightLog, number: int) -> bool:
-    """Whether IMU ``number`` (from 1) is not used: INS_USE, INS_USE2, INS_USE3 of 0."""
-    return log.params.get(f"INS_USE{number if number > 1 else ''}", 1.0) == 0.0
+    """Whether IMU ``number`` (from 1) is not used: INS_USE, INS_USE2, INS_USE3 or INS4_USE of 0."""
+    name = f"INS{number}_USE" if number > 3 else f"INS_USE{number if number > 1 else ''}"
+    return log.params.get(name, 1.0) == 0.0
 
 
-def _failed_gyro_finding(log: FlightLog) -> Finding | None:
+def _failed_gyro_finding(log: FlightLog, without: tuple[int, ...] = ()) -> Finding | None:
     """One gyro reads a fast turn, or a constant value, for seconds while another one contradicts it."""
     gyros: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for inst in log.instances("IMU"):
-        if _switched_off(log, inst + 1):
-            continue  # switched off: neither the attitude estimate nor the rate controllers read it, and often for a reason
+        if inst in without:
+            continue
         t, axes = log.series_many("IMU", ["GyrX", "GyrY", "GyrZ"], inst)
         raw = np.array(axes)
         ok = np.isfinite(raw).all(axis=0) if t.size else np.zeros(0, dtype=bool)
@@ -508,6 +509,11 @@ def _failed_gyro_finding(log: FlightLog) -> Finding | None:
         unsure = True
         bad = max(pair, key=lambda i: float(np.linalg.norm(np.median(reading(i), axis=1))))
     good = pair[0] if bad == pair[1] else pair[1]
+    # A unit that is switched off is a witness and no suspect: neither the attitude estimate nor the rate controllers read
+    # it, and it is often off for a reason. Look again without it.
+    for inst in (bad, good) if unsure else (bad,):
+        if _switched_off(log, inst + 1):
+            return _failed_gyro_finding(log, (*without, inst))
     values = np.median(reading(bad), axis=1)
     # The exact moment: the first sample of the failed gyro that far from the other one.
     t, xyz = gyros[bad]

@@ -461,9 +461,10 @@ def test_a_collective_range_past_the_servo_travel_leaves_no_cyclic():
 
 
 def test_collective_blade_angles_left_at_their_defaults():
-    def found(low=-90.0, high=90.0, collective=0.6, height=20.0, landed=None, mode=0, **params):
+    def found(low=-90.0, high=90.0, collective=0.6, height=20.0, landed=None, falls=0.0, mode=0, **params):
+        alt = [height - falls * (i >= 310) for i in range(600)]
         msgs = {
-            "CTUN": build_series(0.0, 10.0, ThO=[collective] * 600, Alt=[height] * 600),
+            "CTUN": build_series(0.0, 10.0, ThO=[collective] * 600, Alt=alt),
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}, *([{"TimeUS": landed * 1e6, "Id": 18}] if landed else [])],
         }
@@ -477,10 +478,12 @@ def test_collective_blade_angles_left_at_their_defaults():
     (f,) = found(collective=0.42)  # forum log 103922_0 climbed away in Loiter
     assert f.severity == Severity.CRITICAL and "median of 42%" in f.explanation
     assert found(collective=0.42, mode=5)[0].severity == Severity.WARN  # Loiter logs what it asks for
-    (f,) = found(landed=30.0)  # forum log 87049_0: taken for landed 42 m up
+    assert found(collective=0.42, mode=23)[0].severity == Severity.WARN  # and so does Follow
+    assert found(landed=30.0)[0].severity == Severity.WARN  # a landing on a roof
+    (f,) = found(landed=30.0, falls=15.0)  # forum log 87049_0: taken for landed 42 m up
     assert f.severity == Severity.CRITICAL and "At t=30s, 20 m up" in f.explanation
     assert found(landed=30.0, height=1.0)[0].severity == Severity.WARN  # a landing
-    assert found(-10.0, 12.0) == [] and found(-20.0, 20.0) == []
+    assert found(-10.0, 12.0) == [] and found(-25.0, 21.0) == []
     assert (
         "refuses to arm" not in found(-80.0, 90.0, ARMING_CHECK=8.0)[0].explanation
     )  # it only compares the defaults

@@ -656,7 +656,9 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
-- `sensors`: a gyro that is switched off (INS_USE, INS_USE2 or INS_USE3 at 0) no longer counts against the others. A first gyro
+- `vibration`: a log with tens of thousands of messages is read in seconds instead of minutes (forum log 96429).
+- An attitude loss is no longer blamed on a thrust loss that began minutes before it and had stopped in between (forum log 144361).
+- `sensors`: a gyro that is switched off (INS_USE, INS_USE2 or INS_USE3 at 0) is a witness and no longer a suspect. A first gyro
   that reads two axes with the opposite sign all flight long, and is switched off, was reported as failed in flight (forum log 103657).
 - `motors` (QuadPlane): a lift motor held at its maximum while the aircraft still climbs is a warning; it is critical when the aircraft
   stays down or sinks (forum logs 89325, 140119).

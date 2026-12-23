@@ -73,6 +73,7 @@ YAW_IMBALANCE_TITLE = "Firmware reported a yaw imbalance"
 # mode_rtl.cpp, loiterathome_run): design choice, the median error from which the message stays a warning. Of 13
 # forum helicopters with it nine are at 2.1 deg or more.
 HEADING_HELD_DEG = 2.0
+TAILLESS_HELI_CLASSES = (11, 13)  # dual and quad helicopters turn with their rotors: AP_Motors_Class.h
 HELI_TAIL_TXT = (
     "the yaw controller's integrator stayed high. On a helicopter it holds the tail against the main rotor's torque: the tail "
     "needs steadily more pitch than its neutral position gives, and the integrator may add no more than ATC_RAT_YAW_IMAX"
@@ -80,8 +81,7 @@ HELI_TAIL_TXT = (
 HELI_HEADING_TXT = " In flight the heading stood {:.1f} deg off its target (median of ATT.DesYaw and Yaw)."
 HELI_RTL_TXT = " RTL starts to come down only within 2 deg of the heading it armed with, if WP_YAW_BEHAVIOR turns the nose."
 HELI_TAIL_ADVICE = (
-    "Lengthen or shorten the tail linkage so that the tail holds the heading in a hover with little help from the integrator "
-    "(H_YAW_TRIM does it on a motor-driven tail), then tune ATC_RAT_YAW_FF, _P and _I. If it still runs into its limit, raise "
+    "Lengthen or shorten the tail linkage so that the tail holds the heading in a hover with little help from the integrator{}, then tune ATC_RAT_YAW_FF, _P and _I. If it still runs into its limit, raise "
     "ATC_RAT_YAW_IMAX."
 )
 VERDICTS: tuple[Verdict, ...] = (
@@ -364,7 +364,11 @@ class FirmwareVerdictsCheck(Check):
                 # The captured number: a motor for thrust loss, a percentage for yaw imbalance.
                 samples["motor" if "Thrust Loss" in v.pattern.pattern else "value_pct"] = int(m.group(1))
             when = f" first at t={min(times):.1f}s" if times else ""
-            tail = v.title == YAW_IMBALANCE_TITLE and log.meta.vehicle_kind == "heli"
+            tail = (
+                v.title == YAW_IMBALANCE_TITLE
+                and log.meta.vehicle_kind == "heli"
+                and log.params.get("FRAME_CLASS") not in TAILLESS_HELI_CLASSES
+            )
             off = _heading_off_deg(log) if tail else None
             sev = v.severity
             low_level = v.title == BATTERY_FAILSAFE_TITLE and low_battery_failsafe(log, times)
@@ -422,7 +426,9 @@ class FirmwareVerdictsCheck(Check):
                     if NOT_VIBRATION in note
                     else "Set Q_ASSIST_ALT below the lowest height planned for fixed-wing flight."
                     if planned
-                    else HELI_TAIL_ADVICE
+                    else HELI_TAIL_ADVICE.format(
+                        " (H_YAW_TRIM does it on a motor-driven tail)" if "H_YAW_TRIM" in log.params else ""
+                    )
                     if tail
                     else _recommendation(v, log),
                     time_start_s=min(times) if times else None,

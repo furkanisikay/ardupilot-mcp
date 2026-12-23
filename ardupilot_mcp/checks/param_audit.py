@@ -168,11 +168,14 @@ H_SW_TYPE_H1 = 1
 # (land_detector.cpp). Left at their -90 and 90 deg the default -2 deg is 49% of the travel, where many helicopters hover. The
 # firmware refuses to arm with those two values, but only while the parameter arming check is on. Documented ranges: -20 to 0 and
 # 5 to 20 deg (@Range, AP_MotorsHeli.cpp). https://ardupilot.org/copter/docs/traditional-helicopter-swashplate-setup.html
-COL_ANG_LOWEST, COL_ANG_HIGHEST = -20.0, 20.0
+COL_ANG_LOWEST, COL_ANG_HIGHEST = -30.0, 30.0
 COL_ANG_DEFAULTS = (-90.0, 90.0)
 COLLECTIVE_ANGLE_TITLE = "Collective pitch angles never measured"
 # Design choice: a land event this far above the take-off point is no landing (baro height at a landing drifts by less).
 LAND_ALOFT_M = 10.0
+# ... and one after which it goes on down by this much within this time (a roof is a landing place too).
+LAND_FALL_M, LAND_FALL_S = 3.0, 10.0
+HAND_MODES = {0, 1}  # STABILIZE and ACRO: the collective follows the stick
 EV_LAND_COMPLETE = 18  # LogEvent::LAND_COMPLETE, AP_Logger.h
 # A plane whose first loss of control is in pitch while the autopilot hardly used the elevator. The
 # elevator command (AETR.Elev, centidegrees, constrained to +-4500 in AP_PitchController::_get_rate_out)
@@ -495,8 +498,6 @@ def _flybar_gains(p: dict[str, float]) -> list[Finding]:
 
 def _collective_angles(log: FlightLog) -> list[Finding]:
     """Helicopter: H_COL_ANG_MIN and H_COL_ANG_MAX are not blade angles, so the lowest collective in flight is wrong (COL_ANG_*)."""
-    from .attitude import ALTITUDE_MODES
-
     p = log.params
     low, high = p.get("H_COL_ANG_MIN"), p.get("H_COL_ANG_MAX")
     if low is None or high is None or (low >= COL_ANG_LOWEST and high <= COL_ANG_HIGHEST) or high <= low:
@@ -506,7 +507,7 @@ def _collective_angles(log: FlightLog) -> list[Finding]:
     t, (out, alt) = log.series_many("CTUN", ["ThO", "Alt"])
     flying = log.flying_mask(t)
     # A mode that holds the height logs what its controller asks for, not what is left of it at the floor.
-    by_hand = flying & ~log.mode_mask(t, ALTITUDE_MODES) if flying is not None else np.zeros(t.size, bool)
+    by_hand = flying & log.mode_mask(t, HAND_MODES) if flying is not None else np.zeros(t.size, bool)
     hover = float(np.median(out[by_hand])) if by_hand.any() else None
     aloft = [
         (float(e["timestamp"]), float(alt[k - 1]))
@@ -514,6 +515,8 @@ def _collective_angles(log: FlightLog) -> list[Finding]:
         if e.get("Id") == EV_LAND_COMPLETE
         and (k := int(np.searchsorted(t, e["timestamp"]))) > 0
         and alt[k - 1] >= LAND_ALOFT_M
+        and alt[k - 1] - np.min(alt[k - 1 : np.searchsorted(t, float(e["timestamp"]) + LAND_FALL_S) + 1])
+        >= LAND_FALL_M
     ]
     climbs = hover is not None and hover < floor
     unset = (low, high) == COL_ANG_DEFAULTS
@@ -524,7 +527,7 @@ def _collective_angles(log: FlightLog) -> list[Finding]:
             Severity.CRITICAL if aloft or climbs else Severity.WARN,
             f"{COLLECTIVE_ANGLE_TITLE}: H_COL_ANG_MIN is {low:.0f}, H_COL_ANG_MAX {high:.0f}",
             f"H_COL_ANG_MIN {low:.0f} and H_COL_ANG_MAX {high:.0f} deg are {'the values it ships with' if unset else 'no blade angles'}; "
-            "a helicopter's collective moves the blades between about -20 and 20 deg at most. From them the autopilot works out that "
+            "a helicopter's collective moves the blades between about -20 and 20 deg. From them the autopilot works out that "
             f"H_COL_LAND_MIN ({land:.0f} deg) is {floor:.0%} of the collective's travel. In a hover or a landing no mode that holds the "
             "height goes below that, and a helicopter that stays on it is taken for landed."
             + (

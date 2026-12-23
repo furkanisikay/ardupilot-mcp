@@ -276,6 +276,7 @@ TONE_RATE_DPS, TONE_BURST_DPS, TONE_TARGET_SHARE, TONE_OUTPUT, TONE_OUTPUT_YAW =
 # target moves less than TONE_TARGET_SHARE of that and the attitude is held. Design choice: of 524 forum logs 12 have it, 11 labelled
 # with an oscillation as the cause or a part of it and 99997_0 (a weak label: the rotor's balance). At 40 deg/s it is 12 of 16.
 BURST_WIN_S, BURST_MIN_HZ, BURST_SHARE = 3.0, 4.0, 0.8
+ROTOR_TRUE_HZ = 200.0
 FOLD_MATCH = 0.2  # design choice: how closely the angle's swing has to confirm a frequency read at another logging pace
 # One term leads when it is this much larger than each of the others.
 TONE_TERM_LEAD = 1.3
@@ -716,7 +717,11 @@ class AttitudeTrackingCheck(Check):
                 and arm is not None
                 and tb.size
                 and np.interp(iv.end_s, tb, alt) - np.interp(arm, tb, alt) < STALL_MIN_HEIGHT_M
-                and all(np.ptp(np.interp([arm, iv.start_s], t, a)) <= STANDING_MAX_DEG for a in (roll, pitch))
+                and all(
+                    np.ptp(np.interp([arm, iv.start_s], t, a)) <= STANDING_MAX_DEG
+                    # With the nose straight up or down the roll angle means nothing.
+                    for a in ((pitch,) if abs(np.interp(arm, t, pitch)) > 80.0 else (roll, pitch))
+                )
             ):
                 until = iv.end_s  # it lay as it was armed and stood up at its takeoff height
             if until - iv.start_s >= STANDING_MIN_S:
@@ -1577,8 +1582,13 @@ def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None)
     flying = flying & ~log.mode_mask(t, {COPTER_SYSTEMID}) & (t < (np.inf if lost is None else lost))
     swept = log.times("SIDD")
     error = np.abs(act - des)
+    drawn_hz = 0.5 / float(
+        np.median(np.diff(tr))
+    )  # a faster swing of the output can fold down to nothing in RATE
     run: list[tuple[float, float, float, float, float]] = []
-    for start in np.arange(t[0], t[-1] - BURST_WIN_S, TONE_STEP_S):
+    if not flying.any():
+        return None
+    for start in np.arange(t[0], t[flying][-1] - BURST_WIN_S, TONE_STEP_S):
         win, held, control = (slice(*np.searchsorted(x, [start, start + BURST_WIN_S])) for x in (t, ta, tr))
         free = (
             win.stop > win.start
@@ -1595,6 +1605,7 @@ def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None)
             and tone[2] >= BURST_SHARE
             and tr[control].size > 1
             and float(np.std(target[control])) <= TONE_TARGET_SHARE * tone[1]
+            and (float(np.std(out[control])) >= TONE_OUTPUT or tone[0] >= drawn_hz)
             and float(np.max(error[held], initial=0.0)) < LEAN_CRIT_DEG
         ):
             run.append((float(start), *tone, float(np.std(out[control]))))
@@ -1641,6 +1652,8 @@ def _tone_report(
         if real is None
         else f"at about {real:.0f} Hz (from how far the angle moved at that rate; logged only {logged:.0f} times a second)"
     )
+    # A rotor shakes at up to about 100 Hz, which folds down in a slower record; the angle's swing tells it (_unfolded_hz).
+    true_hz = real if logged >= ROTOR_TRUE_HZ or logged < TONE_TRUE_HZ else None
     angle = prefix.replace("RAT_", "ANG_") + "P"
     angle_p = float(log.params.get(angle, ANGLE_P_DEFAULT))
     slow = not wing and lead != "D" and real is not None and real < TONE_SLOW * angle_p
@@ -1654,7 +1667,11 @@ def _tone_report(
         + ("the rate target" if wing else "neither the attitude target nor the rate target")
         + (" did not ask for it" if wing else " asked for it")
         + f"; that one frequency made up {share:.0%} of the {'fast ' if wing else ''}motion. "
-        f"The {axis} rate controller swung along with {drive:.0%} of its full output, so the loop keeps the oscillation going: "
+        + (
+            f"The {axis} rate controller swung along with {drive:.0%} of its full output, so the loop keeps the oscillation going: "
+            if drive >= TONE_OUTPUT
+            else f"RATE is logged too slowly to show what the {axis} rate controller did meanwhile; most often such a loop shakes by itself: "
+        )
         + (
             "it is a slow one, in which the angle loop asks for more than the rate loop can follow in time. A lower rate P "
             "mostly makes that worse."
@@ -1673,8 +1690,8 @@ def _tone_report(
             " A rotor out of balance or track shakes the helicopter too, but at the rotor's own speed (rpm / 60, in Hz) or that "
             "times the number of blades: "
             + (
-                f"at this frequency it could be the rotor only at {60 * real:.0f} rpm or less."
-                if real is not None
+                f"at this frequency it could be the rotor only at {60 * true_hz:.0f} rpm or less."
+                if true_hz is not None
                 else "this log was recorded too slowly to tell the two apart by their frequency."
             )
         )
@@ -1699,7 +1716,7 @@ def _tone_report(
         + (
             "Log the fast attitude (LOG_BITMASK bit 0) to read the true frequency, and check the blade tracking and balance "
             "if it is the rotor's. "
-            if log.meta.vehicle_kind == "heli" and real is None
+            if log.meta.vehicle_kind == "heli" and true_hz is None
             else ""
         )
         + (
@@ -1867,7 +1884,7 @@ def _collective_bounce_finding(log: FlightLog, check_id: str, lost: float | None
         return None
     run: list[tuple[float, float, float]] = []
     best = run
-    for start in np.arange(t[0], t[-1] - BURST_WIN_S, TONE_STEP_S):
+    for start in np.arange(t[0], t[held][-1] - BURST_WIN_S, TONE_STEP_S):
         win = slice(*np.searchsorted(t, [start, start + BURST_WIN_S]))
         tone = _tone(t[win], out[win]) if held[win].all() else None
         jolt = float(np.std(np.diff(out[win]))) / math.sqrt(2.0) / hover if tone is not None else 0.0
@@ -1881,6 +1898,7 @@ def _collective_bounce_finding(log: FlightLog, check_id: str, lost: float | None
     during = out[(t >= start) & (t <= end)]
     _, hz, jolt = max(best, key=lambda w: w[2])
     name = log.param_name("PSC_D_ACC_P", "PSC_ACCZ_P", "ACCEL_Z_P")
+    since = " from 3.6 on" if name == "ACCEL_Z_P" else ""
     default = HELI_ACCZ_P * (0.1 if name.startswith("PSC_D_") else 1.0)
     gain = log.params.get(name)
     high = gain is not None and gain > default * 1.01
@@ -1894,9 +1912,9 @@ def _collective_bounce_finding(log: FlightLog, check_id: str, lost: float | None
         "answers what the accelerometer measures, so either its gain is too high or the rotor head shakes the helicopter up "
         "and down."
         + (
-            f" {name} is {gain:.3g}, above the {default:.3g} ArduPilot sets for helicopters."
+            f" {name} is {gain:.3g}, above the {default:.3g} ArduPilot sets for helicopters{since}."
             if high
-            else f" {name} is {gain:.3g}, no more than the {default:.3g} ArduPilot sets for helicopters, so look at the rotor head first."
+            else f" {name} is {gain:.3g}, no more than the {default:.3g} ArduPilot sets for helicopters{since}, so look at the rotor head first."
             if gain is not None
             else ""
         ),
@@ -2059,19 +2077,25 @@ def _slow_rate_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
     roll, pitch = (
         _tracking_lag(log, ("RATE", f"{a}Des", a), before, RATE_LAG_STEP_S, RATE_LAG_MIN_CORR) for a in "RP"
     )
-    if roll is None or pitch is None or min(roll[0], pitch[0]) < RATE_LAG_WARN_S - RATE_LAG_STEP_S / 2:
+    if roll is None or pitch is None:
         return None
-    angle_p = log.params.get("ATC_ANG_RLL_P") or ANGLE_P_DEFAULT
+    acts = [1.0 / (log.params.get(f"ATC_ANG_{a}_P") or ANGLE_P_DEFAULT) for a in ("RLL", "PIT")]
+    if any(
+        lag[0] < max(RATE_LAG_WARN_S, act) - RATE_LAG_STEP_S / 2
+        for lag, act in zip((roll, pitch), acts, strict=True)
+    ):
+        return None
+    filters = "ATC_RAT_xxx_FILT is" if "ATC_RAT_RLL_FILT" in log.params else "ATC_RAT_xxx_FLTD and _FLTT are"
     return make_finding(
         check_id,
         Severity.WARN,
         SLOW_RATE_TITLE,
         f"In flight the roll rate follows its target {roll[0]:.2f} s late and the pitch rate {pitch[0]:.2f} s (RATE.RDes and R, PDes "
-        f"and P). The angle loop around them acts within about {1 / angle_p:.2f} s (1 / ATC_ANG_RLL_P), and the rate loop has to be "
+        f"and P). The angle loop around them acts within about {max(acts):.2f} s (1 / ATC_ANG_xxx_P), and the rate loop has to be "
         "clearly faster than that to damp it. One this slow lets the copter overshoot and swing, and it falls behind its target in "
         f"wind and when it brakes. Both rate gains are under the firmware's default of {RATE_P_DEFAULT:g}: "
         f"ATC_RAT_RLL_P {gains[0]:.3g}, ATC_RAT_PIT_P {gains[1]:.3g}.",
-        recommendation="Check first that INS_GYRO_FILTER, ATC_RAT_xxx_FLTD and _FLTT are not below the values ArduPilot's tuning "
+        recommendation=f"Check first that INS_GYRO_FILTER and {filters} not below the values ArduPilot's tuning "
         "set-up gives for the propeller size: a lower filter delays the controller. Then raise ATC_RAT_RLL_P and ATC_RAT_PIT_P, with "
         "I and D in proportion, in small steps in a low hover while the outputs stay quiet, or run AutoTune once it hovers "
         "steadily. If the delay stays, the motors and propellers are too slow for the airframe: lower ATC_ANG_RLL_P and "

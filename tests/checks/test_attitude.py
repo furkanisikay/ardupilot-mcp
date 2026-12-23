@@ -1154,11 +1154,15 @@ def test_a_multicopter_with_low_rate_gains_and_a_late_turn_rate_names_the_gains(
     assert f.severity is Severity.WARN
     assert f.evidence.samples == {"roll_rate_lag_s": 0.24, "pitch_rate_lag_s": 0.26}
     assert "ATC_RAT_RLL_P 0.1, ATC_RAT_PIT_P 0.1" in f.explanation and "about 0.22 s" in f.explanation
+    assert "ATC_RAT_xxx_FLTD and _FLTT are" in f.recommendation
+    (f,) = _late_copter(0.24, 0.26, hz=hz, ATC_RAT_RLL_FILT=20.0)
+    assert "ATC_RAT_xxx_FILT is" in f.recommendation  # up to 3.6
 
 
 def test_a_late_turn_rate_without_low_gains_or_enough_flight_names_no_gain():
     assert _late_copter(0.12, 0.14) == []  # 143560_1
     assert _late_copter(0.30, 0.10) == []  # one axis only
+    assert _late_copter(0.24, 0.26, ATC_ANG_RLL_P=2.5) == []  # still faster than a slow angle loop
     # At the default (a float32) or above it: a heavy craft or a failing motor (51962_1, 137474_0).
     default = float(np.float32(0.135))
     assert _late_copter(0.30, 0.30, ATC_RAT_RLL_P=default, ATC_RAT_PIT_P=default) == []
@@ -1788,6 +1792,9 @@ def test_a_hard_shake_the_rate_log_folds_away_is_read_from_the_gyro():
     assert f.title == "Uncommanded roll oscillation" and f.severity == Severity.WARN
     assert "10.0 Hz or faster (logged 25 times a second" in f.explanation
     assert "too slowly to tell the two apart" in f.explanation and "LOG_BITMASK bit 0" in f.recommendation
+    assert (
+        "too slowly to show what the roll rate controller did" in f.explanation
+    )  # its output folds away as well
     assert "IMU" in f.evidence.message_types and abs(f.evidence.time_start_s - 20.0) <= 1.0
     (f,) = found(hz=12.5, logged=400.0)
     assert "about 12.3 Hz" in f.explanation and "the rotor only at 741 rpm or less" in f.explanation
@@ -1796,6 +1803,17 @@ def test_a_hard_shake_the_rate_log_folds_away_is_read_from_the_gyro():
     assert found(size=70.0) == []  # 50 deg/s rms: a gust or a loose part gets there too
     assert found(other=120.0) == []  # two frequencies share the motion
     assert found(hz=2.0) == []  # a pilot moves the stick this fast
+
+    def drives(out):
+        zero = [0.0] * 400
+        swing = [out * math.sin(2 * math.pi * 4.3 * i / 10) for i in range(400)]
+        return {"RATE": build_series(0.0, 10.0, RDes=zero, R=zero, ROut=swing, POut=zero)}
+
+    (f,) = found(hz=4.3, logged=50.0, **drives(0.1))
+    assert (
+        "too slowly to tell the two apart" in f.explanation
+    )  # 45.7 Hz of rotor would look the same at this rate
+    assert found(hz=4.3, logged=50.0, **drives(0.0)) == []  # the controller has no part in it
     assert found(on=(20.0, 20.5)) == []  # one jolt
     assert found(kind="plane") == []
     assert found(SIDD=build_series(0.0, 10.0, Targ=[0.0] * 400)) == []
@@ -1821,6 +1839,7 @@ def test_a_collective_that_swings_while_the_height_is_held_names_the_vertical_ga
 
     (f,) = found()  # forum log 17026_0
     assert f.severity == Severity.WARN and "ACCEL_Z_P is 0.5, above the 0.28" in f.explanation
+    assert "sets for helicopters from 3.6 on" in f.explanation  # 0.5 was the default before
     assert f.recommendation.startswith("Set ACCEL_Z_P to 0.28 or less")
     (f,) = found(PSC_ACCZ_P=0.28)  # forum log 53539_0: blade tracking, not the gain
     assert "look at the rotor head first" in f.explanation and f.recommendation.startswith(
