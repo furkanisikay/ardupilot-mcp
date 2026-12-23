@@ -11,6 +11,7 @@ from __future__ import annotations
 import numpy as np
 
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
+from ardupilot_mcp.checks.motors import MotorsCheck
 from ardupilot_mcp.checks.thrust_loss import (
     ThrustLossCheck,
     corner_geometry,
@@ -728,3 +729,5 @@ def test_the_frame_class_of_an_old_quadplane():
     assert frame_geometry(plane("4.6.3", 2.0)) == hexa and frame_geometry(plane("4.6.3", 10.0)) is None
     # Those versions name an output's function RCn_FUNCTION.
     assert motor_channel(plane("3.6.0", 0.0, RC9_FUNCTION=33.0), 1) == "C9"
+    log = make_flight_log(params={f"RC{n}_FUNCTION": 24.0 + n for n in range(9, 13)}, vehicle_kind="plane")
+    assert MotorsCheck._motor_channels(log) == (["C9", "C10", "C11", "C12"], True)
