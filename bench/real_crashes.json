@@ -7904,6 +7904,1810 @@
      "AIRSPEED_MAX|SCALING_SPEED|scaling speed"
     ]
    ]
+  },
+  {
+   "id": "45544_0",
+   "topic_url": "https://discuss.ardupilot.org/t/45544",
+   "title": "Trex600 with L1 Nav - mechanical self destruction",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/3X/6/6/66c2dc925419c8bf51a6c1f20516588fcb9212de.zip",
+   "sha256": "c0f155d17e6e9bca9ac2fc51faeaed7abc68a899badd19d2a525f8d14fef9a63",
+   "bytes": 1404928,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "tuning_oscillation",
+   "secondary": [
+    "vibration"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "bnsgeyer",
+   "label_post": "https://discuss.ardupilot.org/t/45544/8",
+   "rationale": "Traditional flybar helicopter shook itself apart in Auto: the rate P and D gains were too high, which a flybar head does not tolerate; the owner names the same root cause (post 9).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "53229_0",
+   "topic_url": "https://discuss.ardupilot.org/t/53229",
+   "title": "Octocopter on Pixhawk 2.4.8 loss of control then crash",
+   "source_url": "https://drive.usercontent.google.com/download?id=1GljA_JNd_6wFLIpOziRTqDHtIeTXqeKi&export=download&confirm=t",
+   "sha256": "d600362a6e62cd133bca3ed520e1c5be8a6624a64c2dd9d876f9909ed0932193",
+   "bytes": 2772992,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "mechanical_frame",
+   "secondary": [
+    "vibration",
+    "pilot_error",
+    "thrust_loss_motor_esc"
+   ],
+   "confidence": "weak",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/53229/3",
+   "rationale": "Octocopter crash after a sudden onset of vibration, read as a broken or slipped propeller; thrust was lost at motor 4 in particular; the owner finds that plausible (post 5).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ],
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 4\\b"
+    ]
+   ]
+  },
+  {
+   "id": "120824_0",
+   "topic_url": "https://discuss.ardupilot.org/t/120824",
+   "title": "Satellite count dropped to zero, drone crashed",
+   "source_url": "https://drive.usercontent.google.com/download?id=119QFtvdeyhrbG9gR17vA18uf3UatolJp&export=download&confirm=t",
+   "sha256": "dfcd19a46483499a21b52f8756c5caca4deba84eac222c15baf2cc6f11492955",
+   "bytes": 3018752,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "tuning_oscillation",
+    "gps"
+   ],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/120824/10",
+   "rationale": "Hexacopter crash: motor 1 failed first and attitude was lost before the satellite count dropped; the owner accepted it (post 11).",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 1\\b"
+    ]
+   ]
+  },
+  {
+   "id": "124154_1",
+   "topic_url": "https://discuss.ardupilot.org/t/124154",
+   "title": "Crash | Quadcopter Turned Upside Down",
+   "source_url": "https://drive.usercontent.google.com/download?id=1vw2oqb8aDy75DZwENdiaT8o0gp_Qf4rx&export=download&confirm=t",
+   "sha256": "eaba370135063ec9503251909a5935f9756c6e3a36468cd58d2bc11d3b4a5f72",
+   "bytes": 2146304,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "mechanical_frame",
+    "tuning_oscillation"
+   ],
+   "confidence": "weak",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/124154/2",
+   "rationale": "Quad flipped at take-off because motor 2 gave no thrust. The owner did not confirm it.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 2\\b"
+    ]
+   ]
+  },
+  {
+   "id": "17875_0",
+   "topic_url": "https://discuss.ardupilot.org/t/17875",
+   "title": "Pixracer accelerometer EKF_CHECK-2. Crash in POSHOLD autotune mode",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/b/b910f21db7da449962b9d526a21050b4c7bf5e13.bin",
+   "sha256": "2bdabd9bcb6c18ff3cbc59d4db7fc4d361fc9ec55161b177e44bf87acc949275",
+   "bytes": 1210666,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "vibration",
+   "secondary": [
+    "mechanical_frame",
+    "ekf"
+   ],
+   "confidence": "weak",
+   "labelled_by": "mboland",
+   "label_post": "https://discuss.ardupilot.org/t/17875/2",
+   "rationale": "Quad crashed in PosHold; vibration spikes in the log, and the owner found a propeller mount that had come unscrewed (post 3), but he later blamed the flight controller board.",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "83360_0",
+   "topic_url": "https://discuss.ardupilot.org/t/83360",
+   "title": "EKF changed to 1 in flight -> Almost crashed",
+   "source_url": "https://www.dropbox.com/s/1bxtfgktaspoph3/ekf_primary_err.BIN?dl=1",
+   "sha256": "8786c39790ee5a2123f66811bc0f337c3d3be036e74d321a494cc190151426d3",
+   "bytes": 7467008,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "tuning_oscillation",
+    "mechanical_frame",
+    "ekf"
+   ],
+   "confidence": "expert",
+   "labelled_by": "MaxBuzz",
+   "label_post": "https://discuss.ardupilot.org/t/83360/2",
+   "rationale": "Hexacopter nearly crashed because vibration upset its estimates; the owner accepted it (post 11).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "132566_0",
+   "topic_url": "https://discuss.ardupilot.org/t/132566",
+   "title": "DRONE crashed after Notch filter setting",
+   "source_url": "https://drive.usercontent.google.com/download?id=1u0x6M6X1WwSmPWPnHyC9Ofu-Ds3rrAvM&export=download&confirm=t",
+   "sha256": "225578b3b97d2e43d1cbb445153f12fa41b62cf6ab86dce837f76d57f0fe0e34",
+   "bytes": 7876608,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "power_brownout",
+    "tuning_oscillation"
+   ],
+   "confidence": "weak",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/132566/2",
+   "rationale": "Quad crashed when the outputs of motors 1 and 2 began to swing; a fault at motor 1 is suspected, either its ESC at low voltage or a breakage. After a second crash xfacta doubts that motor and ESC suit each other (post 9).",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 1\\b"
+    ]
+   ]
+  },
+  {
+   "id": "69913_0",
+   "topic_url": "https://discuss.ardupilot.org/t/69913",
+   "title": "Oscillation/crash after autotuning single axis",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/deZ1FpYypCszQLton0yjAonM7hT.bin",
+   "sha256": "c82a927c4c1baed5a7fe8a117f6a0254bc47a1d6ac471cb2d743aebf6f3f3ba3",
+   "bytes": 196608,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/69913/2",
+   "rationale": "Hexacopter crashed on take-off with rate gains that an autotune had left far too low; it flew again once the old gains were restored (posts 15 and 17).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "low.*rate gain|rate gain.*low|sluggish|control too weak|gain.*(too low|below)|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "134401_0",
+   "topic_url": "https://discuss.ardupilot.org/t/134401",
+   "title": "Yaw imbalance in dataflash log?",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/aBDRUbFX9hQ9XwQJiTNfAIIcv7E.zip",
+   "sha256": "498a72fa8aa9970544d67886a5ea84633f063da9eefaec4ff268f981f3d4abe7",
+   "bytes": 1933312,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "mechanical_frame"
+   ],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/134401/2",
+   "rationale": "Hexacopter crash: motor 2 lost thrust; there is a yaw imbalance as well.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 2\\b"
+    ]
+   ]
+  },
+  {
+   "id": "91481_0",
+   "topic_url": "https://discuss.ardupilot.org/t/91481",
+   "title": "HELP HELP Pitch Looping after RX signal lost RTH",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/2RIpauoc8Zd1jjiDkIMnizar519.zip",
+   "sha256": "0e47d7c4750fc650aab55380b5838ad10b3520c27d6b3120451de4cda9a05f83",
+   "bytes": 1646592,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "mechanical_frame",
+   "secondary": [
+    "power_brownout",
+    "rc_failsafe_link"
+   ],
+   "confidence": "weak",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/91481/3",
+   "rationale": "Flying wing crashed after an RC failsafe because its surfaces did not follow the commands; a servo or its power supply is suspected (also post 7), but the owner tested both servos and found them good (post 8).",
+   "cause": [
+    [
+     "attitude|calibration|sensors|events|param_audit|tuning|config",
+     "servo|elevator|aileron|control surface|(pitch|roll).*(not follow|no response|did not respond|lost)"
+    ]
+   ]
+  },
+  {
+   "id": "137647_0",
+   "topic_url": "https://discuss.ardupilot.org/t/137647",
+   "title": "Crashed because of Compass?",
+   "source_url": "https://drive.usercontent.google.com/download?id=19XoKSG0UMcuZJtWanjJJxAQWlvPRCKR7&export=download&confirm=t",
+   "sha256": "8b59744b13b358c384eed0370bc81912eb7bcfa2e8e658f8d4a16fea72f258b4",
+   "bytes": 63655936,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "prsh8ya",
+   "label_post": "https://discuss.ardupilot.org/t/137647/2",
+   "rationale": "Quad stopped its motors and fell from half a metre several times; the log shows a very large oscillation on the default rate gains; amilcarlucas also blames the missing setup (post 3).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "30377_0",
+   "topic_url": "https://discuss.ardupilot.org/t/30377",
+   "title": "The helicopter failed at high altitude，crash！",
+   "source_url": "https://drive.usercontent.google.com/download?id=1AIZRBgxa3SHCIwwwvvHU_dL68i501kQK&export=download&confirm=t",
+   "sha256": "bfe0c8579230889095bc93283b2f3f381f9d5b9c45061b18ba82af77088fa729",
+   "bytes": 1786762,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "power_brownout"
+   ],
+   "confidence": "weak",
+   "labelled_by": "ChrisOlson",
+   "label_post": "https://discuss.ardupilot.org/t/30377/12",
+   "rationale": "Traditional helicopter crashed in Auto because its engine quit in flight; an earlier guess was a power loss.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|power|attitude",
+     "^(?!.*emergency).*(thrust loss(?! on motor \\d|: yaw spin)|lost (power|thrust)(?! on motor \\d)|no thrust|cut ?out|(motors|ESCs?)\\b.*(stopp|shut|fail|lost|dead|hot|over.?heat)|telemetry.*(lost|stopp|cut)|all motors|hot ESC|(high|excessive) ESC temperature)"
+    ]
+   ]
+  },
+  {
+   "id": "33955_0",
+   "topic_url": "https://discuss.ardupilot.org/t/33955",
+   "title": "Crash due to EKF primary changed after GPS glitch",
+   "source_url": "https://drive.usercontent.google.com/download?id=1zMZ2Rg_OdI_9ZWav1eBH2hb2gcghaa6y&export=download&confirm=t",
+   "sha256": "4e8d75aa2a5f41e7388d68c5a70a33e99d0f07088d78808f86a8c3e845c00e9e",
+   "bytes": 8599804,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "ekf",
+   "secondary": [
+    "gps"
+   ],
+   "confidence": "expert",
+   "labelled_by": "ChrisOlson",
+   "label_post": "https://discuss.ardupilot.org/t/33955/3",
+   "rationale": "Quad crashed after the EKF changed lane to one with a different attitude, following a GPS glitch; the owner then flew with the extra cores off (posts 8 and 10).",
+   "cause": [
+    [
+     "ekf|events|gps",
+     "lane|EKF.*(diverg|switch|fail|variance)|attitude estimate"
+    ]
+   ]
+  },
+  {
+   "id": "142218_0",
+   "topic_url": "https://discuss.ardupilot.org/t/142218",
+   "title": "Watchdog of Copter V4.5.7 (2a3dc4b7)",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/aa6oi0HROXcWRJk6ExHdwrBfOQR.BIN",
+   "sha256": "8facc9312dbbe8f36212aa2a66d95c1f7a260926193b80e9efc8d04a5f74fba2",
+   "bytes": 647181,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/142218/4",
+   "rationale": "Quad crash with oscillating motor outputs: the vertical acceleration gains were left at their defaults and the angle gain was low (post 7).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit|motors",
+     "throttle output oscillat|ACCEL_Z|ACCZ|D_ACC|vertical|altitude.*oscillat|hold.*altitude"
+    ],
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "37800_0",
+   "topic_url": "https://discuss.ardupilot.org/t/37800",
+   "title": "AC-copter 3.7-dev fell from the sky crash log",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/3X/4/d/4dd812963834b929b0b7e09df796084d08cf5f74.BIN",
+   "sha256": "694da9f46e9da78a4bae2a418de89a4955d971ba36425d6f88c6136e3bd66f2e",
+   "bytes": 946176,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "power_brownout",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Eosbandi",
+   "label_post": "https://discuss.ardupilot.org/t/37800/2",
+   "rationale": "The log ends abruptly in flight: the flight controller lost its power. The owner accepted it (post 3).",
+   "cause": [
+    [
+     "integrity|events|power",
+     "ended while armed|ends? (abruptly|in flight|mid)|(log|recording).*(stopped|ended).*(flight|air|armed)|truncat|(board|controller).*(power|supply).*(loss|lost)|brown"
+    ],
+    [
+     "power",
+     "Vcc|5 ?V|rail|brown"
+    ]
+   ]
+  },
+  {
+   "id": "76223_1",
+   "topic_url": "https://discuss.ardupilot.org/t/76223",
+   "title": "Servo Saturates During level flight",
+   "source_url": "https://www.dropbox.com/s/gzvssq9jz0o4ids/2021-09-12%2015-07-22.bin?dl=1",
+   "sha256": "a0d2f082a3b3ca397c55b22f1bd3605260322ad159961695f65714f6a9c52d18",
+   "bytes": 6631424,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "mechanical_frame",
+    "configuration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/76223/14",
+   "rationale": "Quad crash: motor 2 lost thrust; there is a yaw bias as well.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 2\\b"
+    ]
+   ]
+  },
+  {
+   "id": "89643_0",
+   "topic_url": "https://discuss.ardupilot.org/t/89643",
+   "title": "Xuav Talon Crash",
+   "source_url": "https://drive.usercontent.google.com/download?id=1eACN2EMMKNK1haRcvu0cP-mIcthP9JWn&export=download&confirm=t",
+   "sha256": "69a2f6fbe5e02d66eb7d4c10b20e9f297c4fad5a000fd0bfbe631675f984ca13",
+   "bytes": 20036312,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "mechanical_frame",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/89643/5",
+   "rationale": "Fixed wing crashed after porpoising in and out of a stall with the centre of gravity too far back; dkemxr agrees (post 6). The owner did not answer.",
+   "cause": [
+    [
+     "calibration|attitude|motors|param_audit|launch",
+     "nose.?heavy|tail.?heavy|cent(re|er) of gravity|\\bCG\\b|Elevator held|pitch (trim|neutral)|nose (rises|rose)"
+    ]
+   ]
+  },
+  {
+   "id": "120353_0",
+   "topic_url": "https://discuss.ardupilot.org/t/120353",
+   "title": "Arduplane 4.4.4 - During unlimited loiter turns aircraft enters controlled flight into terrain",
+   "source_url": "https://drive.usercontent.google.com/download?id=1-z9McyraCVlunJsLcMkpD0H9URdM7Uod&export=download&confirm=t",
+   "sha256": "d12b31a31ae69098f23a0e978102b481782d5e88d7903be5cc3b0f043e052473",
+   "bytes": 7192576,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "mechanical_frame",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Rolf",
+   "label_post": "https://discuss.ardupilot.org/t/120353/2",
+   "rationale": "Fixed wing flew into the ground while circling because the elevator no longer followed its command; the owner agreed (post 3).",
+   "cause": [
+    [
+     "attitude|calibration|sensors|events|param_audit|tuning|config",
+     "servo|elevator|aileron|control surface|(pitch|roll).*(not follow|no response|did not respond|lost)"
+    ]
+   ]
+  },
+  {
+   "id": "122950_0",
+   "topic_url": "https://discuss.ardupilot.org/t/122950",
+   "title": "H743 inverted flight when rtl and loiter",
+   "source_url": "https://drive.usercontent.google.com/download?id=1-0s1KS_KbqbYODuca6jyP_U7i63WrRC2&export=download&confirm=t",
+   "sha256": "d000e7dc3d03eea18b900c22794accae4c56aaa5e30cca2d127bb270effe61fe",
+   "bytes": 26714112,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "mechanical_frame",
+   "secondary": [
+    "configuration",
+    "tuning_oscillation"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "Meter_Nano",
+   "label_post": "https://discuss.ardupilot.org/t/122950/5",
+   "rationale": "Fixed wing rolled and stayed inverted in RTL and Loiter; a new servo cured it. Rolf had suspected speed settings far below the real speed, with a control reversal (post 4).",
+   "cause": [
+    [
+     "attitude|calibration|sensors|events|param_audit|tuning|config",
+     "servo|elevator|aileron|control surface|(pitch|roll).*(not follow|no response|did not respond|lost)"
+    ]
+   ]
+  },
+  {
+   "id": "114623_0",
+   "topic_url": "https://discuss.ardupilot.org/t/114623",
+   "title": "Lost control doing traveling Piro",
+   "source_url": "https://drive.usercontent.google.com/download?id=1lQcx_ECjbkklRvhnyi9KTWwHLKwSKOeN&export=download&confirm=t",
+   "sha256": "db32c71ca4047202ebd9489aa9e94d8f6892cb46f104ad40a1e63fb893482cc8",
+   "bytes": 17641472,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "compass_interference",
+   "secondary": [
+    "configuration",
+    "tuning_oscillation",
+    "pilot_error"
+   ],
+   "confidence": "weak",
+   "labelled_by": "Ferrosan",
+   "label_post": "https://discuss.ardupilot.org/t/114623/7",
+   "rationale": "Large traditional helicopter lost control and crashed; the pilot also disengaged the motor interlock by accident while he was losing control (post 5); the compass variance is blamed, and Felix suspects the sensor offsets or the compass (post 6).",
+   "cause": [
+    [
+     "compass|calibration|ekf|events|prearm",
+     "compass|magnet|heading|yaw (error|reset|align)|\\bMAG"
+    ]
+   ]
+  },
+  {
+   "id": "144835_1",
+   "topic_url": "https://discuss.ardupilot.org/t/144835",
+   "title": "Regression after upgrading to ArduCopter 4.7 (vibrations and LAND/RTL behavior)",
+   "source_url": "https://drive.usercontent.google.com/download?id=1PqrBDa2Tk476rAeQz91GgfDuwQ--x6-9&export=download&confirm=t",
+   "sha256": "91e0d22bf90b348cbe14cf32de30055d02f5cff4b814c0d2a93f4319ebb7559e",
+   "bytes": 16319996,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "pilot_error",
+   "secondary": [
+    "vibration",
+    "tuning_oscillation"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "rmackay9",
+   "label_post": "https://discuss.ardupilot.org/t/144835/10",
+   "rationale": "The copter jumped up after landing because the transmitter had switched it to Stabilize with the throttle raised; iampete found the mode change (post 9).",
+   "cause": [
+    [
+     "events|rcin|attitude|config",
+     "switch.*Stabilize|Stabilize.*throttle|throttle.*(raised|up).*(switch|mode)"
+    ]
+   ]
+  },
+  {
+   "id": "86513_2",
+   "topic_url": "https://discuss.ardupilot.org/t/86513",
+   "title": "Massive yaw spin during transition of VTOL",
+   "source_url": "https://drive.usercontent.google.com/download?id=1IBuQP40-NVmLzrRfrYU6Erw8rFm5sxOd&export=download&confirm=t",
+   "sha256": "f39e3637c33d527b8cb6b9a033f601fb8285e69ffa3fbe174ea365689a89c3d3",
+   "bytes": 26433678,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "mechanical_frame",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "smith.john",
+   "label_post": "https://discuss.ardupilot.org/t/86513/6",
+   "rationale": "Quadplane spun in yaw at the transition; moving the centre of gravity forward, correcting the angle of the front motor and changing the propeller cured it. robertlong13 explains that the lift motors give no yaw control in the transition (post 2).",
+   "cause": [
+    [
+     "motors|attitude|calibration",
+     "yaw (imbalance|bias|correction|spin)|one spin direction|output imbalance|twist"
+    ],
+    [
+     "calibration|attitude|motors|param_audit|launch",
+     "nose.?heavy|tail.?heavy|cent(re|er) of gravity|\\bCG\\b|Elevator held|pitch (trim|neutral)|nose (rises|rose)"
+    ]
+   ]
+  },
+  {
+   "id": "145153_0",
+   "topic_url": "https://discuss.ardupilot.org/t/145153",
+   "title": "Help with a Log review",
+   "source_url": "https://drive.usercontent.google.com/download?id=13UxkWzb7ztjyuIEAP1hk2JHUoF0ho10I&export=download&confirm=t",
+   "sha256": "73630e13df39151b9e663a54e1edc6e7004c70b5b4bdff901a73774e37a7d1e5",
+   "bytes": 36999168,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/145153/4",
+   "rationale": "Tilt-rotor quadplane flipped when the rear motor (motor 4) lost thrust, probably an ESC limited by heat; the owner suspected it first (post 3).",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 4\\b"
+    ],
+    [
+     "thrust_loss|esc|motors|power|attitude",
+     "^(?!.*emergency).*(thrust loss(?! on motor \\d|: yaw spin)|lost (power|thrust)(?! on motor \\d)|no thrust|cut ?out|(motors|ESCs?)\\b.*(stopp|shut|fail|lost|dead|hot|over.?heat)|telemetry.*(lost|stopp|cut)|all motors|hot ESC|(high|excessive) ESC temperature)"
+    ]
+   ]
+  },
+  {
+   "id": "54194_0",
+   "topic_url": "https://discuss.ardupilot.org/t/54194",
+   "title": "Helicopter lost control in stabilize mode and crashed.Log attached",
+   "source_url": "https://drive.usercontent.google.com/download?id=1q46YzibgMC70cRFhCQgt1z5306i08YuZ&export=download&confirm=t",
+   "sha256": "5f4a278616e6e0776433f9cc59cafd0b9002eab126dc2314b3e56a07f5db1b56",
+   "bytes": 5150484,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "ekf",
+   "secondary": [
+    "vibration",
+    "tuning_oscillation"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "tridge",
+   "label_post": "https://discuss.ardupilot.org/t/54194/3",
+   "rationale": "Flybar helicopter rolled over in Stabilize because the vertical accelerometer of its only IMU went bad and misled the attitude estimate; a hardware fault.",
+   "cause": [
+    [
+     "sensors|ekf|calibration|vibration|attitude|health|prearm",
+     "gyro|accelerometer|IMU ?\\d?.*(fail|fault|froze|stuck|bad|unhealthy|inconsistent)|(failed|faulty|frozen|stuck|bad).*IMU"
+    ]
+   ]
+  },
+  {
+   "id": "53539_0",
+   "topic_url": "https://discuss.ardupilot.org/t/53539",
+   "title": "Crashed on maiden flight",
+   "source_url": "https://drive.usercontent.google.com/download?id=18U3IUbUaoBbOlhDQO42-x88xVA1YB8D5&export=download&confirm=t",
+   "sha256": "70c5034ef2effdccf381386bae29b40730dfd3f4791137aa40b60454690d215f",
+   "bytes": 1871872,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "mechanical_frame",
+   "secondary": [
+    "vibration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "ChrisOlson",
+   "label_post": "https://discuss.ardupilot.org/t/53539/2",
+   "rationale": "Traditional helicopter shook on its maiden flight from bad blade tracking or balance until the battery fell off and it crashed.",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "97877_1",
+   "topic_url": "https://discuss.ardupilot.org/t/97877",
+   "title": "VTOL plane crash during hover tuning",
+   "source_url": "https://drive.usercontent.google.com/download?id=1AK0TNqKb0xhUvonk-m1ONDgPNdM14fOg&export=download&confirm=t",
+   "sha256": "ead622f92468563beb72ec27c28bbb69d462782f4e9f2d9c50ce99137facc434",
+   "bytes": 6170278,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "tkoivuro",
+   "label_post": "https://discuss.ardupilot.org/t/97877/6",
+   "rationale": "Quadplane crashed while hovering; the ESC of motor 2 was found burnt (post 2) and is rated too low for this weight. The owner is not convinced (post 7).",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 2\\b"
+    ],
+    [
+     "thrust_loss|esc|motors|power|attitude",
+     "^(?!.*emergency).*(thrust loss(?! on motor \\d|: yaw spin)|lost (power|thrust)(?! on motor \\d)|no thrust|cut ?out|(motors|ESCs?)\\b.*(stopp|shut|fail|lost|dead|hot|over.?heat)|telemetry.*(lost|stopp|cut)|all motors|hot ESC|(high|excessive) ESC temperature)"
+    ]
+   ]
+  },
+  {
+   "id": "97340_1",
+   "topic_url": "https://discuss.ardupilot.org/t/97340",
+   "title": "Vtol crash due to throttle disarm in mid flight",
+   "source_url": "https://drive.usercontent.google.com/download?id=1gJG5xmF1AcHJL8IWlS9-GEPotJl7F3kg&export=download&confirm=t",
+   "sha256": "ebb7f6038c778aae3fcc0d0f639618dd44c91fce8a218843bc96e0a44ec6646d",
+   "bytes": 112107126,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "rc_failsafe_link",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/97340/4",
+   "rationale": "Quadplane was disarmed in flight by glitches on the RC channel that carries the arm switch; Katzumoto had the same from a receiver without a failsafe setup (post 6).",
+   "cause": [
+    [
+     "events|rcin|config|param_audit|integrity",
+     "disarmed in flight|arm.*switch|switch.*arm|disarmed the vehicle"
+    ]
+   ]
+  },
+  {
+   "id": "67713_1",
+   "topic_url": "https://discuss.ardupilot.org/t/67713",
+   "title": "Unexpected crash after an autotune - loss of all control",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/lkrCMoUe7GedAS6baORtNcXsPt7.BIN",
+   "sha256": "4dfa8b10dd0fc984ceca606dca810801247a599b1dd8bf706500ecb495b54e18",
+   "bytes": 696626,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "tuning_oscillation",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/67713/2",
+   "rationale": "Quad swung out of control right after take-off on the odd gains a failed autotune had left, with the initial tuning parameters never set; the owner agreed (post 3).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ],
+    [
+     "attitude|tuning|param_audit",
+     "low.*rate gain|rate gain.*low|sluggish|control too weak|gain.*(too low|below)|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "90207_0",
+   "topic_url": "https://discuss.ardupilot.org/t/90207",
+   "title": "Help needed to understand crash log please",
+   "source_url": "https://drive.usercontent.google.com/download?id=1JmqVFRSrIkifRNtDYP2a7POPHkD_aq_T&export=download&confirm=t",
+   "sha256": "671868b90cd437354a299e2353bc7a3f949e9c4ed189ad616d790d3e5ec7edbf",
+   "bytes": 1650688,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "vibration",
+   "secondary": [
+    "mechanical_frame",
+    "ekf"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "abenn1",
+   "label_post": "https://discuss.ardupilot.org/t/90207/3",
+   "rationale": "Traditional helicopter leaned and fell over at landing with extreme vibration from a worn motor bearing; bnsgeyer explains how that corrupts the attitude estimate (post 2).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "56689_0",
+   "topic_url": "https://discuss.ardupilot.org/t/56689",
+   "title": "Plane 4.0 had a flyaway in auto, looks like it could be a bug",
+   "source_url": "https://drive.usercontent.google.com/download?id=1gPTjzcUWNVj0wG6F_4Xqf_iCZA_l5wJt&export=download&confirm=t",
+   "sha256": "3e8e444c00c06c36288c707877b888d2df4e12b09b7b2d28c47b15be703db3ee",
+   "bytes": 21585920,
+   "vehicle": "plane",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [
+    "tuning_oscillation",
+    "mechanical_frame"
+   ],
+   "confidence": "expert",
+   "labelled_by": "tridge",
+   "label_post": "https://discuss.ardupilot.org/t/56689/5",
+   "rationale": "Fixed wing stopped turning in Auto and flew away: ARSPD_FBW_MIN was above its real speed, so the integrators were off, and the roll P gain was far too low.",
+   "cause": [
+    [
+     "param_audit|config|tuning|attitude|calibration",
+     "AIRSPEED_MIN|ARSPD_FBW_MIN|minimum airspeed|airspeed minimum"
+    ],
+    [
+     "attitude|tuning|param_audit",
+     "low.*rate gain|rate gain.*low|sluggish|control too weak|gain.*(too low|below)|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "72610_0",
+   "topic_url": "https://discuss.ardupilot.org/t/72610",
+   "title": "New to Custom Drones - Potential Thrust Loss - help please :)",
+   "source_url": "https://drive.usercontent.google.com/download?id=1Vxx8ZD66nXsZ2pxD_kAIhqqsLdbo5wLL&export=download&confirm=t",
+   "sha256": "bd3c6385db306611cdead3d9807edee97e49a4d728f76476e56b46d4bfbbf53f",
+   "bytes": 11915264,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "tuning_oscillation",
+   "secondary": [
+    "thrust_loss_motor_esc"
+   ],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/72610/2",
+   "rationale": "Quad lost attitude control in a windy descent and tipped over at landing because it was still on default settings; the owner later suspects too little thrust (post 4).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ],
+    [
+     "attitude|tuning|param_audit",
+     "low.*rate gain|rate gain.*low|sluggish|control too weak|gain.*(too low|below)|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "116280_0",
+   "topic_url": "https://discuss.ardupilot.org/t/116280",
+   "title": "Unusual Vibrations, Quad that tries to kill me",
+   "source_url": "https://www.dropbox.com/scl/fi/subgw91lx14ajeld86t3p/00000009.BIN?rlkey=3canowe72upu3r30kukltf5mx&dl=1",
+   "sha256": "4d31a792c98e4ea6662808cf25a1006519e2c726a9f114ef445829b02bb31686",
+   "bytes": 32270734,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [
+    "mechanical_frame"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/116280/2",
+   "rationale": "Quad pulses in flight on the low gains a bad autotune left; it also has a strong yaw bias (post 4).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ],
+    [
+     "attitude|tuning|param_audit",
+     "low.*rate gain|rate gain.*low|sluggish|control too weak|gain.*(too low|below)|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "73058_0",
+   "topic_url": "https://discuss.ardupilot.org/t/73058",
+   "title": "VTOL slows down when it is flying in auto mode",
+   "source_url": "https://drive.usercontent.google.com/download?id=1ThD1UIlzaeolUWlCOTGAJvmsx70R3leC&export=download&confirm=t",
+   "sha256": "c346dbde3f0a2006d1a2e9a32306ebe57eb3180f3044df577253c4984bda8295",
+   "bytes": 31775026,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "tridge",
+   "label_post": "https://discuss.ardupilot.org/t/73058/5",
+   "rationale": "Quadplane slowed down in forward flight until the lift motors helped, because the ESC of the forward motor cut its power, probably from heat.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|power|attitude",
+     "(forward|pusher|cruise) motor|(thrust|power).*(lost|loss|fell|drop)|over.?heat|hot ESC"
+    ]
+   ]
+  },
+  {
+   "id": "95644_1",
+   "topic_url": "https://discuss.ardupilot.org/t/95644",
+   "title": "Cause of heavy vibrations",
+   "source_url": "https://drive.usercontent.google.com/download?id=1MF3mSTSH0ZHDZPLAwvCByXQL_1z-_uID&export=download&confirm=t",
+   "sha256": "26e605bfc6cba46d1172820e2f20e898046784f3c0ebc49ea4c45cee3f4f2f9b",
+   "bytes": 9201327,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/95644/4",
+   "rationale": "Quadplane shook on take-off because of gains that are too high; lower gains made it flyable (post 8).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "120562_0",
+   "topic_url": "https://discuss.ardupilot.org/t/120562",
+   "title": "After setting ARSPD-USE to 1, the aircraft experiences oscillation",
+   "source_url": "https://drive.usercontent.google.com/download?id=1iHnaRo5khiJ9KfXuztw05JS_qkSMLT_x&export=download&confirm=t",
+   "sha256": "14a6b8ba8d0a5bc23b84a020ee766856b6f61d6da31d910bb4094d3a91f1e77f",
+   "bytes": 44442427,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "tuning_oscillation"
+   ],
+   "confidence": "expert",
+   "labelled_by": "Rolf",
+   "label_post": "https://discuss.ardupilot.org/t/120562/5",
+   "rationale": "Fixed wing swings in height and throttle once the airspeed sensor is used, because the sensor reads far too low: ARSPD_RATIO is wrong. The owner did not answer.",
+   "cause": [
+    [
+     "sensors|calibration|param_audit|ekf|config|events",
+     "airspeed sensor|ARSPD|airspeed.*(ratio|calibrat|disagree|wrong|unhealthy|error|off|fail|disabl)"
+    ]
+   ]
+  },
+  {
+   "id": "119470_0",
+   "topic_url": "https://discuss.ardupilot.org/t/119470",
+   "title": "Help needed with yaw drift",
+   "source_url": "https://drive.usercontent.google.com/download?id=1qQcvA5EjIherVEsXsUvL7I0-FhlMl0BV&export=download&confirm=t",
+   "sha256": "6652b92653e7d79879d854b8a7714c84ae0667e898fbff03dcb4bf24f75b2b78",
+   "bytes": 6231646,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "compass_interference",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/119470/3",
+   "rationale": "Hexacopter whose yaw drifts on the ground: all of its compasses are badly calibrated.",
+   "cause": [
+    [
+     "compass|calibration|ekf|events|prearm",
+     "compass|magnet|heading|yaw (error|reset|align)|\\bMAG"
+    ]
+   ]
+  },
+  {
+   "id": "64401_0",
+   "topic_url": "https://discuss.ardupilot.org/t/64401",
+   "title": "(Tradheli 4.0.2&4.0.5) do not go to waypoint and somehow lost control and went missing",
+   "source_url": "https://drive.usercontent.google.com/download?id=15J8cJkT8ybwcUkQTvzgX0aYL2y2NGWKU&export=download&confirm=t",
+   "sha256": "f820d30f2bb946f41bf1d39f636f072438cba73686e0857404d3ed95143426ad",
+   "bytes": 24620361,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "ZvikaF",
+   "label_post": "https://discuss.ardupilot.org/t/64401/11",
+   "rationale": "Traditional helicopter would not follow its mission and later flew off out of control; it is badly tuned; bnsgeyer sees the same (post 8).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ],
+    [
+     "attitude|tuning|param_audit",
+     "low.*rate gain|rate gain.*low|sluggish|control too weak|gain.*(too low|below)|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "133123_1",
+   "topic_url": "https://discuss.ardupilot.org/t/133123",
+   "title": "Surface Tracking not Working on Loiter Mode",
+   "source_url": "https://drive.usercontent.google.com/download?id=1Ld9CF0SPcAmlFKi0gkqq32lAVW3Q4a-m&export=download&confirm=t",
+   "sha256": "80caec2f2972c5cd689f059b56f8271499d41920dd5ffeb85b94474883004dfd",
+   "bytes": 10532864,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "weak",
+   "labelled_by": "DonaldJ",
+   "label_post": "https://discuss.ardupilot.org/t/133123/9",
+   "rationale": "Hexacopter climbed by itself in Auto; the owner traced it to sudden vibration with clipping that misled the height control. rmackay9 had suspected the custom range finder script (post 4).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "140717_0",
+   "topic_url": "https://discuss.ardupilot.org/t/140717",
+   "title": "Althold and position hold problem",
+   "source_url": "https://drive.usercontent.google.com/download?id=1UVmb3ou400AlB0o8ZC7-t6Hs0HAjw9EA&export=download&confirm=t",
+   "sha256": "248f17a336fd97586c39a00086825bebe1aee321ed66ab1b1083ea0ff0702e4e",
+   "bytes": 39426246,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/140717/4",
+   "rationale": "Quad climbs and sinks by itself in AltHold because it still flies on the default gains, the vertical acceleration gains included.",
+   "cause": [
+    [
+     "attitude|tuning|param_audit|motors",
+     "throttle output oscillat|ACCEL_Z|ACCZ|D_ACC|vertical|altitude.*oscillat|hold.*altitude"
+    ],
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "128829_0",
+   "topic_url": "https://discuss.ardupilot.org/t/128829",
+   "title": "Quad trembling (Small but fast oscillations) when in loiter mode",
+   "source_url": "https://drive.usercontent.google.com/download?id=1fYEd9lAaBr23d3tQibroorjVUvtCKoNS&export=download&confirm=t",
+   "sha256": "7530a295999ed69dbc64be8fdc88e39571c6c6bf0dd9c4d9d12ebac777ad41cc",
+   "bytes": 25653248,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "danielm1199",
+   "label_post": "https://discuss.ardupilot.org/t/128829/2",
+   "rationale": "Large quad trembled in Loiter because the vertical acceleration gains had not been set from the hover throttle; doing that cured it.",
+   "cause": [
+    [
+     "attitude|tuning|param_audit|motors",
+     "throttle output oscillat|ACCEL_Z|ACCZ|D_ACC|vertical|altitude.*oscillat|hold.*altitude"
+    ]
+   ]
+  },
+  {
+   "id": "96628_0",
+   "topic_url": "https://discuss.ardupilot.org/t/96628",
+   "title": "ON/OFF RCOU values and burning motors",
+   "source_url": "https://drive.usercontent.google.com/download?id=1xPb7g2ogsPA4KwSOjpwgMSO1Y8fa8OZ3&export=download&confirm=t",
+   "sha256": "c680e1c5e702b650540cd58aa97b293375352ec024f6a3819c8d468dca2a125b",
+   "bytes": 1905840,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [
+    "thrust_loss_motor_esc"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/96628/4",
+   "rationale": "Small quad burnt its motors: the motor outputs switch between low and high because the vertical acceleration gains and the rate D gain are far too high; geofrancis adds that the motors are overloaded (post 6).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ],
+    [
+     "attitude|tuning|param_audit|motors",
+     "throttle output oscillat|ACCEL_Z|ACCZ|D_ACC|vertical|altitude.*oscillat|hold.*altitude"
+    ]
+   ]
+  },
+  {
+   "id": "134888_0",
+   "topic_url": "https://discuss.ardupilot.org/t/134888",
+   "title": "Switching Modes not Working for Quadcopter",
+   "source_url": "https://drive.usercontent.google.com/download?id=1JplhreQXOAmcF0vPIxoZk83Nlsy4XzkC&export=download&confirm=t",
+   "sha256": "add139ff41c7b387a566c37d607f1fa3568d5586efded08edf59eb6aeefc6b5b",
+   "bytes": 107032533,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/134888/5",
+   "rationale": "The flight modes and the arm switch sit on the same RC channel, so the flight mode could not be changed in the air.",
+   "cause": [
+    [
+     "events|rcin|config|param_audit|integrity",
+     "disarmed in flight|arm.*switch|switch.*arm|disarmed the vehicle"
+    ],
+    [
+     "rcin|config|events|param_audit|prearm",
+     "(flight.?mode|mode).*(channel|switch)"
+    ]
+   ]
+  },
+  {
+   "id": "142276_0",
+   "topic_url": "https://discuss.ardupilot.org/t/142276",
+   "title": "Configuring the Notch Filters and their prerequisites",
+   "source_url": "https://drive.usercontent.google.com/download?id=1_CBkgoZOJwOMpctFZMd0B1uFHhoNQ1fO&export=download&confirm=t",
+   "sha256": "c3d9b6bc3afc73391a7b703bcf95a8e4b10a4c92e8e2ebcaf7f58cbcebaff799",
+   "bytes": 10523454,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "gps",
+    "mechanical_frame"
+   ],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/142276/15",
+   "rationale": "Copter with too much vibration; a heavy GPS on a mast is suspected (post 17) and dkemxr agrees (post 19).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "141307_0",
+   "topic_url": "https://discuss.ardupilot.org/t/141307",
+   "title": "Mico Air H743 AIO issues when using Walksnail VTX",
+   "source_url": "https://drive.usercontent.google.com/download?id=1vuuDe8qcMeEZBMkNkHZ2Lhch53F_pghg&export=download&confirm=t",
+   "sha256": "85a148111feafc4dcf415f299aca63e8efd1e8d53aae0875613c5ad097c3a2e6",
+   "bytes": 10776576,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/141307/16",
+   "rationale": "MOT_SPIN_MIN is set too high, so the motors sit at their minimum.",
+   "cause": [
+    [
+     "param_audit|config|motors|thrust_loss|power|calibration",
+     "SPIN_MIN|minimum (motor )?(output|throttle|spin)|hover (thrust|throttle)|overpowered"
+    ]
+   ]
+  },
+  {
+   "id": "137873_0",
+   "topic_url": "https://discuss.ardupilot.org/t/137873",
+   "title": "Help with Harmonic Notch Suggestions - Filter Review Tool",
+   "source_url": "https://drive.usercontent.google.com/download?id=1HitrKTCVxHnmbz_lviohNxAbXmJQAUbD&export=download&confirm=t",
+   "sha256": "69200909d5b545431686b8da377fcdc86474a413074d38e3359da8ec804d3ee3",
+   "bytes": 31289344,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/137873/3",
+   "rationale": "Quad with excessive vertical vibration, which prsh8ya saw first (post 2).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "129378_0",
+   "topic_url": "https://discuss.ardupilot.org/t/129378",
+   "title": "Persistent Z-Axis Vibrations & Oscillations During Cruise Flight (>5 m/s)",
+   "source_url": "https://drive.usercontent.google.com/download?id=151K-0DGpCNXAz8sb3FRb1YpIVQgW9sGr&export=download&confirm=t",
+   "sha256": "65d3a45b1500d6e656dd60e3d6e74d5580117587eaf2b49a735e38a67d25e729",
+   "bytes": 42119311,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/129378/4",
+   "rationale": "Copter with too much vibration.",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "95759_1",
+   "topic_url": "https://discuss.ardupilot.org/t/95759",
+   "title": "Tuning X8 Heavy Lift - Tuning for Payload",
+   "source_url": "https://drive.usercontent.google.com/download?id=1JqqmSEpx-0DWzw8TvQoGwtzjJg7uuuyE&export=download&confirm=t",
+   "sha256": "aaa1fbc196264aba0051adc13b78e9dc021da3b288bcaaf28b52a09aa5eca153",
+   "bytes": 4993024,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/95759/7",
+   "rationale": "X8 oscillates in roll; lowering P and D cured it (post 11).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "130954_0",
+   "topic_url": "https://discuss.ardupilot.org/t/130954",
+   "title": "Notch filter review cross check",
+   "source_url": "https://drive.usercontent.google.com/download?id=1CXNqRMa4lJbYW3mm8MwDFeXaR9T9TWy4&export=download&confirm=t",
+   "sha256": "20ae9a4e0fe36b5c34f039a0a4eaf146d49ea6f41b691e9cae3a446da4b4117e",
+   "bytes": 6721536,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "tuning_oscillation"
+   ],
+   "confidence": "weak",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/130954/5",
+   "rationale": "The copter is underpowered or overweight and badly tuned; the owner questions it (post 6).",
+   "cause": [
+    [
+     "motors|power|param_audit|thrust_loss",
+     "underpowered|overweight|too heavy|high hover (throttle|thrust)|hover (throttle|thrust) (is )?(high|above|near)|saturat|headroom|thrust.?(margin|to.?weight)|(low|not enough|insufficient) thrust"
+    ]
+   ]
+  },
+  {
+   "id": "85103_0",
+   "topic_url": "https://discuss.ardupilot.org/t/85103",
+   "title": "Help tuning large, overpowered quad",
+   "source_url": "https://drive.usercontent.google.com/download?id=1WMuDoD1x3lZ_wTUAI2mCTA0BiFDFbqGo&export=download&confirm=t",
+   "sha256": "ca92f46b27d8f1ad8bdb2bc6bda22e8215fca9a2ff045faa4d406d69da1f5e83",
+   "bytes": 12242944,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/85103/4",
+   "rationale": "The throttle output oscillates because of the vertical acceleration gains; correcting them cured it (post 12).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit|motors",
+     "throttle output oscillat|ACCEL_Z|ACCZ|D_ACC|vertical|altitude.*oscillat|hold.*altitude"
+    ]
+   ]
+  },
+  {
+   "id": "101722_3",
+   "topic_url": "https://discuss.ardupilot.org/t/101722",
+   "title": "Autotune won't engage",
+   "source_url": "https://drive.usercontent.google.com/download?id=1nRGPBXSCwj-93-irkK8tBFr-CoxgVQNj&export=download&confirm=t",
+   "sha256": "7e23b5dfaf7c5a31354c6aac1e48675f2dcc6bcc4d4e75da33326fb9107d1965",
+   "bytes": 83898368,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/101722/13",
+   "rationale": "Motor outputs oscillate because of the tune.",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ],
+    [
+     "attitude|tuning|param_audit|motors",
+     "throttle output oscillat|ACCEL_Z|ACCZ|D_ACC|vertical|altitude.*oscillat|hold.*altitude"
+    ]
+   ]
+  },
+  {
+   "id": "102519_3",
+   "topic_url": "https://discuss.ardupilot.org/t/102519",
+   "title": "4+1 Thrust saturating, Can only lift at 100% throttle",
+   "source_url": "https://drive.usercontent.google.com/download?id=1_kZ3uHyJ3-aCCznWYiBywgH5RLTzZWmQ&export=download&confirm=t",
+   "sha256": "20bb50f69572f26147a415cd946ba28599464099112487d74e4ff5e0845ed2db",
+   "bytes": 6592607,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "power_brownout"
+   ],
+   "confidence": "weak",
+   "labelled_by": "Vince_Hogg",
+   "label_post": "https://discuss.ardupilot.org/t/102519/19",
+   "rationale": "Quadplane cannot lift off with its motors at maximum: an ESC or power connection problem with a large voltage sag; Yuri_Rage calls it underpowered (post 13).",
+   "cause": [
+    [
+     "motors|power|param_audit|thrust_loss",
+     "underpowered|overweight|too heavy|high hover (throttle|thrust)|hover (throttle|thrust) (is )?(high|above|near)|saturat|headroom|thrust.?(margin|to.?weight)|(low|not enough|insufficient) thrust"
+    ],
+    [
+     "thrust_loss|esc|motors|power|attitude",
+     "^(?!.*emergency).*(thrust loss(?! on motor \\d|: yaw spin)|lost (power|thrust)(?! on motor \\d)|no thrust|cut ?out|(motors|ESCs?)\\b.*(stopp|shut|fail|lost|dead|hot|over.?heat)|telemetry.*(lost|stopp|cut)|all motors|hot ESC|(high|excessive) ESC temperature)"
+    ],
+    [
+     "power",
+     "\\bsag|voltage drop|critical voltage|low voltage"
+    ]
+   ]
+  },
+  {
+   "id": "137146_0",
+   "topic_url": "https://discuss.ardupilot.org/t/137146",
+   "title": "Identifying & balancing bad motor",
+   "source_url": "https://www.dropbox.com/scl/fi/foaynlwl7z7b69ii3r99s/Bad-vibe-VTOL4.bin?rlkey=amvy3jx8sdfgv6mudbw7bo6gp&st=dpp0l5cq&dl=1",
+   "sha256": "2839c9a4052a821a5a148072ae3ef994627276bff2b9a95c855137b7f483757e",
+   "bytes": 25587410,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "tuning_oscillation"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "Vince_Hogg",
+   "label_post": "https://discuss.ardupilot.org/t/137146/9",
+   "rationale": "Quadplane shook at hover because the front propellers turned at the natural frequency of the motor arms; smaller propellers cured it. andyp1per blamed the gains (post 8).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "98400_1",
+   "topic_url": "https://discuss.ardupilot.org/t/98400",
+   "title": "传统直升机Loiter模式时YAW自旋转的故障",
+   "source_url": "https://www.dropbox.com/s/vdcnl4i2zuss43j/2023-03-15%2015-38-44.bin?dl=1",
+   "sha256": "0e4db34de106c4ff714c9d2d6c18c78b28fbece135e37db958b2c8db4614b187",
+   "bytes": 23730923,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "bnsgeyer",
+   "label_post": "https://discuss.ardupilot.org/t/98400/26",
+   "rationale": "Traditional helicopter turns and drifts in Loiter; the attitude controller has to be tuned.",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ],
+    [
+     "attitude|tuning|param_audit",
+     "low.*rate gain|rate gain.*low|sluggish|control too weak|gain.*(too low|below)|Initial tuning parameters never set"
+    ]
+   ]
+  },
+  {
+   "id": "100626_0",
+   "topic_url": "https://discuss.ardupilot.org/t/100626",
+   "title": "Help required to eliminate rearward drift",
+   "source_url": "https://drive.usercontent.google.com/download?id=1RkdHUPNHmGs9vATa_xB4kijVl6U_-B_j&export=download&confirm=t",
+   "sha256": "e873a57faf3b3a2763e546ad3090df2cd652f50bfa0062321a9e6c9033f40ad5",
+   "bytes": 5456039,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "mechanical_frame"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "abenn1",
+   "label_post": "https://discuss.ardupilot.org/t/100626/20",
+   "rationale": "Traditional helicopter drifted backwards because its swashplate was not level; levelling it and calibrating the accelerometers cured it.",
+   "cause": [
+    [
+     "calibration|param_audit|attitude|config",
+     "swash|level|trim|(roll|pitch).*(offset|bias)"
+    ]
+   ]
+  },
+  {
+   "id": "102986_0",
+   "topic_url": "https://discuss.ardupilot.org/t/102986",
+   "title": "Help needed - GPS glitches and GSF",
+   "source_url": "https://www.dropbox.com/s/qtbbp7hwyyr6q77/2023-06-27%2016-15-46.bin?dl=1",
+   "sha256": "6faa65099c4f363b8f92ef483ff2c51a428b24ec7e801bc1ba276d682e3790d0",
+   "bytes": 17368547,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "gps",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "Yuri_Rage",
+   "label_post": "https://discuss.ardupilot.org/t/102986/2",
+   "rationale": "Copter flown without a compass gets GPS glitches; the advice is to use fewer satellite systems, because satellites that come and go make the position jump (post 4).",
+   "cause": [
+    [
+     "gps|ekf|events",
+     "^(?!.*(mirrored|baromet)).*(GPS|satellite|HDOP|3D fix|position variance)"
+    ]
+   ]
+  },
+  {
+   "id": "103657_1",
+   "topic_url": "https://discuss.ardupilot.org/t/103657",
+   "title": "Intermittent log recording, Unhealthy GPS",
+   "source_url": "https://www.dropbox.com/scl/fi/b2wknn0zre3jqpx9ebud8/00000051.BIN?rlkey=g3aicr47uw8i4mig8dddrgc80&dl=1",
+   "sha256": "5f85b270df77630226685425bd368dd90af1d16612ff966e9cc6f8ca6a826a1e",
+   "bytes": 16250358,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "gps",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/103657/2",
+   "rationale": "GPS glitches from strong GPS interference in the area, on a small antenna (post 7) and without a compass.",
+   "cause": [
+    [
+     "gps|ekf|events",
+     "^(?!.*(mirrored|baromet)).*(GPS|satellite|HDOP|3D fix|position variance)"
+    ]
+   ]
+  },
+  {
+   "id": "87408_0",
+   "topic_url": "https://discuss.ardupilot.org/t/87408",
+   "title": "Lack of power in VTOL mode!",
+   "source_url": "https://drive.usercontent.google.com/download?id=1gG9uIiH4ikKjCj-jHClHmIzdmeTBPJhV&export=download&confirm=t",
+   "sha256": "2f1403e9c67c1aef3d7d5c1648e240697c12189941b2e1e20f9e1aad71434a69",
+   "bytes": 3641344,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/87408/6",
+   "rationale": "Tailsitter is too heavy for its motors in VTOL flight; rollys calculates it (post 7) and the owner accepts it (post 8).",
+   "cause": [
+    [
+     "motors|power|param_audit|thrust_loss",
+     "underpowered|overweight|too heavy|high hover (throttle|thrust)|hover (throttle|thrust) (is )?(high|above|near)|saturat|headroom|thrust.?(margin|to.?weight)|(low|not enough|insufficient) thrust"
+    ]
+   ]
+  },
+  {
+   "id": "133891_1",
+   "topic_url": "https://discuss.ardupilot.org/t/133891",
+   "title": "[SOLVED in 4.7-dev] Take off problems in AltHold and Loiter mode: Whoop Frame",
+   "source_url": "https://drive.usercontent.google.com/download?id=13meu-UZZ86FNRv4sn-3cccC2e24L-v65&export=download&confirm=t",
+   "sha256": "bc972e2fd4025eac6e856068fc838a448b18e8f47a5c80ac71f144b997536fa6",
+   "bytes": 2908160,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "ekf",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "andyp1per",
+   "label_post": "https://discuss.ardupilot.org/t/133891/13",
+   "rationale": "Whoop-size quad will not take off cleanly in AltHold because propeller air changes the barometer reading; the new barometer thrust correction cured it (post 14).",
+   "cause": [
+    [
+     "baro",
+     "throttle|thrust|prop"
+    ]
+   ]
+  },
+  {
+   "id": "96204_0",
+   "topic_url": "https://discuss.ardupilot.org/t/96204",
+   "title": "Copter 4.2.3 twitches by yaw and altitude drift",
+   "source_url": "https://drive.usercontent.google.com/download?id=1jqUNAQgyY1u5QqfYXHUYVz1bqlecCBQn&export=download&confirm=t",
+   "sha256": "17a0d9b9381c6ffa1fd36df66b48c74bab23ca7580876ea440fcdd1f31afaae9",
+   "bytes": 3159475,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "mechanical_frame",
+   "secondary": [
+    "compass_interference"
+   ],
+   "confidence": "weak",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/96204/2",
+   "rationale": "Copter with 16 motors twitches in yaw because of a strong physical yaw bias; the owner doubts it (post 3).",
+   "cause": [
+    [
+     "motors|attitude|calibration",
+     "yaw (imbalance|bias|correction|spin)|one spin direction|output imbalance|twist"
+    ]
+   ]
+  },
+  {
+   "id": "104971_2",
+   "topic_url": "https://discuss.ardupilot.org/t/104971",
+   "title": "New motors and the graphs look fuzzy",
+   "source_url": "https://www.dropbox.com/scl/fi/hcnpvpcqw7o0p4lwzi5f8/2023-08-13-10-27-31.bin?rlkey=rhneo26v5tmmmh3onynwune9h&dl=1",
+   "sha256": "ae55584af5ee90683a9234ae5be27bbf70ee1e170e479e88708261f76aa53767",
+   "bytes": 1835343,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "tuning_oscillation",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "andyp1per",
+   "label_post": "https://discuss.ardupilot.org/t/104971/11",
+   "rationale": "Quad wobbles after the notch filter was set per motor, because four wide notches add phase lag; a narrow bandwidth cured it (post 13).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit",
+     "(?<!throttle output )oscillat|gain.*(too high|high|default)|(too high|high|default).*gain|Initial tuning parameters never set"
+    ],
+    [
+     "vibration|config|param_audit|tuning|esc",
+     "HNTCH|notch"
+    ]
+   ]
+  },
+  {
+   "id": "59724_1",
+   "topic_url": "https://discuss.ardupilot.org/t/59724",
+   "title": "Maiden flight of 420 size heli",
+   "source_url": "https://drive.usercontent.google.com/download?id=1xLKMbHNNJdy3TIzvBY5fJgOWkJjdcTl2&export=download&confirm=t",
+   "sha256": "bf2c98327798a9db5fd885f577a0cb7a18a03daf33c3c9e0de2b65c77efa1c65",
+   "bytes": 48812032,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "mechanical_frame"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "bnsgeyer",
+   "label_post": "https://discuss.ardupilot.org/t/59724/13",
+   "rationale": "Traditional helicopter wobbled on its first flights because the rotor was not balanced; balancing it removed most of the shaking (post 30).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "89664_0",
+   "topic_url": "https://discuss.ardupilot.org/t/89664",
+   "title": "Why was I not able to arm?",
+   "source_url": "https://drive.usercontent.google.com/download?id=1DLXpoALf93uAXaYOLrnDVKLhnpCCFg2u&export=download&confirm=t",
+   "sha256": "aaefd7cda8b1afbd31088c8954ba9fc14b7ed0dbaa28cc393d84adb0aa8113ca",
+   "bytes": 2901258,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "pilot_error",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Ferrosan",
+   "label_post": "https://discuss.ardupilot.org/t/89664/2",
+   "rationale": "Traditional helicopter would not arm for its second flight because the pitch stick was not centred; the pilot accepted it (post 3).",
+   "cause": [
+    [
+     "prearm|rcin|events",
+     "neutral|stick"
+    ]
+   ]
+  },
+  {
+   "id": "109650_0",
+   "topic_url": "https://discuss.ardupilot.org/t/109650",
+   "title": "Aerobatics: Strange phenomena. Teach me why",
+   "source_url": "https://drive.usercontent.google.com/download?id=1BBmaGtXYIXam_7G4ZT7MVioogf0xRrEa&export=download&confirm=t",
+   "sha256": "0b36ed5335abdd5a178ee94486fd2ed0e5022ca01e6384717b7931585e2f60a4",
+   "bytes": 20267008,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "hatnac",
+   "label_post": "https://discuss.ardupilot.org/t/109650/2",
+   "rationale": "Two scripted aerobatic flights in one log differ in speed and current; that comes from wind and battery voltage, and both flights were good. The owner accepted it (post 7)."
+  },
+  {
+   "id": "105481_2",
+   "topic_url": "https://discuss.ardupilot.org/t/105481",
+   "title": "Crash kds 450 minipix",
+   "source_url": "https://drive.usercontent.google.com/download?id=1wqDiCYGI9Jzy1i-a_dvzUDn-GMpVZ9G8&export=download&confirm=t",
+   "sha256": "5eb1500f959b45a6a0ac47101b8bfbd3ef8d3561aab0318413ede72fb10bca5c",
+   "bytes": 755200,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "bnsgeyer",
+   "label_post": "https://discuss.ardupilot.org/t/105481/3",
+   "rationale": "Traditional helicopter crashed on its first flight because the servo positions of the swashplate were set for the wrong swashplate type. He read this from photos and the parameter file; the owner then posted this log and went to check, without a result (post 4). The log file is dated 16 minutes before the telemetry log of the crash, so it may be an earlier run.",
+   "cause": [
+    [
+     "param_audit|config|calibration",
+     "swash|collective|H_SW"
+    ]
+   ]
+  },
+  {
+   "id": "114747_0",
+   "topic_url": "https://discuss.ardupilot.org/t/114747",
+   "title": "EKF lane changing",
+   "source_url": "https://drive.usercontent.google.com/download?id=13fAfUhcnAr2bYWioBpkjNlrJPxPT46Nc&export=download&confirm=t",
+   "sha256": "5d68b84f018da78dfe5f059623c1d2795b2296af18503c9fd4cf6d270698c6a1",
+   "bytes": 3036469,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "ekf"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "amilcarlucas",
+   "label_post": "https://discuss.ardupilot.org/t/114747/2",
+   "rationale": "Copter changed its EKF lane in flight because of high vibration; a stiffer frame stopped the lane changes (post 8).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware",
+     "vibration|VIBE|clipping"
+    ]
+   ]
+  },
+  {
+   "id": "110081_0",
+   "topic_url": "https://discuss.ardupilot.org/t/110081",
+   "title": "Heading is spinning",
+   "source_url": "https://drive.usercontent.google.com/download?id=1VdeapD3GUIjhbAbGV4L-vFnuFBr94Rog&export=download&confirm=t",
+   "sha256": "37bba5506c42ec3937658122b20f22db0d907018eb2b8a286b23e4a911135561",
+   "bytes": 2634868,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "mechanical_frame",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/110081/4",
+   "rationale": "Copter turns clockwise all the time because its arms or frame are twisted. The owner did not answer.",
+   "cause": [
+    [
+     "motors|attitude|calibration",
+     "yaw (imbalance|bias|correction|spin)|one spin direction|output imbalance|twist"
+    ]
+   ]
+  },
+  {
+   "id": "110047_0",
+   "topic_url": "https://discuss.ardupilot.org/t/110047",
+   "title": "Autotune Yaw Crash x 2",
+   "source_url": "https://drive.usercontent.google.com/download?id=1C4pEwncuwufGE_cp7D0QA8YI0Us_K7p5&export=download&confirm=t",
+   "sha256": "72adabb1206b76ac4dceed5f9acc8d30e57470a5f4dd504ca65f6708c13c91e7",
+   "bytes": 16723968,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/110047/2",
+   "rationale": "Quad fell during the yaw part of an autotune because motor 1 lost thrust; the owner doubts it (post 3) and amilcarlucas names overheated motors (post 5).",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 1\\b"
+    ]
+   ]
+  },
+  {
+   "id": "105433_0",
+   "topic_url": "https://discuss.ardupilot.org/t/105433",
+   "title": "Copter 4.4.0 \"Error Compass Variance\" during a big turn in mission, any idea?",
+   "source_url": "https://drive.usercontent.google.com/download?id=1_B0ktsszjX5fwwX_xKvCgDijHlkCrhkx&export=download&confirm=t",
+   "sha256": "01418a33b2319b7889914d0ec7ef8bc1206c121117053d631f404ca93667ee86",
+   "bytes": 16354374,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "compass_interference",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/105433/2",
+   "rationale": "Quad reports compass variance in a wide turn; a new compass calibration from the flight log made it much better on missions, but the warning still comes in acro flips (post 5).",
+   "cause": [
+    [
+     "compass|calibration|ekf|events|prearm",
+     "compass|magnet|heading|yaw (error|reset|align)|\\bMAG"
+    ]
+   ]
+  },
+  {
+   "id": "119522_0",
+   "topic_url": "https://discuss.ardupilot.org/t/119522",
+   "title": "DJI S800 with Pixhack V3 - Motor behaviour during Yaw",
+   "source_url": "https://drive.usercontent.google.com/download?id=1AByOdf6fnIynSruDc1Xn0nzKjIQBmzMB&export=download&confirm=t",
+   "sha256": "b56af3645e4bd6270b10592b23fe37517b8d4bfab5663660f244c8bfaf69c9c0",
+   "bytes": 16603441,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "mechanical_frame",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "amilcarlucas",
+   "label_post": "https://discuss.ardupilot.org/t/119522/2",
+   "rationale": "Hexacopter runs motors 5 and 6 to opposite ends in a yaw because a motor is twisted; swapping whole arms had not moved the problem (post 3), but the owner found small misalignments (post 8), which amilcarlucas calls significant (post 9).",
+   "cause": [
+    [
+     "motors|attitude|calibration",
+     "yaw (imbalance|bias|correction|spin)|one spin direction|output imbalance|twist"
+    ]
+   ]
+  },
+  {
+   "id": "118966_1",
+   "topic_url": "https://discuss.ardupilot.org/t/118966",
+   "title": "Hexacopter with propeller protectors cause motors imbalance",
+   "source_url": "https://drive.usercontent.google.com/download?id=1KDDu42545-fgUc3PnTIbXXDQUbGUI44K&export=download&confirm=t",
+   "sha256": "2bf6094420cdb68a3165fb44d1fa73c2320885a8d0bf1f5dfd32c0cbda89033b",
+   "bytes": 2993205,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "mechanical_frame"
+   ],
+   "confidence": "expert",
+   "labelled_by": "chcaya",
+   "label_post": "https://discuss.ardupilot.org/t/118966/5",
+   "rationale": "Hexacopter turned by itself with two groups of motors far apart; the owner found motor 6 defective, turning slower than commanded, but reports no flight with a new one.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude",
+     "motor 6\\b"
+    ],
+    [
+     "motors|attitude|calibration",
+     "yaw (imbalance|bias|correction|spin)|one spin direction|output imbalance|twist"
+    ]
+   ]
+  },
+  {
+   "id": "126371_0",
+   "topic_url": "https://discuss.ardupilot.org/t/126371",
+   "title": "Manual Tuning to auto tune",
+   "source_url": "https://drive.usercontent.google.com/download?id=1nYduVvRkUaUkmvP5H802Ht9t3KfkPyu0&export=download&confirm=t",
+   "sha256": "a4eb15bbc1ddd99f865cc937e5f0d2bec8bf382cd39a2c970f2219814fb75425",
+   "bytes": 63066847,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "amilcarlucas",
+   "label_post": "https://discuss.ardupilot.org/t/126371/2",
+   "rationale": "The sideways drift in AltHold is normal, because that mode does not hold position. The owner also reports height loss, which nobody answers."
+  },
+  {
+   "id": "124837_5",
+   "topic_url": "https://discuss.ardupilot.org/t/124837",
+   "title": "Evaluation of Autotune/PIDs/Params",
+   "source_url": "https://drive.usercontent.google.com/download?id=1Bre6ArNgAuMoAokW7H5mXJOqccc_Qdg1&export=download&confirm=t",
+   "sha256": "69e85a6076cc3916b6747728b18771f1ac7b6a26fd01934246bed3e9bbe0f2c4",
+   "bytes": 10104832,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/124837/32",
+   "rationale": "Large quad after its last autotune: compass calibration, notch filter and tune are all good."
+  },
+  {
+   "id": "143356_0",
+   "topic_url": "https://discuss.ardupilot.org/t/143356",
+   "title": "Motor glider : Controlling descent when in an updraft",
+   "source_url": "https://drive.usercontent.google.com/download?id=1Hf6BzQjKNr9KDImSrB1r_YCRsnb7kjuh&export=download&confirm=t",
+   "sha256": "e41a3478e0391b1fa749c31728d39d94a669ffaf406fc18a233243ea37910254",
+   "bytes": 75104256,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "LupusTheCanine",
+   "label_post": "https://discuss.ardupilot.org/t/143356/2",
+   "rationale": "Motor glider keeps climbing in lift after it leaves the thermal mode, which is expected; the owner still wants it to come down faster (post 3)."
+  },
+  {
+   "id": "118405_0",
+   "topic_url": "https://discuss.ardupilot.org/t/118405",
+   "title": "Commanding Altitude causes Momentary Low Altitude Command",
+   "source_url": "https://drive.usercontent.google.com/download?id=1tk5idHAxJN8h4thYux6IJaEhnQYglKcp&export=download&confirm=t",
+   "sha256": "798c2b052f54e70d551177123e23bb39a01d3b97f73c7165108e2527216de0a0",
+   "bytes": 29900800,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "weak",
+   "labelled_by": "LupusTheCanine",
+   "label_post": "https://discuss.ardupilot.org/t/118405/5",
+   "rationale": "Quadplane: the height target in the log is wrong for a moment at mode changes, which is not critical; the owner thinks it disturbs the flight (post 3)."
+  },
+  {
+   "id": "30978_0",
+   "topic_url": "https://discuss.ardupilot.org/t/30978",
+   "title": "Ardupilot Helicopter loading RTK GPS",
+   "source_url": "https://drive.usercontent.google.com/download?id=1iQW-dtrLUavMfUjCK1T7ct_gXV5eXasW&export=download&confirm=t",
+   "sha256": "bd71311293f26dddcbcf6471fd103a4cd71794725fd7e5b802dff0e0d849f6ba",
+   "bytes": 8356170,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "ChrisOlson",
+   "label_post": "https://discuss.ardupilot.org/t/30978/2",
+   "rationale": "Traditional helicopter with RTK GPS moves about in Loiter as much as with a normal GPS, which is normal for a hovering aircraft."
+  },
+  {
+   "id": "101201_1",
+   "topic_url": "https://discuss.ardupilot.org/t/101201",
+   "title": "Doubts regarding Dynamic Harmonic Notch Filtering",
+   "source_url": "https://drive.usercontent.google.com/download?id=1KoXCu8XztAY5YKngVhn5D7T11c1RNTdf&export=download&confirm=t",
+   "sha256": "bb97b63443020d6cf8903646466978ad1c729839825ebc5562ed850e736f704c",
+   "bytes": 5685248,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/101201/5",
+   "rationale": "Large quad after its notch filter was set up: the filter works, attitude control is good, and nothing has to be changed."
   }
  ]
 }
