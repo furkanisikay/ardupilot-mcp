@@ -626,6 +626,13 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `sensors`: a gyro that is switched off (INS_USE, INS_USE2 or INS_USE3 at 0) no longer counts against the others. A first gyro
+  that reads two axes with the opposite sign all flight long, and is switched off, was reported as failed in flight (forum log 103657).
+- `motors` (QuadPlane): a lift motor held at its maximum while the aircraft still climbs is a warning; it is critical when the aircraft
+  stays down or sinks (forum logs 89325, 140119).
+- `attitude` (Plane): a tailsitter that stands up from its belly is no longer reported as a lost attitude (forum log 87408).
+- An attitude loss that comes as a long thrust loss ends names that motor (forum logs 83521, 72610). With the four entries above, the
+  benchmark has 151 false criticals instead of 154; top-1 and top-3 stay at 254 and 289 of 350.
 - An EKF velocity or position rejection that is at its worst while the GPS has no fix now names the lost fix, also when shorter rejections
   came before it (forum log 103657). Until now only one that began with the loss did.
 - EKF height rejections in a flight whose lane switches came from the barometer height name that finding: all cores share the barometer

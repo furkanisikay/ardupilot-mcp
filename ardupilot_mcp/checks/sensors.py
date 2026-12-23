@@ -307,7 +307,7 @@ def _vertical_accel_finding(log: FlightLog) -> Finding | None:
     others = []
     for number, (mtype, inst) in enumerate(sources, start=1):
         t, (ax, ay, az) = log.series_many(mtype, ["AccX", "AccY", "AccZ"], inst)
-        if t.size < 2:
+        if t.size < 2 or _switched_off(log, number):
             continue
         flying, height = log.flying_mask(t), height_over_takeoff(log, t)
         if flying is None or height is None:
@@ -357,10 +357,17 @@ def _vertical_accel_finding(log: FlightLog) -> Finding | None:
     )
 
 
+def _switched_off(log: FlightLog, number: int) -> bool:
+    """Whether IMU ``number`` (from 1) is not used: INS_USE, INS_USE2, INS_USE3 of 0."""
+    return log.params.get(f"INS_USE{number if number > 1 else ''}", 1.0) == 0.0
+
+
 def _failed_gyro_finding(log: FlightLog) -> Finding | None:
     """One gyro reads a fast turn, or a constant value, for seconds while another one contradicts it."""
     gyros: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for inst in log.instances("IMU"):
+        if _switched_off(log, inst + 1):
+            continue  # switched off: neither the attitude estimate nor the rate controllers read it, and often for a reason
         t, axes = log.series_many("IMU", ["GyrX", "GyrY", "GyrZ"], inst)
         raw = np.array(axes)
         ok = np.isfinite(raw).all(axis=0) if t.size else np.zeros(0, dtype=bool)

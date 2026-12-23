@@ -175,7 +175,7 @@ def test_copter_rangefinder_not_logged_without_the_ctun_bit():
     assert [f for f in SensorsCheck().run(log) if "Rangefinder" in f.title] == []
 
 
-def _gyros(*units, armed=True, field=None):
+def _gyros(*units, armed=True, field=None, params=None):
     """IMU log at 10 Hz for 20 s; each unit is a function time -> X rate in rad/s, ``field`` the angle the compass turned."""
     recs = []
     for inst, rate in enumerate(units):
@@ -189,7 +189,8 @@ def _gyros(*units, armed=True, field=None):
         msgs["MAG"] = build_series(
             0.0, 10.0, I=[0] * 200, MagX=200 * np.sin(a), MagY=-400 * np.sin(a), MagZ=447 * np.cos(a)
         )
-    return [f for f in SensorsCheck().run(make_flight_log(msgs, vehicle_kind="copter")) if "Gyro" in f.title]
+    log = make_flight_log(msgs, params=params or {}, vehicle_kind="copter")
+    return [f for f in SensorsCheck().run(log) if "Gyro" in f.title]
 
 
 def test_a_gyro_that_claims_a_fast_turn_the_other_one_does_not_see():
@@ -215,6 +216,22 @@ def test_a_gyro_that_claims_a_fast_turn_the_other_one_does_not_see():
     assert _gyros(still, lambda t: 4.5 if 10 <= t < 11 else still(t)) == []  # a knock, not a fault
     assert _gyros(still) == [] and _gyros(stuck, stuck) == []  # no second opinion; both see the turn
     assert _gyros(still, lambda t: float("nan")) == []
+
+
+def test_a_gyro_that_is_switched_off_contradicts_nobody():
+    # Forum log 103657_1: IMU1 of the board reads every turn with the opposite sign, and INS_USE is 0.
+    def turn(t):
+        return 2.0 + 0.01 * (int(t * 10) % 3) if t >= 10 else 0.01 * (int(t * 10) % 3)
+
+    def mirrored(t):
+        return -turn(t)
+
+    assert _gyros(mirrored, turn, params={"INS_USE": 0.0, "INS_USE2": 1.0}) == []
+    assert _gyros(turn, mirrored, params={"INS_USE": 1.0, "INS_USE2": 0.0}) == []
+    (f,) = _gyros(mirrored, turn, params={"INS_USE": 1.0, "INS_USE2": 1.0})  # both fly the craft
+    assert f.severity == Severity.CRITICAL
+    (f,) = _gyros(mirrored, turn, mirrored, params={"INS_USE3": 0.0})  # the third one has no vote either
+    assert f.title == "Gyro failed in flight (IMU0 or IMU1)"
 
 
 def test_the_gyro_that_froze_is_named_while_the_craft_really_spins():
@@ -289,6 +306,7 @@ def test_an_accelerometer_that_does_not_average_one_g_in_flight():
     assert found(kind="heli") and not found(kind="plane")
     assert not found(second=-9.0)  # the EKF can learn that
     assert not found(EK3_ACC_BIAS_LIM=2.8)
+    assert not found(INS_USE2=0.0)  # switched off
     assert not found(height=0.3)  # it stands on the ground
     assert not found(seconds=25)  # too short to judge
 
