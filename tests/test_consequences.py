@@ -1070,6 +1070,31 @@ def test_rejections_of_a_receiver_that_was_wrong_itself_name_the_gps():
     assert linked(_att(230.0, 240.0), **wrong)[0].explained_by == []
 
 
+def test_rejections_while_flying_on_a_wrong_heading_name_it():
+    # Forum log 88482_0: a heading 104 deg wrong for the whole flight, compass and position rejected all through it.
+    from ardupilot_mcp.consequences import link_rejections_to_wrong_heading
+
+    title = "Heading is about 104 deg wrong in flight"
+    off = {"heading_error_deg": -104.0, "off_from_s": 25.0, "off_to_s": 40.0}
+
+    def explained(ekf, start, end, known=(), others=()):
+        heading = make_finding("compass", Severity.WARN, title, "x.", samples=off)
+        f = make_finding("ekf", Severity.CRITICAL, ekf, "x.", time_start_s=start, time_end_s=end)
+        f.explained_by.extend(known)
+        link_rejections_to_wrong_heading([f, heading, *others])
+        return f.explained_by
+
+    assert explained("EKF magnetometer variance (SM)", 17.0, 60.0) == [title]
+    assert explained("EKF position variance (SP)", 30.0, 35.0) == [title]
+    # Another stretch, the height, a cause already found, or a craft that was tumbling.
+    assert not explained("EKF position variance (SP)", 41.0, 60.0)
+    assert not explained("EKF height variance (SH)", 17.0, 60.0)
+    assert explained("EKF magnetometer variance (SM)", 17.0, 60.0, known=["Compass interference"]) == [
+        "Compass interference"
+    ]
+    assert not explained("EKF velocity variance (SV)", 30.0, 35.0, others=[_att(28.0, 36.0)])
+
+
 def test_height_rejections_in_barometer_lane_switches_name_the_barometer():
     # Forum logs 146571_0, 145480_0 and 145480_1.
     from ardupilot_mcp.checks.ekf import LANE_BARO_TITLE

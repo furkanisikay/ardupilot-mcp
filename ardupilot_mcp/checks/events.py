@@ -902,7 +902,7 @@ class EventsCheck(Check):
             return [
                 make_finding(
                     self.id,
-                    Severity.INFO,
+                    Severity.WARN if done else Severity.INFO,
                     "AutoTune gains not saved",
                     f"AutoTune started at t={started[0]:.1f}s and was left at t={off[-1]:.1f}s, before the disarm at t={b:.1f}s. "
                     + ("It had finished (EV 33), but" if done else "It had not reported success, and")

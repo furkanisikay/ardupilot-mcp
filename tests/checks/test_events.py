@@ -658,12 +658,10 @@ def test_auto_on_an_empty_mission():
 
 def test_autotune_left_before_the_disarm_did_not_save():
     def found(*ev):
-        return "AutoTune gains not saved" in [
-            t for t, _ in _titles(_flight(EV=[_at(t, Id=i) for t, i in ev]))
-        ]
+        return dict(_titles(_flight(EV=[_at(t, Id=i) for t, i in ev]))).get("AutoTune gains not saved")
 
-    assert found((10, 30), (40, 33), (50, 31))  # finished, then the pilot changed the mode
-    assert found((10, 30), (30, 31))
+    assert found((10, 30), (40, 33), (50, 31)) == Severity.WARN  # finished, then the pilot changed the mode
+    assert found((10, 30), (30, 31)) == Severity.INFO  # given up half way
     assert not found((10, 30), (40, 33), (60, 37))  # disarmed in AutoTune: saved
     assert not found((10, 30), (30, 31), (35, 30), (60, 37))  # resumed and saved
     assert not found((10, 30), (40, 33))

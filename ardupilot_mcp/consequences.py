@@ -46,7 +46,7 @@ from .checks.calibration import (
     TRIM_AT_END_TITLE,
     UNANSWERED_TITLE,
 )
-from .checks.compass import INTERFERENCE_TITLE
+from .checks.compass import HEADING_TITLE, INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
 from .checks.ekf import CRIT_RATIO, EXTNAV_TITLE, LANE_BARO_TITLE, LANE_JUMP_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
@@ -1884,6 +1884,34 @@ def link_rejections_to_wrong_gps(findings: list[Finding]) -> list[Finding]:
             f" Around t={t:.1f}s the {receiver.strip()} itself was wrong: {' and '.join(wrong)}. The EKF was rejecting bad GPS "
             "data, so look at the receiver, its antenna and what disturbs it first (see the GPS finding)."
         )
+    return findings
+
+
+def link_rejections_to_wrong_heading(findings: list[Finding]) -> list[Finding]:
+    """EKF velocity, position and compass rejections nothing else explains, during stretches flown on a wrong heading, name it."""
+    heading = next((f for f in findings if f.title.startswith(HEADING_TITLE)), None)
+    if heading is None:
+        return findings
+    seen = heading.evidence.samples
+    upsets = [(a, b) for a, b, _, _ in _loss_of_control(findings)]
+    for f in findings:
+        t, end = f.evidence.time_start_s, f.evidence.time_end_s
+        if (
+            f.check_id != "ekf"
+            or not any(ratio in f.title for ratio in ("(SM)", "(SV)", "(SP)"))
+            or f.severity == Severity.INFO
+            or f.explained_by
+            or t is None
+            or end is None
+            or any(a <= t <= b for a, b in upsets)
+        ):
+            continue
+        if t <= seen["off_to_s"] and end >= seen["off_from_s"]:
+            f.explained_by.append(heading.title)
+            f.explanation += (
+                f" In this stretch the craft flew on a heading about {abs(seen['heading_error_deg']):.0f} deg wrong (see that finding): "
+                "it moves another way than the EKF predicts, so look at the source of the heading first."
+            )
     return findings
 
 

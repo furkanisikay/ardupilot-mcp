@@ -326,6 +326,9 @@ def heading_errors(log: FlightLog) -> list[tuple[float, float]]:
     return out
 
 
+HEADING_TITLE = "Heading is about"
+
+
 def _heading_error_finding(log: FlightLog) -> Finding | None:
     """Copter, heli: leaning one way moves the craft another way, so its heading is wrong."""
     if log.meta.vehicle_kind not in ("copter", "heli"):
@@ -339,7 +342,7 @@ def _heading_error_finding(log: FlightLog) -> Finding | None:
     return make_finding(
         CompassCheck.id,
         Severity.WARN,
-        f"Heading is about {typical:.0f} deg wrong in flight",
+        f"{HEADING_TITLE} {typical:.0f} deg wrong in flight",
         f"When the craft leans, it speeds up in a direction {typical:.0f} deg away from the one its heading (ATT.Yaw) gives, in "
         f"{len(off)} of the {len(errors)} stretches of {HEADING_WINDOW_S:.0f} s that tell (the worst {abs(worst):.0f} deg: it really "
         f"points further {'clockwise' if worst > 0 else 'counter-clockwise'} than it believes). Measured from the GPS velocity, with "
@@ -353,7 +356,13 @@ def _heading_error_finding(log: FlightLog) -> Finding | None:
         time_start_s=off[0][0] if len(off) > 1 else None,
         time_end_s=off[-1][0] + HEADING_WINDOW_S if len(off) > 1 else None,
         message_types=["ATT", "GPS"],
-        samples={"heading_error_deg": round(worst, 0), "stretches_off": len(off), "stretches": len(errors)},
+        samples={
+            "heading_error_deg": round(worst, 0),
+            "stretches_off": len(off),
+            "stretches": len(errors),
+            "off_from_s": round(off[0][0], 1),
+            "off_to_s": round(off[-1][0] + HEADING_WINDOW_S, 1),
+        },
     )
 
 
