@@ -158,6 +158,8 @@ RC_LOSS_TITLES = {
     "Error: FAILSAFE_RADIO (ECode 1)",
     RADIO_MODE_TITLE,
 }
+# The findings that report satellites or a fix lost in flight, of one receiver or several.
+GPS_LOSS_TITLE = re.compile(r"GPS\d* lost 3D fix during the flight|Low GPS\d* satellite count, min \d+")
 # CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
 # (check, title part, what the attitude finding says about it).
 RUNNING_FAULTS = (
@@ -503,6 +505,33 @@ def downgrade_rc_loss_after_loss_of_control(
             f.explanation += (
                 f" It came {t - onset:.1f} s after {what} began at t={onset:.1f}s, so it did not start it: a tumbling "
                 "or crashed vehicle loses its link."
+            )
+            f.evidence.samples["after_loss_of_control_s"] = round(t - onset, 1)
+    return findings
+
+
+def downgrade_gps_loss_after_loss_of_control(
+    findings: list[Finding], log: FlightLog | None = None
+) -> list[Finding]:
+    """A GPS fix or satellite count first lost during a loss of control did not start it: a WARN."""
+    windows = [
+        (a, b, what) for a, b, what, f in _loss_of_control(findings, log) if f.severity == Severity.CRITICAL
+    ]
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id != "gps" or f.severity != Severity.CRITICAL or t is None or f.explained_by:
+            continue
+        if not GPS_LOSS_TITLE.fullmatch(f.title) or f.evidence.samples.get("loss_windows", 1.0) > 1.0:
+            continue
+        if any(f.title in other.explained_by for other in findings):
+            continue
+        hit = [(a, what) for a, b, what in windows if a < t <= b + SLACK_S]
+        if hit:
+            onset, what = min(hit)
+            f.severity = Severity.WARN
+            f.explanation += (
+                f" It came {t - onset:.1f} s after {what} began at t={onset:.1f}s, so it did not start it: the antenna of a "
+                "tumbling or crashed vehicle no longer faces the sky."
             )
             f.evidence.samples["after_loss_of_control_s"] = round(t - onset, 1)
     return findings

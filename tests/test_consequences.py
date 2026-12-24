@@ -1618,6 +1618,26 @@ def test_an_rc_link_lost_while_tumbling_is_a_warning_unless_something_explains_i
     assert run(12.0, explained=["Motor outputs froze in flight"]) == Severity.CRITICAL  # 143216_0
 
 
+def test_a_gps_lost_while_tumbling_is_a_warning_and_one_lost_before_it_is_not():
+    from ardupilot_mcp.consequences import downgrade_gps_loss_after_loss_of_control
+
+    def run(t, title="GPS lost 3D fix during the flight", windows=1.0, others=()):
+        gps = _crit("gps", title, t, t + 1.0)
+        gps.evidence.samples["loss_windows"] = windows
+        downgrade_gps_loss_after_loss_of_control([_att(10.0, 15.0), gps, *others])
+        return gps.severity
+
+    assert run(10.5) == Severity.WARN  # forum log 48069_1
+    assert run(11.0, title="Low GPS2 satellite count, min 0") == Severity.WARN
+    assert run(9.5) == Severity.CRITICAL  # it may have started the loss
+    assert run(30.0) == Severity.CRITICAL
+    assert run(12.0, windows=3.0) == Severity.CRITICAL  # lost at other times too
+    assert run(12.0, title="GPS and compass stopped together") == Severity.CRITICAL
+    named = _crit("ekf", "EKF velocity variance (SV)", 40.0, 45.0)
+    named.explained_by = ["GPS lost 3D fix during the flight"]
+    assert run(12.0, others=[named]) == Severity.CRITICAL
+
+
 def test_a_cut_battery_feed_explains_the_attitude_and_the_thrust_that_went():
     from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
 
