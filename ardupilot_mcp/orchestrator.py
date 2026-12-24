@@ -72,7 +72,7 @@ from .consequences import (
     recovered_loss_first,
     survived_faults_last,
 )
-from .dedupe import join_repeats, merge_duplicates
+from .dedupe import join_repeats, join_twins, merge_duplicates
 from .flight_log import FlightLog
 from .flights import flight_of_impact, flights
 from .logging_advice import logging_advice
@@ -268,6 +268,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = recovered_loss_first(findings)
     # A finding another one names as its explanation is listed before it.
     findings = explanations_first(findings)
+    # The same of another EKF core, IMU or axis is one line.
+    findings = join_twins(findings)
     timeline = build_timeline(log, findings)  # its onset follows the ranking
     incident = None
     if timeline.onset_s is not None or timeline.impact_s is not None or timeline.conditions:

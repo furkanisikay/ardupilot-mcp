@@ -59,7 +59,7 @@ def _series_for(log: FlightLog, f: Finding) -> list[tuple[str, str, int | None, 
                 # Pre-4.0 layout: one VIBE stream with a Clip0/Clip1/Clip2 counter per IMU.
                 return [("VIBE", f"Clip{inst or 0}", None, np.max)]
             return [("VIBE", "Clip", inst, np.max)]
-        axis = next((a for a in ("VibeX", "VibeY", "VibeZ") if a in title), "VibeZ")
+        axis = next((a for a in ("VibeX", "VibeY", "VibeZ") if f"max_{a}" in f.evidence.samples), "VibeZ")
         return [("VIBE", axis, inst, np.max)]
     if cid == "attitude":
         m = _AXIS.search(title)

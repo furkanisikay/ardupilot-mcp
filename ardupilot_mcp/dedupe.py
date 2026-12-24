@@ -25,6 +25,9 @@ This pass merges echoes into the finding that measured the event:
   another finding and the same side of the impact joins its first occurrence (``join_repeats``). So does a
   critical ERR record the firmware wrote again.
 
+* In the ranked list a finding that says the same of another EKF core, IMU or vibration axis joins the first of them
+  (``join_twins``).
+
 Nothing is dropped: every absorbed finding is named in ``related`` with its time.
 """
 
@@ -250,6 +253,52 @@ def merge_duplicates(findings: list[Finding], params: dict[str, float] | None = 
         if _window(e) is not None:
             echo_hosts.setdefault(t, []).append(e)
     return [f for f in findings if id(f) not in absorbed]
+
+
+_AXES = re.compile(r"(?<=^Elevated )(Vibe[XYZ](?:, | and )?)+(?= vibration)")
+# The part of a title that tells one core or IMU from another.
+_UNIT = re.compile(r" \((?:core |IMU)\d+\)$")
+
+
+def join_twins(findings: list[Finding]) -> list[Finding]:
+    """The ranked findings with those of another EKF core, IMU or axis joined to the first that says the same, when they overlap."""
+    kept: list[Finding] = []
+    joined: list[tuple[str, Finding]] = []  # each title that is gone, and the finding that has it now
+    for f in findings:
+        host = next((h for h in kept if _is_twin(f, h)), None)
+        if host is None:
+            kept.append(f)
+            continue
+        joined += [(f.title, host), (host.title, host)]
+        at = f.evidence.time_start_s
+        host.related += [
+            f"{f.check_id}: {f.title}{f' at t={at:.1f}s' if at is not None else ''} ({f.explanation.split('. ', 1)[0]})",
+            *f.related,
+        ]
+        host._twins += [(t, f.title) for t in (at, *f._repeats_s) if t is not None]
+        if f.severity == host.severity:
+            # The line names every axis that shook as hard, and has what only the other one is advised.
+            axes = sorted(set(re.findall("Vibe[XYZ]", host.title + f.title)))
+            host.title = _AXES.sub(re.sub(", (?=Vibe.$)", " and ", ", ".join(axes)), host.title)
+            told = host.recommendation or ""
+            more = [s for s in re.split(r"(?<=[.]) ", f.recommendation or "") if s not in told]
+            host.recommendation = " ".join([told, *more]).strip() or None
+    titles = {f.title for f in kept}
+    renamed = {title: host.title for title, host in joined if title not in titles}
+    for f in kept:
+        f.explained_by = [e for e in dict.fromkeys(renamed.get(e, e) for e in f.explained_by) if e != f.title]
+    return kept
+
+
+def _is_twin(f: Finding, host: Finding) -> bool:
+    name = _UNIT.sub("", _AXES.sub("", f.title))
+    if name == f.title or name != _UNIT.sub("", _AXES.sub("", host.title)) or f.title == host.title:
+        return False
+    if (f.check_id, f.after_impact, f.explained_by) != (host.check_id, host.after_impact, host.explained_by):
+        return False
+    a, b = _window(f), _window(host)
+    together = a is None or b is None or (a[0] - b[1] <= MERGE_SLACK_S and b[0] - a[1] <= MERGE_SLACK_S)
+    return together and f.severity.rank <= host.severity.rank
 
 
 MAX_REPEATS_LISTED = 10  # design choice: the forum report prints every line

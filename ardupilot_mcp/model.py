@@ -91,6 +91,8 @@ class Finding(BaseModel):
     )
     # When the same warning came again (dedupe.join_repeats), for the timeline.
     _repeats_s: list[float] = PrivateAttr(default_factory=list)
+    # What joined it from another core, IMU or axis (dedupe.join_twins), for the timeline.
+    _twins: list[tuple[float, str]] = PrivateAttr(default_factory=list)
 
 
 class CheckStatus(str, Enum):

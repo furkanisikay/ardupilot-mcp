@@ -516,9 +516,9 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             continue
         events.extend(
             TimelineEvent(
-                time_s=at, source=f"finding:{f.check_id}", label=f.title, severity=f.severity, phase=""
+                time_s=at, source=f"finding:{f.check_id}", label=label, severity=f.severity, phase=""
             )
-            for at in (t, *f._repeats_s)
+            for at, label in ((t, f.title), *((r, f.title) for r in f._repeats_s), *f._twins)
         )
         if (
             not f.after_impact

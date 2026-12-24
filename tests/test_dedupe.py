@@ -238,3 +238,27 @@ def test_many_repeats_are_not_all_listed_but_stay_in_the_timeline():
     assert [e.time_s for e in build_timeline(log, [f]).events if e.source == "finding:events"] == [
         10.0 * k for k in range(1, 31)
     ]
+
+
+def test_the_same_of_another_core_or_axis_is_one_line():
+    from ardupilot_mcp.dedupe import join_twins
+
+    def f(check, title, start, end, severity=Severity.CRITICAL, advice="Balance the props.", **kw):
+        made = make_finding(check, severity, title, "It peaked at 3. More.", recommendation=advice, **kw)
+        made.evidence.time_start_s, made.evidence.time_end_s = start, end
+        return made
+
+    sh0 = f("ekf", "EKF height variance (SH) (core 0)", 10.0, 20.0)
+    sh1 = f("ekf", "EKF height variance (SH) (core 1)", 12.0, 22.0, Severity.WARN)
+    later = f("ekf", "EKF height variance (SH) (core 2)", 300.0, 310.0)
+    y = f("vibration", "Elevated VibeY vibration", 5.0, 30.0)
+    z = f("vibration", "Elevated VibeZ vibration", 6.0, 30.0, advice="Balance the props. Look at the arms.")
+    loss = f("attitude", "Attitude tracking failure (roll)", 25.0, 26.0)
+    loss.explained_by = [sh1.title, z.title]
+    compass = [f("compass", f"Compass interference (compass {n})", 1.0, 2.0) for n in (1, 2)]
+    kept = join_twins([sh0, y, z, sh1, later, loss, *compass])
+    assert kept == [sh0, y, later, loss, *compass]
+    assert sh0.related == ["ekf: EKF height variance (SH) (core 1) at t=12.0s (It peaked at 3)"]
+    assert y.title == "Elevated VibeY and VibeZ vibration"
+    assert y.recommendation == "Balance the props. Look at the arms."
+    assert loss.explained_by == [sh0.title, y.title]
