@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.timing import TimingCheck
+from ardupilot_mcp.checks.timing import OVERLOAD_TITLE, TimingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -112,17 +112,35 @@ def test_small_jitter_below_threshold_no_findings():
 # -- PM scheduler overruns -----------------------------------------------------
 
 
-def test_pm_long_loops_emits_warn():
-    # 60 of 400 loops (15 %) overran in one window -> above the 10 % line.
+def test_pm_long_loops_are_a_note():
+    # 60 of 400 loops (15 %) overran in one window, as in healthy flights.
     pm = build_series(0.0, 1.0, NLon=[0.0, 2.0, 60.0, 0.0, 1.0], NL=[400.0] * 5, Load=[30.0] * 5)
     findings = TimingCheck().run(make_flight_log({"PM": pm}))
     pm_findings = [f for f in findings if "long loop" in f.title.lower()]
     assert pm_findings, "expected a PM long-loop finding"
     f = pm_findings[0]
-    assert f.severity == Severity.WARN
+    assert f.severity == Severity.INFO
     assert f.evidence.message_types == ["PM"]
     assert f.evidence.samples["long_loops_total"] == 63
     assert f.evidence.samples["max_long_loop_pct"] == 15.0
+
+
+def test_a_main_loop_slower_than_configured_is_an_overloaded_processor():
+    # Forum log 121991_0: PM.Load reaches 1000 while armed, once the loop rate is 5 % under SCHED_LOOP_RATE.
+    def found(load, armed=(5.0, 75.0)):
+        pm = [{"timestamp": 9.0 + 10 * i, "NLon": 254, "NL": 4000, "Load": x} for i, x in enumerate(load)]
+        arm = [{"timestamp": t, "ArmState": s} for t, s in zip(armed, (1, 0), strict=True)]
+        return [
+            (f.title, f.severity, f.evidence.time_start_s)
+            for f in TimingCheck().run(make_flight_log({"PM": pm, "ARM": arm}))
+        ]
+
+    assert found([660, 747, 730, 1000, 686, 1000, 678, 548]) == [(OVERLOAD_TITLE, Severity.WARN, 34.0)]
+    # One window alone, a busy board that keeps its rate, or a slow one on the ground.
+    note = [("Scheduler recorded long loops", Severity.INFO)]
+    assert [x[:2] for x in found([660, 747, 730, 1000, 686, 747])] == note
+    assert [x[:2] for x in found([790] * 6)] == note
+    assert [x[:2] for x in found([1000] * 6, armed=(80.0, 90.0))] == note
 
 
 def test_pm_a_few_long_loops_are_normal():

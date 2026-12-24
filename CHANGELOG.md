@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format is based on
 - `param_audit`: AutoTune started without the setup for propeller and battery (gyro filter, acceleration limits and battery range at
   their defaults) is a warning, also in logs before 4.3, which hold no defaults (forum logs 60455, 50541, 49140).
 - EKF compass, velocity and position rejections during a stretch flown on a wrong heading name that finding, so it comes first (forum log 88482).
+- `timing`: a processor that cannot keep the configured loop rate (PM.Load at 1000) is a warning; a share of long loops alone is a note, as
+  healthy flights show it too (forum log 121991).
 - `events`: a finished AutoTune whose gains were not saved is a warning.
 - `ekf`: **the attitude estimate jumped at an EKF lane switch**: the new core held another attitude, so the craft was steered against a turn
   that never happened; critical when control or the recording was lost right after (forum logs 38764, 138886, 33955).

@@ -47,16 +47,17 @@ MAX_GAP_FINDINGS = 3
 
 # PM scheduler counters: "NLon" = long loops and "NL" (4.x; "NLoop" in older logs)
 # = loops measured in the reporting window (Copter-4.6.3 AP_Logger/LogStructure.h).
-# A few long loops per window are normal, so judge the percentage, as ArduPilot's
-# LogAnalyzer TestPerformance did: a window is "slow" above 6 %; WARN (LogAnalyzer
-# FAIL) when any window exceeds 10 % or more than 6 windows are slow; INFO (its WARN)
-# when only the 6 % line is crossed.
+# A few long loops per window are normal: ArduPilot's LogAnalyzer TestPerformance called a window "slow" above 6 %. A note only:
+# 53 forum logs cross that line, nine of them healthy flights, and no label blames the long loops.
 # https://github.com/ArduPilot/ardupilot/blob/Copter-4.0.7/Tools/LogAnalyzer/tests/TestPerformance.py
 PM_LONG_LOOP_FIELD = "NLon"
 PM_LOOP_FIELDS = ("NL", "NLoop")
 PM_SLOW_PCT = 6.0
-PM_FAIL_PCT = 10.0
-PM_FAIL_SLOW_RECORDS = 6
+# AP_Scheduler::load_average returns 1.0 (PM.Load 1000) once the filtered loop rate is 5 % below SCHED_LOOP_RATE. Design choice:
+# one window alone can be the arming itself.
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Scheduler/AP_Scheduler.cpp
+PM_LOAD_FULL = 1000
+OVERLOAD_TITLE = "Flight controller overloaded: the main loop ran too slowly"
 
 
 @register_check
@@ -195,9 +196,7 @@ class TimingCheck(Check):
         slow_records = int(np.count_nonzero(pct > PM_SLOW_PCT))
         if max_pct <= PM_SLOW_PCT:
             return []  # a few long loops per reporting window are normal
-        sev = (
-            Severity.WARN if (max_pct > PM_FAIL_PCT or slow_records > PM_FAIL_SLOW_RECORDS) else Severity.INFO
-        )
+        overloaded = self._overloaded(log)
         first_slow = int(np.argmax(pct > PM_SLOW_PCT))
         _, extra = log.series("PM", "Ex")
         max_ex = float(np.max(extra)) if extra.size else 0.0
@@ -214,27 +213,45 @@ class TimingCheck(Check):
         }
         if extra.size:
             samples["max_extra_loop_us"] = max_ex
+        if overloaded:
+            samples["overloaded_records"] = len(overloaded)
         return [
             make_finding(
                 self.id,
-                sev,
-                "Scheduler recorded long loops",
+                Severity.WARN if overloaded else Severity.INFO,
+                OVERLOAD_TITLE if overloaded else "Scheduler recorded long loops",
                 (
                     f"Up to {max_pct:.1f}% of main loops ran over their time budget in one PM window "
                     f"(PM.NLon/PM.{loops_field}); {slow_records} of {n} windows exceeded {PM_SLOW_PCT:.0f}%. "
-                    "Persistent long loops mean the flight controller was CPU-starved, which delays control "
-                    "updates and degrades estimator/control performance." + ex_txt
+                    + (
+                        f"In {len(overloaded)} of the windows while armed the main loop ran more than 5% slower than SCHED_LOOP_RATE "
+                        "asks (PM.Load at 1000): the processor could not keep up, which delays the control outputs."
+                        if overloaded
+                        else "A share of this size is common in flights without a problem."
+                    )
+                    + ex_txt
                 ),
                 recommendation=(
                     "Reduce CPU load: lower logging/notch/EKF rates or disable unused features; "
                     "check for a fast loop rate set too high for the board."
                 ),
-                time_start_s=float(times[first_slow]),
-                time_end_s=float(times[-1]),
+                time_start_s=overloaded[0] if overloaded else float(times[first_slow]),
+                time_end_s=overloaded[-1] if overloaded else float(times[-1]),
                 message_types=["PM"],
                 samples=samples,
             )
         ]
+
+    @staticmethod
+    def _overloaded(log: FlightLog) -> list[float]:
+        """Times of the PM windows inside the flights whose loop rate stayed under the configured one; empty for a single one."""
+        times, load = log.series("PM", "Load")
+        full = [
+            float(t)
+            for t, x in zip(times, load, strict=True)
+            if x >= PM_LOAD_FULL and any(a < t < b for a, b in log.armed_intervals())
+        ]
+        return full if len(full) > 1 else []
 
     @staticmethod
     def _pm_has_field(log: FlightLog, name: str) -> bool:

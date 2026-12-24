@@ -114,6 +114,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
     w.write("MODE", TimeUS=_us(0.1), Mode=0, ModeNum=0, Rsn=0)
 
     att_err: Callable[[float], float] = inject.get("att_err", lambda _t: 0.0)
+    pm_load: int = inject.get("pm_load", 420)
     pm_nlon: Callable[[float], int] = inject.get("pm_nlon", lambda _t: rng.randint(0, 3))
     dt = 0.01  # 100 Hz master tick
     clip = [0, 0, 0]
@@ -309,7 +310,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                     U=1,
                 )
         if i % 100 == 0:  # 1 Hz PM: a few long loops per window is normal on a busy H7
-            w.write("PM", TimeUS=_us(t), LR=400, NLon=pm_nlon(t), NL=400, MaxT=3100, Mem=65535, Load=420)
+            w.write("PM", TimeUS=_us(t), LR=400, NLon=pm_nlon(t), NL=400, MaxT=3100, Mem=65535, Load=pm_load)
     for when, (subsys, ecode) in inject.get("err", []):
         w.write("ERR", TimeUS=_us(when), Subsys=subsys, ECode=ecode)
     w.close()
@@ -418,7 +419,11 @@ SCENARIOS: tuple[Scenario, ...] = (
         (Expect("attitude", "critical"),),
     ),
     Scenario("fault_fc_vcc_brownout", {"vcc_dip": (60.0, 61.5, 4.25)}, (Expect("power", "warn", "Vcc"),)),
-    Scenario("fault_cpu_overload", {"pm_nlon": lambda _t: 120}, (Expect("timing", "warn", "long loop"),)),
+    Scenario(
+        "fault_cpu_overload",
+        {"pm_nlon": lambda _t: 120, "pm_load": 1000},
+        (Expect("timing", "warn", "overloaded"),),
+    ),
     Scenario("fault_crash_err", {"err": [(80.0, (12, 1))]}, (Expect("events", "critical", "CRASH"),)),
     # Power lost at t=70 s in flight: the log simply stops while armed.
     Scenario(

@@ -117,7 +117,8 @@ _SYMPTOMS: tuple[tuple[str, str], ...] = (
     ("motors", "Overpowered"),
     ("config", "Arming safety checks disabled"),
     ("power", "Battery monitor reads"),
-    ("timing", ""),
+    ("timing", "Logging gap"),
+    ("timing", "Scheduler"),
     ("health", "Crash dump"),  # it tells of an earlier boot
     ("events", "Flight "),  # the mode timeline and the event summary: notes on what happened, not faults
     ("firmware", "Firmware reported"),
