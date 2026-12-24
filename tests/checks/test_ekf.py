@@ -853,6 +853,14 @@ def test_an_ekf_height_that_leaves_barometer_and_gps_is_told():
         )
         fs = _heights(up, up, up, more={"XKF1": two, "XKF4": pi})
         assert len([f for f in fs if f.title == LEFT_BOTH_TITLE]) == found
+    # Two cores that lie 20 m apart all along: a lane switch in flight moves the firmware's height target by that, so it is no error.
+    apart = build_series(0.0, 10.0, PD=[-h for h in up], C=[0] * n)
+    apart += build_series(0.0, 10.0, PD=[-20.0 - h for h in up], C=[1] * n)
+    lanes = [0] * 100 + [1] * 100
+    pi = build_series(0.0, 10.0, SV=[0.1] * n, SP=[0.1] * n, SH=[0.1] * n, SM=[0.1] * n, PI=lanes, C=[0] * n)
+    for arm in (2.0, 15.0):  # the switch in flight, or while the vehicle waits
+        fs = _heights(up, up, up, arm=arm, more={"XKF1": apart, "XKF4": pi})
+        assert not {f.title for f in fs} & {LEFT_BOTH_TITLE, GROUND_HEIGHT_TITLE}
     # A rangefinder's height follows the terrain.
     assert not [
         f
