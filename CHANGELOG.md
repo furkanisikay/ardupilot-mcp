@@ -1750,6 +1750,8 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `compass`: interference or an unstable field on a compass the **EKF never used** is information, no longer a warning ahead of the real cause (forum
+  log 11524).
 - `power`: **"Voltage sag under load" is the fall when the load comes on**, with the current before and after and the resistance it makes. It used to be the
   spread over the whole flight, which is the discharge (forum logs 145446, 115546, 48430), and missed the voltage at rest (forum log 25282).
 - `vehicle_profile`, `motors`: **the hover throttle says which one it is**: the share of full thrust the motor outputs give, or CTUN.ThO, the throttle asked
