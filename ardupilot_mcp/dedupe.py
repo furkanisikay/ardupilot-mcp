@@ -199,6 +199,17 @@ def _rank(f: Finding) -> int:
     return _ECHO_RANK.get(f.check_id, 0)
 
 
+def fold_related(related: list[str]) -> list[str]:
+    """The records a finding explains, one that repeats once with its count: 37984_0 has 240 radio failsafes."""
+    times: dict[str, list[str]] = {}
+    for text in related:
+        what, at, when = text.partition(" at t=")
+        times.setdefault(what, []).append(at + when)
+    return [
+        what + at[0] + (f" ({len(at)} times, last{at[-1]})" if at[1:] else "") for what, at in times.items()
+    ]
+
+
 def _absorb(host: Finding, echo: Finding) -> None:
     when = f" at t={echo.evidence.time_start_s:.1f}s" if echo.evidence.time_start_s is not None else ""
     host.related.append(f"{echo.check_id}: {echo.title}{when}")

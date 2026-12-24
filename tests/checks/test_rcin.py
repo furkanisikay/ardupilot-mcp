@@ -608,9 +608,9 @@ def test_roll_and_pitch_thrown_together_by_a_loose_stick_contact():
 
 def test_channels_that_stand_still_to_the_end_with_a_stick_off_centre_are_a_dead_link():
     # Forum log 62240_0: the receiver held its last values for 69 s.
-    def run(pitch=1390.0, still_from=200, end=600, **params):
+    def run(pitch=1390.0, still_from=200, end=600, rest=1500.0, **params):
         moving = [1500.0 + k % 7 for k in range(still_from)]
-        ch = {f"C{i}": moving + [1500.0] * (end - still_from) for i in range(1, 9)}
+        ch = {f"C{i}": moving + [rest] * (end - still_from) for i in range(1, 9)}
         ch["C2"] = moving + [pitch] * (end - still_from)
         ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 100_000, "Id": 28}]
         log = make_flight_log(
@@ -624,6 +624,7 @@ def test_channels_that_stand_still_to_the_end_with_a_stick_off_centre_are_a_dead
         39.9
     )
     assert run(pitch=1500.0) == []  # nobody touches the sticks
+    assert run(pitch=0.0, rest=0.0) == []  # no radio at all
     assert (
         run(FS_THR_ENABLE=1.0, FS_THR_VALUE=1510.0) == []
     )  # the held throttle is below the threshold: the failsafe runs

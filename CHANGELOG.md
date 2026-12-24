@@ -937,7 +937,10 @@ All notable changes to this project are documented here. The format is based on
   armed time instead of none (144108_0).
 - Telemetry logs (.tlog): **a plane's throttle is in percent like its onboard log's** (it read 0.51 for 51 %); the log lasts as long as its heartbeats
   (46729_3 ended at 26 s of 1270 s); a record with a corrupt clock is left out; without a firmware banner the version comes from AUTOPILOT_VERSION.
-- `forum_report`: a record that repeats is named once with its count (37984_0 listed 240 radio failsafes, 16 KB in one line).
+- `analyze_log`, `forum_report`: a record that repeats is named once with its count (37984_0 listed 240 radio failsafes, 16 KB in one line).
+- `compare_logs`: a parameter that a later firmware renamed is compared across the two names, in today's unit, and no longer listed as removed and added.
+- `incident_timeline`: an ERR record says what its code means (ECode 4 of the fence: "polygon breached").
+- `rcin`: channels that all read 0 are no radio, not a receiver that holds its last frame (76791_0).
 - `get_params`: a name that matches nothing says how to search. `load_param_file`: a line whose name is no parameter name is skipped.
 - QuadPlanes up to Plane 4.1 drive their lift motors between Q_THR_MIN_PWM and Q_THR_MAX_PWM. The checks on a lift motor at its maximum skipped
   them, and the others read RC3_MIN and RC3_MAX, on which a motor at 86% could pass for one at its maximum (forum logs 20763, 45313).

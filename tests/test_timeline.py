@@ -145,6 +145,12 @@ def test_crash_check_loss_of_control_is_an_anomaly_not_the_impact():
     assert tl.onset_s == 20.0 and tl.first_anomaly_check_id == "err"
 
 
+def test_an_error_code_is_spelled_out():
+    err = [{"TimeUS": 20_000_000, "Subsys": 9, "ECode": 4}]
+    tl = build_timeline(make_flight_log({"EV": ARMED, "ERR": err}, vehicle_kind="copter"), [])
+    assert "ERR FAILSAFE_FENCE (ECode 4: polygon breached)" in [e.label for e in tl.events]
+
+
 def test_ekf_primary_lane_switch_is_context_not_onset():
     # ERR EKF_PRIMARY's ECode is the new primary core (ArduCopter/ekf_check.cpp), not an error.
     log = make_flight_log(

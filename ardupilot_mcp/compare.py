@@ -13,6 +13,7 @@ import re
 
 import numpy as np
 
+from .ardupilot_meta import RENAMED_PARAMS
 from .checks.motors import measured_hover
 from .flight_log import FlightLog
 from .model import LogComparison, MetricPair, ParamChange
@@ -99,12 +100,26 @@ def compare_logs(a: FlightLog, b: FlightLog) -> LogComparison:
             continue
         item = ParamChange(name=name, a=pa[name], b=pb[name])
         (learned if _is_learned(name) else changed).append(item)
-    added = sorted(set(pb) - set(pa))
-    removed = sorted(set(pa) - set(pb))
+    added, removed = set(pb) - set(pa), set(pa) - set(pb)
+    renamed = []
+    for new in RENAMED_PARAMS:  # one setting under two names, compared in the newer one's unit
+        na, nb = a.param_name(new), b.param_name(new)
+        va, vb = a.param(new), b.param(new)
+        if na != nb and va is not None and vb is not None:
+            added.discard(nb)
+            removed.discard(na)
+            renamed.append(f"{na} is {nb}")
+            if not _same(va, vb):
+                changed.append(ParamChange(name=new, a=va, b=vb))
+    changed.sort(key=lambda c: c.name)
     ma, mb = _metrics(a), _metrics(b)
     notes: list[str] = []
     if a.meta.vehicle_type != b.meta.vehicle_type:
         notes.append(f"different vehicle types ({a.meta.vehicle_type} vs {b.meta.vehicle_type})")
+    if renamed:
+        notes.append(
+            f"renamed between the two firmwares, compared in today's name and unit: {', '.join(renamed)}"
+        )
     if added or removed:
         notes.append(
             "parameters present in only one log usually mean a firmware change or a feature switched on/off "
@@ -123,8 +138,8 @@ def compare_logs(a: FlightLog, b: FlightLog) -> LogComparison:
         firmware_changed=None not in (fa, fb) and fa != fb,
         changed=changed,
         learned_changed=learned,
-        added=added,
-        removed=removed,
+        added=sorted(added),
+        removed=sorted(removed),
         metrics={k: MetricPair(a=ma[k], b=mb[k]) for k in ma},
         notes=notes,
     )

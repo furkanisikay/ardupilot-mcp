@@ -837,8 +837,8 @@ def _frozen_sticks(log: FlightLog) -> Finding | None:
             off = float(cols[names.index(f"C{n}")][-1]) - log.params.get(f"RC{n}_TRIM", 1500.0)
             if abs(off) > FROZEN_OFF_US:
                 steering[axis] = off
-    if held < FROZEN_S or not steering or not flying[start:].all():
-        return None
+    if held < FROZEN_S or not steering or not flying[start:].all() or not any(c[-1] for c in cols):
+        return None  # channels that all read 0 are no radio at all, not a held frame
     if _failsafe_told(log, [(float(t[start]), float(t[-1]))], np.array([c[-1] for c in cols]), names):
         return None
     sticks = " and ".join(f"{a} {v:+.0f} us" for a, v in steering.items())

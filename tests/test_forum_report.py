@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.forum_report import MAX_FINDINGS, _also, build_forum_report, sparkline
+from ardupilot_mcp.forum_report import MAX_FINDINGS, build_forum_report, sparkline
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.timeline import build_timeline
 from tests.helpers import build_series, make_flight_log
@@ -49,14 +49,6 @@ def test_report_never_contains_positions_or_the_full_path():
     md = _report(_crash_log())
     assert "35.36" not in md and "149.16" not in md
     assert "/home/someone" not in md
-
-
-def test_a_record_that_repeats_is_named_once():
-    failsafe = "events: Error: FAILSAFE_RADIO (ECode 1) at t="
-    text = _also(
-        [f"{failsafe}83.5s", f"{failsafe}84.2s", f"{failsafe}411.0s", "power: Sag at t=5.0s", "and 7 more"]
-    )
-    assert text == f"{failsafe}83.5s (3 times, last at t=411.0s); power: Sag at t=5.0s; and 7 more"
 
 
 def test_clean_log_says_so():

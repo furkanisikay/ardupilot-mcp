@@ -78,7 +78,7 @@ from .consequences import (
     recovered_loss_first,
     survived_faults_last,
 )
-from .dedupe import join_repeats, join_twins, merge_duplicates
+from .dedupe import fold_related, join_repeats, join_twins, merge_duplicates
 from .flight_log import FlightLog
 from .flights import DROP_S, flight_of_impact, flights
 from .logging_advice import logging_advice
@@ -309,6 +309,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     for f in findings:
         if not f.references:
             f.references = docs.references_for(f.check_id, kind)
+        f.related = fold_related(f.related)
     version_ref = docs.version_reference(log.meta.firmware_version, kind)
     report_refs = _dedupe_refs(
         [ref for f in findings for ref in f.references]

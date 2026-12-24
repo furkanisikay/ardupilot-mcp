@@ -7,7 +7,14 @@ import re
 from ardupilot_mcp.ardupilot_meta import ERR_SUBSYSTEMS
 from ardupilot_mcp.checks.firmware import FAILSAFE_REASONS, VERDICTS
 from ardupilot_mcp.checks.util import make_finding
-from ardupilot_mcp.dedupe import MERGE_SLACK_S, VERDICT_TOPICS, join_repeats, merge_duplicates, topic
+from ardupilot_mcp.dedupe import (
+    MERGE_SLACK_S,
+    VERDICT_TOPICS,
+    fold_related,
+    join_repeats,
+    merge_duplicates,
+    topic,
+)
 from ardupilot_mcp.model import Finding, Severity
 from tests.helpers import make_flight_log
 
@@ -329,3 +336,11 @@ def test_a_folded_repeat_names_the_largest():
             [_f("prearm", Severity.WARN, x, t) for x, t in zip(titles, (5.0, 9.0), strict=True)]
         )
         assert "largest" not in host.explanation
+
+
+def test_a_record_that_repeats_is_named_once():
+    failsafe = "events: Error: FAILSAFE_RADIO (ECode 1) at t="
+    lines = fold_related(
+        [f"{failsafe}83.5s", f"{failsafe}84.2s", f"{failsafe}411.0s", "power: Sag at t=5.0s", "and 7 more"]
+    )
+    assert lines == [f"{failsafe}83.5s (3 times, last at t=411.0s)", "power: Sag at t=5.0s", "and 7 more"]

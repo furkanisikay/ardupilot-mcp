@@ -30,6 +30,14 @@ def test_added_removed_firmware_and_metrics():
     assert not c.changed
 
 
+def test_a_renamed_parameter_is_compared_in_todays_unit():
+    c = compare_logs(
+        _log({"RNGFND1_MAX_CM": 700.0, "MAG_ENABLE": 1.0}), _log({"RNGFND1_MAX": 10.0, "COMPASS_ENABLE": 1.0})
+    )
+    assert [(x.name, x.a, x.b) for x in c.changed] == [("RNGFND1_MAX", 7.0, 10.0)]
+    assert not c.added and not c.removed and any("RNGFND1_MAX_CM is RNGFND1_MAX" in n for n in c.notes)
+
+
 def test_only_the_flight_is_compared():
     vibe = build_series(0.0, 10.0, VibeX=[5.0] * 50, VibeY=[5.0] * 50, VibeZ=[90.0] * 10 + [12.0] * 40)
     arm = [{"TimeUS": 2_000_000, "ArmState": 1}, {"TimeUS": 4_500_000, "ArmState": 0}]

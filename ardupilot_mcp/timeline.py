@@ -31,6 +31,7 @@ import numpy as np
 from .ardupilot_meta import (
     ERR_EKF_PRIMARY,
     MODE_REASONS,
+    err_code_name,
     err_subsystem_name,
     ev_name,
     mode_name,
@@ -427,7 +428,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             continue
         if code == 0:
             continue
-        label = f"ERR {err_subsystem_name(int(sub))} (ECode {int(code)})"
+        said = err_code_name(int(sub), int(code))
+        label = f"ERR {err_subsystem_name(int(sub))} (ECode {int(code)}{f': {said}' if said else ''})"
         events.append(TimelineEvent(time_s=t, source="err", label=label, severity=Severity.WARN, phase=""))
         if int(sub) == ERR_CRASH_CHECK and int(code) == ERR_CRASH_CODE_CRASH:
             impacts.append(_crash_check_hit(log, t, label))
