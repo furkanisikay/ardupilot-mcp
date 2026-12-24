@@ -129,7 +129,7 @@ def test_health_owns_and_bare_prearm_line():
 
 def test_outputs_that_stand_still_in_flight_are_a_dead_io_processor():
     # Forum log 143216_0: the outputs froze at 82.3 s, iomcu_reset followed, and the copter fell.
-    def found(freeze, equal=False, kind="copter"):
+    def found(freeze, equal=False, kind="copter", **params):
         n = 200  # 20 s at 10 Hz
         out = {f"C{c}": [1450.0 + c * 10 + 5 * (i % 3) for i in range(n)] for c in range(1, 5)}
         for c in out:
@@ -139,7 +139,7 @@ def test_outputs_that_stand_still_in_flight_are_a_dead_io_processor():
             "MSG": [{"TimeUS": 11_000_000, "Message": "Internal Errors 0x1000"}],
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
-        findings = HealthCheck().run(make_flight_log(msgs, vehicle_kind=kind))
+        findings = HealthCheck().run(make_flight_log(msgs, params=params, vehicle_kind=kind))
         return [f for f in findings if f.title == "Motor outputs froze in flight"]
 
     (f,) = found(40)
@@ -148,6 +148,9 @@ def test_outputs_that_stand_still_in_flight_are_a_dead_io_processor():
         and 9.8 < f.evidence.time_start_s < 10.1
         and "iomcu_reset" in f.explanation
     )
+    assert (
+        found(40, FRAME_CLASS=8) == [] == found(40, FRAME_CLASS=9)
+    )  # the centred vanes of a single or a coax
     assert found(5) == [] and found(40, equal=True) == [] and found(40, kind="plane") == []
 
 

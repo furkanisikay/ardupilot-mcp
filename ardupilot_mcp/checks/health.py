@@ -32,6 +32,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .esc import _lying_still
+from .motors import VANE_FRAME_CLASSES
 from .thrust_loss import (
     SPIN_MAX_DEFAULT,
     SPIN_MIN_DEFAULT,
@@ -385,6 +386,8 @@ class HealthCheck(Check):
 
 def _outputs_frozen(log: FlightLog, mask: int) -> Finding | None:
     """Copter: all four first outputs held one unequal set of values in flight, which no control loop does."""
+    if log.params.get("FRAME_CLASS") in VANE_FRAME_CLASSES:
+        return None  # motors 1 to 4 are the vanes, which the firmware centres as the throttle closes (AP_MotorsSingle.cpp)
     motors = [motor_channel(log, m) for m in (1, 2, 3, 4)]
     if log.meta.vehicle_kind != "copter" or not set(motors) <= set(log.fields("RCOU")):
         return None
