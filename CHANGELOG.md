@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `motors`: **a yaw imbalance on a craft that hovers on little throttle**: a constant yaw output is weighed against the throttle too, because 0.07 is
+  much on a throttle of 0.12 (forum logs 87353, 59540).
 - `param_audit`: AutoTune started without the setup for propeller and battery (gyro filter, acceleration limits and battery range at
   their defaults) is a warning, also in logs before 4.3, which hold no defaults (forum logs 60455, 50541, 49140).
 - `ekf`: **the attitude estimate jumped at an EKF lane switch**: the new core held another attitude, so the craft was steered against a turn
@@ -802,6 +804,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `attitude`: **a slow yaw oscillation (0.5 to 1.4 Hz) is found**: the angle loop turns such a swing into a rate target of its own, which counted as
+  a demand and hid it (QuadPlane forum logs 144005, 145143).
 - A second flight recorded after a long break counts into the length of the log, so `event_snapshot` and the flight list reach it (forum log 77440).
 - `firmware`: a mode change by a failsafe while the vehicle stood disarmed is a note, and the mode a log opens in is no change (forum logs 146414, 71030).
 - `sensors`: a craft whose EKF uses optical flow or an external position is not told that its GPS sends nothing (forum log 115549).

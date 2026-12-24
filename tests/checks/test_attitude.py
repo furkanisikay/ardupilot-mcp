@@ -1751,6 +1751,39 @@ def test_a_yaw_oscillation_needs_more_output_than_a_roll_oscillation():
     assert found(0.05) == ["Uncommanded yaw oscillation"] and found(0.021) == []
 
 
+def test_a_slow_yaw_oscillation_shows_in_the_rate_target_of_the_angle_loop():
+    # QuadPlane 144005_0: 0.6 Hz with 10% of the output around a still heading target; the angle loop (ATC_ANG_YAW_P 4.5) makes
+    # a rate target of 4.5 / (2 pi 0.6) = 1.2 times the rate out of the swing itself.
+    def found(out=0.14, asked=1.0, turn=0.0, seconds=40):
+        w = 2 * math.pi * 0.6
+        phase = [w * i / 10 for i in range(seconds * 10)]
+        angle = [-7.0 / w * math.cos(p) for p in phase]
+        zero = [0.0] * len(phase)
+        rate = build_series(
+            0.0,
+            10.0,
+            YDes=[-asked * 4.5 * a for a in angle],
+            Y=[7.0 * math.sin(p) for p in phase],
+            YOut=[-out * math.sin(p) for p in phase],
+        )
+        att = build_series(
+            0.0,
+            10.0,
+            **dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch"), zero),
+            DesYaw=[90 + turn * a for a in angle],
+            Yaw=[90 + a for a in angle],
+        )
+        return _tone_log(kind="copter", size=0.0, seconds=seconds, RATE=rate, ATT=att)
+
+    (f,) = found()
+    assert f.title == "Uncommanded yaw oscillation" and f.severity == Severity.WARN
+    assert "no more than the angle loop makes" in f.explanation and "Halve ATC_ANG_YAW_P" in f.recommendation
+    assert not found(asked=2.0)  # something else asks for the turn rate
+    assert not found(turn=1.0)  # the heading target itself swings
+    assert not found(out=0.05)  # a weak answer: the craft is pushed around (69636_0, 28290_0)
+    assert not found(seconds=20)
+
+
 def test_an_oscillation_in_a_short_hop_is_found_when_the_output_swings_hard():
     # QuadPlane 95644_1: 13 s of hover, 15 deg/s of roll with 30% of the output. Fixed windows of 5 s hold only two of them.
     (f,) = _tone_log(seconds=20, on=(6.0, 14.0), out=0.3)

@@ -30,7 +30,7 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..profile import HOVER_UNDERPOWERED
-from .attitude import NO_LIFT_DEG, PLANE_Q_MODES, height_over_takeoff, no_lift_spans
+from .attitude import NO_LIFT_DEG, PLANE_Q_MODES, THROTTLE_CARRYING, height_over_takeoff, no_lift_spans
 from .base import Check, register_check
 from .util import Interval, fraction_at_or_above, intervals_above, make_finding, wrap_180
 
@@ -75,6 +75,13 @@ YAW_BIAS_SHARE = 0.90
 # three quarters of the flight beyond YAW_BIAS_OUT. Of 376 forum logs 7 more pass (0.20-0.43): five whose thread names a yaw
 # imbalance or a twisted frame, one that lost a motor and a V-tail QuadPlane that reports none. Next below: median 0.19, quartile 0.09.
 YAW_BIAS_STRONG, YAW_BIAS_STRONG_SHARE = 0.20, 0.75
+# The same output weighs more on a craft that hovers on little throttle: a motor's thrust is the throttle plus or minus half the yaw
+# output (yaw factors of +-0.5, AP_MotorsMatrix::normalise_rpy_factors), so a yaw output of 0.4 of the throttle (RATE.AOut) has one
+# spin direction carry 1.5 times what the other does. Design choice: that for YAW_BIAS_SHARE of at least YAW_BIAS_MIN_S of flight
+# in which the craft neither turns nor is asked to. 933 forum logs: it adds seven; a yaw imbalance is named in four of the
+# six that have a label, 59540_0, 87353_2, 116280_0 and 76223_1; 49427_0 lost its GPS and 121991_0 overloaded its CPU.
+YAW_BIAS_OF_THROTTLE = 0.4
+YAW_CALM_DEMAND_DPS, YAW_CALM_DPS = 10.0, 15.0
 YAW_BIAS_MIN_S = 10.0  # QuadPlane: a shorter hover shows no constant correction
 # Reversed yaw: with the props or motors turning the other way from what FRAME_TYPE says (a
 # props-out build on a props-in frame type, swapped motor directions), the yaw controller's
@@ -371,6 +378,23 @@ def _slow_vtol(log: FlightLog, t: np.ndarray) -> np.ndarray:
     return vtol
 
 
+def _yaw_against_throttle(log: FlightLog) -> tuple[float, float, float] | None:
+    """(median yaw output, what it stays beyond, throttle) of calm flight in which it is YAW_BIAS_OF_THROTTLE of the throttle."""
+    t, (out, rate, demand, throttle) = log.series_many("RATE", ["YOut", "Y", "YDes", "AOut"])
+    calm = (np.abs(demand) < YAW_CALM_DEMAND_DPS) & (np.abs(rate) < YAW_CALM_DPS)
+    flying = log.flying_mask(t)
+    if flying is not None:
+        calm &= flying
+    if log.meta.vehicle_kind == "plane":
+        calm &= _slow_vtol(log, t)
+    if np.count_nonzero(calm) < 50 or np.minimum(np.diff(t[calm]), 1.0).sum() < YAW_BIAS_MIN_S:
+        return None
+    median, carried = float(np.median(out[calm])), float(np.median(throttle[calm]))
+    held = float(np.percentile(np.sign(median) * out[calm], 100 * (1 - YAW_BIAS_SHARE)))
+    enough = carried >= THROTTLE_CARRYING and held >= YAW_BIAS_OF_THROTTLE * carried
+    return (median, held, carried) if enough else None
+
+
 def _yaw_bias_finding(log: FlightLog) -> Finding | None:
     """A yaw controller output held to one side for most of the flight (QuadPlane: of its hover)."""
     if not log.has("RATE"):
@@ -389,21 +413,32 @@ def _yaw_bias_finding(log: FlightLog) -> Finding | None:
         return None
     median = float(np.median(out))
     size = np.sign(median) * out
+    where, weight = "slow flight in the VTOL modes" if plane else "flight", ""
     for share in (YAW_BIAS_SHARE, YAW_BIAS_STRONG_SHARE):
         held = float(np.percentile(size, 100 * (1 - share)))
         if held >= YAW_BIAS_OUT and (share == YAW_BIAS_SHARE or abs(median) >= YAW_BIAS_STRONG):
             break
     else:
-        return None
+        weighed = _yaw_against_throttle(log)
+        if weighed is None:
+            return None
+        median, held, carried = weighed
+        share, lift = YAW_BIAS_SHARE, held / carried / 2.0
+        where += " in which the craft neither turned nor was asked to"
+        weight = (
+            f" It flew on a throttle of only {carried:.2f} (median, RATE.AOut), so one spin direction gave "
+            f"{(1 + lift) / (1 - lift):.1f} times the thrust of the other or more."
+            if lift < 1
+            else f" That is more than twice the throttle it flew on ({carried:.2f}, RATE.AOut)."
+        )
     side = "clockwise" if median > 0 else "counter-clockwise"
-    where = "slow flight in the VTOL modes" if plane else "flight"
     return make_finding(
         "motors",
         Severity.WARN,
         "Yaw imbalance: constant yaw correction in flight",
         f"For {share * 100:.0f}% of the {where} the yaw controller's output stayed beyond "
         f"{held:.2f} {side} (median {median:+.2f} of full yaw authority, RATE.YOut): the motors were "
-        "fighting a constant yaw torque instead of only correcting disturbances. Twisted or misaligned motor "
+        f"fighting a constant yaw torque instead of only correcting disturbances.{weight} Twisted or misaligned motor "
         "mounts, a motor or prop making more torque than the others, or a badly calibrated ESC do this, and the "
         "yaw headroom left for control shrinks by the same amount."
         + (

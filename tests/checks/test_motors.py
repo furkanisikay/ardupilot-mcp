@@ -232,6 +232,26 @@ def test_a_small_constant_yaw_output_is_balanced():
     assert not [x for x in MotorsCheck().run(_yaw_log([0.1] * 100)) if "Yaw imbalance" in x.title]
 
 
+def test_a_small_yaw_output_is_much_for_a_craft_that_hovers_on_little_throttle():
+    # Forum log 87353_2: 0.07 of yaw output on a throttle of 0.115.
+    from tests.helpers import build_series
+
+    def found(out=0.07, throttle=0.115, rate=0.0, seconds=30):
+        n = seconds * 10
+        yaw = out if isinstance(out, list) else [out] * n
+        rec = build_series(0.0, 10.0, YOut=yaw, Y=[rate] * n, YDes=[0.0] * n, AOut=[throttle] * n)
+        log = make_flight_log({"RATE": rec}, params={"FRAME_CLASS": 1})
+        return [f for f in MotorsCheck().run(log) if f.title.startswith("Yaw imbalance")]
+
+    (f,) = found()
+    assert f.severity == Severity.WARN and f.evidence.samples["yaw_out_median"] == 0.07
+    assert "1.9 times the thrust of the other" in f.explanation  # (1 + 0.304) / (1 - 0.304)
+    assert not found(throttle=0.3)  # the same output on a heavier craft
+    assert not found(out=[0.07, -0.07] * 150)  # corrects both ways
+    assert not found(rate=20.0)  # it is turning
+    assert not found(seconds=8)
+
+
 def _spin_log(spin_at_s, flights=((0.0, 10.0),)):
     # Benchmark log 144952_0: a props-out quad on FRAME_TYPE 1; 1.1 s after each takeoff the yaw
     # demand and output went positive while the copter yawed negative, up to 193 deg/s.

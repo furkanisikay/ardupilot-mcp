@@ -289,6 +289,14 @@ TONE_HOP_S, TONE_STEP_S, TONE_HOP_WINDOWS, TONE_HOP_OUTPUT = 30.0, 1.0, 6, 0.1
 TONE_WIN_S, TONE_MIN_WINDOWS, TONE_MIN_SAMPLES = 5.0, 3, 25
 TONE_SHARE, TONE_BAND, TONE_BAND_MIN_HZ, TONE_MIN_HZ, TONE_TRUE_HZ = 0.6, 0.15, 0.5, 1.0, 50.0
 TONE_RATE_DPS, TONE_BURST_DPS, TONE_TARGET_SHARE, TONE_OUTPUT, TONE_OUTPUT_YAW = 5.0, 60.0, 0.5, 0.01, 0.02
+# Around a slow swing the angle loop cannot hold still: a rate swing of size R at f Hz is an angle swing of R / (2 pi f), of which
+# the angle P gain makes a rate target of ANG_YAW_P x R / (2 pi f) (AC_AttitudeControl::update_ang_vel_target_from_att_error).
+# At 1 Hz and the default 4.5 that is 0.7 R, over TONE_TARGET_SHARE, though nobody asked for the swing: the attitude target stands
+# still. So yaw gets a second look that allows a rate target of ECHO_MARGIN times that. Design choice: from ECHO_YAW_HZ on, for
+# ECHO_YAW_WINDOWS in a row, with ECHO_YAW_OUTPUT of the output. Of 933 forum logs three QuadPlanes have it: 144005_0 and 145143_0,
+# labelled with their yaw tune, and 123223_0, labelled with its ailerons (42% of the yaw output). With less output or fewer windows,
+# and in roll and pitch, labels that name something else lead.
+ECHO_MARGIN, ECHO_YAW_HZ, ECHO_YAW_DPS, ECHO_YAW_WINDOWS, ECHO_YAW_OUTPUT = 1.25, 0.5, 3.0, 5, 0.05
 # Copter, heli and a QuadPlane on its lift motors:
 # a hard shake lasts seconds and starts anywhere, so it misses the 5 s windows of a grid, and at 10 Hz of RATE
 # logging one near 10 Hz folds down to a standstill. Where the rate loop's own windows show nothing, the gyro (IMU, or RATE where
@@ -1567,9 +1575,12 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
     letter, name = axis[0].upper(), {"roll": "RLL", "pitch": "PIT", "yaw": "YAW"}[axis]
     plane = log.meta.vehicle_kind == "plane"
     rates = ("RATE", f"{letter}Des", letter, "PIQ" if plane else "PID", "Q_A_RAT_" if plane else "ATC_RAT_")
-    sources = [(*rates, False), (*rates, True)]
-    if plane and axis != "yaw":
-        sources.append((f"PID{letter}", "Tar", "Act", "PID", "", False))
+    sources = [(*rates, False, False), (*rates, True, False)]
+    if axis == "yaw":
+        sources.append((*rates, False, True))
+    elif plane:
+        sources.append((f"PID{letter}", "Tar", "Act", "PID", "", False, False))
+    angle_p = log.params.get(f"{rates[4].replace('RAT_', 'ANG_')}{name}_P") or ANGLE_P_DEFAULT
     ta, (des, act) = log.series_many("ATT", [f"Des{axis.capitalize()}", axis.capitalize()])
     if ta.size < 2:
         return None
@@ -1577,7 +1588,7 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
         des = np.degrees(np.unwrap(np.radians(des)))
     error = np.abs(wrap_180(act - des))
     swept = log.times("SIDD")  # system identification shakes the craft on purpose
-    for message, want, got, pid, gains, hop in sources:
+    for message, want, got, pid, gains, hop, echo in sources:
         wing = message != "RATE"
         terms = ("P", "I", "D", "FF")
         if wing:
@@ -1600,8 +1611,11 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
         slowest, least, effort = (
             (WING_MIN_HZ, WING_SHARE, WING_OUTPUT)
             if wing
+            else (ECHO_YAW_HZ, TONE_SHARE, ECHO_YAW_OUTPUT)
+            if echo
             else (TONE_MIN_HZ, TONE_SHARE, TONE_OUTPUT_YAW if axis == "yaw" else TONE_OUTPUT)
         )
+        fast = ECHO_YAW_DPS if echo else TONE_RATE_DPS
         run: list[tuple[float, float, float, float, float]] = []
         best: list[tuple[float, float, float, float, float]] = []
         if hop and float(np.minimum(np.diff(t), TONE_STEP_S)[flying[1:]].sum()) >= TONE_HOP_S:
@@ -1610,7 +1624,7 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
             win = slice(*np.searchsorted(t, [start, start + TONE_WIN_S]))
             free = flying[win].all() and not ((swept >= start) & (swept < start + TONE_WIN_S)).any()
             tone = _tone(t[win], rate[win], floor=slowest if wing else 0.0) if free else None
-            hit = tone is not None and tone[0] >= slowest and tone[1] >= TONE_RATE_DPS and tone[2] >= least
+            hit = tone is not None and tone[0] >= slowest and tone[1] >= fast and tone[2] >= least
             if tone is not None and hit:
                 hz, size, share = tone
                 held = slice(*np.searchsorted(ta, [start, start + TONE_WIN_S]))
@@ -1619,11 +1633,12 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
                     _tone(ta[held], des[held], hz),
                     _tone(t[win], out[win], hz),
                 )
+                own = ECHO_MARGIN * angle_p / (2 * math.pi * hz) if echo else 0.0
                 hit = (
                     asked is not None
                     and moved is not None
                     and drive is not None
-                    and asked[1] <= TONE_TARGET_SHARE * size
+                    and asked[1] <= max(TONE_TARGET_SHARE, own) * size
                     and (wing or moved[1] * 2 * math.pi * hz <= TONE_TARGET_SHARE * size)
                     and drive[1] >= (TONE_HOP_OUTPUT if hop else effort)
                     and (wing or float(np.max(error[held])) < LEAN_CRIT_DEG)
@@ -1634,14 +1649,15 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
                 run = []
             if run and _tone_rank(run) > _tone_rank(best):
                 best = run
-        if not _tone_rank(best)[0] or len(best) < (WING_WINDOWS if wing else TONE_HOP_WINDOWS if hop else 0):
+        enough = WING_WINDOWS if wing else TONE_HOP_WINDOWS if hop else ECHO_YAW_WINDOWS if echo else 0
+        if not _tone_rank(best)[0] or len(best) < enough:
             continue
         peak = max(best, key=lambda r: r[2])
         prefix = {"roll": "RLL_RATE_", "pitch": "PTCH_RATE_"}[axis] if wing else f"{gains}{name}_"
         old = {"roll": "RLL2SRV_", "pitch": "PTCH2SRV_"}.get(axis, "")
         if wing and f"{prefix}P" not in log.params and f"{old}P" in log.params:
             prefix = old  # up to Plane 4.0
-        return _tone_report(log, check_id, axis, best, peak, f"{pid}{letter}", prefix, t)
+        return _tone_report(log, check_id, axis, best, peak, f"{pid}{letter}", prefix, t, echo=echo)
     return _burst_finding(log, check_id, axis, lost)
 
 
@@ -1733,6 +1749,7 @@ def _tone_report(
     t: np.ndarray,
     win_s: float = TONE_WIN_S,
     source: str = "RATE",
+    echo: bool = False,
 ) -> Finding:
     """The finding for a run of windows (start, Hz, rate rms, share, output rms) with an oscillating rate loop."""
     start, hz, size, share, drive = peak
@@ -1763,8 +1780,13 @@ def _tone_report(
     seconds = win_s + sum(min(b[0] - a[0], win_s) for a, b in itertools.pairwise(run))
     text = (
         f"For about {seconds:.0f} s the {axis} rate swung back and forth {pace}, {size:.0f} deg/s rms at its worst, while "
-        + ("the rate target" if wing else "neither the attitude target nor the rate target")
-        + (" did not ask for it" if wing else " asked for it")
+        + (
+            "the rate target did not ask for it"
+            if wing
+            else "the attitude target stood still and the rate target moved no more than the angle loop makes of such a swing"
+            if echo
+            else "neither the attitude target nor the rate target asked for it"
+        )
         + f"; that one frequency made up {share:.0%} of the {'fast ' if wing else ''}motion. "
         + (
             f"The {axis} rate controller swung along with {drive:.0%} of its full output, so the loop keeps the oscillation going: "
@@ -1861,7 +1883,7 @@ def _unfolded_hz(
     same = abs(logged / pace - 1.0) <= 0.1
     # Logged at another pace, it folds to another frequency: where that is known only if the one seen is the true one.
     at = hz if same else abs(hz - round(hz / pace) * pace)
-    swing = _tone(t, angle, at) if at >= TONE_MIN_HZ else None
+    swing = _tone(t, angle, at) if at >= min(TONE_MIN_HZ, hz) else None
     if swing is None or swing[1] <= ANGLE_STEP_DEG:
         return None
     true = size / (2 * math.pi * swing[1])
