@@ -18,6 +18,7 @@ from ardupilot_mcp.checks.attitude import (
     AttitudeTrackingCheck,
     _jump_level,
     _oscillation_findings,
+    _swings,
     _throttle_noise_finding,
 )
 from ardupilot_mcp.checks.util import make_finding
@@ -809,6 +810,15 @@ def test_copter_fast_rate_log_is_averaged_before_counting_swings():
     assert f[0].title == "Attitude tracking failure (roll) after a roll oscillation"
     noise_only = AttitudeTrackingCheck().run(_oscillating_copter(rate_hz=400.0, amp=0.0, noise=40.0))
     assert [x.title for x in noise_only] == ["Attitude tracking failure (roll)"]
+
+
+def test_a_rate_record_a_moment_older_than_the_one_before_it_does_not_stop_the_check():
+    # At 100 Hz, and the second record is stamped 20 ms before the first one.
+    n = 300
+    rate = build_series(1.0, 100.0, R=[40.0 * math.sin(2 * math.pi * i / 100) for i in range(n)])
+    rate[1]["TimeUS"] -= 30_000
+    log = make_flight_log({"RATE": rate, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind="copter")
+    assert len(_swings(log, "R", 4.0)) >= 3
 
 
 def test_copter_oscillation_without_a_lean_finding_is_not_judged():
@@ -1663,7 +1673,7 @@ def test_a_loss_a_setting_explains_advises_on_the_setting():
 
 
 def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning():
-    def found(jump, mode=2, seconds=40, gain=0.5, steady=True):
+    def found(jump, mode=2, seconds=40, gain=0.5, steady=True, name="PSC_ACCZ_"):
         n = seconds * 10
         sign = [(-1) ** i for i in range(n)] if steady else np.random.default_rng(1).choice([-1, 1], n)
         flat = dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * n)
@@ -1673,9 +1683,7 @@ def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning()
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
-        log = make_flight_log(
-            msgs, params={"PSC_ACCZ_P": gain, "PSC_ACCZ_I": 2 * gain}, vehicle_kind="copter"
-        )
+        log = make_flight_log(msgs, params={f"{name}P": gain, f"{name}I": 2 * gain}, vehicle_kind="copter")
         return [f for f in AttitudeTrackingCheck().run(log) if f.title == THROTTLE_NOISE_TITLE]
 
     # Forum log 113149_0: 0.096 on a quad that hovers at 0.13 with the default vertical gains.
@@ -1684,6 +1692,9 @@ def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning()
     assert "here 0.13 and 0.26" in f.recommendation
     (f,) = found(0.07, gain=0.1)  # no advice to raise gains that are already lower
     assert "Halve PSC_ACCZ_P and PSC_ACCZ_I" in f.recommendation and "0.13" not in f.recommendation
+    (f,) = found(0.07, name="THR_ACCEL_")  # Copter 3.2, forum log 17266_0
+    assert "THR_ACCEL_P 0.5" in f.explanation and "PSC_" not in f.explanation + f.recommendation
+    assert "sets THR_ACCEL_P from the hover throttle" in f.recommendation
     # thrust follows the throttle: 0.25 g is the limit, at this hover 0.033; less than that only as one steady tone
     assert found(0.03) and found(0.05, steady=False) and not found(0.02, steady=False)
     assert found(0.03, seconds=15) == []  # a short spell takes half of every jump at 0.5 g

@@ -41,7 +41,7 @@ from ..ardupilot_meta import AUX_SWITCH_PWM_HIGH, AUX_SWITCH_PWM_LOW, mode_name
 from ..flight_log import FlightLog, kept
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import Interval, intervals_above, make_finding, safe_max, wrap_180
+from .util import Interval, intervals_above, make_finding, safe_max, vertical_gains, wrap_180
 
 # A divergence held this long is "sustained" rather than a transient spike.
 SUSTAINED_S = 1.0
@@ -1151,11 +1151,12 @@ def _swings(log: FlightLog, field: str, t0: float) -> list[tuple[float, float, f
         rate = np.where(flying, rate, 0.0)  # ground time ends a run
     step = float(np.median(np.diff(t)))
     if step < OSC_BIN_S / 2:
-        k = ((t - t[0]) // OSC_BIN_S).astype(int)
+        start = t.min()  # not t[0]: a record may be a moment older than the one before it
+        k = ((t - start) // OSC_BIN_S).astype(int)
         count = np.bincount(k)
         with np.errstate(invalid="ignore", divide="ignore"):
             rate = np.bincount(k, rate) / count  # an empty block (a gap) is NaN
-        t = t[0] + (np.arange(count.size) + 0.5) * OSC_BIN_S
+        t = start + (np.arange(count.size) + 0.5) * OSC_BIN_S
         step = OSC_BIN_S
     sign = np.nan_to_num(np.sign(rate))
     bounds = np.flatnonzero(np.diff(sign)) + 1
@@ -2168,9 +2169,8 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
         if logged < TONE_TRUE_HZ:
             pace = f"at {tone:.1f} Hz or faster (logged {logged:.0f} times a second, which hides anything over {logged / 2:.0f} Hz)"
         start, end = run[0][0], run[-1][0] + TONE_WIN_S
-    old = "PSC_ACCZ_P" in prm or "PSC_D_ACC_P" not in prm
-    names = ("PSC_ACCZ_P", "PSC_ACCZ_I") if old else ("PSC_D_ACC_P", "PSC_D_ACC_I")
-    gain = hover * (1.0 if old else 0.1)  # 4.7 renamed these gains and scaled them down 10 times
+    *names, unit = vertical_gains(log)
+    gain = hover * unit
     shown = " and ".join(f"{n} {prm[n]:g}" if n in prm else n for n in names)
     return make_finding(
         check_id,

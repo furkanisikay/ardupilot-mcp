@@ -26,7 +26,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import fraction_above, intervals_above, longest_run_above, make_finding, runs_above
+from .util import fraction_above, intervals_above, longest_run_above, make_finding, runs_above, vertical_gains
 
 WARN_MS2 = 30.0
 # "normal levels which are below 15m/s/s but occasionally peak to 30m/s/s" (same page). A median above it raises no
@@ -172,7 +172,8 @@ def _collective_swing_finding(log: FlightLog) -> Finding | None:
         recommendation="Do not fly it again before the rotor head is taken apart: check the bearings (main shaft, feathering "
         "spindle, thrust bearings), dampers, blade grips, swashplate, links and servos for play or damage, and the blade "
         "tracking. If all of it is sound, lower "
-        f"{log.param_name('PSC_D_ACC_P', 'PSC_ACCZ_P')} and {log.param_name('PSC_D_ACC_I', 'PSC_ACCZ_I')}.",
+        " and ".join(vertical_gains(log)[:2])
+        + ".",
         time_start_s=a,
         time_end_s=b,
         message_types=["CTUN", "VIBE"],

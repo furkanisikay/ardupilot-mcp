@@ -1584,7 +1584,7 @@ All notable changes to this project are documented here. The format is based on
   until the impact has no critical vibration because of the crash (forum log 121336). It is dated from the first stretch that is critical by itself, so
   a longer one of the wreck does not turn a fault in flight into a warning.
 - `attitude`, `motors`: the advice on a swinging heading, a helicopter's shaking rate and an overpowered copter names the gains as the log's firmware does
-  (RATE_RLL_P, STB_YAW_P up to Copter 3.3), and a heading that swings without RATE in the log no longer claims that yaw control was left.
+  (RATE_RLL_P, STB_YAW_P up to Copter 3.3), as does the advice on a throttle output that oscillates (ACCEL_Z_P up to 3.5, THR_ACCEL_P on 3.2; forum log 17266), and a heading that swings without RATE in the log no longer claims that yaw control was left.
 - `analyze_log`: large logs with many motor or impact events take less time (135787_0: 4.7 s instead of 11.4 s); hard hits and ground time are worked out once per log.
 - `gps`: a fix lost in the tumble is a warning too when a glitch message came just before the attitude went (forum log 105481).
 - More findings name the fault that was under way when they began: a wrong board orientation, an EKF velocity that ran away on the ground, a closed

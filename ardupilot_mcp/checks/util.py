@@ -15,6 +15,16 @@ from ..flight_log import FlightLog
 from ..model import Evidence, Finding, Severity
 
 
+def vertical_gains(log: FlightLog) -> tuple[str, str, float]:
+    """(P, I, unit) of Copter's vertical acceleration loop: this firmware's names, and how it counts them (4.7: in tenths).
+
+    The earlier names are those in the parameter lists of the forum logs: 3.6 to 4.6, 3.3 to 3.5 (11018_0), 3.2 (17266_0).
+    """
+    names = ("PSC_D_ACC_", "PSC_ACCZ_", "ACCEL_Z_", "THR_ACCEL_")
+    p, i = (log.param_name(*(n + gain for n in names)) for gain in "PI")
+    return p, i, 0.1 if p == "PSC_D_ACC_P" else 1.0
+
+
 @dataclass
 class Interval:
     start_s: float
