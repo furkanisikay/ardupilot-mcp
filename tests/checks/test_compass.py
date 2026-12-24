@@ -128,7 +128,7 @@ def test_single_glitch_sample_is_not_instability():
     assert CompassCheck().run(_log(recs)) == []
 
 
-def _turning_craft(added_mgauss, *, kind="copter", current=True, params=None, reach=1.0):
+def _turning_craft(added_mgauss, *, kind="copter", current=True, params=None, reach=1.0, backup=False):
     """60 s of yawing in a 300 / 400 mGauss field; ``added_mgauss`` is the body-fixed field at full load."""
     t = np.arange(0.0, 60.0, 0.1)
     heading = 0.6 * np.sin(0.4 * t)
@@ -144,6 +144,10 @@ def _turning_craft(added_mgauss, *, kind="copter", current=True, params=None, re
         msgs["BAT"] = build_series(0.0, 10.0, Curr=5.0 + 40.0 * load)
     else:
         msgs["CTUN"] = build_series(0.0, 10.0, ThO=100.0 * load if kind == "plane" else reach * load)
+    if backup:  # the EKF flies on a clean compass 1 all the while
+        clean = build_series(0.0, 10.0, MagX=x, MagY=y, MagZ=400.0 + 0 * t)
+        msgs["MAG"] = interleave_instances("I", {0: clean, 1: msgs["MAG"]})
+        msgs["XKFS"] = build_series(0.0, 10.0, C=0 * t, MI=0 * t)
     log = make_flight_log(msgs, vehicle_kind=kind, params=params)
     return [f for f in CompassCheck().run(log) if f.title.startswith("Compass interference")]
 
@@ -170,6 +174,11 @@ def test_interference_counts_to_full_throttle_as_compassmot_does():
     (f,) = _turning_craft((0.0, 0.0, 220.0), current=False, reach=0.34)
     assert f.severity == Severity.WARN and "CompassMot counts to full throttle" in f.explanation
     assert f.evidence.samples["interference_full_pct"] > 100 > 60 > f.evidence.samples["interference_pct"]
+    # 121404_0: on a compass the EKF never used that is a note, unless the field itself passed the limit (350 mGauss of 500).
+    (f,) = _turning_craft((0.0, 0.0, 220.0), current=False, reach=0.34, backup=True)
+    assert f.severity == Severity.INFO and "never used this compass" in f.explanation
+    (f,) = _turning_craft((0.0, 350.0, 0.0), current=False, backup=True)
+    assert f.severity == Severity.WARN
 
 
 def test_a_turning_craft_without_interference_is_clean():

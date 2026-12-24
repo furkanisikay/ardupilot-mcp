@@ -84,7 +84,7 @@ def test_replace_region_fails_on_missing_duplicate_or_reversed_markers(text):
 
 def test_readme_example_is_real_demo_output():
     example = gen_docs.render_example()
-    assert example.startswith("\n```text\nFirst anomaly")
+    assert example.startswith("\n```text\nLeading event")
     for check_id in gen_docs.EXAMPLE_CHECKS:
         assert f"[CRITICAL] {check_id}" in example
 

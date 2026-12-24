@@ -148,7 +148,7 @@ def render_example() -> str:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         report = diagnose(parse_bin(build_crash_log(str(Path(tmp) / "demo.bin"))))
     summary = report.summary_text.splitlines()
-    lines = [next(ln for ln in summary if ln.startswith("First anomaly"))]
+    lines = [next(ln for ln in summary if ln.startswith("Leading event"))]
     lines.append(next(ln for ln in summary if re.match(r"\d+ critical, ", ln)))
     width = max(len(c) for c in EXAMPLE_CHECKS)
     for check_id in EXAMPLE_CHECKS:

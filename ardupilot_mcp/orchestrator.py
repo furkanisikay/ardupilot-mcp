@@ -93,8 +93,8 @@ _GUIDANCE = (
     "margin) and weave in any real-world details the user gives (weight, prop/motor size, wind). "
     "Report only what the deterministic findings show; cite the doc links rather than inventing causes. "
     "Start from how each flight ended (`flights`): a landing is not a crash, whatever the findings say. "
-    "When `incident` has an impact, read back from it. Its onset is only the earliest anomaly of that flight, which the "
-    "vehicle may have flown on from for minutes. Findings flagged after_impact are consequences of the crash; say what "
+    "When `incident` has an impact, read back from it. Its onset is where the best-ranked finding of that flight "
+    "that is an event began; the vehicle may have flown on from it for minutes. Findings flagged after_impact are consequences of the crash; say what "
     "preceded what, not what caused what. "
     "A finding's `related` list names the other log records of the same event (ERR, failsafe mode "
     "change, firmware message): they corroborate it, they are not separate problems."
@@ -116,6 +116,7 @@ _SYMPTOMS: tuple[tuple[str, str], ...] = (
     ("config", "Arming safety checks disabled"),
     ("power", "Battery monitor reads"),
     ("timing", ""),
+    ("health", "Crash dump"),  # it tells of an earlier boot
     ("events", "Flight "),  # the mode timeline and the event summary: notes on what happened, not faults
     ("firmware", "Firmware reported"),
 )
@@ -151,7 +152,11 @@ def _finding_sort_key(
     # eight forum logs with one the label names the vibration, the accelerometer or its calibration.
     if is_shifted_accelerometer(f):
         t = float("-inf")
-    later = f.check_id == "prearm" or _is_symptom(f) or not critical.isdisjoint(f.explained_by)
+    later = (
+        (f.check_id == "prearm" and "Takeoff blocked" not in f.title)
+        or _is_symptom(f)
+        or not critical.isdisjoint(f.explained_by)
+    )
     later = later or f.title in flown or (plane and f.title.startswith(NOISE_TITLE))
     if f.title.startswith(_NOTES):
         later, t = True, float("inf")
@@ -293,6 +298,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = recovered_loss_first(findings)
     # A finding another one names as its explanation is listed before it.
     findings = explanations_first(findings)
+    timeline = build_timeline(log, findings)  # its onset follows the ranking
     incident = None
     if timeline.onset_s is not None or timeline.impact_s is not None or timeline.conditions:
         incident = timeline.model_copy(update={"events": []})
@@ -386,7 +392,7 @@ def _build_summary(
 
     if incident is not None:
         if incident.onset_s is not None:
-            lines.append(f"First anomaly while armed: {incident.onset_basis} @ {incident.onset_s:.0f}s.")
+            lines.append(f"Leading event while armed: {incident.onset_basis} @ {incident.onset_s:.0f}s.")
         if incident.conditions:
             more = f" (+{len(incident.conditions) - 3} more)" if len(incident.conditions) > 3 else ""
             lines.append(

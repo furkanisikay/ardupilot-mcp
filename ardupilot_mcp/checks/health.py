@@ -115,10 +115,16 @@ _WDG_TEXT = re.compile(r"WDG: T(-?\d+).*?\bFL(\d+) FT(\d+)")
 _INTERNAL_TEXT = re.compile(r"Internal errors? \(?0x([0-9a-f]+)\)?", re.IGNORECASE)
 
 
+# The logger copies the dump into the log at every arm while the flash holds one, and tells of nothing when it is empty
+# (AP_Logger.cpp, log_file_content and check_crash_dump_save).
+_CRASH_DUMP_TEXT = re.compile(r"crash_dump\.bin|CrashDump data|Crash Dump incomplete")
+CRASH_DUMP_TITLE = "Crash dump on the board: this firmware failed in an earlier boot"
+
+
 def health_owns(text: str) -> bool:
     """True for a MSG line this check reports (so the startup-message check skips it)."""
     t = text.strip()
-    return bool(_WDG_TEXT.match(t)) or "internal error" in t.lower()
+    return bool(_WDG_TEXT.match(t)) or "internal error" in t.lower() or bool(_CRASH_DUMP_TEXT.search(t))
 
 
 @register_check
@@ -152,6 +158,21 @@ class HealthCheck(Check):
         )
         if frozen is not None:
             out.append(frozen)
+        dumped = next(((m, ts) for m, ts in texts if _CRASH_DUMP_TEXT.search(m)), None)
+        if dumped is not None:
+            out.append(
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    CRASH_DUMP_TITLE,
+                    f'The firmware logged "{dumped[0]}": its flash holds the dump of a critical software failure that made the '
+                    "autopilot reboot at once, in this boot's past and not in this log. ArduPilot calls such a vehicle likely "
+                    "unsafe to fly, and newer versions refuse to arm over it (ARMING_CRSDP_IGN).",
+                    recommendation="Save APM/crash_dump.bin from the SD card and report it on the ArduPilot forum with this log. Then "
+                    "load the latest stable firmware, which clears the dump, and see whether a new one appears.",
+                    message_types=["MSG"],
+                )
+            )
         return out
 
     def _watchdog(self, log: FlightLog, texts: list[tuple[str, float | None]]) -> Finding | None:

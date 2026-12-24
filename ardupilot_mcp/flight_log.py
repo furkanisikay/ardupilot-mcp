@@ -769,10 +769,21 @@ class FlightLog:
         """
         if self.meta.arming_recorded:
             return True
-        if self.params.get("LOG_DISARMED") not in (1, 3):
-            return False
         m = re.search(r"V(\d+)\.", self.meta.firmware_version or "")
-        return m is not None and int(m.group(1)) >= 4
+        if m is None or int(m.group(1)) < 4:
+            return False
+        return self.params.get("LOG_DISARMED") in (1, 3) or self._only_refused_to_arm()
+
+    def _only_refused_to_arm(self) -> bool:
+        """Whether this log came from a refused arming alone: with LOG_DISARMED 0 the logger then runs for 15 s. The firmware
+        says "Arm: <reason>" only while disarmed, so an arm after it would have left its record (110673_0)."""
+        end = float(self.meta.duration_s or 0.0)
+        return (
+            any(str(r.get("Message", "")).startswith("Arm: ") for r in self.get("MSG"))
+            and not any(r.get("Id") in (10, 11) for r in self.get("EV"))
+            and not self.has("ARM")
+            and self._said_armed(0.0, end) is None
+        )
 
     @property
     def never_armed(self) -> bool:
@@ -830,7 +841,7 @@ class FlightLog:
         end = float(self.meta.duration_s) if self.meta.duration_s is not None else None
         complete = self.meta.arming_recorded  # every arm and disarm is recorded
         if not edges:
-            if not complete and self.params.get("LOG_DISARMED") == 0 and end is not None:
+            if not self.arming_complete and self.params.get("LOG_DISARMED") == 0 and end is not None:
                 since = self._said_armed(0.0, end) or 0.0
                 return [(since, self._disarm_lost(since) or end)]
             return []  # with complete records: never armed

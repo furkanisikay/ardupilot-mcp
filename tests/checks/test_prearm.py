@@ -285,3 +285,19 @@ def test_a_refused_mode_with_its_error_record_is_left_to_the_events_check():
     err = [{"TimeUS": 30_000_000, "Subsys": 10, "ECode": 5}]
     assert _in_flight_titles(line, ERR=err) == []
     assert _in_flight_titles(line) == ["In-flight warning: Mode change to LOITER failed: requires position"]
+
+
+def test_a_takeoff_the_esc_rpm_check_blocked():
+    # Forum log 113256_0 stayed on the ground; 127472_0 took off once its ESCs reported.
+    for top, severity in ((0.3, Severity.WARN), (20.0, Severity.INFO)):
+        log = make_flight_log(
+            {
+                "MSG": [{"TimeUS": 5_000_000, "Message": "Takeoff blocked: waiting for ESC RPM"}],
+                "EV": [{"TimeUS": 0, "Id": 10}],
+                "ATT": build_series(0.0, 5.0, Roll=[0.0] * 100),
+                "BARO": build_series(0.0, 5.0, Alt=[0.0, 0.1] * 25 + [top] * 50),
+            },
+            vehicle_kind="copter",
+        )
+        (f,) = StartupMessagesCheck().run(log)
+        assert f.severity == severity and ("TKOFF_RPM_MIN" in f.explanation) is (severity == Severity.WARN)

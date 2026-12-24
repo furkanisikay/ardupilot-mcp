@@ -20,7 +20,7 @@ Returns severity-ranked findings (each with concrete evidence AND official ArduP
 
 ### `incident_timeline(path)`
 
-What went wrong first, and what followed: the onset (first anomaly while armed), the impact (crash check, crash disarm, or the log ending while armed), and every firmware verdict, error, failsafe mode change and finding in time order, each tagged before_onset / onset / after_onset / impact / after_impact. Use it to answer "what failed first, and is the rest just the crash?". Time order only — never causation.
+What went wrong first, and what followed: the onset (where the best-ranked finding that is an event began), the impact (crash check, crash disarm, or the log ending while armed), and every firmware verdict, error, failsafe mode change and finding in time order, each tagged before_onset / onset / after_onset / impact / after_impact. Use it to answer "what failed first, and is the rest just the crash?". Time order only — never causation.
 
 | Argument | Type | Default |
 |---|---|---|

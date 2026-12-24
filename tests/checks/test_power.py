@@ -492,6 +492,19 @@ def test_monitor_reading_no_current_in_flight():
     assert findings[0].evidence.samples == {"max_curr": 0.05}
 
 
+def test_no_current_on_the_ground_says_nothing_of_the_sensor():
+    # Forum log 18121_0 idled for 20 s and never left the ground.
+    for top, found in ((0.3, 0), (5.0, 1)):
+        log = _flown([16.0] * 300, [0.05] * 300)
+        baro = build_series(0.0, 10.0, Alt=[0.0] * 50 + [top] * 250)
+        log = make_flight_log(
+            {"BAT": log.get("BAT"), "EV": log.get("EV"), "BARO": baro},
+            params=log.params,
+            vehicle_kind="copter",
+        )
+        assert len(PowerCheck().run(log)) == found
+
+
 def test_monitor_reading_no_voltage_in_flight():
     # The 142576 forum log: BATT_MONITOR=4 reading 0.11 V while the copter flew.
     findings = PowerCheck().run(_flown([0.11] * 300, [0.02] * 300))
@@ -1018,7 +1031,12 @@ def _full_throttle_on_the_ground(low_v=8.8, wobble=0.1, height=0.0):
                 0.0, 10.0, Volt=[low_v if f else 12.7 for f in full], Curr=[30.0 if f else 1.0 for f in full]
             ),
             "RCOU": build_series(
-                0.0, 10.0, **{f"C{n}": [1900.0 if f else 1100.0 for f in full] for n in range(1, 5)}
+                0.0,
+                10.0,
+                **{
+                    f"C{n}": [(1900.0 if n > 1 else 1200.0) if f else 1100.0 for f in full]
+                    for n in range(1, 5)
+                },
             ),
             "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 500_000, "Id": 28}],
         },
@@ -1033,6 +1051,8 @@ def test_a_copter_that_stays_on_the_ground_at_full_throttle():
         fs = diagnose(_full_throttle_on_the_ground(**kw)).findings
         lost = any(f.check_id == "attitude" and f.severity is Severity.CRITICAL for f in fs)
         assert lost is bool({"height", "wobble"} & set(kw))  # standing on the ground is no attitude failure
+        # Outputs that wind apart against the ground say nothing of the balance.
+        assert any("imbalance" in f.title for f in fs) is bool({"height", "wobble"} & set(kw))
         return [(f.check_id, f.title) for f in fs if f.title.startswith("No lift-off")]
 
     assert found() == [("power", "No lift-off at full throttle: the battery gives way")]

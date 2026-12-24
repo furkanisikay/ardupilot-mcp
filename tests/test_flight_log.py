@@ -200,6 +200,19 @@ def test_logging_from_boot_without_arm_records_means_never_armed(log_disarmed, f
     assert (mask is not None and not mask.any()) if never_armed else (mask is None or bool(mask.all()))
 
 
+@pytest.mark.parametrize(("said", "never_armed"), [((), True), (("Throttle armed",), False)])
+def test_a_log_of_a_refused_arming_alone_never_armed(said, never_armed):
+    # Forum log 110673_0: LOG_DISARMED 0, "Arm: Compasses inconsistent" and no arm record.
+    att = build_series(0.0, 10.0, Roll=[0.0] * 300)
+    lines = ["Arm: Compasses inconsistent", *said]
+    msg = [{"TimeUS": (5 + i) * 1_000_000, "Message": m} for i, m in enumerate(lines)]
+    log = make_flight_log(
+        {"ATT": att, "MSG": msg}, params={"LOG_DISARMED": 0}, firmware_version="ArduCopter V4.4.2"
+    )
+    assert log.never_armed is never_armed
+    assert bool(log.armed_intervals()) is not never_armed
+
+
 @pytest.mark.parametrize(
     ("params", "sink", "flying_until"),
     [

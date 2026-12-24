@@ -38,7 +38,7 @@ An excerpt of `python examples/analyze.py demo.bin`. A client tells you the same
 
 <!-- gen:example -->
 ```text
-First anomaly while armed: Elevated VibeZ vibration @ 9s.
+Leading event while armed: Elevated VibeZ vibration @ 9s.
 4 critical, 4 warning, 3 info finding(s).
 [CRITICAL] vibration @ 9s: Elevated VibeZ vibration
            VibeZ vibration stayed above 60 m/s^2 for up to 5.0 s (peak 70 m/s^2; 17% of the flight above 60).

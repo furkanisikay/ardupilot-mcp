@@ -51,7 +51,7 @@ def test_onset_precedes_impact_and_consequences_are_flagged():
     assert vib and not any(f.after_impact for f in vib)
     # Consequences are listed after everything else.
     assert rep.findings[-1].after_impact
-    assert "First anomaly while armed" in rep.summary_text
+    assert "Leading event while armed" in rep.summary_text
 
 
 def test_timeline_phases_are_ordered():

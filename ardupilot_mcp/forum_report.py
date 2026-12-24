@@ -222,7 +222,7 @@ def build_forum_report(
     out.append("#### What went wrong first")
     if timeline is not None and (timeline.onset_s is not None or timeline.impact_s is not None):
         if timeline.onset_s is not None:
-            out.append(f"- **First anomaly** at t={timeline.onset_s:.1f}s: {timeline.onset_basis}")
+            out.append(f"- **Leading event** at t={timeline.onset_s:.1f}s: {timeline.onset_basis}")
         if timeline.impact_s is not None:
             out.append(f"- **Impact** at t={timeline.impact_s:.1f}s: {timeline.impact_basis}")
         out.append("- _Order in time is not proof of cause._")

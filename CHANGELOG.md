@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `health`: a crash dump on the board ("Logging @SYS/crash_dump.bin", "PreArm: CrashDump data detected"): the firmware failed in an earlier boot.
+- `prearm`: a takeoff that the ESC RPM check blocked ("Takeoff blocked: ...") and that never happened.
 - `thrust_loss`: a motor that weakens without reaching its maximum: the copter falls toward it while the opposite motor idles (forum log 87022).
 - `motors` and `power`: **No lift-off at full throttle**: a copter that stands on the ground with the throttle fully up, and whether its pack gave way or
   held meanwhile (forum logs 25282, 123689, 133986, 134598). A lean asked for during that time is no attitude failure.
@@ -792,6 +794,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- A log of a refused arming alone counts as never armed, and one cut off after the landing shows no impact. A hit well above the arming point no longer reads as "hit the ground", and a craft that stayed on the ground is no longer said to have flown without battery current.
 - **OneShot125 outputs** (logged at an eighth of the usual width up to Copter 4.0) are read on the usual range, so the checks of motor outputs work on
   those logs too (forum log 47139 hovers at 56% of its thrust, not at 28%).
 - `thrust_loss`: a hovering QuadPlane whose airspeed sensor reads far too high is still a hovering one (forum log 63807: motor 4), and a
@@ -1363,6 +1366,7 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- The incident's onset is now the start of the best-ranked finding that is an event, and no longer the earliest anomaly of the flight: it names the labelled cause on 257 of 539 forum logs instead of 161. Earlier anomalies stay in the timeline as `before_onset`, with a caveat.
 - `compass`: interference measured against the throttle is judged at full throttle, as CompassMot does (forum log 81923).
 - `motors`: a yaw spin against the controller counts with the throttle at zero too, while the yaw correction keeps the motors up (forum log 96442).
 - A thrust loss that comes as the pack's voltage gives way names the battery, which is critical then (forum logs 87079, 88767).

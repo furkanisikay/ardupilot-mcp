@@ -78,7 +78,8 @@ _SAME_EVENTS = 3
 _INSTRUCTIONS = """\
 Diagnoses ArduPilot flight logs (.bin DataFlash logs and .tlog telemetry logs) from local files.
 Start with analyze_log: its findings come from deterministic checks and carry official ArduPilot
-doc links, so ground every claim in them. Its flights say how each one ended. For a crash,
+doc links, so ground every claim in them. Its flights say how each one ended. If the user has not said
+what they saw or want to know, ask: a log without a fault does not tell why it was sent. For a crash,
 incident_timeline puts every event in order around the impact. vehicle_profile gives the airframe's
 power margin. query_timeseries, list_events and get_params drill into a finding; recommend_tuning is
 advice only and is never applied. The findings do not name every cause. When none explains what the
@@ -235,7 +236,7 @@ def analyze_log(path: str) -> DiagnosisReport:
 
 @mcp.tool(annotations=_READONLY)
 def incident_timeline(path: str) -> IncidentTimeline:
-    """What went wrong first, and what followed: the onset (first anomaly while armed), the impact (crash
+    """What went wrong first, and what followed: the onset (where the best-ranked finding that is an event began), the impact (crash
     check, crash disarm, or the log ending while armed), and every firmware verdict, error, failsafe mode
     change and finding in time order, each tagged before_onset / onset / after_onset / impact / after_impact.
     Use it to answer "what failed first, and is the rest just the crash?". Time order only — never causation.

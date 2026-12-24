@@ -25,6 +25,7 @@ import numpy as np
 from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
+from .attitude import height_over_takeoff, no_lift_spans
 from .base import Check, register_check
 from .util import intervals_above, make_finding, safe_max, safe_min, throttle_shares
 
@@ -158,6 +159,7 @@ CURRENT_RISE_A = 0.5
 IDLE_CURRENT_A, IDLE_CURRENT_S = 5.0, 5.0
 # ...judged over at least this much flight, so a hop off the ground is not enough.
 DEAD_MONITOR_MIN_FLIGHT_S = 10.0
+DEAD_MONITOR_HEIGHT_M = 0.5
 VCC_UNSTABLE_TITLE = "Flight-controller board voltage (Vcc) unstable"
 NO_VOLTAGE_TITLE = "Battery monitor reads no pack voltage in flight"
 
@@ -271,6 +273,10 @@ class PowerCheck(Check):
             return []
         dt = float(np.median(np.diff(t)))
         if not np.isfinite(dt) or dt <= 0 or flying.sum() * dt < DEAD_MONITOR_MIN_FLIGHT_S:
+            return []
+        # On the ground idling motors draw next to nothing, and ones that do not start at full throttle draw nothing.
+        height = height_over_takeoff(log, t)
+        if (height is not None and float(height.max()) < DEAD_MONITOR_HEIGHT_M) or no_lift_spans(log):
             return []
         v, c = volts[flying], curr[flying]
         label = f"{prefix}MONITOR={int(kind)}"

@@ -168,7 +168,11 @@ class IncidentTimeline(BaseModel):
     """What went wrong first, and what followed. Order in time only — never causation."""
 
     path: str
-    onset_s: float | None = Field(default=None, description="Time of the first anomaly while armed.")
+    onset_s: float | None = Field(
+        default=None,
+        description="When the best-ranked finding that is an event began, while armed and before the impact; without one the "
+        "earliest error or failsafe. Earlier anomalies are tagged before_onset.",
+    )
     onset_basis: str | None = Field(default=None, description="The event that marks the onset.")
     impact_s: float | None = Field(
         default=None, description="Time of the crash/impact, when the log shows one."

@@ -11,10 +11,11 @@ first and what came after.
 * **Impact**: the earliest of an ERR CRASH_CHECK onset (Subsys 12), the firmware's
   "Crash: Disarming" message, or the log ending while still armed; on a plane also a hard
   touchdown after the flare, an abrupt stop from flying speed, or a log that ends mid-dive.
-* **Onset**: the earliest anomaly while armed and before the impact: a firmware
-  verdict message, a failsafe-driven mode change (MODE.Rsn), an ERR onset, or the
-  start of a WARN/CRITICAL finding. With an impact, only the armed period that ends
-  in it counts: an anomaly from an earlier flight (before a disarm) is listed, not the onset.
+* **Onset**: while armed and before the impact, the start of the first WARN/CRITICAL finding in
+  the order given (the report's ranking) that is an event; without one the earliest firmware
+  verdict message, failsafe-driven mode change (MODE.Rsn) or ERR onset. With an impact, only the
+  armed period that ends in it counts: an anomaly from an earlier flight (before a disarm) is
+  listed, not the onset.
 * Findings that start at or after the impact are flagged ``after_impact``.
 
 Sources: ArduCopter/crash_check.cpp, libraries/AP_Vehicle/ModeReason.h,
@@ -103,6 +104,8 @@ CRASH_CHECK_LAG_S = 8.0
 # Design choice: a descent of STOP_SINK_MS that is under half of it this soon after stopped at the ground (forum log 145916_0: from
 # 6.4 m/s to a bounce within 1.2 s).
 DESCENT_STOP_S = 1.5
+# Design choice: a crash sets the landed flag too, at the very end of a recording (11283_0, 146624_0: 0.1 s before it).
+LANDED_CUT_S = 0.5
 # An onset this long before the impact was flown on from: the anomaly nearest to the impact is named beside it.
 FLOWN_ON_S = 30.0
 # Falling at the end of the log, whatever the ground speed: no ArduPilot mode sinks a copter this fast by default.
@@ -210,6 +213,10 @@ def log_ended_armed(log: FlightLog, armed: list[tuple[float, float]] | None = No
     if log.meta.duration_s is not None and armed[-1][1] < log.meta.duration_s:
         return False  # the disarm left its trace (or its record) before the end
     start = armed[-1][0]
+    # Copter's land detector had it on the ground: the pilot cut the power there (28273_0).
+    land = [r for r in log.get("EV") if r.get("Id") in (17, 18, 28) and _num(r.get("timestamp")) is not None]
+    if land and land[-1]["Id"] == 18 and float(land[-1]["timestamp"]) <= armed[-1][1] - LANDED_CUT_S:
+        return False
     disarms = [_num(r.get("timestamp")) for r in log.get("EV") if r.get("Id") == 11]
     disarms += [_num(r.get("timestamp")) for r in log.get("ARM") if r.get("ArmState") == 0]
     # 4.x writes each arm twice (EV ARMED and ARM), so count the larger of the two.
@@ -310,6 +317,7 @@ def stopped_under_control(log: FlightLog, shaking: bool = False) -> bool:
 
 
 def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
+    """The events of ``log`` in time; ``findings`` in the report's order, whose first event is the onset."""
     armed = log.armed_intervals()
     never_armed = log.never_armed
     events: list[TimelineEvent] = []
@@ -469,7 +477,10 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     if crash_flight is not None:
         earlier = sorted(a for a in pre if a[0] < crash_flight)
         pre = [a for a in pre if a[0] >= crash_flight]
-    onset = min(pre) if pre else None
+    # The earliest anomaly is rarely the one that matters: on 539 labelled forum logs it named the cause on 161, the first
+    # event in the report's order on 257.
+    began = [(f.evidence.time_start_s, f.check_id, f.title) for f in findings if f.severity != Severity.INFO]
+    onset = next((a for a in began if a in pre), min(pre, default=None))
     onset_s = onset[0] if onset else None
 
     impact_label = impact[1] if impact else None
@@ -512,6 +523,12 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         caveats.append(
             f"{len(earlier)} anomaly event(s) from an earlier flight, before a disarm, are listed but not "
             f"taken as the onset of this crash; the first was {earlier[0][2]} @ {earlier[0][0]:.0f}s."
+        )
+    sooner = sorted(a for a in pre if onset is not None and a[0] < onset[0])
+    if sooner:
+        caveats.append(
+            f"{len(sooner)} anomaly event(s) of this flight began before the onset and rank behind it, the first "
+            f"{sooner[0][2]} @ {sooner[0][0]:.0f}s."
         )
     if onset is not None and impact_s is not None and impact_s - onset[0] >= FLOWN_ON_S:
         last = max(pre)

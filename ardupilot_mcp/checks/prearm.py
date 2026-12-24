@@ -23,6 +23,7 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
+from .attitude import height_over_takeoff
 from .base import Check, register_check
 from .events import refused_mode_at
 from .firmware import verdict_for
@@ -44,6 +45,7 @@ NOTABLE_TOKENS: tuple[str, ...] = (
     " reset",
     "glitch",
     "denied",
+    "takeoff blocked",
 )
 
 # What the firmware says at MAV_SEVERITY_WARNING or above when it gives up, ends or takes over something in the air (Copter-4.6.3
@@ -85,6 +87,7 @@ WARN_TOKENS: tuple[str, ...] = (
     "bad ",
     "denied",
     "not calibrated",
+    "takeoff blocked",
 )
 
 # Substrings (case-insensitive) that mark a line as ROUTINE boot chatter to be
@@ -117,6 +120,8 @@ _PUT_AWAY = re.compile(
 # Maximum number of findings emitted, and again for the IN_FLIGHT_TOKENS lines that come after them; if more distinct
 # notable lines exist we note the overflow on the last finding.
 MAX_FINDINGS = 6
+
+TOOK_OFF_M = 1.5  # design choice, as flights.FLEW_M
 
 # Matches an 8-hex-digit token (board id / silicon serial words).
 _HEX8 = re.compile(r"\b[0-9a-fA-F]{8}\b")
@@ -204,6 +209,8 @@ class StartupMessagesCheck(Check):
         for idx, (text, ts, sev, in_flight) in enumerate(capped):
             label = self._label(text)
             cleared = _cleared_by(text, ts, arms, log)
+            if _blocks_takeoff(text) and _took_off_after(log, ts):
+                sev = Severity.INFO
             put_away = (
                 cleared is None
                 and ts is not None
@@ -215,7 +222,11 @@ class StartupMessagesCheck(Check):
                 sev = Severity.INFO
             kind = "warning" if sev is Severity.WARN else "note"
             explanation = f'The firmware logged: "{text}". ' + (
-                "This is a pre-arm / configuration / health message the autopilot "
+                "Copter holds the motors at idle until every ESC reports an RPM between TKOFF_RPM_MIN and TKOFF_RPM_MAX, and it never "
+                "left the ground after this. Compare ESC.RPM of each motor with those limits; no ESC record at all means no "
+                "telemetry. TKOFF_RPM_MIN 0 switches the check off."
+                if sev is Severity.WARN and _blocks_takeoff(text)
+                else "This is a pre-arm / configuration / health message the autopilot "
                 "emitted itself; review it before flying."
                 if sev is Severity.WARN
                 else f"The vehicle armed {f'at {cleared:.1f} s' if ts is not None and cleared > ts else 'after it'}"
@@ -304,6 +315,17 @@ class StartupMessagesCheck(Check):
         clean = text.strip().replace("\r", " ").replace("\n", " ")
         clean = " ".join(clean.split())
         return clean if len(clean) <= 80 else clean[:77] + "..."
+
+
+def _blocks_takeoff(text: str) -> bool:
+    return text.strip().lower().startswith("takeoff blocked")
+
+
+def _took_off_after(log: FlightLog, ts: float | None) -> bool:
+    """Whether the vehicle rose TOOK_OFF_M after ``ts``; True without a barometer to tell."""
+    t = log.times("ATT")
+    height = height_over_takeoff(log, t) if t.size else None
+    return height is None or bool((height[t > (ts or 0.0)] >= TOOK_OFF_M).any())
 
 
 def _arm_times(log: FlightLog) -> list[float]:

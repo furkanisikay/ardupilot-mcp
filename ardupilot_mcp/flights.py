@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .checks.attitude import TAILSITTER_FRAME_CLASS
+from .checks.attitude import TAILSITTER_FRAME_CLASS, no_lift_spans
 from .flight_log import FlightLog
 from .model import Flight
 from .timeline import (
@@ -23,6 +23,7 @@ from .timeline import (
 # Design choices (docs/SOURCES.md): the craft flew when it rose FLEW_M or, for one that takes off rolling, moved at FLEW_MS;
 # a disarm came in the air when it then fell another DROP_M within DROP_S or was sinking at STOP_SINK_MS.
 FLEW_M, FLEW_MS = 1.5, 5.0
+HIT_ABOVE_M = 5.0  # design choice: both the barometer and the GPS put the hit this high
 DROP_M, DROP_S = 2.0, 5.0
 # A barometer that read this much more than twice the GPS climb jumped (forum log 126100_0: 5150 m on a flight of 51 m).
 BARO_BEYOND_GPS_M = 100.0
@@ -61,6 +62,20 @@ def _where(off: float | None) -> str:
     )
 
 
+def _hit(
+    at: float | None, tb: np.ndarray, alt: np.ndarray, tg: np.ndarray, gps_alt: np.ndarray, armed: float
+) -> str:
+    """How a hit reads. The barometer lags in a fall, so only what the GPS confirms is said to be above the takeoff."""
+    if at is None or not tb.size or not tg.size:
+        return f"hit the ground at {at or 0.0:.1f} s"
+    above = min(
+        float(np.interp(at - 0.3, t, h) - np.interp(armed + 1.0, t, h)) for t, h in ((tb, alt), (tg, gps_alt))
+    )
+    if above < HIT_ABOVE_M:
+        return f"hit the ground at {at:.1f} s"
+    return f"hit an obstacle or higher ground at {at:.1f} s, about {above:.0f} m above where it armed"
+
+
 def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) -> list[Flight]:
     """One record per armed stretch, in order."""
     baro = log.instances("BARO")
@@ -75,6 +90,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
     end_of_log = log.meta.duration_s
     again = flew_again(log, impact_s) if impact_s is not None else None
     hits = crashes(log)
+    stood = no_lift_spans(log)  # the propellers' wash alone moves the barometer by metres
     ts, (gps_alt, alt_fix) = log.series_many("GPS", ["Alt", "Status"], gps[0] if gps else None)
     ts, gps_alt = ts[alt_fix >= FIX_3D], gps_alt[alt_fix >= FIX_3D]
     out = []
@@ -92,7 +108,12 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             top = rise
         moved = speed[(tg >= start) & (tg <= end)]
         fast = bool(np.nanmax(moved, initial=0.0) >= FLEW_MS)
-        flew = None if top is None and not fast else bool((top or 0.0) >= FLEW_M or fast)
+        flew = (
+            None
+            if top is None and not fast
+            else bool((top or 0.0) >= FLEW_M or fast)
+            and not (any(start <= iv.start_s <= end for iv in stood))
+        )
         seconds = np.arange(start, end, 1.0)
         mask = log.flying_mask(seconds)
         air = seconds[mask] if mask is not None and flew is not False else np.empty(0)
@@ -128,11 +149,11 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
                 _where(off) if (off or 0.0) >= FLEW_M else ""
             )
         elif hit and impact_basis != END_ARMED_LABEL:
-            ended = f"hit the ground at {impact_s:.1f} s"
+            ended = _hit(impact_s, up, height, ts, gps_alt, start)
             if again is not None and again < end:
                 ended += f" and took off again at about {again:.0f} s"
         elif own is not None and not hit:
-            ended = f"hit the ground at {own:.1f} s"
+            ended = _hit(own, up, height, ts, gps_alt, start)
         elif flew is False and lay_first >= FELL_OVER_DEG:
             ended, bad = f"armed while it lay over (lean {lay_first:.0f} deg)", False
         elif (

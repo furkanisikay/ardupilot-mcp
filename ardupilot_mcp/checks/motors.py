@@ -206,7 +206,8 @@ class MotorsCheck(Check):
         # A configured motor that never left minimum is not spinning; ignore it too.
         active = {ch: tv for ch, tv in active.items() if float(np.mean(tv[1])) > ACTIVE_MIN_PWM}
         findings: list[Finding] = []
-        if active:
+        # Against the ground no output tilts the craft, so the controller winds them apart: that says nothing of its balance.
+        if active and not no_lift_spans(log):
             means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
             imbalance = self._imbalance_findings(means)
             findings.extend(imbalance)

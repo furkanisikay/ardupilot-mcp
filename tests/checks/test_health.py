@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.health import FROZEN_TITLE, HealthCheck, health_owns
+from ardupilot_mcp.checks.health import CRASH_DUMP_TITLE, FROZEN_TITLE, HealthCheck, health_owns
 from ardupilot_mcp.checks.prearm import StartupMessagesCheck
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, make_flight_log
@@ -193,3 +193,11 @@ def test_outputs_frozen_in_the_middle_of_a_calm_hover_are_reported():
         vehicle_kind="copter",
     )
     assert any(f.title == FROZEN_TITLE and f.severity == Severity.CRITICAL for f in HealthCheck().run(log))
+
+
+def test_a_crash_dump_tells_of_an_earlier_failure():
+    # Forum log 88993_0. 4.6 refuses to arm over it: "PreArm: CrashDump data detected" (144108_0).
+    for text in ("Logging @SYS/crash_dump.bin", "Saved crash_dump.bin", "PreArm: CrashDump data detected"):
+        log = make_flight_log({"MSG": _msg((11.3, text))})
+        assert _titles(HealthCheck().run(log)) == [(CRASH_DUMP_TITLE, Severity.WARN)]
+        assert StartupMessagesCheck().run(log) == []

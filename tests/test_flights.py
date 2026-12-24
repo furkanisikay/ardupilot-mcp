@@ -257,3 +257,28 @@ def test_the_second_receiver_is_the_gps_when_the_first_logged_nothing():
     )
     assert log.series("GPS", "Spd")[1].tolist() == [3.0] * 10
     assert "Only the second GPS logged data" in [f.title for f in diagnose(log).findings]
+
+
+def test_a_hit_high_above_the_takeoff_is_not_the_ground_there():
+    # Forum log 104106_0: into a roof 12 m up. The barometer alone lags in a fall, so the GPS has to agree.
+    def ended(gps_alt):
+        gps = build_series(0.0, 5.0, Spd=[1.0] * 100, VZ=[0.0] * 100, Status=[3] * 100, Alt=gps_alt)
+        (hit,) = flights(_log(UP + [20.0] * 10, [0.0] * 100, [1.0] * 100, GPS=gps), 12.0, HIT_LABEL)
+        return hit.ended
+
+    assert ended([100.0] * 10 + [118.0] * 90) == (
+        "hit an obstacle or higher ground at 12.0 s, about 18 m above where it armed"
+    )
+    assert ended([100.0] * 100) == "hit the ground at 12.0 s"
+
+
+def test_a_recording_cut_after_the_landing_shows_no_impact():
+    # Forum log 28273_0: the land detector had it on the ground 0.7 s before the pilot pulled the battery.
+    def timeline(landed_s):
+        log = _log([0.0, 0.1] * 10 + [20.0] * 60 + [0.0] * 20, [0.0] * 100, [1.0] * 100, disarm_s=None)
+        ev = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in ((0.0, 10), (1.0, 28), (landed_s, 18))]
+        msgs = {m: log.get(m) for m in ("BARO", "GPS")}
+        return build_timeline(make_flight_log({**msgs, "EV": ev}, vehicle_kind="copter"), [])
+
+    assert not timeline(18.0).log_ended_armed and timeline(18.0).impact_s is None
+    assert timeline(19.7).log_ended_armed  # a crash sets the flag too, at the very end (11283_0)
