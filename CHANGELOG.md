@@ -998,6 +998,8 @@ All notable changes to this project are documented here. The format is based on
   16834, 79582, 91009 and 50142).
 - `motors`: **one spin direction that works harder** is told apart from a balance problem on six and eight motors too, and where two motors run as
   hard as each other no single one is blamed (forum logs 99459, 53951 and 60077).
+- `power`: **a battery current limiter that holds the throttle down** (MOT_BAT_CURR_MAX, or a pack under MOT_BAT_VOLT_MIN) is reported, critical when
+  the craft sinks meanwhile (forum logs 31874 and 81810).
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).

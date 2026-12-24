@@ -28,7 +28,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .attitude import height_over_takeoff, no_lift_spans
 from .base import Check, register_check
-from .util import intervals_above, make_finding, safe_max, throttle_shares
+from .util import intervals_above, make_finding, runs_above, safe_max, throttle_shares
 
 # Per-cell voltage thresholds used to derive failsafe levels when the vehicle's
 # BATT_*_VOLT parameters aren't set (LiPo: ~3.5 V/cell low, ~3.3 V/cell critical).
@@ -106,6 +106,11 @@ MOT_OPTIONS_RAW_VOLTAGE = 1  # MOT_OPTIONS bit 0, BATT_RAW_VOLTAGE (AP_MotorsMul
 FEED_CUT_TITLE = "Sudden voltage drop: the battery feed was cut"
 # POWR.Flags (AP_HAL::AnalogIn::PowerStatusFlag).
 PERIPH_OVERCURRENT, HIPOWER_OVERCURRENT, POWER_CHANGED = 8, 16, 32
+# AP_MotorsMulticopter::get_current_limit_max_throttle: with MOT_BAT_CURR_MAX set, no more throttle than hover + (1 - hover) * MOTB.ThLimit
+# reaches the motors. Design choice: reported when the throttle asked for was CAPPED_BY above that for CAPPED_S of the flight, and
+# critical when the craft sank through CAPPED_RUN_S of it without a break. Two of the forum logs pass (6.3 and 7.6 s), the next has 0.7 s.
+CAPPED_BY, CAPPED_S, CAPPED_RUN_S = 0.02, 2.0, 3.0
+CAPPED_TITLE = "Battery current limiter held the throttle down in flight"
 OVERLOAD_TITLE = "Supply of the peripheral ports overloaded in flight"
 
 # Current (A) at or above which the pack counts as loaded.
@@ -327,6 +332,7 @@ class PowerCheck(Check):
             notes[0].explanation += f" The same goes for battery {others}."
         findings.extend(self._vcc_findings(log))
         findings.extend(_servo_rail_findings(log))
+        findings.extend(_capped_findings(log))
         # Behind an opened feed the board itself runs down, and its flags with it (97012_0).
         if not any(f.title.startswith(FEED_CUT_TITLE) for f in findings):
             findings.extend(_overload_findings(log))
@@ -1279,6 +1285,70 @@ def _servo_rail_findings(log: FlightLog) -> list[Finding]:
                 "low_vservo": round(least, 2),
                 "dips": dips,
             },
+        )
+    ]
+
+
+def _capped_findings(log: FlightLog) -> list[Finding]:
+    """The battery current limiter (MOT_BAT_CURR_MAX, MOT_BAT_VOLT_MIN) kept back throttle that was asked for."""
+    prefix = "Q_M_" if log.meta.vehicle_kind == "plane" else "MOT_"
+    most, least = (log.params.get(prefix + name, 0.0) for name in ("BAT_CURR_MAX", "BAT_VOLT_MIN"))
+    src = next((name for name in _BATTERY_SOURCES if log.has(name)), None)
+    ctun = "QTUN" if log.meta.vehicle_kind == "plane" else "CTUN"
+    if most <= 0 or not src or not log.has_all("MOTB", ctun) or "ThLimit" not in log.fields("MOTB"):
+        return []
+    if not {"ThO", "ThH", "CRt"} <= set(log.fields(ctun)) or not {"Volt", "Curr"} <= set(log.fields(src)):
+        return []
+    t, limit = log.series("MOTB", "ThLimit")
+    tc, (asked, hover, climb) = log.series_many(ctun, ["ThO", "ThH", "CRt"])
+    idx = int(log.params.get(prefix + "BAT_IDX", 0))
+    tb, (volts, amps) = log.series_many(src, ["Volt", "Curr"], idx if idx in log.instances(src) else None)
+    flying = log.flying_mask(t)
+    if flying is None or min(t.size, tc.size, tb.size) < 2:
+        return []
+    hover = np.interp(t, tc, hover)
+    cap = hover + (1 - hover) * limit
+    held = flying & (np.interp(t, tc, asked) > cap + CAPPED_BY)
+    runs = runs_above(t, held.astype(float), 0.5)
+    total = sum(s for _, s in runs)
+    if total < CAPPED_S:
+        return []
+    start, longest = max(runs, key=lambda r: r[1])
+    sank = float(np.median(np.interp(t[(t >= start) & (t < start + longest)], tc, climb)))
+    falls = np.flatnonzero(flying[1:] & (np.diff(limit) < 0) & (t[1:] <= runs[-1][0] + runs[-1][1])) + 1
+    volts, amps = np.interp(t, tb, volts), np.interp(t, tb, amps)
+    by_volts = np.count_nonzero(volts[falls] < least) > np.count_nonzero(amps[falls] > most)
+    fell = longest >= CAPPED_RUN_S and sank < 0
+    names = f"{prefix}BAT_VOLT_MIN", f"{prefix}BAT_CURR_MAX"
+    return [
+        make_finding(
+            "power",
+            Severity.CRITICAL if fell else Severity.WARN,
+            CAPPED_TITLE,
+            f"For {total:.0f} s of the flight, first at t={runs[0][0]:.1f}s, more throttle was asked for than the firmware let through to "
+            f"the motors ({ctun}.ThO against MOTB.ThLimit), at the lowest {100 * float(cap[held].min()):.0f}%. "
+            + (
+                f"The pack was under {names[0]} ({least:.1f} V; it read {float(volts[flying].min()):.1f} V at the lowest)"
+                if by_volts
+                else f"The current was above {names[1]} ({most:.0f} A; it read {float(amps[flying].max()):.0f} A at the most)"
+            )
+            + f", and with {names[1]} set the firmware then takes throttle away until {'the voltage' if by_volts else 'the current'} is back, "
+            "down to a fifth of the way from hover to full."
+            + (
+                f" From t={start:.1f}s the craft sank for {longest:.0f} s, {-sank:.1f} m/s at the median, with no way to stop it."
+                if fell
+                else ""
+            ),
+            recommendation=(
+                f"Land before the pack is that empty: set the battery failsafe above {names[0]}, and {names[0]} to 3.3 V x cells or lower. "
+                if by_volts
+                else f"Set {names[1]} to what the battery and the ESCs can really give. "
+            )
+            + f"{names[1]} = 0 turns this limiter off.",
+            time_start_s=runs[0][0],
+            time_end_s=runs[-1][0] + runs[-1][1],
+            message_types=["MOTB", ctun, src],
+            samples={"held_back_s": round(total, 1), "lowest_cap": round(float(cap[held].min()), 2)},
         )
     ]
 

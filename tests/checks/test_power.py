@@ -826,6 +826,34 @@ def test_voltage_and_current_that_fall_together_are_a_cut_feed():
     assert [f.title for f in PowerCheck().run(log) if "feed was cut" in f.title] == [title + " (battery 2)"]
 
 
+def test_a_current_limiter_that_holds_the_throttle_down_is_reported():
+    def found(asked, limit, climb=-1.6, volt=13.2, amps=5.0, most=70.0):
+        n = len(asked)
+        log = make_flight_log(
+            {
+                "CTUN": build_series(0.0, 10.0, ThO=asked, ThH=[0.38] * n, CRt=[climb] * n),
+                "MOTB": build_series(0.0, 10.0, ThLimit=limit),
+                "BAT": build_series(0.0, 10.0, Volt=[volt] * n, Curr=[amps] * n),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            params={"MOT_BAT_CURR_MAX": most, "MOT_BAT_VOLT_MIN": 13.5, "MOT_BAT_VOLT_MAX": 16.8},
+            vehicle_kind="copter",
+        )
+        return [f for f in PowerCheck().run(log) if "limiter" in f.title]
+
+    falling = [1.0 - 0.8 * min(i, 100) / 100 for i in range(160)]  # to the fifth it stops at
+    pushed = [0.42] * 100 + [0.9] * 60
+    (f,) = found(pushed, falling)  # forum log 31874_0
+    assert f.severity == Severity.CRITICAL and f.evidence.time_start_s == 10.0
+    assert "at the lowest 50%" in f.explanation and "under MOT_BAT_VOLT_MIN (13.5 V" in f.explanation
+    (f,) = found(pushed, falling, climb=0.3, volt=15.0, amps=90.0)
+    assert f.severity == Severity.WARN and "above MOT_BAT_CURR_MAX (70 A" in f.explanation
+    assert not found([0.42] * 160, falling)  # nobody asked for more
+    assert not found(pushed, [1.0] * 160)
+    assert not found(pushed, falling, most=0.0)  # the limiter is off
+    assert not found([0.42] * 153 + [0.9] * 7, falling)  # 0.7 s (17775_1)
+
+
 def test_an_overcurrent_of_the_peripheral_ports_is_reported_when_it_rises_in_flight():
     # AP_HAL::AnalogIn::PowerStatusFlag: 1 brick valid, 8 peripheral ports, 16 high-power ports, 32 changed while armed.
     def found(flags, armed_s=0):
