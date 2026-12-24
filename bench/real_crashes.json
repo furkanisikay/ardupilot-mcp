@@ -16909,7 +16909,7 @@
    "id": "48434_0",
    "topic_url": "https://discuss.ardupilot.org/t/48434",
    "title": "Wobbling with custom frame, beaglebone blue",
-   "source_url": "http://vontaene.de/bruchpilot/19-10-22_17-10-54.bin",
+   "source_url": "https://vontaene.de/bruchpilot/19-10-22_17-10-54.bin",
    "sha256": "e2131ab96b417b55450ae1f25ca35b47dd1662da9149043f906bcc69b7eba113",
    "bytes": 266176,
    "vehicle": "copter",
