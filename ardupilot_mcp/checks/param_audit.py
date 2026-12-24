@@ -22,7 +22,7 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
-from .attitude import COPTER_AUTOTUNE
+from .attitude import COPTER_AUTOTUNE, vtol_motors_on
 from .base import Check, register_check
 from .limits import (
     attitude_lost_at_zero_throttle,
@@ -39,7 +39,7 @@ from .motors import OVERPOWERED_HOVER, THST_HOVER_MIN, measured_hover
 from .plane_settings import plane_settings
 from .position_setup import position_setup
 from .setup_steps import setup_steps
-from .util import intervals_above, make_finding, wrap_180
+from .util import Interval, intervals_above, make_finding, wrap_180
 
 # Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
 # AC_AttitudeControl_Multi.h). Not used for a helicopter: its default is 0.024 and its
@@ -101,7 +101,9 @@ SCALING_SPEED_FAR = 2.0
 # speed it was set to fly. Benchmark and 4 forum pools (29 plane logs): forum 143696 (an expert
 # found it under-powered or too heavy, flying near the stall) holds it for 45.6 s; every other log
 # for 2.3 s at most, during the launch. Synthetic airspeed (no sensor in use) is not judged.
-SLOW_FULL_THROTTLE_S = 10.0
+# Not the speeding-up of a transition that the lift motors carry (QTUN) and that came to the speed within SPEED_REACHED_S of
+# that stretch (72976_0, 79479_0); one that never got there stays (140907_0).
+SLOW_FULL_THROTTLE_S, SPEED_REACHED_S = 10.0, 3.0
 # The parameters ArduPilot's tuning guide has set before the first tuning flight (Mission
 # Planner's initial parameter setup, https://ardupilot.org/copter/docs/tuning-process-instructions.html):
 # rate PIDs, gyro filter, thrust curve, battery voltage range, acceleration limits, harmonic notch.
@@ -1457,7 +1459,16 @@ class ParamAuditCheck(Check):
             return []
         thr_max = _p(p, "THR_MAX") or 100.0
         slow = flying & (aspd < vmin) & (thr >= thr_max - 1.0)
+        lifted = vtol_motors_on(log, times)
+
+        def got_there(run: Interval) -> bool:
+            """A QuadPlane still carried by its lift motors that did reach the speed: a transition, not a lack of power."""
+            inside = (times >= run.start_s) & (times <= run.end_s)
+            after = (times > run.end_s) & (times <= run.end_s + SPEED_REACHED_S)
+            return bool(lifted[inside].mean() > 0.5 and (aspd[after] >= vmin).any())
+
         runs = intervals_above(times, slow.astype(float), 0.5, min_duration_s=SLOW_FULL_THROTTLE_S)
+        runs = [run for run in runs if not got_there(run)]
         if not runs:
             return []
         run = max(runs, key=lambda iv: iv.duration_s)
@@ -1835,8 +1846,6 @@ def _inflight_airspeed(log: FlightLog) -> tuple[np.ndarray, np.ndarray]:
 
 def _flown_below_airspeed_min(log: FlightLog) -> list[Finding]:
     """Plane: AIRSPEED_MIN lies above the speed the plane flies at, so its roll integrator stands still."""
-    from .attitude import vtol_motors_on
-
     name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
     vmin = _p(log.params, name)
     times, aspd = _inflight_airspeed(log)

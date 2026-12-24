@@ -85,7 +85,7 @@ TUMBLED_DEG, TUMBLED_LOOKBACK_S, TUMBLING_S = 50.0, 5.0, 1.0
 SILENT_TOGETHER_S, SILENT_LEAD_S, SILENT_S = 0.1, 2.0, 2.0
 
 # --- a plane's forward motor ---------------------------------------------------------
-# Design choice: with the throttle (CTUN.ThO, percent) at FORWARD_THROTTLE or more without a break, the current stayed
+# Design choice: from a throttle (CTUN.ThO, percent) of FORWARD_THROTTLE or more on, the current stayed
 # at or below FORWARD_CUT_SHARE of the median it drew earlier in the flight within FORWARD_SAME_THROTTLE points of the
 # same throttle, for FORWARD_CUT_S. That much is left because the current also feeds the electronics and servos. In
 # the 51 forum plane logs (41 with a current sensor) 99302_0 held it for 152 s, 4.7 A against 56 A, and no other for
@@ -707,10 +707,16 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
         return None
     t = np.arange(max(bt[0], ct[0]), min(bt[-1], ct[-1]), FORWARD_GRID_S)
     volt, curr, thr = np.interp(t, bt, volt), np.interp(t, bt, curr), np.interp(t, ct, thr)
-    fly = ~log.mode_mask(t, PLANE_Q_MODES) & ~vtol_motors_on(log, t)
+    lifted, fly = vtol_motors_on(log, t), ~log.mode_mask(t, PLANE_Q_MODES)
     flying = log.flying_mask(t)
     if flying is not None:
         fly &= flying
+        lifted &= flying
+    # Lift motors that hold the craft up on next to no current are not on this sensor: it reads the forward motor alone (141495_1).
+    hover = curr[lifted & (thr <= 0)]
+    apart = hover.size * FORWARD_GRID_S >= FORWARD_REFERENCE_S and np.median(hover) < MIN_FLIGHT_CURRENT_A
+    if not apart:
+        fly &= ~lifted
     is_open = fly & (thr >= FORWARD_THROTTLE)
 
     def usual(start: int, i: int) -> float:
@@ -724,13 +730,14 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
         start, reference = i, usual(i, i) if is_open[i] else 0.0
         while (
             i < t.size
-            and is_open[i]
+            and fly[i]
             and reference >= MIN_FLIGHT_CURRENT_A
             and curr[i] <= FORWARD_CUT_SHARE * reference
         ):
             i += 1
             if i < t.size:
-                reference = usual(start, i) or reference
+                # Under half throttle only where the motor had drawn a current that would show.
+                reference = usual(start, i) or (reference if is_open[i] else 0.0)
         run = slice(start, i)
         i = max(i, start + 1)
         if (run.stop - start) * FORWARD_GRID_S < FORWARD_CUT_S:
@@ -744,9 +751,12 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
         if v_after < VOLTAGE_HELD_SHARE * v_before or energy[0] - energy[1] < FORWARD_ENERGY_LOST_M:
             continue
         drew, now = usual(start, run.stop - 1) or usual(start, start), float(np.median(curr[run]))
-        # A motor that later drew its current again at the same throttle, on the wing in the same flight, had not failed.
+        # A motor that later drew its current again at a throttle of the cut, on the wing in the same flight, had not failed. Flying
+        # speed keeps out a run on the ground after the landing (140979_1).
         landing = next((b for a, b in log.armed_intervals() if a <= t1 <= b), float(t[-1]))
-        later = (t > t1) & (t <= landing) & fly & (np.abs(thr - np.median(thr[run])) <= FORWARD_SAME_THROTTLE)
+        low, high = thr[run].min() - FORWARD_SAME_THROTTLE, thr[run].max() + FORWARD_SAME_THROTTLE
+        speed = np.interp(t, *log.series("GPS", "Spd", min(log.instances("GPS"), default=None)))
+        later = (t > t1) & (t <= landing) & fly & (thr >= low) & (thr <= high) & (speed >= spd[0] / 2)
         back = later & (curr > FORWARD_CUT_SHARE * drew)
         came_back = np.count_nonzero(back) * FORWARD_GRID_S >= FORWARD_REFERENCE_S
         before = thr[max(0, start - round(FORWARD_EASED_S / FORWARD_GRID_S)) : start + 1]
@@ -761,6 +771,11 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
             + (". " if eased else ": the motor had stopped pulling. ")
             + f"The plane went "
             f"from {alt[0]:.0f} m and {spd[0]:.0f} m/s to {alt[1]:.0f} m and {spd[1]:.0f} m/s. "
+            + (
+                f"This sensor reads the forward motor alone: {np.median(hover):.1f} A while the lift motors held the craft up. "
+                if apart
+                else ""
+            )
             + (
                 "Later in the same flight the motor drew its current again at that throttle, so it had not failed for good. "
                 + (

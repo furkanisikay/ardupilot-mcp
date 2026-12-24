@@ -29,7 +29,7 @@ from .events import EV_PARACHUTE_RELEASED, refused_mode_at
 from .firmware import verdict_for
 from .gps import why_no_position
 from .health import health_owns
-from .util import make_finding
+from .util import make_finding, wrap_180
 
 # Substrings (case-insensitive) that mark a line as worth surfacing. Order does
 # not matter for detection; severity is decided separately below.
@@ -325,7 +325,7 @@ class StartupMessagesCheck(Check):
     description = "Notable startup / pre-arm status lines the firmware logged in MSG/STATUSTEXT."
 
     def run(self, log: FlightLog) -> list[Finding]:
-        notable = self._collect_notable(log)
+        notable, repeats = self._collect_notable(log)
         blocked, told = _blocked(log, {text for text, _, _ in notable})
         # "SRC=1/1:PreArm: ..." is the same line, sent on through another link.
         notable = [x for x in notable if re.sub(r"^SRC=\d+/\d+: ?", "", x[0]) not in told]
@@ -343,7 +343,8 @@ class StartupMessagesCheck(Check):
         findings: list[Finding] = []
         arms = _arm_times(log)
         for idx, (text, ts, sev, in_flight) in enumerate(capped):
-            label = self._label(text)
+            again = repeats.get(text, [])
+            label = self._label(_yaw_resets(text, again) or text)
             cleared = _cleared_by(text, ts, arms, log)
             if _blocks_takeoff(text) and _took_off_after(log, ts):
                 sev = Severity.INFO
@@ -357,25 +358,34 @@ class StartupMessagesCheck(Check):
             if cleared is not None or put_away:
                 sev = Severity.INFO
             kind = "warning" if sev is Severity.WARN else "note"
-            explanation = f'The firmware logged: "{text}". ' + (
-                "Copter holds the motors at idle until every ESC reports an RPM between TKOFF_RPM_MIN and TKOFF_RPM_MAX, and it never "
-                "left the ground after this. Compare ESC.RPM of each motor with those limits; no ESC record at all means no "
-                "telemetry. TKOFF_RPM_MIN 0 switches the check off."
-                if sev is Severity.WARN and _blocks_takeoff(text)
-                else "This is a pre-arm / configuration / health message the autopilot "
-                "emitted itself; review it before flying."
-                if sev is Severity.WARN
-                else f"The vehicle armed {f'at {cleared:.1f} s' if ts is not None and cleared > ts else 'after it'}"
-                ", and the firmware arms only once every check it runs "
-                "passes, so the condition had cleared; it says nothing about the flight that followed."
-                if cleared is not None
-                else "It first came after the last flight in this log and reports a switch, a link, a mode or the used pack as the vehicle "
-                "stood on the ground. If that switch or failsafe ended the flight, look at the finding about it."
-                if put_away
-                else "It came in flight: look at what the vehicle did then."
-                if in_flight
-                else "This is a status note the autopilot emitted; usually informational "
-                "(an anomaly it auto-corrected, a reset, or an info-level event)."
+            explanation = (
+                f'The firmware logged: "{text}". '
+                + _again_text(log, text, ts, again)
+                + (
+                    "Copter holds the motors at idle until every ESC reports an RPM between TKOFF_RPM_MIN and TKOFF_RPM_MAX, and it never "
+                    "left the ground after this. Compare ESC.RPM of each motor with those limits; no ESC record at all means no "
+                    "telemetry. TKOFF_RPM_MIN 0 switches the check off."
+                    if sev is Severity.WARN and _blocks_takeoff(text)
+                    else "This is a pre-arm / configuration / health message the autopilot "
+                    "emitted itself; review it before flying."
+                    if sev is Severity.WARN
+                    else f"The vehicle armed {f'at {cleared:.1f} s' if ts is not None and cleared > ts else 'after it'}"
+                    ", and the firmware arms only once every check it runs "
+                    "passes, so the condition had cleared; "
+                    + (
+                        f"but the same check refused again at {back:.1f} s, after that flight: do not rule it out for that flight."
+                        if (back := _refused_again(log, text, cleared)) is not None
+                        else "it says nothing about the flight that followed."
+                    )
+                    if cleared is not None
+                    else "It first came after the last flight in this log and reports a switch, a link, a mode or the used pack as the vehicle "
+                    "stood on the ground. If that switch or failsafe ended the flight, look at the finding about it."
+                    if put_away
+                    else "It came in flight: look at what the vehicle did then."
+                    if in_flight
+                    else "This is a status note the autopilot emitted; usually informational "
+                    "(an anomaly it auto-corrected, a reset, or an info-level event)."
+                )
             )
             landed = not in_flight and ts is not None and bool(armed) and ts > armed[-1][1]
             samples: dict[str, float] = {"notable_messages": total}
@@ -398,11 +408,15 @@ class StartupMessagesCheck(Check):
             )
         return blocked + findings
 
-    def _collect_notable(self, log: FlightLog) -> list[tuple[str, float | None, Severity]]:
-        """Distinct notable lines, earliest timestamp, in first-seen order."""
+    def _collect_notable(
+        self, log: FlightLog
+    ) -> tuple[list[tuple[str, float | None, Severity]], dict[str, list[tuple[float, str]]]]:
+        """(distinct notable lines, earliest timestamp, in first-seen order; what came again with another number, by line)."""
         # Map normalised text -> (original text, earliest timestamp, severity).
         seen: dict[str, list] = {}
         order: list[str] = []
+        again: dict[str, list[tuple[float, str]]] = {}
+        same: dict[tuple[str, bool], str] = {}
         ev_parachute = any(r.get("Id") == EV_PARACHUTE_RELEASED for r in log.get("EV"))
         for text, ts in self._iter_text(log):
             stripped = text.strip()
@@ -422,6 +436,12 @@ class StartupMessagesCheck(Check):
             if _is_routine(low):
                 continue
             key = stripped
+            if key not in seen and ts is not None and _EKF_NOTE.match(stripped):
+                # The same note of another EKF core, or with another angle, is one line with the first.
+                key = same.setdefault((_NUMBER.sub("#", stripped), _in_flight(log, stripped, ts)), stripped)
+                if key in seen:
+                    again.setdefault(key, []).append((ts, stripped))
+                    continue
             if key not in seen:
                 in_flight = _gives_up(low) and _in_flight(log, stripped, ts)
                 sev = _severity(low, in_flight)
@@ -434,7 +454,9 @@ class StartupMessagesCheck(Check):
                 prev_ts = seen[key][1]
                 if ts is not None and (prev_ts is None or ts < prev_ts):
                     seen[key][1] = ts
-        return [tuple(seen[k]) for k in order]
+                elif ts is not None and _EKF_NOTE.match(stripped):
+                    again.setdefault(key, []).append((ts, stripped))
+        return [tuple(seen[k]) for k in order], again
 
     @staticmethod
     def _iter_text(log: FlightLog):
@@ -456,6 +478,69 @@ class StartupMessagesCheck(Check):
         clean = text.strip().replace("\r", " ").replace("\n", " ")
         clean = " ".join(clean.split())
         return clean if len(clean) <= 80 else clean[:77] + "..."
+
+
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+# Status notes the EKF code repeats for each core or each reset ("EKF3 IMU1 MAG0 ground mag anomaly, yaw re-aligned").
+_EKF_NOTE = re.compile(r"EKF\d? (?:IMU\d+ .*(?:re-aligned|reset)|yaw reset)", re.I)
+# QuadPlane::check_yaw_reset (ArduPlane/quadplane.cpp, ArduPlane-4.1.0; later versions write an EV instead): the EKF's own figure, in degrees.
+_YAW_RESET = re.compile(r"EKF yaw reset (-?\d+(?:\.\d+)?)$")
+# Design choice: past this the message is not the turn the vehicle's heading made (79479_0: 141 against 11).
+YAW_RESET_OFF_DEG, YAW_RESET_WITHIN_S = 20.0, 0.5
+
+
+def _yaw_resets(text: str, again: list[tuple[float, str]]) -> str | None:
+    """ "EKF yaw reset, 36 times, up to 7.1 deg", or None for any other note or a single reset."""
+    turns = [abs(float(m[1])) for x in (text, *(a for _, a in again)) if (m := _YAW_RESET.match(x))]
+    return f"EKF yaw reset, {len(turns)} times, up to {max(turns):.1f} deg" if len(turns) > 1 else None
+
+
+def _again_text(log: FlightLog, text: str, ts: float | None, again: list[tuple[float, str]]) -> str:
+    """What the notes joined to ``text`` add to it, and for a lone yaw reset how far the heading did move."""
+    if again and _YAW_RESET.match(text):
+        t, top = max([(ts or 0.0, text), *again], key=lambda x: abs(float(x[1].rsplit(" ", 1)[1])))
+        return (
+            f"{len(again)} more came until t={again[-1][0]:.1f} s, the largest at t={t:.1f} s ({top.rsplit(' ', 1)[1]} deg): the heading "
+            "estimate was reset each time, by a switch to another EKF core or to a new alignment. "
+        )
+    if again:
+        return f"The same came {len(again)} more time(s) until t={again[-1][0]:.1f} s, from this or another EKF core. "
+    m = _YAW_RESET.match(text)
+    if m is None or ts is None:
+        return ""
+    when, yaw = log.series("ATT", "Yaw")
+    near = yaw[np.abs(when - ts) <= YAW_RESET_WITHIN_S]
+    moved = float(np.abs(wrap_180(near - near[0])).max()) if near.size else None
+    if moved is None or abs(float(m[1])) - moved <= YAW_RESET_OFF_DEG:
+        return ""
+    return f"That is the angle the EKF gave; the heading in the log (ATT.Yaw) moved by only {moved:.0f} deg at that moment. "
+
+
+def _refused_again(log: FlightLog, text: str, armed_at: float) -> float | None:
+    """When two sources that disagreed before the flight from ``armed_at`` ("DCM Roll/Pitch inconsistent 24 deg") did after it."""
+    if "inconsistent" not in text:
+        return None
+
+    def reason(line: str) -> str:
+        return _NUMBER.sub("#", line.split(":", 1)[-1]).strip().lower()
+
+    over = next(
+        (b for a, b in log.armed_intervals() if a <= armed_at + ARM_RECORD_SLACK_S and b > armed_at), None
+    )
+    if over is None:
+        return None
+    return next(
+        (
+            ts
+            for line, ts in StartupMessagesCheck._iter_text(log)
+            if ts is not None
+            and ts > over
+            and is_arming_failure(line.strip().lower())
+            # The log cuts a line at 64 characters, "Arm:" leaves less of it than "PreArm:".
+            and (reason(line).startswith(reason(text)) or reason(text).startswith(reason(line)))
+        ),
+        None,
+    )
 
 
 def _tail(log: FlightLog, t: float) -> int:

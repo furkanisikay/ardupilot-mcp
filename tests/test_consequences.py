@@ -2310,3 +2310,47 @@ def test_a_gps_loss_joined_with_an_earlier_glitch_counts_from_the_loss():
 
     assert severity(16.6) == Severity.WARN
     assert severity(15.1) == Severity.CRITICAL
+
+
+def test_a_short_radio_failsafe_with_a_landing_after_it_is_a_warning():
+    # Forum log 121991_0: 0.8 s without the link, RTL, landed and disarmed 15 s later.
+    def run(lasted=0.8, impact=None, landed=True, cleared=True):
+        err = [{"TimeUS": 20_000_000, "Subsys": 5, "ECode": 1}]
+        err += [{"TimeUS": int((20 + lasted) * 1e6), "Subsys": 5, "ECode": 0}] if cleared else []
+        ev = [(0, 10), (1, 28), *([(34, 18)] if landed else []), (35, 11)]
+        log = make_flight_log(
+            {
+                "EV": [{"TimeUS": int(t * 1e6), "Id": i} for t, i in ev],
+                "ERR": err,
+                "ATT": build_series(0.0, 10.0, Roll=[0.0] * 500),
+            },
+            vehicle_kind="copter",
+        )
+        rc = _crit("rcin", "RC signal loss", 20.0, 20.0 + min(lasted, 10.0))
+        return downgrade_flown_out([rc], log, impact)[0]
+
+    f = run()
+    assert f.severity == Severity.WARN and "did not bring the vehicle down" in f.explanation
+    for kept in (run(lasted=5.0), run(impact=34.0), run(landed=False), run(cleared=False)):
+        assert kept.severity == Severity.CRITICAL
+
+
+def test_an_attitude_loss_on_an_axis_without_integrator_names_the_lean_error_before_it():
+    # Forum log 98276_0: the roll hung 5 deg off its target for seconds before it was lost.
+    from ardupilot_mcp.consequences import note_steady_error_without_integrator
+
+    def run(before, setting="ATC_RAT_RLL_IMAX"):
+        dead = make_finding(
+            "param_audit", Severity.WARN, f"Rate integrator switched off: {setting} is 0", "x."
+        )
+        loss = _att(10.0, 12.0)
+        t = np.arange(0.0, 12.0, 0.1)
+        att = build_series(0.0, 10.0, DesRoll=[10.0] * t.size, Roll=10.0 - before(t))
+        log = make_flight_log({"ATT": att, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind="copter")
+        note_steady_error_without_integrator([dead, loss], log)
+        return "the roll already hung 5 deg" in loss.explanation
+
+    assert run(lambda t: np.full(t.size, 5.0))
+    assert not run(lambda t: np.full(t.size, 1.0))
+    assert not run(lambda t: 5.0 + 15.0 * np.sin(6 * t))  # an oscillation around it
+    assert not run(lambda t: np.full(t.size, 5.0), "ATC_RAT_YAW_IMAX")

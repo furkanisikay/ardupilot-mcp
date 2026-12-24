@@ -362,3 +362,18 @@ def test_a_record_that_repeats_is_named_once():
         [f"{failsafe}83.5s", f"{failsafe}84.2s", f"{failsafe}411.0s", "power: Sag at t=5.0s", "and 7 more"]
     )
     assert lines == [f"{failsafe}83.5s (3 times, last at t=411.0s)", "power: Sag at t=5.0s", "and 7 more"]
+
+
+def test_a_failsafe_at_any_of_the_counted_drops_joins_the_rc_loss():
+    # Forum log 79582_0: nine drops, the worst at 109 s, the failsafe of another one at 132 s.
+    rc = _f("rcin", Severity.WARN, "RC signal loss", 109.4, 114.4)
+    rc._windows = [(70.5, 71.0), (109.4, 114.4), (132.0, 134.9)]
+    at = [_f("events", Severity.WARN, "Error: FAILSAFE_RADIO (ECode 1)", t) for t in (70.6, 132.2, 300.0)]
+    assert merge_duplicates([rc, *at]) == [rc, at[2]]
+    assert rc.evidence.time_start_s == 109.4 and len(rc.related) == 2
+    # Forum log 135872_0: the firmware's message counts 13 failsafes, one of them (at 90 s) too short for a measured loss.
+    rc = _f("rcin", Severity.WARN, "RC signal loss", 109.4, 114.4)
+    rc._windows = [(70.5, 71.0), (109.4, 114.4)]
+    said = _f("firmware", Severity.WARN, "Firmware triggered a radio failsafe", 70.6, 114.0)
+    short = _f("events", Severity.WARN, "Error: RADIO (ECode 2)", 90.0)
+    assert merge_duplicates([rc, said, short]) == [rc]

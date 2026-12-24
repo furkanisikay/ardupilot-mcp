@@ -110,16 +110,15 @@ def test_dedupe_identical_lines_keeps_earliest_timestamp():
     assert findings[0].evidence.time_start_s == 1.0
 
 
-def test_distinct_imu_lines_are_separate_findings():
-    # Different IMU numbers -> distinct text -> two findings.
+def test_the_same_note_of_two_cores_is_one_finding():
     log = _msg_log(
         [
             (0, "EKF2 IMU0 ground mag anomaly, yaw re-aligned"),
             (1_000_000, "EKF2 IMU1 ground mag anomaly, yaw re-aligned"),
         ]
     )
-    findings = StartupMessagesCheck().run(log)
-    assert len(findings) == 2
+    (f,) = StartupMessagesCheck().run(log)
+    assert "IMU0" in f.title and "1 more time(s)" in f.explanation
 
 
 def test_statustext_source_is_read():
@@ -548,3 +547,54 @@ def test_a_crash_dump_that_blocks_is_left_to_the_health_check_without_what_had_c
         *((t, "PreArm: CrashDump data detected") for t in (35, 65, 95)),
     ]
     assert StartupMessagesCheck().run(_bench(*lines)) == []
+
+
+def test_the_same_ekf_note_of_every_core_and_reset_is_one_line():
+    # Forum logs 32941_0 (36 yaw resets) and 100868_0 (three cores).
+    msgs = [(0, "Frame: QUAD")]
+    msgs += [(k * 1_000_000, f"EKF yaw reset {a}") for k, a in ((1, "3.41"), (2, "-7.09"), (3, "3.41"))]
+    msgs += [(4_000_000 + k, f"EKF3 IMU{k} MAG0 ground mag anomaly, yaw re-aligned") for k in range(3)]
+    resets, cores = StartupMessagesCheck().run(_msg_log(msgs))
+    assert (
+        resets.title.endswith("EKF yaw reset, 3 times, up to 7.1 deg")
+        and "t=2.0 s (-7.09 deg)" in resets.explanation
+    )
+    assert "EKF3 IMU0 MAG0" in cores.title and "2 more time(s)" in cores.explanation
+
+
+def test_a_lone_yaw_reset_says_how_far_the_heading_moved():
+    # Forum log 79479_0: "EKF yaw reset 141.45" while the logged heading moved by 11 deg.
+    def run(said):
+        yaw = [330.0] * 20 + [319.0] * 20
+        msg = [
+            {"TimeUS": 0, "Message": "Frame: QUAD"},
+            {"TimeUS": 2_000_000, "Message": f"EKF yaw reset {said}"},
+        ]
+        (f,) = StartupMessagesCheck().run(
+            make_flight_log({"MSG": msg, "ATT": build_series(0.0, 10.0, Yaw=yaw)})
+        )
+        return f.explanation
+
+    assert "moved by only 11 deg" in run("141.45") and "moved by" not in run("-11.20")
+
+
+def test_an_attitude_disagreement_that_came_back_after_the_flight_is_not_waved_away():
+    # Forum log 116067_0: "DCM Roll/Pitch inconsistent" before and after a flight whose horizon was 28 deg off.
+    def run(after):
+        lines = [
+            (0, "Frame: QUAD"),
+            (1_000_000, "PreArm: AHRS: DCM Roll/Pitch inconsistent 24 deg."),
+            (40_000_000, after),
+        ]
+        log = make_flight_log(
+            {
+                "MSG": [{"TimeUS": t, "Message": m} for t, m in lines],
+                "ARM": [{"TimeUS": 5_000_000, "ArmState": 1}, {"TimeUS": 30_000_000, "ArmState": 0}],
+                "EV": [{"TimeUS": 5_000_000, "Id": 10}, {"TimeUS": 30_000_000, "Id": 11}],
+            },
+            vehicle_kind="copter",
+        )
+        return next(f for f in StartupMessagesCheck().run(log) if "24 deg" in f.title).explanation
+
+    assert "refused again at 40.0 s" in run("PreArm: AHRS: DCM Roll/Pitch inconsistent 21 deg. Wai")
+    assert "says nothing about the flight" in run("PreArm: Hardware safety switch")

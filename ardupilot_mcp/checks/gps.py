@@ -188,16 +188,23 @@ PAIR_POOR_SACC, PAIR_RATIO, GPS_CHECK_SPEED = 1.0, 0.5, 1 << 2
 PAIR_TITLE = "is far less accurate than"
 
 
+# Design choice: fewer changes of the receiver in use than this are a fix lost and found again. AP_GPS::update_primary (Copter-4.6.3)
+# changes to a receiver with one satellite more after 20 s and with two more after 5 s. GPS_AUTO_SWITCH 4 is "use primary if 3D fix or better".
+PRIMARY_CHANGES = 5
+METERS_PER_DEG = 111_320.0
+
 # A receiver that sends nothing for GPS_TIMEOUT_MS is logged once with no fix and no satellites (AP_GPS.cpp
 # update_instance), so a record that late, without a fix, means silence rather than a poor signal. A compass
 # is unhealthy (MAG.Health 0) once it is 500 ms without a reading (AP_Compass::read). Copter-4.6.3.
 GPS_TIMEOUT_S = 4.0
 GPS_TYPE_MAV = 14  # AP_GPS::GPS_Type
 COMPASS_TIMEOUT_S = 0.5
+ERR_COMPASS_UNHEALTHY = (3, 4)  # Subsys COMPASS, ECode UNHEALTHY (AP_Logger.h)
 # Design choice: GPS and compass stopped together when their last readings are this close. On the forum logs
 # the four such pairs are 0.0-0.5 s apart.
 STOPPED_TOGETHER_S = 1.0
 STOPPED_TITLE = "and compass stopped together"
+SILENT_FROM_TXT = "The receiver sent nothing at all from t={:.1f}s"
 NOT_BACK_NOTE = "they did not both come back"
 # "GPS 1: specified as DroneCAN1-125": the CAN node (UAVCAN before 4.3).
 GPS_NODE_RE = re.compile(r"GPS (\d): specified as (?:UAVCAN|DroneCAN)\d-(\d+)")
@@ -563,8 +570,64 @@ class GpsCheck(Check):
             ):
                 if extra is not None:
                     findings.append(extra)
-        whole = (self._origin_height_finding(log, receivers[0]), self._worse_receiver_finding(log, receivers))
+        whole = (
+            self._origin_height_finding(log, receivers[0]),
+            self._worse_receiver_finding(log, receivers),
+            self._primary_changes_finding(log, receivers),
+        )
         return findings + [f for f in whole if f is not None]
+
+    def _primary_changes_finding(self, log: FlightLog, receivers: list[int]) -> Finding | None:
+        """The autopilot went to and fro between two receivers in flight (GPS.U marks the one in use)."""
+        used = [i for i in receivers if "U" in log.fields("GPS") and log.series("GPS", "U", i)[1].any()]
+        if len(used) != 2:
+            return None
+        tracks = [log.series_many("GPS", ["U", "Lat", "Lng", "Status"], i) for i in used]
+        t, (use, lat, lng, status) = tracks[0]
+        turned = np.flatnonzero(np.diff(use > 0)) + 1
+        flying = log.flying_mask(t[turned])
+        turned = turned if flying is None else turned[flying]
+        if turned.size < PRIMARY_CHANGES:
+            return None
+        other = tracks[1]
+        near = np.clip(np.searchsorted(other[0], t[turned]), 0, other[0].size - 1)
+        both = (status[turned] >= FIX_3D) & (other[1][3][near] >= FIX_3D)
+        north = lat[turned] - other[1][1][near]
+        east = (lng[turned] - other[1][2][near]) * np.cos(np.radians(lat[turned]))
+        apart = np.hypot(north, east)[both] * METERS_PER_DEG
+        share = float(np.mean(use > 0))
+        by_satellites = log.params.get("GPS_AUTO_SWITCH") == 1
+        names = [f"GPS{i + 1}" for i in used]
+        return make_finding(
+            self.id,
+            Severity.INFO,
+            f"The GPS in use changed {turned.size} times in flight",
+            f"Between t={t[turned[0]]:.1f}s and t={t[turned[-1]]:.1f}s the autopilot went to and fro between {names[0]} ({share:.0%} of the "
+            f"log) and {names[1]}."
+            + (
+                " With GPS_AUTO_SWITCH 1 it takes the receiver with the better fix or more satellites, so two that see about the same "
+                "swap places."
+                if by_satellites
+                else ""
+            )
+            + (
+                f" At those moments their positions were {np.median(apart):.1f} m apart in the middle and {apart.max():.1f} m at most: that "
+                "is the step the position made."
+                if apart.size
+                else ""
+            ),
+            recommendation="If the position twitches at these moments, "
+            + ("set GPS_AUTO_SWITCH 4 (keep the primary while it has a 3D fix) and " if by_satellites else "")
+            + "check that the GPS position offsets match where the antennas are.",
+            time_start_s=float(t[turned[0]]),
+            time_end_s=float(t[turned[-1]]),
+            message_types=["GPS"],
+            samples={
+                "changes": float(turned.size),
+                "first_receiver_share": round(share, 2),
+                **({"largest_step_m": round(float(apart.max()), 1)} if apart.size else {}),
+            },
+        )
 
     def _worse_receiver_finding(self, log: FlightLog, receivers: list[int]) -> Finding | None:
         """One of two receivers rates its own speed too poor for the EKF while the other, under the same sky, is good."""
@@ -696,26 +759,36 @@ class GpsCheck(Check):
         """The receiver and an external compass going silent at the same moment: their shared unit or cable."""
         if not log.has("MAG") or "Health" not in log.fields("MAG"):
             return None
-        t, status = log.series("GPS", "Status", inst)
-        if t.size < 2:
-            return None
-        silent = (np.diff(t) > GPS_TIMEOUT_S - 0.1) & (status[:-1] >= FIX_3D) & (status[1:] < 2)
-        flying = log.flying_mask(t[:-1])
+        silent = _silences(log, inst)
+        flying = log.flying_mask(silent)
         if flying is not None:
-            silent &= flying
-        for k in np.flatnonzero(silent):
+            silent = silent[flying]
+        met: list[tuple[int, int, float, float]] = []
+        for last in silent:
             for mag in log.instances("MAG") or [0]:
                 devid, internal = _compass_device(log, mag)
-                if internal:
-                    continue
-                tm, health = log.series("MAG", "Health", mag if log.instances("MAG") else None)
-                stops = tm[1:][(health[1:] == 0) & (health[:-1] > 0)]
-                stops = stops[np.abs(stops - COMPASS_TIMEOUT_S - t[k]) <= STOPPED_TOGETHER_S]
+                stops = np.array([]) if internal else _compass_stops(log, mag)
+                stops = stops[np.abs(stops - COMPASS_TIMEOUT_S - last) <= STOPPED_TOGETHER_S]
                 if stops.size:
-                    return self._stopped_finding(
-                        log, inst, label, receivers, mag, devid, float(t[k]), stops[0]
-                    )
-        return None
+                    met.append((mag, devid, float(last), float(stops[0])))
+                    break
+        if not met:
+            return None
+        also = [
+            i
+            for i in receivers
+            if i != inst and (np.abs(_silences(log, i) - met[0][2]) <= STOPPED_TOGETHER_S).any()
+        ]
+        if also and min(also) < inst:
+            return None  # told with the receiver listed before it
+        f = self._stopped_finding(log, inst, label, receivers, also, *met[0])
+        if len(met) > 1:
+            f.explanation += (
+                f" They stopped together again at t={', '.join(f'{x[2]:.1f}' for x in met[1:])}s."
+            )
+            f.evidence.samples["times_together"] = len(met)
+            f._repeats_s = [x[2] for x in met[1:]]
+        return f
 
     def _stopped_finding(
         self,
@@ -723,6 +796,7 @@ class GpsCheck(Check):
         inst: int,
         label: str,
         receivers: list[int],
+        also: list[int],
         mag: int,
         devid: int,
         last: float,
@@ -732,25 +806,32 @@ class GpsCheck(Check):
         tm, health = log.series("MAG", "Health", mag if log.instances("MAG") else None)
         fixed, healthy = t[(t > last) & (status >= FIX_3D)], tm[(tm > stop) & (health > 0)]
         back = max(float(fixed[0]), float(healthy[0])) if fixed.size and healthy.size else None
+        names = ", ".join([label, *(f"GPS{i + 1}" for i in also)])
         nodes = [m for m in (GPS_NODE_RE.match(str(r.get("Message", ""))) for r in log.get("MSG")) if m]
         node = next((int(m.group(2)) for m in nodes if int(m.group(1)) == inst + 1), None)
         shared = node is not None and devid & 7 == DEVID_BUS_CAN and devid >> 8 & 0xFF == node
         f = make_finding(
             self.id,
             Severity.CRITICAL,
-            f"{label} {STOPPED_TITLE}",
-            f"{label} sent its last position at t={last:.1f}s and compass {mag + 1} its last reading within "
-            f"{max(abs(stop - COMPASS_TIMEOUT_S - last), 0.1):.1f} s of that. The receiver then sent nothing for at least "
+            f"{names} {STOPPED_TITLE}",
+            f"{names} sent {'their last positions' if also else 'its last position'} at t={last:.1f}s and compass {mag + 1} its last reading within "
+            f"{max(abs(stop - COMPASS_TIMEOUT_S - last), 0.1):.1f} s of that. {'Each' if also else 'The'} receiver then sent nothing for at least "
             f"{GPS_TIMEOUT_S:.0f} s; "
             + (f"both were back at t={back:.1f}s. " if back is not None else f"{NOT_BACK_NOTE}. ")
             + (
-                f"Both are the same CAN node ({node}), one unit on one cable. "
+                "Two receivers are two units, so one unit or its cable does not explain it: look at the supply, the hub or the bus they "
+                "have in common. "
+                if also
+                else f"Both are the same CAN node ({node}), one unit on one cable. "
                 if shared
                 else "The two usually share one mast unit, one cable and one supply. "
             )
-            + "Two sensors that stop at once point to what they share, not to interference or the sky view.",
+            + "Sensors that stop at once point to what they share, not to interference or the sky view.",
             recommendation=(
-                "Check the cable, the connectors and the supply of the combined GPS and compass unit: wiggle the "
+                "Find what feeds both receivers (a regulator, a hub, the autopilot's peripheral supply) and check it, its connectors and "
+                "the common bus: wiggle the wiring with the vehicle powered and watch all of them for a dropout."
+                if also
+                else "Check the cable, the connectors and the supply of the combined GPS and compass unit: wiggle the "
                 "cable with the vehicle powered and watch both for a dropout. Replace the cable before the unit."
             ),
             time_start_s=last,
@@ -1257,7 +1338,7 @@ class GpsCheck(Check):
             gaps = np.diff([*post_times[a : b + 1], end])
             longest, t0, t1 = end - start - period, min(t0, start), max(t1, end)
             silence = (
-                f"The receiver sent nothing at all from t={start:.1f}s to t={end:.1f}s, which points to its cable, "
+                f"{SILENT_FROM_TXT.format(start)} to t={end:.1f}s, which points to its cable, "
                 "connector or supply rather than to the sky view. "
                 if gaps[0] > GPS_TIMEOUT_S - 0.1
                 and gaps[gaps > GPS_TIMEOUT_S - 0.1].sum() >= (end - start) / 2
@@ -1438,6 +1519,27 @@ class GpsCheck(Check):
                 "crit_threshold": HDOP_CRIT,
             },
         )
+
+
+def _silences(log: FlightLog, inst: int) -> np.ndarray:
+    """When a receiver with a fix sent its last frame before AP_GPS gave it up for silent."""
+    t, status = log.series("GPS", "Status", inst)
+    return t[:-1][(np.diff(t) > GPS_TIMEOUT_S - 0.1) & (status[:-1] >= FIX_3D) & (status[1:] < 2)]
+
+
+def _compass_stops(log: FlightLog, mag: int) -> np.ndarray:
+    """When the compass was taken for unhealthy.
+
+    Copter also writes an ERR record for its first compass. That one alone tells before 4.1, which logs no MAG while the compass is
+    unhealthy (79582_0), and where the readings stutter between two MAG records (89920_0).
+    """
+    t, health = log.series("MAG", "Health", mag if log.instances("MAG") else None)
+    said = [
+        float(r["timestamp"])
+        for r in log.get("ERR")
+        if mag == 0 and (r.get("Subsys"), r.get("ECode")) == ERR_COMPASS_UNHEALTHY and "timestamp" in r
+    ]
+    return np.sort(np.append(t[1:][(health[1:] == 0) & (health[:-1] > 0)], said))
 
 
 def _compass_device(log: FlightLog, mag: int) -> tuple[int, bool]:

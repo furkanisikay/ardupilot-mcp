@@ -209,6 +209,19 @@ def test_compass_rejected_alone_is_a_warning():
     f = [x for x in EKFCheck().run(_xkf4(recs)) if "SM" in x.title]
     assert [x.severity for x in f] == [Severity.WARN]
     assert "never acts on the compass alone" in f[0].explanation
+    # Forum log 143505_0: no receiver ever had a fix, so the GPS carried nothing.
+    assert "GPS" not in f[0].explanation.split("so the EKF")[1]  # no GPS records: nothing to say about a fix
+    for status, told in ((3, True), (1, False)):
+        log = make_flight_log(
+            {
+                "XKF4": recs,
+                "GPS": build_series(0.0, 5.0, Status=[status] * 25),
+                "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 0, "Id": 28}],
+            },
+            vehicle_kind="copter",
+        )
+        (sm,) = [x for x in EKFCheck().run(log) if "SM" in x.title]
+        assert ("carried on from GPS" in sm.explanation) is told
 
 
 def test_a_ratio_under_the_rejection_line_is_a_note():

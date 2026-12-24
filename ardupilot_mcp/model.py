@@ -91,6 +91,8 @@ class Finding(BaseModel):
     )
     # When the same warning came again (dedupe.join_repeats), for the timeline.
     _repeats_s: list[float] = PrivateAttr(default_factory=list)
+    # Every stretch the finding counted, where its evidence is the worst one (rcin), for dedupe.merge_duplicates.
+    _windows: list[tuple[float, float]] = PrivateAttr(default_factory=list)
     # What joined it from another core, IMU or axis (dedupe.join_twins), for the timeline.
     _twins: list[tuple[float, str]] = PrivateAttr(default_factory=list)
 
