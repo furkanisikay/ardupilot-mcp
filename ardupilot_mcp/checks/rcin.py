@@ -129,6 +129,11 @@ PROTOCOL_TITLE = "RC receiver signal read as another protocol in flight"
 # Design choice: the attitude was lost to it when the lean error passed 30 deg (Copter's loss-of-control angle,
 # ArduCopter/crash_check.cpp) within PROTOCOL_LOSS_S, and not in the same time before.
 PROTOCOL_LOSS_S, PROTOCOL_LEAN_DEG = 10.0, 30.0
+# A radio failsafe that is set and cleared again in under FLUTTER_S (ERR FAILSAFE_RADIO; Copter sets it when the throttle falls
+# under FS_THR_VALUE or the frames stop, ArduCopter/radio.cpp) is no transmitter switched off or on, which lasts longer. Design
+# choice: judged while disarmed, where the flight rules above are silent, from FLUTTER_MIN of them on. Of 933 forum logs only
+# 54620_0 has that many (60, labelled as a receiver that bounces).
+ERR_FAILSAFE_RADIO, FLUTTER_S, FLUTTER_MIN = 5, 1.0, 3
 RECOVERED_TXT = (
     f" The link came back and the vehicle kept flying for at least {FLEW_ON_S:.0f} s after the last loss, "
     "so the loss did not end the flight."
@@ -170,7 +175,8 @@ class RCInputCheck(Check):
         if jumps is not None:
             found = [jumps] + [f for f in found if not f.title.startswith("RC glitches")]
         frozen = _frozen_sticks(log)
-        return found + [f for f in (leap, frozen) if f] + protocol
+        flutter = None if found or frozen or protocol else _failsafe_flutter(log)
+        return found + [f for f in (leap, frozen, flutter) if f] + protocol
 
     def _link_findings(self, log: FlightLog) -> list[Finding]:
         if log.has("RCI2"):
@@ -797,6 +803,47 @@ def _frozen_sticks(log: FlightLog) -> Finding | None:
         time_end_s=float(t[-1]),
         message_types=["RCIN"],
         samples={"held_s": round(held, 1), **{f"{a}_off_us": round(v) for a, v in steering.items()}},
+    )
+
+
+def _failsafe_flutter(log: FlightLog) -> Finding | None:
+    """On the ground: the RC input is lost and back within a moment, again and again (FLUTTER_*)."""
+    err = [
+        (float(r["timestamp"]), int(r["ECode"]))
+        for r in log.get("ERR")
+        if r.get("Subsys") == ERR_FAILSAFE_RADIO and "timestamp" in r and "ECode" in r
+    ]
+    drops = [(a, b) for (a, on), (b, off) in zip(err, err[1:], strict=False) if on and not off]
+    armed = log.armed_mask(np.array([a for a, _ in drops]))
+    if armed is not None:
+        drops = [d for d, up in zip(drops, armed, strict=True) if not up]
+    short = [(a, b) for a, b in drops if b - a < FLUTTER_S]
+    if len(short) < FLUTTER_MIN:
+        return None
+    enable, name = _failsafe_params(log)
+    level = log.params.get(name)
+    t, throttle = log.series("RCIN", f"C{int(log.params.get('RCMAP_THROTTLE', 3))}")
+    near = throttle[(t >= short[0][0] - FLUTTER_S) & (t <= short[-1][1] + FLUTTER_S)]
+    read = ""
+    if near.size and level is not None and near.min() < level <= near.max():
+        read = (
+            f" The throttle channel went between {near.min():.0f} and {near.max():.0f} us meanwhile (RCIN); {enable} "
+            f"takes anything under {name} ({level:.0f} us) for a lost link."
+        )
+    return make_finding(
+        RCInputCheck.id,
+        Severity.WARN,
+        "RC input drops out and comes back, again and again",
+        f"While disarmed, the radio failsafe was set and cleared {len(short)} times within {FLUTTER_S:.0f} s each (ERR FAILSAFE_RADIO), first at "
+        f"t={short[0][0]:.1f}s and last at t={short[-1][0]:.1f}s.{read} A transmitter that is switched off or on "
+        "does this once. An input that comes and goes this fast is a receiver, its supply, its wiring or the way two receivers "
+        "are joined. In flight each drop would set off the failsafe action.",
+        recommendation="Do not fly before the RC input is steady. Watch the channels in the ground station while you move the "
+        "receiver's wires; test with one receiver connected directly, and check its supply voltage and its failsafe output.",
+        time_start_s=short[0][0],
+        time_end_s=short[-1][1],
+        message_types=["ERR", "RCIN"],
+        samples={"short_drops": len(short), "drops": len(drops)},
     )
 
 

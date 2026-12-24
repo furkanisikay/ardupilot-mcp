@@ -307,3 +307,80 @@ def test_the_battery_power_limit_holds_the_throttle():
     assert _power_limited(mode=FBWA) == []  # the pilot's stick sets it
     assert _power_limited(mode=AUTO, Q_ENABLE=1.0) == []  # may hover at a VTOL waypoint
     assert len(_power_limited(mode=AUTO, Q_ENABLE=0.0)) == 1
+
+
+def _launch(rise_s=0.2, mode=AUTO, function=73, version="ArduPlane V3.8.4", **params):
+    ramp = [min(100.0, 100.0 * k / 10 / rise_s) for k in range(150)]
+    rcou = build_series(0.0, 10.0, C5=[1000] * 50 + [1000 + 10 * v for v in ramp])
+    p = {
+        "SERVO5_FUNCTION": function,
+        "SERVO5_MIN": 1000.0,
+        "SERVO5_MAX": 2000.0,
+        "THR_SLEWRATE": 100.0,
+        "TKOFF_THR_SLEW": 33.0,
+        **params,
+    }
+    return _found({"RCOU": rcou}, p, mode, "past its slew limit", version=version)
+
+
+def test_a_twin_motor_output_that_ignores_the_slew_limit():
+    [f] = _launch()  # 37840_0: 0 to 100% in 0.3 s
+    assert f.severity == Severity.WARN and "3.9.6" in f.recommendation
+    assert "3.9.6" not in _launch(version="ArduPlane V4.0.9")[0].explanation
+    assert "3.9.6" not in _launch(function=70)[0].explanation
+
+
+def test_a_throttle_within_its_slew_limit_or_without_one():
+    assert _launch(rise_s=1.0) == []  # 100% a second
+    assert _launch(mode=FBWA) == []  # the pilot's stick
+    assert _launch(THR_SLEWRATE=0.0) == []  # no limit
+    assert _launch(TKOFF_THR_SLEW=-1.0) == []  # 35048_2, 89643_0
+    assert _launch(function=33) == []  # a lift motor
+
+
+def _handover(aspd=22.0, before=74.0, after=0.0, stays_s=10, old=FBWA, **params):
+    modes = [(0, old), (15, AUTO), (15 + stays_s, FBWA)]
+    messages = {
+        "MODE": [{"TimeUS": int(s * 1e6), "ModeNum": m} for s, m in modes],
+        "CTUN": build_series(0.0, 10.0, As=[aspd] * 300, ThO=[before] * 150 + [after] * 150),
+    }
+    return _found(
+        messages, {"TRIM_ARSPD_CM": 1800.0, **params}, FBWA, "Throttle closed on the switch to AUTO"
+    )
+
+
+def test_the_throttle_closes_on_a_plane_faster_than_its_cruise_airspeed():
+    [f] = _handover()  # 64456_0
+    assert f.severity == Severity.WARN and f.evidence.samples["cruise_ms"] == 18.0
+    assert _handover(stays_s=14)[0].severity == Severity.INFO  # nobody took it back at once
+    assert _handover(aspd=18.5) == []  # no faster than asked: not this setting
+    assert _handover(after=30.0) == []
+    assert _handover(before=10.0) == []  # it was gliding already
+    assert _handover(old=RTL) == []  # the autopilot had the throttle before too
+
+
+def _stick_down(stick=1000.0, sink=0.0, mode=QLOITER, version="ArduPlane V4.7.3", **params):
+    messages = {
+        "RCIN": build_series(0.0, 10.0, C3=[stick] * 300),
+        "QTUN": build_series(0.0, 10.0, DAlt=[50.0 - sink * k / 10 for k in range(300)]),
+    }
+    p = {
+        "Q_ENABLE": 1.0,
+        "Q_PILOT_SPD_DN": 0.7,
+        "Q_PILOT_SPD_UP": 2.5,
+        "RC3_MIN": 1000.0,
+        "RC3_MAX": 2000.0,
+        **params,
+    }
+    return _found(messages, p, mode, "Throttle stick down did not descend", version=version)
+
+
+def test_a_pilot_descent_speed_under_one_is_cut_to_zero():
+    [f] = _stick_down()  # gh35736_0
+    assert f.severity == Severity.WARN and f.evidence.samples["Q_PILOT_SPD_DN"] == 0.7
+    assert "Q_PILOT_SPD_UP" in _stick_down(Q_PILOT_SPD_DN=0.0, Q_PILOT_SPD_UP=0.5)[0].title
+    assert _stick_down(sink=0.7) == []  # it came down: a release without the fault
+    assert _stick_down(stick=1500.0) == []  # nobody asked for a descent
+    assert _stick_down(Q_PILOT_SPD_DN=1.5) == []  # becomes 1 and still descends
+    assert _stick_down(version="ArduPlane V4.6.3") == []
+    assert _stick_down(mode=AUTO) == []

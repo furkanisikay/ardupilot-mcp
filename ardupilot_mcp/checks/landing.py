@@ -43,6 +43,13 @@ MIN_FLARE_SINK = 0.5
 # or more all met the ground at 26-81 m/s^2. Four hard touchdowns (32-78 m/s^2) kept less than
 # 0.5 and are missed: the rule sees only a sink rate the flare left in place.
 SINK_KEPT_RATIO = 0.5
+# The first moment without sink is the touchdown only when the plane stays there. Design choice: it was a balloon when there was no
+# jolt then (under BALLOON_JOLT), the plane went BALLOON_DROP_M lower within the window and met the ground (the largest jolt after it,
+# DROP_JOLT or more, where the hard touchdowns above begin) at SINK_KEPT_RATIO of the flare's starting sink or more. Of 23 flares in the
+# forum logs five do: 99973_0 and 82633_0 (both labelled with their landing), 13784_0 and two landings of 80437_1.
+BALLOON_JOLT, BALLOON_DROP_M, DROP_JOLT, DROP_SINK_S = 15.0, 2.0, 26.0, 0.5
+DROPPED_TITLE = "Flare ballooned: the sink stopped above the ground and came back"
+LAND_DISTANCE_RE = re.compile(r"Distance from LAND point=([\d.]+)m")
 TECS_LAND_SINK_DEFAULT = 0.25  # AP_TECS.cpp LAND_SINK default (m/s)
 GRAVITY = 9.80665
 
@@ -86,6 +93,12 @@ class FlareCheck(Check):
             if stop is None or stop == 0:
                 continue
             touchdown = float(t[stop])
+            dropped = _dropped_after_balloon(log, t_flare, touchdown, height, sink)
+            if dropped is not None:
+                if t_flare == last:
+                    dropped.evidence.samples["final_touchdown_s"] = dropped.evidence.samples["touchdown_s"]
+                findings.append(dropped)
+                continue
             sink_td = -float(dh[stop - 1])
             ratio = sink_td / sink
             if ratio < SINK_KEPT_RATIO:
@@ -148,6 +161,71 @@ class FlareCheck(Check):
             message_types=["MSG", "TECS"],
             samples=samples,
         )
+
+
+def _dropped_after_balloon(
+    log: FlightLog, t_flare: float, level: float, height: float, sink: float
+) -> Finding | None:
+    """A flare that stopped the sink above the ground, after which the plane dropped (BALLOON_*); ``level`` is when the sink stopped."""
+    t, (h, dh) = log.series_many("TECS", ["h", "dh"])
+    inst = log.instances("IMU")
+    ti, az = log.series("IMU", "AccZ", inst[0] if inst else None)
+    later = (t > level) & (t <= t_flare + TOUCHDOWN_WINDOW_S)
+    after = (ti > level) & (ti <= t_flare + TOUCHDOWN_WINDOW_S)
+    if not later.any() or not after.any() or (_touchdown_jolt(log, level) or 0.0) >= BALLOON_JOLT:
+        return None
+    dev = np.abs(az[after] + GRAVITY)
+    touchdown, jolt = float(ti[after][int(np.argmax(dev))]), float(dev.max())
+    before = (t >= touchdown - DROP_SINK_S) & (t < touchdown)
+    lost = float(np.interp(level, t, h) - h[later].min())
+    if lost < BALLOON_DROP_M or jolt < DROP_JOLT or not before.any():
+        return None
+    sink_td = -float(dh[before].min())
+    if sink_td < SINK_KEPT_RATIO * sink:
+        return None
+    tg, ground = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    slowed = [float(v) for v in np.interp([t_flare, touchdown], tg, ground)] if tg.size else []
+    short = next(
+        (
+            float(m[1])
+            for r in log.get("MSG")
+            if float(r.get("timestamp", 0.0)) > touchdown
+            and (m := LAND_DISTANCE_RE.search(str(r.get("Message", ""))))
+        ),
+        None,
+    )
+    return make_finding(
+        "landing",
+        Severity.WARN,
+        DROPPED_TITLE,
+        f"The flare began {height:.1f} m above the ground sinking {sink:.2f} m/s, and {level - t_flare:.1f} s later the sink had stopped "
+        f"(TECS.dh) with the plane still in the air: there was no touchdown jolt. It then sank again, to {sink_td:.1f} m/s, and met the ground "
+        f"{touchdown - t_flare:.1f} s after the flare began with a jolt of {jolt:.0f} m/s^2 ({jolt / GRAVITY:.1f} g, IMU.AccZ)."
+        + (
+            f" The throttle is closed in the flare: the ground speed went from {slowed[0]:.0f} to {slowed[1]:.0f} m/s meanwhile."
+            if slowed and slowed[1] < slowed[0]
+            else ""
+        )
+        + (
+            f" The firmware gave the distance to the landing point as {short:.0f} m."
+            if short is not None
+            else ""
+        ),
+        recommendation="The flare took more height or speed than the plane had to spend. Start it lower (LAND_FLARE_ALT and LAND_FLARE_SEC together), "
+        f"ask for less nose-up in it ({log.param_name('LAND_PITCH_DEG', 'LAND_PITCH_CD')}), and check that the pitch follows its target in the flare. A "
+        "rangefinder keeps the flare height right where the ground is higher or lower than home.",
+        time_start_s=t_flare,
+        time_end_s=touchdown,
+        message_types=["MSG", "TECS", "IMU"],
+        samples={
+            "flare_height_m": round(height, 1),
+            "flare_sink_ms": round(sink, 2),
+            "touchdown_s": round(touchdown, 2),
+            "touchdown_sink_ms": round(sink_td, 2),
+            "touchdown_jolt_ms2": round(jolt, 1),
+            **({"land_point_distance_m": round(short)} if short is not None else {}),
+        },
+    )
 
 
 def _steep_approach_finding(log: FlightLog, flares: list[float]) -> Finding | None:
