@@ -992,6 +992,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `consequences`: a climb with the throttle closed no longer says that MOT_THST_HOVER can lift the craft alone: it only sets how far the mixer may raise the motors.
 - `param_audit`: a switched-off yaw acceleration limit is answered with its own default (27000 cdeg/s/s), not with that of roll and pitch.
 - `attitude`, `param_audit`: **a Y6 starts on a rate P of 0.1 and a D of 0.006**, on every firmware but 3.4. Its own defaults are no longer called too low, and are recognised as the
   defaults when it oscillates (forum log 11562).
