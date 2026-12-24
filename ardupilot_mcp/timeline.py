@@ -483,7 +483,8 @@ def stood_at_end(log: FlightLog) -> float | None:
     """When a copter that stood on the ground as its recording stopped armed had closed its throttle, else None.
 
     The land detector's first stage said so (EV LAND_COMPLETE_MAYBE; a landing takes it another second), the throttle stayed closed,
-    and the accelerometer felt the full weight for longer than a fall of FLEW_M takes.
+    and the accelerometer felt the full weight for longer than a fall of FLEW_M takes. Without any accelerometer record both
+    stages of the land detector have to have spoken, with the craft level and no crash check (9489_0).
     """
     armed = log.armed_intervals()
     if log.meta.vehicle_kind != "copter" or not armed or not recording_cut(log, armed[-1][1]):
@@ -492,6 +493,11 @@ def stood_at_end(log: FlightLog) -> float | None:
     said = [r["Id"] for r in log.get("EV") if r.get("Id") in (17, 18, EV_NOT_LANDED)]
     tm, out = log.series("CTUN", "ThO")
     ti, ta = log.times("IMU"), log.times("ATT")
+    if not ti.size and said[-2:] == [17, 18]:
+        landed = next(float(r["timestamp"]) for r in reversed(log.get("EV")) if r.get("Id") == 17)
+        tilt = np.hypot(*log.series_many("ATT", ["Roll", "Pitch"])[1])[ta >= landed]
+        crashed = any(r.get("Subsys") == ERR_CRASH_CHECK for r in log.get("ERR"))
+        return landed if tilt.size and tilt.max() < FELL_OVER_DEG and not crashed else None
     if not said or said[-1] == EV_NOT_LANDED or not (tm[out > 0] >= start).any() or not ti.size:
         return None
     closed = float(tm[out > 0][-1])

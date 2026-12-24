@@ -418,6 +418,25 @@ def test_a_copter_with_a_closed_throttle_and_its_full_weight_on_the_ground_had_l
     assert ("By then it had landed" in cut.explanation) is stood
 
 
+@pytest.mark.parametrize(
+    ("events", "roll", "stood"), [((17, 18), 1.0, True), ((18,), 1.0, False), ((17, 18), 80.0, False)]
+)
+def test_without_an_accelerometer_both_stages_of_the_land_detector_say_that_it_landed(events, roll, stood):
+    # Forum log 9489_0 (Copter 3.2, no IMU records) stops with LAND_COMPLETE, as RTL disarms on it.
+    ev = [
+        {"TimeUS": int(t * 1e6), "Id": i} for t, i in zip((0, 1, 19.2, 20), (10, 28, *events), strict=False)
+    ]
+    log = _log(
+        UP[:80] + [0.0] * 20,
+        [0.5] * 100,
+        [0.0] * 100,
+        EV=ev,
+        ATT=build_series(0.0, 10.0, Roll=[1.0] * 190 + [roll] * 10, Pitch=[0.0] * 200),
+        CTUN=build_series(0.0, 10.0, ThO=[0.3] * 200),
+    )
+    assert (stood_at_end(log) is not None) is stood
+
+
 def test_a_recording_that_stops_on_the_ground_while_armed():
     # Forum log 45751_0: "never left the ground", but the file ends with the throttle on its way up.
     def ended(throttle, disarm_s=None):
