@@ -1266,6 +1266,18 @@ def test_a_thrust_loss_that_names_every_motor_in_an_oscillation_names_it():
     assert pair(4.0, t=1.0) == []  # it came before the oscillation
 
 
+@pytest.mark.parametrize(("t", "severity"), [(19.4, Severity.WARN), (17.0, Severity.CRITICAL)])
+def test_a_motor_that_did_not_stop_a_growing_swing_is_the_swing(t, severity):
+    from ardupilot_mcp.consequences import link_thrust_loss_to_oscillation
+
+    swing = _crit(
+        "attitude", "Growing pitch oscillation on the lift motors", 17.7, 22.3
+    )  # forum log 100269_0
+    loss = _crit("thrust_loss", "Thrust loss on motor 1", t, 19.9)
+    link_thrust_loss_to_oscillation([loss, swing])
+    assert loss.severity == severity
+
+
 def test_vibration_before_a_motor_pinned_under_control_is_listed_after_it():
     from ardupilot_mcp.consequences import survived_faults_last
 

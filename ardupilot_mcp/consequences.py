@@ -1577,7 +1577,8 @@ def link_thrust_loss_to_oscillation(findings: list[Finding]) -> list[Finding]:
     """A thrust-loss message that named MOTORS_NAMED_MIN motors or more in an oscillating copter names the oscillation.
 
     The firmware names the motor with the highest output at that moment (AP_MotorsMatrix::check_for_failed_motor), so
-    one failed motor keeps its number, and outputs that swing give a new one each time.
+    one failed motor keeps its number, and outputs that swing give a new one each time. A motor that did not stop the
+    tilt while a swing on the lift motors was growing is that swing too: every one of its peaks looks like that (100269_0).
     """
     swing = next((f for f in findings if f.check_id == "attitude" and "oscillat" in f.title), None)
     s0 = swing.evidence.time_start_s if swing else None
@@ -1586,6 +1587,14 @@ def link_thrust_loss_to_oscillation(findings: list[Finding]) -> list[Finding]:
         if swing is None or s0 is None or t is None or f.check_id != "thrust_loss" or f.explained_by:
             continue
         s1 = swing.evidence.time_end_s or s0
+        if swing.title.startswith("Growing") and f.title.startswith("Thrust loss on motor") and s0 < t <= s1:
+            f.explained_by.append(swing.title)
+            f.severity = Severity.WARN
+            f.explanation += (
+                " The craft was already swinging wider and wider (see that finding), and at each peak the correction comes "
+                "too late in the same way: stop the oscillation before looking for a motor."
+            )
+            continue
         if f.evidence.samples.get("motors_named", 0) < MOTORS_NAMED_MIN or not s0 <= t <= s1 + SLACK_S:
             continue
         f.explained_by.append(swing.title)
