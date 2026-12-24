@@ -890,6 +890,15 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
         spins.append(hit)
     if not spins or min(s[0] for s in spins) > YAW_REV_TAKEOFF_S:
         return None
+    from .thrust_loss import ThrustLossCheck  # late: it imports this module
+
+    if any(
+        f.severity == Severity.CRITICAL and f.evidence.time_start_s <= spins[0][1].end_s
+        for f in ThrustLossCheck()._carried_motor_findings(log)
+    ):
+        return (
+            None  # one motor gives nothing: the spin is its missing torque, not a wrong direction (32965_0)
+        )
     first = spins[0][1]
     peak = max(s[2] for s in spins)
     after = " and ".join(f"{s[0]:.1f} s" for s in spins)

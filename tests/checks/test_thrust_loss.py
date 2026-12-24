@@ -756,6 +756,29 @@ def test_a_hexacopter_flown_level_on_a_dead_motor_names_it():
         )
     assert titles(frame=1.0) == []  # a quad cannot stay level on three
 
+    # Forum log 32965_0: motor 3 failed at the takeoff, and the craft spun without its torque. Less of a lead is enough then.
+    def spin(rate, out=-0.8, before=0):
+        turned = {
+            "Y": [0.0] * (n + before) + [rate] * (m - before),
+            "YDes": [0.0] * n + [-90.0] * m,
+            "YOut": [0.0] * n + [out] * m,
+        }
+        return {
+            "driven": 0.72,
+            "seconds": 4.0,
+            "RATE": build_series(0.0, 20.0, **turned, AOut=[0.3] * (n + m)),
+        }
+
+    assert titles(**spin(160.0)) == [(title, Severity.CRITICAL)]
+    assert titles(**spin(20.0)) == [] and titles(**spin(160.0, out=0.8)) == []
+    assert (
+        titles(**spin(160.0) | {"driven": 0.55}) == []
+    )  # below the motors beside the axis: no motor stands out
+    spins = [f.title for f in MotorsCheck().run(flown(**spin(160.0))) if f.title.startswith("Yaw spin")]
+    assert spins == [
+        "Yaw spin against the controller in flight"
+    ]  # and not a craft whose motors turn the wrong way
+
 
 def test_a_tricopter_corner_that_falls_names_its_motor():
     # Forum log 145153_0: the rear motor (4) of a tilt-rotor tricopter plane at full output while the tail fell.

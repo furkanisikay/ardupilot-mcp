@@ -9,6 +9,8 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
+- `thrust_loss`: a hexacopter or octocopter that spins without the torque of one motor names that motor, also right after takeoff, where it
+  used to read as motors turning the wrong way (forum log 32965).
 - The findings of several EKF cores, IMUs or vibration axes that say the same at the same time are one line; the others stand in its
   `related` list and in the timeline (forum logs 133051, 103180).
 - `motors`: **a yaw imbalance on a craft that hovers on little throttle**: a constant yaw output is weighed against the throttle too, because 0.07 is
