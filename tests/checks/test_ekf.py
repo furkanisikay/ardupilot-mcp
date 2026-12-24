@@ -86,6 +86,14 @@ def test_brief_rejection_is_a_warning():
     assert "brief" in vel[0].explanation
     low = build_series(0.0, 10.0, SV=[0.2] * 47 + [1.6] * 3, SP=[0.2] * 50, SH=[0.2] * 50, SM=[0.2] * 50)
     assert [f.severity for f in EKFCheck().run(_xkf4(low)) if "velocity" in f.title] == [Severity.INFO]
+    # The compass alike, up to a higher peak and as long as it adds up to little (BRIEF_SM_RATIO, BRIEF_SM_TOTAL_S).
+    for sm, severity in (
+        ([0.2] * 47 + [2.6] * 3, Severity.INFO),
+        ([0.2] * 47 + [3.6] * 3, Severity.WARN),
+        ([0.2, 1.6, 1.6, 1.6, 1.6] * 10, Severity.WARN),
+    ):
+        recs = build_series(0.0, 10.0, SV=[0.2] * 50, SP=[0.2] * 50, SH=[0.2] * 50, SM=sm)
+        assert [f.severity for f in EKFCheck().run(_xkf4(recs)) if "SM" in f.title] == [severity]
     # ... unless the firmware's own EKF check acted (ERR subsystem 16).
     err = make_flight_log(
         {

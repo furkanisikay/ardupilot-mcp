@@ -56,6 +56,10 @@ CRIT_MIN_DURATION_S = 1.0
 # Design choice: of 92 forum logs whose velocity ratio passed 1.0 for less than a second and stayed under 2, and of 53 whose
 # velocity or height ratio stayed between 0.8 and 1.0, none has a label that blames the EKF or the GPS for it.
 BRIEF_SV_RATIO = 2.0
+# Design choice: the compass ratio passed 1.0 for less than a second at a time, under this peak and for less than this long in
+# all, in 87 of the 224 forum logs with a compass warning. Two of the 87 are labelled with the compass, and in both the reading of
+# another check shows it (90510_0, 115598_0). The filter gives a compass up only after 10 s (magFailTimeLimit_ms).
+BRIEF_SM_RATIO, BRIEF_SM_TOTAL_S = 3.0, 3.0
 
 # A core's horizontal velocity (its least over the last seconds before arming) while the first GPS stands still. Design choice:
 # of 933 forum logs two reach it, gh29384_0 (30 m/s, labelled so) and 26675_0 (154 m/s, no label); the next has 2.3 m/s.
@@ -353,7 +357,11 @@ class EKFCheck(Check):
             rec = None
         elif vmax > CRIT_RATIO and longest_run_above(t_sel, v_sel, CRIT_RATIO) < CRIT_MIN_DURATION_S:
             # A velocity ratio that stayed this low for so short is the wake of a manoeuvre: BRIEF_SV_RATIO.
-            sev = Severity.INFO if field == "SV" and vmax < BRIEF_SV_RATIO and not acted else Severity.WARN
+            rejected = np.minimum(np.diff(t_sel, append=t_sel[-1]), 1.0)[v_sel > CRIT_RATIO].sum()
+            brief = (field == "SV" and vmax < BRIEF_SV_RATIO) or (
+                field == "SM" and vmax < BRIEF_SM_RATIO and rejected < BRIEF_SM_TOTAL_S
+            )
+            sev = Severity.INFO if brief and not acted else Severity.WARN
             threshold = CRIT_RATIO
             msg = (
                 f"EKF {sensor} variance peaked at {vmax:.2f} in {mtype}.{field}, above the "

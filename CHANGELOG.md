@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format is based on
     left no trace (forum logs 102950, 100173); a switch for a script while scripting is off is a note.
   - `firmware`: the table of fixed bugs has the speed command that Copter 4.2 to 4.4 ignores right after the takeoff (forum logs 90119, 97012, 115945).
 - `prearm`: refusals that waiting for a position does not cure (GPS yaw, GPS_PRIMARY, GPS_AUTO_SWITCH, a second receiver without a fix, a receiver that stopped answering, the radio's end points, battery failsafe levels) get their own meaning and advice.
+- `ekf`: a compass rejected for less than a second at a time, under a ratio of 3 and for less than 3 s in all, is a note and no
+  longer a warning.
 - Ranking: a launch or setting fault that began just before a loss of attitude without another reason is listed in front of it (forum logs 37840, 60455, 68125).
 - `param_audit`: **an acceleration limit so low that every turn is slow** (ATC_ACCEL_R_MAX, P_MAX, Y_MAX; forum logs 28273, 126196).
 - `rcin`: **the receiver lost the link and sent its own preset values**: sticks and switches jump together to the same values again and again and
