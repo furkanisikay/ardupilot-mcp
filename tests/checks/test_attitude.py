@@ -1280,6 +1280,10 @@ def test_a_late_turn_rate_without_low_gains_or_enough_flight_names_no_gain():
     default = float(np.float32(0.135))
     assert _late_copter(0.30, 0.30, ATC_RAT_RLL_P=default, ATC_RAT_PIT_P=default) == []
     assert _late_copter(0.30, 0.30, ATC_RAT_PIT_P=0.16) == []
+    # A Y6 starts on 0.1 (Copter::allocate_motors).
+    assert _late_copter(0.30, 0.30, FRAME_CLASS=5) == []
+    (f,) = _late_copter(0.30, 0.30, FRAME_CLASS=5, ATC_RAT_RLL_P=0.08, ATC_RAT_PIT_P=0.08)
+    assert "default of 0.1:" in f.explanation
     assert _late_copter(0.30, 0.30, seconds=40) == []
     assert _late_copter(0.30, 0.30, size=0.5) == []  # hardly asked to turn
     assert _late_copter(0.30, 0.30, vehicle="heli") == []  # a helicopter flies on its feed-forward
@@ -2554,6 +2558,8 @@ def test_an_oscillation_with_the_firmware_gains_asks_for_a_mechanical_cause():
     # Copter 3.4 to 3.6 had I 0.09, and 3.3 counted the same gains in another unit under other names.
     assert "(P 0.135, I 0.09, D 0.0036)" in told(ATC_RAT_RLL_I=0.09, ATC_RAT_PIT_I=0.09).explanation
     assert "firmware's defaults" not in told(ATC_RAT_RLL_I=0.09).explanation
+    y6 = {"FRAME_CLASS": 5, "ATC_RAT_RLL_D": 0.006, "ATC_RAT_PIT_D": 0.006}
+    assert "(P 0.1, I 0.135, D 0.006)" in told(**y6, ATC_RAT_RLL_P=0.1, ATC_RAT_PIT_P=0.1).explanation
     log = _oscillating_copter()
     log.params.update(
         {f"RATE_{a}_{k}": v for a in ("RLL", "PIT") for k, v in (("P", 0.15), ("I", 0.1), ("D", 0.004))}

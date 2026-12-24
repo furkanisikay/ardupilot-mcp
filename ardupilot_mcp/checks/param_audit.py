@@ -1668,7 +1668,7 @@ class ParamAuditCheck(Check):
         return out
 
     def _rate_gains(self, log: FlightLog) -> list[Finding]:
-        from .attitude import RATE_DEFAULTS_3_3, _hover_output
+        from .attitude import _hover_output, rate_defaults
 
         hover = _hover_output(log)
         weak = hover is not None and hover >= RATE_P_LOW_HOVER
@@ -1679,7 +1679,7 @@ class ParamAuditCheck(Check):
                 continue
             # The texts give the value and the default as this firmware counts them.
             shown = log.params[param]
-            default = RATE_DEFAULTS_3_3["P"] if param.startswith("RATE_") else RATE_P_DEFAULT
+            default = rate_defaults(log)["P"]
             if v == 0.0:
                 knob = any(
                     r.get("Param") in TUNE_RATE_P[axis] and r.get("TunVal") == 0.0 for r in log.get("PTUN")

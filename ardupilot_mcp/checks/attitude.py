@@ -105,6 +105,16 @@ YAW_ERROR_CAP_DEG = 45.0
 YAW_CAP_BEFORE_4_5_DEG = 120.0
 
 
+def rate_defaults(log: FlightLog) -> dict[str, float]:
+    """The roll and pitch rate P, I and D a multicopter's firmware starts with, as that firmware counts them."""
+    old = "RATE_RLL_P" in log.params  # up to Copter 3.3
+    gains = RATE_DEFAULTS_3_3 if old else {"P": RATE_P_DEFAULT, "I": RATE_I_DEFAULT, "D": RATE_D_DEFAULT}
+    frame = (
+        log.frame()[0] if old else log.params.get("FRAME_CLASS")
+    )  # 3.4, without FRAME_CLASS, makes no exception
+    return gains | RATE_DEFAULTS_Y6 if frame == FRAME_Y6 else gains
+
+
 def yaw_error_cap(log: FlightLog) -> float:
     """The largest lead (deg) the firmware lets the heading target keep over the actual heading."""
     m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
@@ -236,6 +246,8 @@ RATE_I_DEFAULT, RATE_D_DEFAULT = 0.135, 0.0036  # AC_AttitudeControl_Multi.h, Co
 RATE_I_DEFAULT_OLD = 0.09  # the same file, Copter 3.4 to 3.6
 #: ArduCopter/config.h, Copter 3.3: RATE_RLL_P, _I and _D (and the pitch ones) as that firmware counts them.
 RATE_DEFAULTS_3_3 = {"P": 0.15, "I": 0.1, "D": 0.004}
+#: A Y6 starts lower on P and higher on D (3.3: ArduCopter/config.h; from 3.5 on: Copter::allocate_motors, ArduCopter/system.cpp).
+RATE_DEFAULTS_Y6, FRAME_Y6 = {"P": 0.1, "D": 0.006}, 5
 OSC_LOOKBACK_S = 10.0
 # Design choice: a yaw stick past 90% of its half travel, with the craft turning that way at a rate no wind or drift gives. A pilot who
 # holds full stick against a spin turns the other way.
@@ -2908,11 +2920,10 @@ def _tracking_lag(
 
 def _slow_rate_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
     """Multicopter: the turn rate comes as late as the angle loop acts, on rate gains below the firmware's default."""
-    gains = [log.param(f"ATC_RAT_{a}_P") for a in ("RLL", "PIT")]
+    gains = [log.params.get(log.param_name(f"ATC_RAT_{a}_P")) for a in ("RLL", "PIT")]
+    default = rate_defaults(log)["P"]
     # A parameter is a float32: the default 0.135 reads 0.1350000054.
-    if log.meta.vehicle_kind != "copter" or any(
-        g is None or not 0 < round(g, 6) < RATE_P_DEFAULT for g in gains
-    ):
+    if log.meta.vehicle_kind != "copter" or any(g is None or not 0 < round(g, 6) < default for g in gains):
         return None
     before = lost if lost is not None else np.inf
     roll, pitch = (
@@ -2928,7 +2939,6 @@ def _slow_rate_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
         return None
     names, angles = ([log.param_name(f"ATC_{k}_{a}_P") for a in ("RLL", "PIT")] for k in ("RAT", "ANG"))
     old = names[0].startswith("RATE_")  # up to Copter 3.3
-    default = RATE_DEFAULTS_3_3["P"] if old else RATE_P_DEFAULT
     filters = (
         "RATE_xxx_FILT_HZ is"
         if old
@@ -3061,14 +3071,14 @@ def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
     )
     code = "RLL" if axis == "roll" else "PIT"
     rate, angle = log.param_name(f"ATC_RAT_{code}_P"), log.param_name(f"ATC_ANG_{code}_P")
-    rate_p = log.param(f"ATC_RAT_{code}_P")
+    rate_p, default = log.params.get(rate), rate_defaults(log)["P"]
     angle_p = log.params.get(angle, ANGLE_P_DEFAULT)
-    if hz <= angle_p / (2 * math.pi) and rate_p is not None and round(rate_p, 6) < RATE_P_DEFAULT:
+    if hz <= angle_p / (2 * math.pi) and rate_p is not None and round(rate_p, 6) < default:
         # The angle loop crosses over at ATC_ANG_P rad/s: a swing that slow is that loop's, undamped by the rate loop.
         text += (
             f"A swing this slow is the angle loop's own ({angle} {angle_p:g} makes it act at about "
-            f"{angle_p / (2 * math.pi):.1f} Hz), which the rate loop inside it did not damp: {rate} is {log.params[rate]:g}, "
-            f"under the firmware's default of {RATE_DEFAULTS_3_3['P'] if rate.startswith('RATE_') else RATE_P_DEFAULT:g}. The rate gains look too low for the angle gain, not "
+            f"{angle_p / (2 * math.pi):.1f} Hz), which the rate loop inside it did not damp: {rate} is {rate_p:g}, "
+            f"under the firmware's default of {default:g}. The rate gains look too low for the angle gain, not "
             "too high."
         )
         advice = (
@@ -3112,9 +3122,8 @@ def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
 def _stock_rate_gains(log: FlightLog) -> str:
     """The roll and pitch rate gains, if all six are the defaults of the copter's firmware (a parameter is a float32)."""
     names = [[log.param_name(f"ATC_RAT_{axis}_{term}") for axis in ("RLL", "PIT")] for term in "PID"]
-    for i_default in (RATE_I_DEFAULT, RATE_I_DEFAULT_OLD):
-        now = {"P": RATE_P_DEFAULT, "I": i_default, "D": RATE_D_DEFAULT}
-        want = RATE_DEFAULTS_3_3 if "RATE_RLL_P" in log.params else now
+    now = rate_defaults(log)
+    for want in (now, now if "RATE_RLL_P" in log.params else now | {"I": RATE_I_DEFAULT_OLD}):
         if all(
             math.isclose(log.params.get(n, -1.0), value, rel_tol=1e-5)
             for pair, value in zip(names, want.values(), strict=True)
