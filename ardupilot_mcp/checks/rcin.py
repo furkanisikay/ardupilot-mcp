@@ -89,6 +89,11 @@ GLITCH_US, GLITCH_MIN = 900.0, 2
 # faults, two list one as a second cause, one lost its receiver's protocol, one flew a damaged frame decoder (86431_0). Three others do it once or twice.
 JUMP_US, JUMP_BACK_US, JUMP_AWAY_S, JUMP_MIN, JUMP_CHANNELS = 150.0, 40.0, 1.0, 3, 3
 JUMP_TITLE = "RC glitches: channels jump to other values and back"
+# Roll and pitch come from one stick gimbal, and a loose contact in it throws both at once (13799_0: 1498/1497 to 1001/2003 us and
+# back). Design choice: STICK_JUMP_MIN times or more in flight both move by STICK_JUMP_US in one record, no more than STICK_STILL_US in the
+# records on either side; a hand on the stick is on its way before and after. Of 1036 forum logs five do this, all with a faulty radio.
+STICK_JUMP_US, STICK_STILL_US, STICK_JUMP_MIN, STICK_JUMP_GAP_S = 300.0, 15.0, 3, 0.25
+STICK_JUMP_TITLE = "RC glitches: roll and pitch jump together"
 # The same jump, only that the channels stay away for longer: a receiver that lost the transmitter and sends its own failsafe
 # values. Design choice: PRESET_MIN times or more in flight JUMP_CHANNELS channels move by PRESET_JUMP_US in one record, two or more of them
 # switches (nobody throws two switches within a tenth of a second again and again), no channel moves more than PRESET_STILL_US from there on,
@@ -193,11 +198,13 @@ class RCInputCheck(Check):
                 found.append(drop)
         leap = _switched_with_throttle_up(log)
         protocol = _protocol_changed(log)
-        jumps = None if protocol else _channel_jumps(log)
+        jumps = None if protocol else _channel_jumps(log) or _stick_jumps(log)
         if jumps is not None:
             found = [jumps] + [f for f in found if not f.title.startswith("RC glitches")]
         preset = None
-        if not protocol and not any(f.title in (JUMP_TITLE, "RC signal loss") for f in found):
+        if not protocol and not any(
+            f.title in (JUMP_TITLE, STICK_JUMP_TITLE, "RC signal loss") for f in found
+        ):
             preset = _preset_drops(log)
             found += [preset] if preset else []
         zero = _zero_sticks_flown(log)
@@ -969,6 +976,40 @@ def _channel_jumps(log: FlightLog) -> Finding | None:
         time_end_s=away[-1][1],
         message_types=["RCIN", "MODE"],
         samples={"jumps": len(away), "mode_changes_with_them": switched},
+    )
+
+
+def _stick_jumps(log: FlightLog) -> Finding | None:
+    """Roll and pitch thrown to other values in one record again and again, and still before and after."""
+    names = [f"C{int(log.params.get(p, n) or n)}" for p, n in (("RCMAP_ROLL", 1), ("RCMAP_PITCH", 2))]
+    t, cols = log.series_many("RCIN", names)
+    flying = log.flying_mask(t)
+    if t.size < 4 or flying is None:
+        return None
+    ch = np.vstack(cols)
+    step = np.abs(np.diff(ch, axis=1))
+    far, still = step.min(axis=0) >= STICK_JUMP_US, step.max(axis=0) <= STICK_STILL_US
+    at = 1 + np.flatnonzero(
+        far[1:-1] & still[:-2] & still[2:] & flying[1:-2] & (np.diff(t)[1:-1] <= STICK_JUMP_GAP_S)
+    )
+    if at.size < STICK_JUMP_MIN:
+        return None
+    n = int(at[0])
+    start, end = float(t[n + 1]), float(t[at[-1] + 1])
+    return make_finding(
+        RCInputCheck.id,
+        Severity.CRITICAL,
+        STICK_JUMP_TITLE,
+        f"{at.size} times in flight, first at t={start:.1f}s and last at t={end:.1f}s, roll and pitch leapt together from one record to the "
+        f"next (first: {names[0]} {ch[0, n]:.0f} -> {ch[0, n + 1]:.0f}, {names[1]} {ch[1, n]:.0f} -> {ch[1, n + 1]:.0f} us) and stood still "
+        "before and after. A hand moves a stick over several records. The autopilot flew these values as real commands.",
+        recommendation="Do not fly before the RC input is clean. Move the roll and pitch stick slowly in the ground station and tap the "
+        "transmitter: if both jump, look at the stick gimbal's connector and potentiometers. If they jump with the stick at rest, check the "
+        "receiver, its wiring and its supply.",
+        time_start_s=start,
+        time_end_s=end,
+        message_types=["RCIN"],
+        samples={"jumps": int(at.size)},
     )
 
 

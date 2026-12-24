@@ -103,6 +103,9 @@ UNCHECKED_OPTION = 256  # the scripting functions from here on are refused only 
 INPUT_OPTIONS = range(
     201, 220
 )  # roll to transmitter tuning: read through find_channel_for_option, the first channel
+# Design choice: a stick channel calibrated over less than this, while the receiver sends at least twice as much. Three of 1061 forum
+# logs have one (33064_0 and 145153_0: 1 and 2 us; 108252_0: 135 and 171 us); every other stick range is 400 us or more.
+STICK_RANGE_US = 300.0
 FS_THR_MARGIN_US = 10  # RCn_MIN of the throttle channel must be more than this above FS_THR_VALUE
 FS_THR_LOWEST_US = (
     910  # under it, FS_THR_VALUE is too close to the 900 us a PPM encoder sends for a lost signal
@@ -200,6 +203,7 @@ class ConfigSafetyCheck(Check):
         findings.extend(self._gimbal(log))
         findings.extend(self._script_switches(log))
         findings.extend(self._throttle_failsafe_level(log))
+        findings.extend(self._stick_range(log))
         findings.extend(self._assist_not_set(log))
         findings.extend(self._disarm_as_rc_returned(log))
         findings.extend(self._reversed_flap_input(log))
@@ -581,6 +585,43 @@ class ConfigSafetyCheck(Check):
                 "so moving the switch does nothing.",
                 recommendation="Set SCR_ENABLE to 1 and restart if a script needs the switch, otherwise set the option to 0.",
                 message_types=["PARM"],
+            )
+        ]
+
+    def _stick_range(self, log: FlightLog) -> list[Finding]:
+        """A stick channel whose calibrated range is far shorter than the travel the receiver sends."""
+        found, notes = [], []
+        for name, default in (("ROLL", 1), ("PITCH", 2), ("THROTTLE", 3), ("YAW", 4)):
+            ch = int(log.params.get(f"RCMAP_{name}", default) or default)
+            low, trim, high = (log.params.get(f"RC{ch}_{end}") for end in ("MIN", "TRIM", "MAX"))
+            _, pwm = log.series("RCIN", f"C{ch}")
+            pwm = pwm[pwm > 0]
+            if low is None or high is None or not pwm.size or high - low >= STICK_RANGE_US:
+                continue
+            if np.ptp(pwm) < 2 * STICK_RANGE_US:
+                continue
+            found.append(f"{name.lower()} (RC{ch})")
+            notes.append(
+                f"RC{ch}_MIN is {low:.0f} and RC{ch}_MAX {high:.0f}, while the {name.lower()} channel ran from {pwm.min():.0f} to "
+                f"{pwm.max():.0f} us in this log"
+                + (
+                    f"; RC{ch}_TRIM, {trim:.0f}, lies outside that range."
+                    if trim is not None and name != "THROTTLE" and not low <= trim <= high
+                    else "."
+                )
+            )
+        if not found:
+            return []
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"Radio calibration is wrong for {' and '.join(found)}",
+                f"{' '.join(notes)} The firmware scales the input over the calibrated range, so the demand jumps to full or stays at zero "
+                "instead of following the stick.",
+                recommendation="Repeat the radio calibration and move every stick to both ends while it runs. Then check in the ground "
+                "station that each stick reaches its full demand evenly to both sides.",
+                message_types=["PARM", "RCIN"],
             )
         ]
 

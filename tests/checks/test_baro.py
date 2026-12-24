@@ -171,3 +171,20 @@ def test_a_usual_take_off_or_a_drifting_gps_is_no_barometer_jump():
     assert _take_off(0.0, climb=20.0, gps_lag=1.2) == []  # the GPS altitude shows it 1.2 s later
     assert _take_off(8.0, ground_drift=1.0) == []  # the GPS altitude was not steady before take-off
     assert _take_off(8.0, start=8.5) == []  # half a second of ground is no reference (126872_5)
+
+
+def test_barometer_at_half_the_standard_pressure_is_the_wrong_chip_type():
+    # Forum log 55480_0: 499 hPa at 114 m, an MS5607 read as an MS5611.
+    def run(pa, alt=114.0, status=3, kind="copter"):
+        msgs = {
+            "GPS": build_series(0.0, 5.0, Alt=[alt] * 60, Status=[status] * 60),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 60, Press=[pa] * 60),
+            "CTUN": build_series(0.0, 10.0, ThO=[0.0] * 60),
+        }
+        return BaroThrustCheck().run(make_flight_log(msgs, vehicle_kind=kind))
+
+    (f,) = run(49933.0)
+    assert f.severity is Severity.INFO and "gains" in f.explanation and "BARO_OPTIONS" in f.recommendation
+    assert "airspeed" in run(49933.0, kind="plane")[0].explanation
+    assert len(run(50895.0, alt=0.0, status=1)) == 1  # no fix: sea level assumed
+    assert run(100000.0) == [] and run(50000.0, alt=5500.0) == []  # the real pressure up there

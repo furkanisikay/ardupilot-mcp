@@ -579,6 +579,22 @@ def test_channels_that_jump_away_and_back_are_damaged_frames(back, switches, sev
     assert [f.severity.name for f in found] == ([severity] if severity else [])
 
 
+def test_roll_and_pitch_thrown_together_by_a_loose_stick_contact():
+    # Forum log 13799_0: 1498/1497 -> 1001/2003 us in one record and back, the sticks still before and after.
+    def run(times, ramp=0.0):
+        ch = {f"C{i}": [1500.0] * 300 for i in range(1, 9)}
+        for k in times:
+            ch["C1"][k : k + 10], ch["C2"][k : k + 10] = [1001.0] * 10, [2003.0] * 10
+            ch["C1"][k - 1] -= ramp
+        ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 100_000, "Id": 28}]
+        log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "EV": ev}, vehicle_kind="copter")
+        return [f for f in RCInputCheck().run(log) if "roll and pitch jump" in f.title]
+
+    (f,) = run((100, 200))
+    assert f.severity is Severity.CRITICAL and f.evidence.samples["jumps"] == 4
+    assert run((100,)) == [] and run((100, 200), ramp=100.0) == []  # too few; a stick already on its way
+
+
 def test_channels_that_stand_still_to_the_end_with_a_stick_off_centre_are_a_dead_link():
     # Forum log 62240_0: the receiver held its last values for 69 s.
     def run(pitch=1390.0, still_from=200, end=600, **params):

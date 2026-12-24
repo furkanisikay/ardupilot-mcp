@@ -420,3 +420,17 @@ def test_script_switch_without_scripting():
         "A switch is set up for a script, but no script can run (RC7_OPTION 300)"
     ]
     assert found(RC7_OPTION=300, SCR_ENABLE=1) == found(RC7_OPTION=31, SCR_ENABLE=0) == []
+
+
+def test_stick_channel_calibrated_over_next_to_nothing_is_a_wrong_radio_calibration():
+    # Forum log 33064_0: RC2_MIN 1486, RC2_MAX 1487, the receiver sent 1000 to 2000 us.
+    def run(low, high, sent=(1000.0, 1500.0, 2000.0)):
+        params = {"RC2_MIN": low, "RC2_TRIM": 1500.0, "RC2_MAX": high}
+        log = make_flight_log(
+            {"RCIN": build_series(0.0, 10.0, C2=list(sent))}, params=params, vehicle_kind="plane"
+        )
+        return [f for f in ConfigSafetyCheck().run(log) if f.title.startswith("Radio calibration")]
+
+    (f,) = run(1486.0, 1487.0)
+    assert f.severity is Severity.WARN and "pitch (RC2)" in f.title and "lies outside" in f.explanation
+    assert run(1000.0, 2000.0) == [] and run(1486.0, 1487.0, sent=(1486.0, 1487.0)) == []
