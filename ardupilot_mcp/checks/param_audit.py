@@ -1739,11 +1739,12 @@ class ParamAuditCheck(Check):
                 out.append(
                     make_finding(
                         self.id,
-                        Severity.INFO,
+                        Severity.WARN,
                         f"Unusually high {axis} rate gain",
-                        f"{param}={shown:.4f} is above the usual range (default ~{default}); excessive rate gain "
-                        "is prone to high-frequency oscillation.",
-                        recommendation="Re-check tuning; an overly high rate P often shows up as oscillation/hot motors.",
+                        f"{param}={shown:.4f} is above the documented range: ArduPilot gives at most {RATE_P_HIGH:g}, with a default of "
+                        f"about {default}. A gain this high can throw the motors from one limit to the other on a small error, "
+                        "which shakes the craft.",
+                        recommendation=f"Set {param} back to about {default} before the next flight, then tune up from there.",
                         samples={param: round(shown, 4), "default": default},
                     )
                 )
