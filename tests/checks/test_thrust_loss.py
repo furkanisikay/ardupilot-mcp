@@ -519,6 +519,11 @@ def test_a_calm_hover_that_falls_straight_at_a_motor_names_it():
     (f,) = ThrustLossCheck().run(_calm_fall())
     assert (f.severity, f.title) == (Severity.CRITICAL, "Thrust loss on motor 1")
     assert f.evidence.samples["fall_direction_cos"] > 0.95 and "out of a calm hover" in f.explanation
+    # 89417_0 fell 1.5 s after it had left the ground: it had not hovered.
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 0, "Id": 18}, {"TimeUS": 6_500_000, "Id": 28}]
+    msgs = {m: _calm_fall().get(m) for m in ("ATT", "RATE", "RCOU", "CTUN")} | {"EV": ev}
+    (g,) = ThrustLossCheck().run(make_flight_log(msgs, params=_calm_fall().params, vehicle_kind="copter"))
+    assert "hover" not in g.explanation and "1.7 s after takeoff" in g.explanation
     assert ThrustLossCheck().run(_calm_fall(hover_err=6.0)) == []  # not calm
     assert ThrustLossCheck().run(_calm_fall(peak=1800.0)) == []  # the motor was not driven to full output
     # Forum log 140808_0 hit a tree: the motor stopped the turn before the craft was over.
@@ -660,7 +665,13 @@ def test_a_full_correction_that_never_turns_the_craft_back_names_the_motor():
     ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 0, "Id": 18}, {"TimeUS": 7_000_000, "Id": 28}]
     msgs = {m: takeoff.get(m) for m in ("ATT", "RATE", "RCOU", "CTUN")} | {"EV": ev}
     assert ThrustLossCheck().run(make_flight_log(msgs, params=takeoff.params, vehicle_kind="copter")) == []
-    assert ThrustLossCheck().run(_unanswered(fall=10)) == []
+    assert ThrustLossCheck().run(_unanswered(fall=20)) == []
+    # The pilot had thrown it over to that side 2.5 s before: it swings past the new angle.
+    leaned = [dict(r) for r in takeoff.get("ATT")]
+    for r in leaned:
+        if 5.3 <= r["TimeUS"] / 1e6 < 6.2:
+            r |= {"DesRoll": 30.0, "Roll": 30.0, "DesPitch": -30.0, "Pitch": -30.0}
+    assert ThrustLossCheck().run(_unanswered(ATT=leaned)) == []
     assert ThrustLossCheck().run(_unanswered(held=45.0)) == []
     for message in ("RATE", "ATT", "RCOU"):
         assert ThrustLossCheck().run(_unanswered(drop=(message,))) == []

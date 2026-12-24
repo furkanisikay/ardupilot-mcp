@@ -179,11 +179,12 @@ ALT_RUNAWAY_M, ALT_RUNAWAY_WINDOW_S = 40.0, 10.0
 # good above this (m/s, sAccFilterState2 in NavEKF3_core::calcGpsGoodForFlight, AP_NavEKF3_VehicleStatus.cpp,
 # Copter-4.6.3), or when its position stepped GPS_STEP_M past its own speed. https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_NavEKF3/AP_NavEKF3_VehicleStatus.cpp
 ALT_DOUBT_SACC = 1.5
-# Two receivers on one craft see the same sky. EKF3 starts on a GPS only while its speed accuracy (GPA.SAcc) is within 1.0 m/s
-# (gpsSpdAccFail in NavEKF3_core::calcGpsGoodToAlign, AP_NavEKF3_VehicleStatus.cpp, Copter-4.6.3). Design choice: a receiver whose
+# Two receivers on one craft see the same sky. The EKF starts on a GPS only while its speed accuracy (GPA.SAcc) is within 1.0 m/s
+# times EK3_CHECK_SCALE / 100 (150 by default on Plane), unless bit 2 of EK3_GPS_CHECK is off (gpsSpdAccFail in
+# NavEKF3_core::calcGpsGoodToAlign, AP_NavEKF3_VehicleStatus.cpp, Copter-4.6.3; EKF2 the same with its own two). Design choice: a receiver whose
 # median in flight is past that, with the other within it and at less than half, is the one at fault. Of 110 forum logs with two receivers
 # that report it 107842_0 (1.11 against 0.30, labelled so) and 73859_0 (1.15 against 0.21) do; no other at that ratio has a poor one past 0.6. In 102616_0 both are poor.
-PAIR_POOR_SACC, PAIR_RATIO = 1.0, 0.5
+PAIR_POOR_SACC, PAIR_RATIO, GPS_CHECK_SPEED = 1.0, 0.5, 1 << 2
 PAIR_TITLE = "is far less accurate than"
 
 
@@ -523,6 +524,8 @@ class GpsCheck(Check):
         # look like in-flight GPS failures.
         insts = log.instances("GPS")
         receivers = [i for i in insts if i < BLENDED_INSTANCE] or insts
+        if not receivers:
+            return []
         multi = len(receivers) > 1
         if log.never_armed:  # fix and satellite quality are judged in flight
             missing = [
@@ -578,8 +581,13 @@ class GpsCheck(Check):
                 return None  # a receiver without a fix is told by the fix finding
             rated.append((float(np.median(sacc)), float(np.median(hacc)), float(np.median(nsats)), inst))
         good, poor = sorted(rated)
-        if not 0.0 < good[0] <= PAIR_POOR_SACC < poor[0] or good[0] >= PAIR_RATIO * poor[0]:
+        ekf = "EKF2" if flies_on_ekf2(log) else "EKF3"
+        prefix = f"EK{ekf[-1]}"
+        limit = PAIR_POOR_SACC * (log.params.get(f"{prefix}_CHECK_SCALE") or 100.0) / 100.0
+        if not 0.0 < good[0] <= limit < poor[0] or good[0] >= PAIR_RATIO * poor[0]:
             return None
+        checked = int(log.params.get(f"{prefix}_GPS_CHECK", GPS_CHECK_SPEED)) & GPS_CHECK_SPEED
+        starts = f"{ekf} does not start on a GPS worse than {limit:g} m/s, and a" if checked else "A"
         return make_finding(
             self.id,
             Severity.WARN,
@@ -587,7 +595,7 @@ class GpsCheck(Check):
             f"In flight GPS{poor[3] + 1} rated its own speed good to {poor[0]:.1f} m/s and its position to {poor[1]:.1f} m "
             f"(medians of GPA.SAcc and HAcc, {poor[2]:.0f} satellites), GPS{good[3] + 1} to {good[0]:.1f} m/s and {good[1]:.1f} m "
             f"({good[2]:.0f} satellites). Both see the same sky, so what is wrong is at that receiver: its antenna, its place on the "
-            f"craft or noise near it. EKF3 does not start on a GPS worse than {PAIR_POOR_SACC:.0f} m/s, and a switch to this one moves "
+            f"craft or noise near it. {starts} switch to this one moves "
             "the position.",
             recommendation=f"Let the autopilot use GPS{good[3] + 1} until this is cured (GPS_AUTO_SWITCH, "
             f"{log.param_name('GPS_PRIMARY')}). Swap the places of the two receivers: if the poor accuracy moves with the unit, replace "

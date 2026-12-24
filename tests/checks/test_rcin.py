@@ -581,10 +581,10 @@ def test_channels_that_jump_away_and_back_are_damaged_frames(back, switches, sev
 
 def test_roll_and_pitch_thrown_together_by_a_loose_stick_contact():
     # Forum log 13799_0: 1498/1497 -> 1001/2003 us in one record and back, the sticks still before and after.
-    def run(times, ramp=0.0):
+    def run(times, ramp=0.0, held=10):
         ch = {f"C{i}": [1500.0] * 300 for i in range(1, 9)}
         for k in times:
-            ch["C1"][k : k + 10], ch["C2"][k : k + 10] = [1001.0] * 10, [2003.0] * 10
+            ch["C1"][k : k + held], ch["C2"][k : k + held] = [1001.0] * held, [2003.0] * held
             ch["C1"][k - 1] -= ramp
         ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 100_000, "Id": 28}]
         log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "EV": ev}, vehicle_kind="copter")
@@ -593,6 +593,8 @@ def test_roll_and_pitch_thrown_together_by_a_loose_stick_contact():
     (f,) = run((100, 200))
     assert f.severity is Severity.CRITICAL and f.evidence.samples["jumps"] == 4
     assert run((100,)) == [] and run((100, 200), ramp=100.0) == []  # too few; a stick already on its way
+    # 61150_0: a slow link repeats each value for two or three records while the pilot stirs the sticks.
+    assert run(range(100, 200, 6), held=3) == []
 
 
 def test_channels_that_stand_still_to_the_end_with_a_stick_off_centre_are_a_dead_link():

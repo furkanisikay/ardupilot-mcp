@@ -70,15 +70,21 @@ RUNAWAY_MS, RUNAWAY_STANDING_MS, RUNAWAY_WINDOW_S = 5.0, 1.0, 3.0
 
 # A plane flies on DCM, without the EKF's position, until a core has its yaw. Without a usable compass that comes from the motion the
 # GPS sees after takeoff ("EKF3 IMU%u yaw aligned using GPS" / "... to GPS velocity", AP_NavEKF3_MagFusion.cpp, Copter-4.6.3), as a
-# rule within seconds. Design choice: over a minute after takeoff is late. Of the forum plane logs whose first alignment is one of these
-# 91518_0 (182 s, labelled so) and 114629_1 (114 s, no label) pass it; the next are 79903_1 (32 s) and 146120_0 (30 s).
-# A compass alignment that comes first in flight follows a reset of the EKF (131237_0) and is no late start.
-YAW_ALIGNED_RE = re.compile(r"EKF[23] IMU\d+ (?:MAG\d+ \S+ )?yaw align")
+# rule within seconds. Time counts from the first flight faster than YAW_MOTION_MS over the ground, because the ground course gives no
+# yaw below that (GPS_VEL_YAW_ALIGN_MIN_SPD for Plane, same file): 114629_1 counted as flying for 4 s while it stood still and
+# aligned within a second of moving off. Design choice: over a minute is late. Of the forum plane logs whose first alignment is one of
+# these 91518_0 (181 s, labelled so) passes it.
+# A compass alignment that comes first in flight follows a reset of the EKF (131237_0) and is no late start. Up to 4.0 the message
+# names no MAG.
+YAW_ALIGNED_RE = re.compile(r"EKF[23] IMU\d+ (?:MAG\d+ )?(?:\S+ |ext nav )?yaw (?:align|external)")
 YAW_FROM_GPS_RE = re.compile(r"yaw aligned (?:using GPS|to GPS velocity)")
-YAW_LATE_S = 60.0
+YAW_LATE_S, YAW_MOTION_MS = 60.0, 5.0
 YAW_LATE_TITLE = "EKF yaw aligned only"
-# EKF3 starts on a GPS only while its speed accuracy is within this (NavEKF3_core::calcGpsGoodToAlign, same version).
+# The estimator behind "yaw aligned using GPS" (EKF-GSF) starts only once the filtered speed accuracy is under this (gpsSpdAccPass gates
+# EKFGSF_run_filterbank, calcGpsGoodForFlight and detectFlight, AP_NavEKF3_VehicleStatus.cpp, Copter-4.2.3 and 4.6.3). "To GPS velocity"
+# takes the ground course and has no such limit.
 GPS_ALIGN_SACC = 1.0
+YAW_FROM_GSF = "yaw aligned using GPS"
 SS_HORIZ_POS_ABS = 1 << 4  # XKF4.SS, NKF4.SS: nav_filter_status.flags.horiz_pos_abs (AP_Nav_Common.h)
 
 # EV ids (AP_Logger LogEvent): MOTORS_INTERLOCK_ENABLED as the motors start, NOT_LANDED at takeoff.
@@ -821,11 +827,15 @@ def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:
     said = [
         (float(r["timestamp"]), m)
         for r in log.get("MSG")
-        if YAW_ALIGNED_RE.search(m := str(r.get("Message")))
+        if "timestamp" in r and YAW_ALIGNED_RE.search(m := str(r.get("Message")))
     ]
-    if flying is None or not flying.any() or not said or not YAW_FROM_GPS_RE.search(min(said)[1]):
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    if flying is None or not tg.size or not said or not YAW_FROM_GPS_RE.search(min(said)[1]):
         return []
-    off, aligned = float(t[flying][0]), min(said)[0]
+    moving = t[flying & (np.interp(t, tg, speed) > YAW_MOTION_MS)]
+    if not moving.size:
+        return []
+    off, (aligned, how) = float(moving[0]), min(said)
     ts, status = log.series(mtype, "SS", min(log.instances(mtype), default=None))
     waiting = (ts > off) & (ts < aligned) & np.isfinite(status)
     if (
@@ -840,13 +850,14 @@ def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:
     )
     ta, sacc = log.series("GPA", "SAcc", min(log.instances("GPA"), default=None))
     rated = sacc[(ta > off) & (ta < aligned)]
-    poor = float(np.median(rated)) if rated.size else 0.0
+    poor = float(np.median(rated)) if rated.size and YAW_FROM_GSF in how else 0.0
     return [
         make_finding(
             "ekf",
             Severity.WARN,
-            f"{YAW_LATE_TITLE} {aligned - off:.0f} s after takeoff",
-            f"The plane took off at t={off:.0f}s and the first EKF core reported a yaw alignment at t={aligned:.0f}s. Until then the EKF gave no "
+            f"{YAW_LATE_TITLE} {aligned - off:.0f} s into the flight",
+            f"The plane first flew faster than {YAW_MOTION_MS:.0f} m/s over the ground at t={off:.0f}s, and the first EKF core reported "
+            f"a yaw alignment at t={aligned:.0f}s. Until then the EKF gave no "
             f"position ({mtype}.SS), so the plane flew on DCM, whose attitude and position are much coarser."
             + (
                 " No compass is in use, so the yaw had to come from the motion the GPS sees."
@@ -854,13 +865,15 @@ def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:
                 else ""
             )
             + (
-                f" The GPS rated its own speed good to only {poor:.1f} m/s in that time (median of GPA.SAcc); the EKF starts on a GPS "
-                f"within {GPS_ALIGN_SACC:.0f} m/s."
+                f" The GPS rated its own speed good to only {poor:.1f} m/s in that time (median of GPA.SAcc); the estimator that "
+                f"finds the yaw from the motion starts only under {GPS_ALIGN_SACC:.0f} m/s."
                 if poor > GPS_ALIGN_SACC
                 else ""
             ),
             recommendation=(
                 "Fit and calibrate a compass (COMPASS_ENABLE 1), or fly without one on purpose with EK3_SRC1_YAW 8 (GSF). "
+                if no_compass and "EK3_SRC1_YAW" in p
+                else "Fit and calibrate a compass (COMPASS_ENABLE 1). "
                 if no_compass
                 else "Check the compass and its calibration. "
             )

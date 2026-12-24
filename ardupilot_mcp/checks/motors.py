@@ -428,10 +428,11 @@ def _turns_at_each_takeoff(log: FlightLog) -> Finding | None:
         flying = flying & log.mode_mask(t, PLANE_Q_MODES)
     flying = flying & (throttle > YAW_TURN_THROTTLE)
     error = np.interp(t, ta, wrap_180(yaw - want))
+    heading = np.interp(t, ta, np.unwrap(yaw, period=360.0))
     lean = np.interp(t, ta, np.hypot(roll - want_roll, pitch - want_pitch))
     fought = flying & (lean < YAW_TURN_LEAN_DEG) & (error * out < 0) & (np.abs(out) > YAW_BIAS_OUT)
     turns: list[tuple[float, float, float, float]] = []
-    flights = 0
+    flights = lagged = 0
     for start, end in log.armed_intervals():
         flight = flying & (t >= start) & (t <= end)
         if np.count_nonzero(flight) < 50:
@@ -443,11 +444,14 @@ def _turns_at_each_takeoff(log: FlightLog) -> Finding | None:
         )
         if not off or not YAW_TURN_FROM_S <= off[0].start_s - up <= YAW_TURN_TO_S:
             return None
+        first = flight & (t >= off[0].start_s) & (t <= off[0].end_s)
+        if np.median(heading[first] - heading[flight][0]) * np.median(error[first]) <= 0:
+            lagged += 1  # the target moved away (the pilot's yaw stick) and the craft stayed behind it
         for iv in off:
             during = (t >= iv.start_s) & (t <= iv.end_s)
             sign = float(np.sign(np.median(error[during])))
             turns.append((iv.start_s, iv.end_s, sign * iv.peak, float(np.median(out[during]))))
-    if flights < 2 or len({np.sign(turn[2]) for turn in turns}) != 1:
+    if flights - lagged < 2 or len({np.sign(turn[2]) for turn in turns}) != 1:
         return None
     furthest = max(turns, key=lambda turn: abs(turn[2]))
     side, back = ("clockwise", "counter-clockwise") if furthest[2] > 0 else ("counter-clockwise", "clockwise")
@@ -456,7 +460,9 @@ def _turns_at_each_takeoff(log: FlightLog) -> Finding | None:
         "motors",
         Severity.WARN,
         "Yaw imbalance: constant yaw correction in flight",
-        f"In each of the {flights} flights the craft turned {side} away from its heading target within {YAW_TURN_TO_S:.0f} s of "
+        f"In each of the {flights} flights the craft turned {side} away from its heading target "
+        + (f"(in {lagged} of them it stayed behind a commanded turn instead) " if lagged else "")
+        + f"within {YAW_TURN_TO_S:.0f} s of "
         f"leaving the ground, in this log by up to {abs(furthest[2]):.0f} deg (ATT.Yaw against DesYaw), while the yaw controller pushed {back} "
         f"with {abs(held):.2f} of its full authority (median, RATE.YOut). The same way every time is no gust: a constant yaw "
         "torque turns the craft until the controller has learnt to hold against it. Twisted or misaligned motor mounts, a motor or "

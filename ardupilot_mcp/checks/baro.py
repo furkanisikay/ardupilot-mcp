@@ -30,6 +30,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .plane_settings import since
 from .util import make_finding
 
 FIX_3D = 3
@@ -73,12 +74,15 @@ SPIN_UP_LAGS_S = (0.5, 1.0, 1.5)
 SPIN_UP_TITLE = "Barometer altitude jumped as the propellers spun up"
 GRAVITY = 9.80665
 # An MS5607 sold in place of the MS5611 reads half the real pressure when it is taken for one: its two pressure coefficients
-# are scaled by twice as much (_calculate_5607 and _calculate_5611, AP_Baro_MS5611.cpp). Design choice: the first readings lie within HALF_SHARE
+# are scaled by twice as much (_calculate_5607 and _calculate_5611, AP_Baro_MS5611.cpp). What the firmware makes of it depends on the
+# version: Copter scales its thrust with the air density from 3.3 on. From 4.6 on, boards with a double-precision EKF take the density
+# from the height and not from the pressure, and that model's height is 12% short at half the pressure (get_EAS2TAS_extended and
+# get_altitude_from_pressure, AP_Baro_atmosphere.cpp, AP_BARO_1976_STANDARD_ATMOSPHERE_ENABLED, Copter-4.6.3). Design choice: the first readings lie within HALF_SHARE
 # of the standard atmosphere's pressure at the GPS altitude; without a fix at sea level and up to about 1000 m. Of 995 forum logs 50 pass,
 # at 0.47 to 0.51, and between 0.52 and 0.69 there is none.
 HALF_SHARE, HALF_SHARE_NO_FIX = (0.47, 0.53), (0.44, 0.53)
 HALF_SAMPLES = 50
-SEA_LEVEL_PA = 101325.0
+SEA_LEVEL_PA, STANDARD_TO_M = 101325.0, 11000.0  # the pressure formula holds up to there
 HALF_TITLE = "Barometer reads half the real air pressure"
 SPEED_TITLE = "Barometer altitude changes with the airspeed"
 
@@ -247,7 +251,7 @@ def _half_pressure(log: FlightLog) -> list[Finding]:
     _, (alt, status) = log.series_many("GPS", ["Alt", "Status"], _first(log, "GPS"))
     if press.size < HALF_SAMPLES:
         return []
-    fix = alt[(status >= FIX_3D) & np.isfinite(alt)][:HALF_SAMPLES]
+    fix = alt[(status >= FIX_3D) & (np.abs(alt) < STANDARD_TO_M)][:HALF_SAMPLES]
     ground = float(np.median(fix)) if fix.size else None
     standard = SEA_LEVEL_PA * (1 - 2.25577e-5 * (ground or 0.0)) ** 5.25588
     read = float(np.median(press[:HALF_SAMPLES]))
@@ -255,6 +259,25 @@ def _half_pressure(log: FlightLog) -> list[Finding]:
     if not low <= read / standard <= high:
         return []
     copter = log.meta.vehicle_kind != "plane"
+    known = bool(log.meta.firmware_version)
+    thin = (
+        "Copter makes up for thin air and doubles the thrust it asks for, so the hover throttle and the gains act as if they were "
+        "twice as high."
+        if copter
+        else "Plane then takes its true airspeed for about 40% higher than it is."
+    )
+    right = "The height above the ground stays right, because it comes from the ratio of two readings"
+    if since(log, (4, 6)):
+        effect = (
+            f"From 4.6 on the board decides what follows. Where the firmware reads the air density from the pressure (boards such as F4): {right[0].lower()}{right[1:]}, "
+            f"but the air seems half as dense. {thin} On boards with a double-precision EKF (such as H7) the density is right, but "
+            "the height reads about 12% too small."
+        )
+    elif copter and known and not since(log, (3, 3)):
+        effect = f"{right}, and this version does not scale its thrust with the air density."
+        thin = ""
+    else:
+        effect = f"{right}, but the air seems half as dense. {thin}"
     where = f"at the GPS altitude of {ground:.0f} m" if ground is not None else "near sea level"
     return [
         make_finding(
@@ -262,19 +285,18 @@ def _half_pressure(log: FlightLog) -> list[Finding]:
             Severity.INFO,
             HALF_TITLE,
             f"At the start the barometer read {read / 100:.0f} hPa, where the standard atmosphere {where} has {standard / 100:.0f} hPa. "
-            "That is what an MS5607 gives when the firmware takes it for an MS5611, a swap known from Pixhawk clones. The height "
-            "above the ground stays right, because it comes from the ratio of two readings, but the air seems half as dense. "
+            "That is what an MS5607 gives when the firmware takes it for an MS5611, a swap known from Pixhawk clones. "
+            + effect,
+            recommendation=(
+                "Set BARO_OPTIONS to 1 and restart"
+                if "BARO_OPTIONS" in log.params
+                else "Set BARO_OPTIONS to 1 and restart (this log does not have the parameter; firmware 4.4 and later does)"
+            )
+            + "; the barometer then reads the real pressure."
             + (
-                "Copter makes up for thin air and doubles the thrust it asks for, so the hover throttle and the gains act as if they "
-                "were twice as high."
-                if copter
-                else "Plane then takes its true airspeed for about 40% higher than it is."
-            ),
-            recommendation="Set BARO_OPTIONS to 1 (firmware 4.3 and later) and restart; the barometer then reads the real pressure."
-            + (
-                " The gains and the learned hover throttle were found with the doubled output, so tune again from the start afterwards "
+                " Gains and a hover throttle that were found with the doubled output no longer fit then, so tune again from the start "
                 "and make the first hover a careful one."
-                if copter
+                if copter and thin
                 else ""
             ),
             message_types=["BARO", "GPS"],

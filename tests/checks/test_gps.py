@@ -883,7 +883,7 @@ def test_a_gps_height_that_left_the_origin_before_takeoff():
 
 
 def test_one_of_two_receivers_far_less_accurate_than_the_other():
-    def found(poor=1.11, good=0.3, fix=3, both=True):
+    def found(poor=1.11, good=0.3, fix=3, both=True, **params):
         n = 100
         gps = [build_series(0.0, 5.0, Status=[st] * n, NSats=[12] * n, HDop=[0.8] * n) for st in (fix, 3)]
         gpa = [build_series(0.0, 5.0, SAcc=[v] * n, HAcc=[4 * v] * n) for v in (poor, good)]
@@ -891,7 +891,8 @@ def test_one_of_two_receivers_far_less_accurate_than_the_other():
             {
                 "GPS": interleave_instances("I", dict(enumerate(gps))),
                 "GPA": interleave_instances("I", dict(enumerate(gpa if both else gpa[:1]))),
-            }
+            },
+            params=params,
         )
         return [f for f in GpsCheck().run(log) if PAIR_TITLE in f.title]
 
@@ -899,6 +900,12 @@ def test_one_of_two_receivers_far_less_accurate_than_the_other():
     assert f.severity == Severity.WARN and f.title == "GPS1 is far less accurate than GPS2"
     assert f.evidence.time_start_s is None and f.evidence.samples["gps_instance"] == 0
     assert found(poor=0.3, good=1.11)[0].title == "GPS2 is far less accurate than GPS1"
+    assert "worse than 1 m/s" in f.explanation
+    assert not found(poor=1.2, EK3_CHECK_SCALE=150.0)  # Plane's default: the EKF starts on up to 1.5 m/s
+    assert "worse than 1.5 m/s" in found(poor=1.7, EK3_CHECK_SCALE=150.0)[0].explanation
+    assert (
+        "does not start" not in found(EK3_GPS_CHECK=27.0)[0].explanation
+    )  # without its speed accuracy check
     assert not found(poor=0.51, good=0.22)  # 111144_0: both good enough for the EKF
     assert not found(poor=1.4, good=1.1)  # the sky, not a receiver
     assert not found(poor=6.6, good=1.12)  # 102616_0: neither is good

@@ -140,7 +140,7 @@ BALANCED, SLOWING_MS, ROOM_LEFT, STANDS_RPM = 1.25, 2.0, 0.8, 0.25
 # error passed CALM_TILT_DEG it was under CALM_ERR_DEG and the rate output moved by CALM_SWING at most. It is for the
 # falls too fast for the corner pattern at 10 Hz logging (42527_0). Of the forum logs that pass each is labelled with a
 # failed motor or ESC; two of them were less calm before (40649_0, 68351_2: up to 2.6 deg and 0.16). Another, 140808_0, hit a tree: its motor stopped the turn (CORNER_SLOWED) before the
-# craft was over CALM_OVER_DEG.
+# craft was over CALM_OVER_DEG. It must have flown for attitude.CORNER_FLYING_S; 89417_0 stood on the ground in the calm window.
 CALM_COS, CALM_FULL, CALM_RISE, CALM_OUT = 0.85, 0.9, 0.25, 0.35
 CALM_TILT_DEG, CALM_ERR_DEG, CALM_SWING, CALM_OVER_DEG = 25.0, 4.0, 0.3, 60.0
 CALM_FROM_S, CALM_TO_S, CALM_AFTER_S = 4.0, 1.2, 0.5
@@ -151,9 +151,8 @@ CALM_FROM_S, CALM_TO_S, CALM_AFTER_S = 4.0, 1.2, 0.5
 # without ever having turned back at UNANSWERED_BACK_DPS, that corner gave no thrust.
 UNANSWERED_S, UNANSWERED_LEAD, UNANSWERED_FULL = 0.5, 0.3, 0.8
 UNANSWERED_TILT_DEG, UNANSWERED_BACK_DPS = 10.0, 50.0
-UNANSWERED_ASKED_DEG = (
-    30.0  # design choice: the lean asked for toward that motor in the CORNER_FLYING_S before
-)
+# Design choice: it had flown for UNANSWERED_FLOWN_S by then, and nobody had asked for UNANSWERED_ASKED_DEG more lean toward that motor.
+UNANSWERED_FLOWN_S, UNANSWERED_ASKED_DEG = 3.0, 30.0
 # The rates of the first UNANSWERED_LAG_S belong to what came before the correction.
 UNANSWERED_LAG_S = 0.1
 # A corner that drops and comes back: a motor or ESC that cuts out for a moment (a broken wire in its sleeve, a desync) lets
@@ -654,12 +653,18 @@ def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, floa
     if not_that_motor(log, start, ch):
         return None
     name = same_side_txt(geo, motor)
+    # 89417_0 fell as it left the ground: what was calm before was the stand, not a hover.
+    ground = t[(t < t0) & ~flying]
+    lifted = float(t[t > ground[-1]][0]) if ground.size else float(t[0])
+    hovered = lifted <= t0 - CALM_FROM_S
+    since = "out of a calm hover" if hovered else f"{t0 - lifted:.1f} s after takeoff, level until then"
     text = (
-        f" It began at motor {name}'s corner: out of a calm hover (tilt error under {CALM_ERR_DEG:.0f} deg) the craft "
+        f" It began at motor {name}'s corner: {since} (tilt error under {CALM_ERR_DEG:.0f} deg) the craft "
         f"fell toward motor {name} from {start:.1f} s, passing {CALM_TILT_DEG:.0f} deg at {t0:.1f} s, while motor "
         f"{motor + 1} ({ch}) went from {was * 100:.0f}% to {full * 100:.0f}% output and the rate controller asked for "
         f"{min(push, 1.0) * 100:.0f}% of full correction the other way (RCOU, RATE). A corner that falls while its motor is "
         "driven that hard was not producing its thrust: a failed motor, ESC, signal or propeller."
+        + ("" if hovered else " A leg that catches the ground at that corner would look the same.")
     )
     samples = {
         "corner_motor": float(motor + 1),
@@ -677,7 +682,7 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
 
     ``lost_at``: when the attitude was lost; the correction starts within CORNER_LOOKBACK_S before it.
     """
-    from .attitude import CORNER_AFTER_S, CORNER_FLYING_S, CORNER_LOOKBACK_S
+    from .attitude import CORNER_AFTER_S, CORNER_LOOKBACK_S
 
     geo = corner_geometry(log)
     if geo is None or not log.has_all("RATE", "RCOU", "ATT"):
@@ -715,7 +720,7 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
         for a in t[full & ~np.r_[False, full[:-1]]]:
             b = a + UNANSWERED_S
             held = (t >= a) & (t <= b)
-            flown = (ta >= a - CORNER_FLYING_S) & (ta < a)
+            flown = (ta >= a - UNANSWERED_FLOWN_S) & (ta < a)
             before = (ta >= a - CONTROL_BEFORE_S) & (ta < a)
             during = (tr >= a + UNANSWERED_LAG_S) & (tr <= b)
             if (
@@ -725,7 +730,7 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
                 or not before.any()
                 or not during.any()
                 or full[held].mean() < UNANSWERED_FULL
-                or ta[0] > a - CORNER_FLYING_S
+                or ta[0] > a - UNANSWERED_FLOWN_S
                 or not flying[flown].all()
                 or size[before].max() >= CRASH_CHECK_ANGLE_DEVIATION_DEG
                 # A stick thrown over to that side turned it there, and a heavy craft swings past the new angle.

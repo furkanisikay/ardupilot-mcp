@@ -885,14 +885,15 @@ def test_a_quadplane_hover_is_weighed_without_the_time_its_motors_spin_up():
 def test_a_craft_that_turns_the_same_way_at_every_takeoff_has_a_yaw_imbalance():
     """Forum log 146567_3: the output is too small and too short for the whole flight to show it."""
 
-    def found(errors, *, out=-0.2, from_s=2.0, kind="plane", **params):
-        yaw, output, events, armed_s = [], [], [], 20
+    def found(errors, *, out=-0.2, from_s=2.0, kind="plane", asked=(0.0,) * 4, **params):
+        want, yaw, output, events, armed_s = [], [], [], [], 20
         for i, error in enumerate(errors):
             start = i * 30
             events += [{"TimeUS": start * 10**6, "Id": 10}, {"TimeUS": (start + armed_s) * 10**6, "Id": 11}]
             for step in range(300):
                 turned = from_s <= step / 10.0 < from_s + 3.0
-                yaw.append(error if turned else 0.0)
+                want.append(-asked[i] if turned else 0.0)
+                yaw.append(error - asked[i] if turned else 0.0)
                 output.append((out if error > 0 else -out) if turned else 0.0)
         n = len(yaw)
         zero = [0.0] * n
@@ -907,7 +908,8 @@ def test_a_craft_that_turns_the_same_way_at_every_takeoff_has_a_yaw_imbalance():
                     0.0,
                     10.0,
                     Yaw=[v % 360 for v in yaw],
-                    **dict.fromkeys(("DesYaw", "Roll", "DesRoll", "Pitch", "DesPitch"), zero),
+                    DesYaw=[v % 360 for v in want],
+                    **dict.fromkeys(("Roll", "DesRoll", "Pitch", "DesPitch"), zero),
                 ),
             },
             params={
@@ -927,6 +929,9 @@ def test_a_craft_that_turns_the_same_way_at_every_takeoff_has_a_yaw_imbalance():
     )
     assert f.evidence.samples["yaw_off_deg"] == 40.0 and f.evidence.time_start_s == 2.0
     assert "counter-clockwise away" in found([-30.0, -30.0])[0].explanation
+    assert not found([30.0, 30.0], asked=[60.0, 60.0])  # it follows a commanded turn, 30 deg behind
+    (lag,) = found([30.0, 30.0, 30.0], asked=[0.0, 60.0, 0.0])  # 91975_0: so in one of its flights
+    assert "(in 1 of them it stayed behind a commanded turn instead)" in lag.explanation
     assert len(found([30.0, 30.0], kind="copter")) == 1
     assert not found([30.0, -30.0])  # a gust: once each way
     assert not found([30.0, 5.0])  # one flight held its heading
