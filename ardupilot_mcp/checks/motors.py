@@ -292,6 +292,11 @@ class MotorsCheck(Check):
         ):
             if extra is not None:
                 findings.append(extra)
+        if any(f.title.startswith(TIP_OVER_TITLE) for f in findings):
+            for f in findings:
+                if f.severity == Severity.CRITICAL and f.title.startswith("Motor output imbalance"):
+                    f.severity = Severity.WARN
+                    f.explanation += " The copter tipped over at takeoff (see that finding), so this average holds the corrections against the fall as well."
         return findings
 
     def _imbalance_findings(self, means: dict[str, float], names: dict[str, str]) -> list[Finding]:

@@ -94,7 +94,7 @@ def test_a_tumble_says_nothing_of_the_balance():
     assert "Motor output imbalance" not in titles(90.0)
 
 
-def test_critical_imbalance():
+def test_critical_imbalance(monkeypatch):
     # C1 mean ~1950 vs others ~1500 -> spread ~450 PWM (>400) -> CRITICAL.
     recs = build_series(
         0.0,
@@ -110,6 +110,11 @@ def test_critical_imbalance():
     assert imb[0].severity == Severity.CRITICAL
     assert imb[0].evidence.samples["mean_C1"] == 1950.0
     assert imb[0].evidence.samples["imbalance_pwm"] >= 400.0
+    # 9118_3: a board mounted backwards; the average of three failed takeoffs is no fault of its own
+    tip = imb[0].model_copy(update={"title": TIP_OVER_TITLE})
+    monkeypatch.setattr("ardupilot_mcp.checks.motors._tip_over_finding", lambda log: tip)
+    (imb,) = [f for f in MotorsCheck().run(_log(recs)) if "imbalance" in f.title.lower()]
+    assert imb.severity == Severity.WARN
 
 
 def test_saturation_with_all_pinned_is_a_warning():
