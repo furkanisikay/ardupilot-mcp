@@ -87,6 +87,7 @@ only then did it join the benchmark. These rows are never re-measured.
 | 61 flights from the forum and the issue tracker, 5 of them without a fault, December 2026 | `43e288b` | 16 / 50 | 25 / 50 | 11 / 56 | 16 / 56 | 22 |
 | 41 forum flights, 6 of them without a fault, December 2026 | `da257ab` | 15 / 30 | 19 / 30 | 9 / 35 | 11 / 35 | 15 |
 | 67 forum flights, 11 of them without a fault, December 2026 | `924d369` | 20 / 53 | 28 / 53 | 13 / 60 | 19 / 60 | 27 |
+| 68 forum flights, 9 of them without a fault, December 2026 | `05511a2` | 24 / 55 | 29 / 55 | 9 / 59 | 12 / 59 | 16 |
 
 Of the 76 flights, 21 labels are weak (a guess in the thread, or one its owner doubted). Those flights did not join the benchmark; the 55
 others score 17 / 49, 31 / 49, 14 / 51, 22 / 51 and 18 false criticals. Of the 72 flights, 16 labels are weak and stay out too; the 56 others score
@@ -138,7 +139,16 @@ calls a flight). Two judges, who did not know which reader had written what, com
 older ones on 22 and on 33 or 34. The findings alone have the labelled cause first on 13 of 60. Of the 11 flights without a fault the readers called four
 and five sound.
 
-A setting that causes the fault is what the tool misses most on new flights: of the 93 such causes in the last seven batches it states nine first.
+Of the last 68 flights, 30 labels are weak; the 38 others score 18 / 32, 21 / 32, 8 / 35, 10 / 35 and 8 false criticals. The 68 also scored `924d369` with
+23 / 55, 29 / 55, 9 / 59, 12 / 59 and 17 false criticals, and `ab41ec4` with 17 / 55, 27 / 55, 5 / 59, 8 / 59 and 41. The work between `924d369` and
+`05511a2` changed next to nothing here. None of the 14 faults by a setting, the seven by tuning, the four by GPS and the four firmware bugs is named first.
+
+Two language models read these 68 flights in the same way, one with the answers of `ab41ec4` and one with those of `05511a2`. The two judges agreed on 134 of
+the 136 answers. Of the 59 faults the reader of the newer tools named the labelled cause first on 16 and among its first three on 29; the reader of
+the older ones on 17 or 18, by judge, and on 23 or 25. Neither difference is beyond chance (sign test: 0.69 or 1 for the first cause, 0.39 or 0.18 for the
+first three). Of the 9 flights without a fault they called four and five sound.
+
+A setting that causes the fault is what the tool misses most on new flights: of the 107 such causes in the last eight batches it states nine first.
 
 Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
 
