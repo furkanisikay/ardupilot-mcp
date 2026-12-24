@@ -993,6 +993,9 @@ All notable changes to this project are documented here. The format is based on
 - `events`, flights: **a copter cut just above the ground had landed**, also when the land detector had not said so yet. The accelerometer decides:
   weight back within the time a fall of 1.5 m takes. The flight summary and "Disarmed in flight" now give the same answer (forum logs 104386, 83770,
   137549 and 20 more).
+- flights, `log_summary`: **a barometer that jumps no longer gives a height** when there is no GPS to check it, nor a "disarmed in the air and fell"
+  (forum log 63992: 2849 m while it stood on the ground). An EKF height from a rangefinder or a camera is checked against the barometer (forum logs
+  39705, 73658, 119838, 142148), and a recording that stops in a roll high up no longer "lay over" there (forum logs 39705, 99897).
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).

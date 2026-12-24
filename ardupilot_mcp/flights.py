@@ -222,7 +222,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         fell = not set_down(log, end) and (
             bool(np.nanmax(then) >= STOP_SINK_MS)
             if np.isfinite(then).any()
-            else (after.size and last.size and last[-1] - np.nanmin(after) >= DROP_M)
+            else (top is not None and after.size and last.size and last[-1] - np.nanmin(after) >= DROP_M)
         )
         cut = recording_cut(log, end)
         hit = impact_s is not None and start <= impact_s <= end + DROP_S
@@ -261,7 +261,8 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         elif (
             lay >= FELL_OVER_DEG
             and (flew is False or landed is not None or not fell)
-            and not (cut and pace >= STOP_FROM_MS)  # the recording stops in a roll
+            # The recording stops in a roll.
+            and not (cut and (pace >= STOP_FROM_MS or (off or 0.0) >= FLEW_M))
         ):
             ended = "tipped over on the ground" if low or flew is False else "came down and lay over"
             ended += f" (lean {lay:.0f} deg)"

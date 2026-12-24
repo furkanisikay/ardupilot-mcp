@@ -243,7 +243,7 @@ def _dropped_from_control(
     ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
     before = (ta > t - CONTROLLED_S) & (ta <= t)
     armed = [a for a, _ in log.armed_intervals() if a < t]
-    if tb.size < 2 or not before.any() or not armed:
+    if tb.size < 2 or not before.any() or not armed or log.climb(armed[-1], t) is None:
         return None
     lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)[before]
     now = float(np.interp(t, tb, alt))

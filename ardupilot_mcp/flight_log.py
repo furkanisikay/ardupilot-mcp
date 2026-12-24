@@ -49,6 +49,12 @@ FLEW_M = 1.5
 # Without a GPS nothing tells a barometer that the propellers suck down from a real height: one that sank this far below the
 # arming and never rose as far above it (121399_0: 10 m down while it hovered indoors) gives none.
 BARO_SANK_M = 3.0
+# An EKF on a rangefinder or a camera and the barometer know nothing of each other. Without a GPS the barometer decides, as a
+# rangefinder that hangs and a camera that drifts both read low (39705_0, 73658_0, 119838_0), unless the barometer moves BARO_SANK_M
+# in the BARO_SANK_S after the disarm too (83770_0 drifts by 25 m on the ground). They disagree when they lie APART_M apart in
+# APART_SHARE of the time: propeller wash alone gives 1.5 m (113798_0).
+BARO_SANK_S, APART_M, APART_SHARE = 3.0, 2.0, 0.2
+EXTERNAL_NAV = 6  # EK3_SRCn_VELZ, AP_NavEKF_Source.h SourceZ
 # Two heights without a third to judge between them: a barometer this much over twice the GPS climb jumped (126100_0).
 BARO_BEYOND_GPS_M = 100.0
 FIX_3D = 3
@@ -1100,17 +1106,37 @@ class FlightLog:
             start, end, lambda t, h: float(np.median(h[-3:])) if t[-1] >= end - 1.0 else None
         )
 
+    def _height_without_baro(self) -> bool:
+        """Whether the EKF in use takes its height, or its climb rate from a camera, from something else than the barometer."""
+        from .checks.vibration import flies_on_ekf2  # late: the checks read this module
+
+        p = self.params
+        if flies_on_ekf2(self):
+            return p.get("EK2_ALT_SOURCE", 0) != 0
+        source = p.get("EK3_SRC1_POSZ", p.get("EK3_ALT_SOURCE", 0) + 1)  # up to 4.0 the barometer was 0
+        return source != 1 or p.get("EK3_SRC1_VELZ") == EXTERNAL_NAV
+
     def _agreed_height(
         self, start: float, end: float, pick: Callable[[np.ndarray, np.ndarray], float | None]
     ) -> float | None:
+        from .checks.sensors import BARO_JUMP_M, _jumps  # late: the checks read this module
+
         gps = self.instances("GPS")
         fixed = (self.series("GPS", "Status", gps[0] if gps else None)[1] >= FIX_3D).any()
         heights = self.heights(start, end)
-        baro = self.series("BARO", "Alt", next(iter(self.instances("BARO")), None))[1]
+        tb, baro = self.series("BARO", "Alt", next(iter(self.instances("BARO")), None))
         if not fixed and baro.size and heights:
-            sank = heights[min(1, len(heights) - 1)][1]
+            t, sank = heights[min(1, len(heights) - 1)]
             if float(sank.min()) <= -BARO_SANK_M and float(sank.max()) < BARO_SANK_M:
                 return None
+            if self._height_without_baro():
+                after = baro[(tb >= end) & (tb <= end + BARO_SANK_S)]
+                stood = not after.size or float(np.ptp(after)) < BARO_SANK_M
+                apart = np.percentile(np.abs(sank - np.interp(t, *heights[0])), 100 * (1 - APART_SHARE))
+                if stood and apart >= APART_M:
+                    heights = heights[1:]
+            if float(_jumps(t, sank)[0].max(initial=0.0)) >= BARO_JUMP_M:
+                return None  # 63992_0: 2970 m and -1844 m while it stood on the ground
         got = [x for t, h in heights if (x := pick(t, h)) is not None]
         if len(got) == 3:
             return sorted(got)[1]

@@ -512,6 +512,38 @@ def test_a_hop_that_no_height_shows_is_still_time_in_the_air():
         assert build_profile(log).hover_throttle is None  # hops are no steady hover
 
 
+def test_a_barometer_that_jumps_without_a_gps_gives_no_height():
+    # Forum log 63992_0: 2970 m and -1844 m while it stood on the ground.
+    alt = [0.0] * 40 + [2970.0] * 30 + [230.0] * 30 + [-1844.0] * 20
+    (flight,) = flights(_log(alt, [0.0] * 120, [0.0] * 120, GPS=[]), None, None)
+    assert flight.max_height_m is None and not flight.ended_badly
+    assert flight.ended == "disarmed; the log does not show whether it flew"
+
+
+@pytest.mark.parametrize(
+    ("source", "after", "height"),
+    [
+        (1.0, 0.0, 9.0),  # 39705_0: the rangefinder hung at 0.3 m
+        (1.0, 5.0, 0.2),  # 83770_0: a barometer that drifts on the ground too
+        (0.0, 0.0, 0.2),  # an estimate from the barometer itself is no second opinion
+    ],
+)
+def test_without_a_gps_the_barometer_judges_a_height_from_another_sensor(source, after, height):
+    alt = [0.0] * 10 + [9.0] * 80 + [0.0] * 11 + [after] * 19
+    pos = build_series(0.0, 5.0, RelHomeAlt=[0.0] * 10 + [0.2] * 110)
+    log = _log(alt, [0.0] * 120, [0.0] * 120, GPS=[], POS=pos, NKF4=build_series(0.0, 5.0, SV=[0.1] * 120))
+    log.params["EK2_ALT_SOURCE"] = source
+    assert flights(log, None, None)[0].max_height_m == height
+
+
+def test_a_recording_that_stops_in_a_roll_high_up_did_not_lie_there():
+    # Forum logs 39705_0, 99897_0: past 60 deg at 6 to 9 m when the record ended.
+    att = build_series(0.0, 10.0, Roll=[0.0] * 180 + [70.0] * 20, Pitch=[0.0] * 200)
+    log = _log(UP + [20.0] * 10, [0.5] * 100, [1.0] * 100, disarm_s=None, ATT=att)
+    (flight,) = flights(log, None, None)
+    assert flight.ended == "the recording stops, 20 m above where it armed" and flight.ended_badly
+
+
 def test_a_barometer_that_sinks_in_the_propeller_wash_gives_no_height():
     # Forum log 121399_0: 10 m "down" in every flight, and no GPS to tell the real height.
     log, flight = _hop(sway=5.0, baro=-10.0)
