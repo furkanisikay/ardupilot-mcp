@@ -100,14 +100,15 @@ THRUST_ERROR_YAW_LIMIT_DEG = 30.0
 # Logged errors reach 45-48 deg at the cap (Euler angles of a leaning target), so from 44 deg on
 # the real heading was further off than the log shows.
 YAW_ERROR_CAP_DEG = 45.0
-# Before 4.5 the cap was AC_ATTITUDE_ACCEL_Y_CONTROLLER_MAX_RADSS / ATC_ANG_YAW_P, i.e. 120 deg / P.
+# Before 4.5 the cap was AC_ATTITUDE_ACCEL_Y_CONTROLLER_MAX_RADSS / ATC_ANG_YAW_P, i.e. 120 deg / P
+# (Q_A_ANG_YAW_P on a QuadPlane, which flies the same controller; Plane-4.4.4).
 YAW_CAP_BEFORE_4_5_DEG = 120.0
 
 
 def yaw_error_cap(log: FlightLog) -> float:
     """The largest lead (deg) the firmware lets the heading target keep over the actual heading."""
     m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
-    p = float(log.params.get("ATC_ANG_YAW_P", 0) or 0)
+    p = float(log.params.get(log.param_name("ATC_ANG_YAW_P", "Q_A_ANG_YAW_P"), 0) or 0)
     if m and (int(m[1]), int(m[2])) < (4, 5) and p > 0:
         return YAW_CAP_BEFORE_4_5_DEG / p
     return YAW_ERROR_CAP_DEG

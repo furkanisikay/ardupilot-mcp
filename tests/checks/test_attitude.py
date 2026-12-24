@@ -2811,7 +2811,7 @@ def test_a_loss_of_control_says_whether_the_outputs_had_room_left():
     assert "motor1 was at its maximum" in copter([1500.0] * 45 + [1950.0] * 2 + [1500.0] * 33)
 
 
-def _qloiter_turn(turned: float, *, mode=19, seconds=8.0, **params):
+def _qloiter_turn(turned: float, *, mode=19, seconds=8.0, firmware=None, **params):
     """A tricopter QuadPlane asked to turn right at 66 deg/s, 45 deg behind its target for ``seconds``."""
     n, k = 200, int(seconds * 10)
     zeros = [0.0] * n
@@ -2830,6 +2830,7 @@ def _qloiter_turn(turned: float, *, mode=19, seconds=8.0, **params):
         params={"Q_ENABLE": 1, "Q_FRAME_CLASS": 7} | params,
         vehicle_type="ArduPlane",
         vehicle_kind="plane",
+        firmware_version=firmware,
     )
     return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Heading not held")]
 
@@ -2847,5 +2848,9 @@ def test_a_quadplane_heading_that_falls_behind_is_a_note():
     assert f.severity == Severity.INFO and "hardly turned" in f.explanation
     assert not _qloiter_turn(2.0, seconds=3.0)
     assert not _qloiter_turn(60.0)  # it turns as asked, only late
+    # Before 4.5 the target may lead by 120 deg / Q_A_ANG_YAW_P: 27 deg at 4.5, so 45 deg is no target of the controller.
+    assert not _qloiter_turn(2.0, firmware="ArduPlane V4.4.4", Q_A_ANG_YAW_P=4.5)
+    assert _qloiter_turn(2.0, firmware="ArduPlane V4.4.4", Q_A_ANG_YAW_P=2.5)
+    assert _qloiter_turn(2.0, firmware="ArduPlane V4.6.3", Q_A_ANG_YAW_P=4.5)
     # A frame that yaws by motor torque: the motors check names the spin.
     assert [f.severity for f in _qloiter_turn(-43.0, Q_FRAME_CLASS=1)] == [Severity.INFO]
