@@ -1182,3 +1182,26 @@ def test_a_fence_without_a_kind():
     (f,) = _run({"FENCE_ENABLE": 1.0, "FENCE_TYPE": 0.0, "FENCE_ALT_MAX": 0.0})
     assert f.severity == Severity.INFO and "FENCE_TYPE is 0" in f.title
     assert _run({"FENCE_ENABLE": 0.0, "FENCE_TYPE": 0.0}) == []
+
+
+def test_a_gps_height_source_says_how_far_it_left_the_barometer():
+    # Forum log 128829_0: a hover 1 m up that the GPS height put 4 m under the ground.
+    def text(low):
+        n = 200
+        log = make_flight_log(
+            {
+                "CTUN": build_series(0.0, 10.0, Alt=[0.0] * 50 + [low] * 150, BAlt=[0.0] * 50 + [1.0] * 150),
+                "EV": [
+                    {"TimeUS": 0, "Id": 10},
+                    {"TimeUS": 500_000, "Id": 28},
+                    {"TimeUS": n * 100_000, "Id": 11},
+                ],
+            },
+            params={"EK3_SRC1_POSZ": 3},
+            vehicle_kind="copter",
+        )
+        (f,) = [x for x in ParamAuditCheck().run(log) if x.title == "EKF height source is not the barometer"]
+        return f.explanation
+
+    assert "5.0 m below the barometer" in text(-4.0)
+    assert "In this flight" not in text(0.5)

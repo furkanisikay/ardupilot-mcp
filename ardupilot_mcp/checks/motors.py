@@ -24,6 +24,8 @@ output and would dilute a real imbalance.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .. import ardupilot_meta as meta
@@ -913,6 +915,18 @@ def _no_lift_outputs(log: FlightLog, span: Interval) -> str:
     )
 
 
+def _plain_pwm_note(log: FlightLog) -> str:
+    """A DShot setting on motor outputs that the firmware's own start-up line lists as plain PWM, else nothing."""
+    kind = DSHOT_TYPES.get(int(log.params.get("MOT_PWM_TYPE", 0)))
+    ran = [str(r.get("Message")) for r in log.get("MSG") if str(r.get("Message")).startswith("RCOut:")]
+    if kind is None or not ran or re.fullmatch(r"RCOut: PWM:[\d-]+", ran[-1]) is None:
+        return ""
+    return (
+        f" MOT_PWM_TYPE asks for {kind}, but the firmware said at the start that every output runs as plain PWM ({ran[-1]}): the ESCs got "
+        "an analog signal, which they only follow within the range they were calibrated to."
+    )
+
+
 def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
     """A copter that stands on the ground at full throttle; ``check_id`` is power's when its pack gives way."""
     spans = no_lift_spans(log)
@@ -953,14 +967,27 @@ def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
             "wiring for resistance. Weigh the craft: the motors should give at least twice its weight."
         )
     else:
+        no_sag = pack is not None and pack[0] - pack[1] <= NO_SAG_SHARE * pack[0]
         if pack is not None and pack[0] > 0:
             text += (
                 f"The pack held {pack[1]:.1f} V of {pack[0]:.1f} V meanwhile, so it was not what gave way. "
             )
+            if no_sag:
+                text += (
+                    "That is no sag at all, and motors that turn propellers at full throttle pull any pack down: these took next to no "
+                    "power, so weight is not the reason. "
+                )
         text += (
-            f"{_no_lift_outputs(log, longest)} and the thrust did not come: the ESCs do not follow the signal (throttle range not "
-            "calibrated, or a start-up or low-RPM protection that limits their power), the propellers are off, on upside down or on "
-            "motors that turn the other way, or the craft is too heavy for its motors."
+            f"{_no_lift_outputs(log, longest)} and the thrust did not come: "
+            + ("the ESCs have no supply, " if no_sag else "")
+            + "the ESCs do not follow the signal (throttle range not "
+            "calibrated, or a start-up or low-RPM protection that limits their power), "
+            + (
+                "or the propellers are off."
+                if no_sag
+                else "the propellers are off, on upside down or on motors that turn the other way, or the craft is too heavy for its motors."
+            )
+            + _plain_pwm_note(log)
         )
         if drawn is not None:
             text += (
@@ -1130,6 +1157,15 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
 
 
 OUTPUT_TOP_SLACK = 0.02  # design choice: an output this close to MOT_SPIN_MAX is at its maximum
+# Design choice: a pack that gives this little of its voltage (0.02 V per cell) was not loaded. Of the three forum copters that stood at
+# full throttle on a pack that held, 133986_0 lost 0.2%; its ESCs held the power back.
+NO_SAG_SHARE = 0.005
+DSHOT_TYPES = {
+    4: "DShot150",
+    5: "DShot300",
+    6: "DShot600",
+    7: "DShot1200",
+}  # MOT_PWM_TYPE, AP_Motors_Class.cpp
 NO_LIFT_TITLE = "No lift-off at full throttle"
 NO_LIFT_PACK_TITLE = "No lift-off at full throttle: the battery gives way"
 NO_LIFT_CUT_TITLE = "No lift-off at full throttle: the motors cut out together"

@@ -1769,6 +1769,8 @@ def test_a_loss_a_setting_explains_advises_on_the_setting():
 
     assert "airframe" not in loss("Reversed rudder") and "'Reversed rudder'" in loss("Reversed rudder")
     assert loss("Motor 3 failed", cause_check="thrust_loss") == AIRFRAME_ADVICE
+    assert "'Stalled'" in loss("Stalled", cause_check="limits")
+    assert loss("Attitude tracking failure (pitch)", cause_check="attitude") == AIRFRAME_ADVICE
     assert loss() == AIRFRAME_ADVICE
 
 
@@ -2677,3 +2679,60 @@ def test_a_plane_flown_into_the_ground_on_a_full_nose_down_stick(monkeypatch):
 
     assert found(1100.0) == ["Flew into the ground with the pitch stick fully nose down"]
     assert found(1900.0) == found(1400.0) == found(1100.0, down=5.0) == []
+
+
+def _plane_pitch(want, got, **more):
+    n = len(want)
+    zero = dict.fromkeys(("DesRoll", "Roll", "DesYaw", "Yaw"), [0.0] * n)
+    msgs = {"ATT": build_series(0.0, 10.0, DesPitch=want, Pitch=got, **zero)}
+    if more:
+        msgs["AETR"] = build_series(0.0, 10.0, **more)
+    log = make_flight_log(msgs, vehicle_type="ArduPlane", vehicle_kind="plane")
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Attitude tracking failure")]
+
+
+def test_a_plane_error_that_its_demand_made_says_so():
+    # Forum log 13784_0: the height controller swings the pitch demand and the plane follows it late.
+    t = np.arange(200) / 10.0
+    swing = lambda late: list(20.0 * np.sin(2 * np.pi * np.maximum(t - 5.0 - late, 0.0) / 3.5))  # noqa: E731
+    (f,) = _plane_pitch(swing(0.0), swing(1.2))
+    assert "The demand itself swung" in f.explanation and "1.2 s late" in f.explanation
+    assert "Find out first what moved the demand" in f.recommendation
+    # Forum log 141495_1: the demand leaps from one end to the other between two records.
+    want, got = [-40.0] * 50 + [40.0] * 60, [-45.0] * 85 + [35.0] * 25
+    (f,) = _plane_pitch(want, got)
+    assert "jumped from -40 to 40 deg" in f.explanation and "(1 such jump" in f.explanation
+    # The craft leaves a steady demand by itself.
+    (f,) = _plane_pitch([0.0] * 80, [0.0] * 40 + [-40.0] * 40)
+    assert "demand itself" not in f.explanation and "Find out first" not in f.recommendation
+
+
+def test_a_loss_of_control_says_whether_the_outputs_had_room_left():
+    def plane(elevator):
+        n = 80
+        (f,) = _plane_pitch(
+            [0.0] * n, [0.0] * 40 + [-40.0] * 40, Ail=[0.0] * n, Elev=[elevator] * n, SS=[1.0] * n
+        )
+        return f.explanation
+
+    assert "at its end in 100% of the records" in plane(4500.0)
+    assert "used at most 30% of its travel" in plane(-1350.0)
+
+    def copter(first, others=1500.0):
+        n = 80
+        flat = dict.fromkeys(("DesRoll", "Roll", "DesYaw", "Yaw", "DesPitch"), [0.0] * n)
+        msgs = {
+            "ATT": build_series(0.0, 10.0, Pitch=[0.0] * 40 + [-50.0] * 40, **flat),
+            "RCOU": build_series(0.0, 10.0, C1=first, C2=[others] * n, C3=[others] * n, C4=[others] * n),
+        }
+        params = {"MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0, "FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0}
+        params |= {f"SERVO{i + 1}_FUNCTION": 33.0 + i for i in range(4)}
+        log = make_flight_log(msgs, params=params, vehicle_kind="copter")
+        (f,) = [
+            x for x in AttitudeTrackingCheck().run(log) if x.title.startswith("Attitude tracking failure")
+        ]
+        return f.explanation
+
+    assert "every motor output stayed between its limits" in copter([1500.0] * 80)
+    assert "underpowered" not in copter([1500.0] * 80)
+    assert "motor1 was at its maximum" in copter([1500.0] * 45 + [1950.0] * 2 + [1500.0] * 33)

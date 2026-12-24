@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 - **What the log shows and no finding said**:
+  - `ekf`: the estimated height that leaves both the barometer and the GPS altitude while those two agree (forum log 18717); a height that runs away on
+    the ground before arming, with the rangefinder offset that drives it (forum log 119838: 870 m); and a heading the EKF turned to the GPS track in
+    flight although a compass was in use (forum log 108827: 152 deg).
+  - `param_audit`: with the GPS as height source, how far the estimated height left the barometer in this flight (forum log 128829).
+  - `attitude`: a plane's tracking failure says when the demand made the error, by a jump from one record to the next (forum log 141495) or by swings the
+    plane followed late (forum log 13784). A loss of control says whether a motor, the aileron or the elevator was at its limit in its first second, and
+    during AutoTune which gains it tried last (forum log 145446). The advice fits the kind of vehicle and points at the finding that explains the loss.
+  - `motors`: "No lift-off at full throttle" says when the pack did not sag at all, so that the motors took no power, and when the outputs ran as plain PWM
+    although MOT_PWM_TYPE asks for DShot (forum log 133986).
   - `baro`: a barometer that rises by metres as the motors stop under a craft that stands still (forum log 121399). The check now runs without a GPS
     too, for the parts that need none.
   - `ekf`: a rejected height names a barometer that stepped by itself at that moment (forum log 123961: 30 m in half a second).

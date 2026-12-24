@@ -62,6 +62,7 @@ ANGLE_P_MIN = 3.0
 # charge used. 120807_0 (1000 of 1300 mAh) is the only one of 278 forum logs from 0.4 up.
 LOW_MAH_SHARE = 0.5
 HEIGHT_SOURCE_TITLE = "EKF height source is not the barometer"
+HEIGHT_OFF_M, HEIGHT_OFF_S = 2.0, 5.0  # design choice
 HEIGHT_SOURCE_BLIND_TITLE = "The rangefinder is the EKF's height source and reads far too low"
 # Design choice: RANGE_CHECK_M off the ground by the barometer, and half of that by the GPS, for RANGE_CHECK_S, in RANGE_LOW_SHARE of
 # which every rangefinder that looks down reads less than RANGE_LOW of that height and calls it good. Of the 11 forum logs that fly on
@@ -1206,6 +1207,13 @@ class ParamAuditCheck(Check):
                 "UBlox F9P); a GPS glitch then corrupts the height estimate directly. Read any GPS finding in "
                 "this log with that in mind."
             )
+            apart = _height_off_barometer(log)
+            if apart is not None:
+                msg += (
+                    f" In this flight the estimated height was up to {abs(apart[1]):.1f} m {'above' if apart[1] > 0 else 'below'} the barometer's, both "
+                    f"counted from the arming (at t={apart[0]:.0f}s): the modes that hold a height follow the estimate, and a height read off CTUN.Alt "
+                    "is off by that much if the barometer is right."
+                )
         else:
             return []
         return [
@@ -2052,6 +2060,26 @@ def _scaling_speed_too_low(log: FlightLog) -> list[Finding]:
             },
         )
     ]
+
+
+def _height_off_barometer(log: FlightLog) -> tuple[float, float] | None:
+    """(when, how far) the height a copter flies on was furthest off the barometer in flight; None under HEIGHT_OFF_M for HEIGHT_OFF_S."""
+    t, (est, baro) = log.series_many("CTUN", ["Alt", "BAlt"])
+    flying = log.flying_mask(t)
+    if flying is None or not t.size:
+        return None
+    off = est - baro
+    for a, z in reversed(log.armed_intervals()):
+        during = (t >= a) & (t <= z)
+        if during.any():
+            off[during] -= off[during][0]
+    off = np.where(flying, off, 0.0)
+    runs = intervals_above(t, np.abs(off), HEIGHT_OFF_M, min_duration_s=HEIGHT_OFF_S)
+    if not runs:
+        return None
+    worst = max(runs, key=lambda iv: iv.peak)
+    k = int(np.argmax(np.where((t >= worst.start_s) & (t <= worst.end_s), np.abs(off), 0.0)))
+    return float(t[k]), float(off[k])
 
 
 def _inflight_yaw_reset(log: FlightLog) -> tuple[float, float | None, float | None] | None:
