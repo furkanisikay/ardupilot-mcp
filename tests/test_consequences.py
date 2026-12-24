@@ -34,6 +34,7 @@ from ardupilot_mcp.consequences import (
     spikes_of_the_crash,
 )
 from ardupilot_mcp.model import Severity
+from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.timeline import hard_hits, is_symptom
 from tests.helpers import build_series, interleave_instances, make_flight_log
 
@@ -2386,3 +2387,16 @@ def test_a_spike_of_the_crash_is_no_gust(start, after, says):
     assert says in f.explanation and ("gust" in f.explanation.replace("not as a gust", "")) == (
         says == "gust"
     )
+
+
+def test_a_spike_before_the_end_of_the_recording_is_no_part_of_a_crash():
+    n = 600
+    zero = dict.fromkeys(("DesRoll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * n)
+    msgs = {
+        "ATT": build_series(0.0, 10.0, Roll=[0.0] * 585 + [35.0] * 4 + [0.0] * 11, **zero),
+        "BARO": build_series(0.0, 10.0, Alt=[0.0] * 50 + [20.0] * 550),
+        "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 5_000_000, "Id": 28}],
+    }
+    result = diagnose(make_flight_log(msgs, vehicle_kind="copter"))
+    (f,) = [f for f in result.findings if f.title.startswith("Brief attitude tracking spike")]
+    assert "part of the crash" not in f.explanation

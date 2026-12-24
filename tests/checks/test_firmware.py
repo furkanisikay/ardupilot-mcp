@@ -77,7 +77,8 @@ def test_a_helicopter_that_rtl_kept_over_home_for_its_heading_says_so():
         "from t=20s RTL stood over home at one height for 40 s with the heading 4.0 deg off" in text()
     )  # 124060_0
     assert "held it up" not in text(speed=5.0) + text(sink=0.5) + text(off=1.0)
-    assert "held it up" not in text(WP_YAW_BEHAVIOR=0.0) + text(RTL_ALT_FINAL=200.0)
+    assert "held it up" not in text(RTL_ALT_FINAL=200.0)
+    assert not any("RTL" in text(WP_YAW_BEHAVIOR=b) for b in (0.0, 2.0))  # RTL keeps the heading it has
 
 
 def test_crash_disarm_is_critical():

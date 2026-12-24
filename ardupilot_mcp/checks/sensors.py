@@ -94,7 +94,7 @@ GRAVITY = 9.80665
 # when it agrees again. Once is a gust, a stall or a crash; design choice: two times in one flight are a sensor that does not fit.
 # Once is enough when the sensor was in use and the plane flew on without it for AIRSPEED_OFF_S: 93970_0, 100 s (121573_0: 1.5 s, in its crash).
 AIRSPEED_DISABLED = re.compile(r"Airspeed sensor (\d+) failure\. Disabling")
-AIRSPEED_BACK = re.compile(r"Airspeed sensor (\d+) now OK\. Re-enabled")
+AIRSPEED_BACK = re.compile(r"Airspeed sensor (\d+)(?: now OK\.|,) Re-enabled")
 AIRSPEED_DISABLED_MIN, AIRSPEED_OFF_S = 2, 20.0
 
 # A reading that moves faster than the craft can, while another source stays, is wrong. All four below are design choices
@@ -330,7 +330,8 @@ def _flown_without_airspeed(log: FlightLog, number: int, since: float) -> tuple[
     flying = log.flying_mask(t)
     if flying is None:
         return None
-    off = flying & (t >= since) & (t < min(back, default=np.inf))
+    landed = next((z for a, z in log.armed_intervals() if a <= since <= z), np.inf)
+    off = flying & (t >= since) & (t < min(landed, *back, np.inf))
     if not off.any() or float(t[off][-1]) - since < AIRSPEED_OFF_S:
         return None
     text = ""
@@ -375,6 +376,8 @@ def _airspeed_disabled_finding(log: FlightLog) -> Finding | None:
             + (
                 " A sensor that is dropped again and again reads wrong most of the time"
                 if dropped is None
+                else " Causes"
+                if any(log.params.get(k) for n, k in enumerate(("ARSPD_USE", "ARSPD2_USE"), 1) if n != number)
                 else " The autopilot then flies on an estimate from the GPS speed and the wind. Causes"
             )
             + ": its ratio is off, the pitot tube "

@@ -179,7 +179,7 @@ RANGE_OFFSET_M = 0.1  # design choice; the EKF's sum is that of AP_NavEKF3_PosVe
 GROUND_HEIGHT_TITLE = "EKF height ran away on the ground before takeoff"
 # In flight the barometer and the GPS altitude are two witnesses. Design choices: the EKF's height, all three counted from the arming, is
 # LEFT_BOTH_M or more off both, on the same side, for LEFT_BOTH_S, and the two are within half of that of each other; a warning from
-# LEFT_BOTH_WARN_M on. Of 857 forum logs 40 pass, most of them labelled with vibration or the EKF.
+# LEFT_BOTH_WARN_M on. Of 887 forum logs 24 pass, most of them labelled with vibration or the EKF.
 LEFT_BOTH_M, LEFT_BOTH_S, LEFT_BOTH_WARN_M = 2.5, 5.0, 10.0
 LEFT_BOTH_TITLE = "EKF height left both the barometer and the GPS altitude"
 # A plane or copter that takes off on a wrong compass is turned to the GPS track by the EKF (NavEKF3_core::realignYawGPS). Design choice:

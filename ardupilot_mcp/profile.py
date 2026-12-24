@@ -102,6 +102,7 @@ def build_profile(log: FlightLog) -> VehicleProfile:
     from .checks.motors import HOVER_TWO_NUMBERS, hover_thrust, measured_hover, yaw_output
     from .checks.power import PER_CELL_CRIT_V
     from .setup_lines import motor_at_maximum
+    from .timeline import build_timeline
 
     outputs = hover_thrust(log)
     measured = outputs or measured_hover(log)
@@ -162,20 +163,20 @@ def build_profile(log: FlightLog) -> VehicleProfile:
             if measured
             else " (MOT_THST_HOVER as stored, a throttle asked for; this log has no steady level hover above 1.5 m to check it)"
         )
+        most = motor_at_maximum(log, build_timeline(log, []).impact_s)  # the wreck's outputs say nothing
+        pinned = most is not None and most[0] >= NO_HEADROOM_SHARE
         if hover >= HOVER_UNDERPOWERED:
             assessment.append(
                 f"Underpowered/heavy: hovers at {pct:.0f}% {of}{src} — only {power_margin:.0f}% "
                 f"headroom for climb, wind and maneuvers (rough thrust-to-weight ~{t2w:.1f}). Low "
                 "headroom means the craft can run out of authority and lose attitude in a gust or hard turn."
             )
-        elif hover <= HOVER_OVERPOWERED:
+        elif hover <= HOVER_OVERPOWERED and not pinned:
             assessment.append(
                 f"Very overpowered: hovers at only {pct:.0f}% {of}{src} (rough thrust-to-weight "
                 f"~{t2w:.1f}); plenty of authority but watch for twitchy/over-tuned response."
             )
         else:
-            most = motor_at_maximum(log)
-            pinned = most is not None and most[0] >= NO_HEADROOM_SHARE
             head = (
                 "Power margin on average only"
                 if pinned
@@ -190,7 +191,7 @@ def build_profile(log: FlightLog) -> VehicleProfile:
                 f"headroom, rough thrust-to-weight ~{t2w:.1f})"
                 + (
                     f", but a motor stood at its maximum for {most[0]:.0%} of the flight, the longest {most[2]:.0f} s from "
-                    f"{most[1]:.0f} s: that motor had nothing left to give."
+                    f"{most[1]:.0f} s, with nothing left to give."
                     if most is not None and pinned
                     else "."
                 )

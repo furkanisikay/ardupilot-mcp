@@ -278,18 +278,19 @@ def test_an_unhealthy_compass_the_autopilot_does_not_use_is_information():
 
 
 def test_an_airspeed_sensor_the_firmware_keeps_disabling():
-    def found(*said, use=0.0):
-        text = {True: "Airspeed sensor 2 failure. Disabling", False: "Airspeed sensor 2 now OK. Re-enabled"}
+    def found(*said, use=0.0, landed=None, back="Airspeed sensor 2 now OK. Re-enabled", **params):
+        text = {True: "Airspeed sensor 2 failure. Disabling", False: back}
+        again = [(landed, 11), (landed + 1.0, 10)] if landed else []
         log = make_flight_log(
             {
                 "STAT": build_series(0.0, 10.0, isFlying=[0] * 100 + [1] * 900),
-                "EV": [{"TimeUS": 0, "Id": 10}],
+                "EV": [{"TimeUS": int(t * 1e6), "Id": i} for t, i in [(0, 10), *again]],
                 "MSG": [{"TimeUS": int(t * 1e6), "Message": text[off]} for t, off in said]
                 + [{"Message": text[True]}],
                 "ARSP": build_series(0.0, 10.0, Airspeed=[7.0] * 1000),
                 "GPS": build_series(0.0, 10.0, Spd=[14.0] * 1000, Status=[3] * 1000),
             },
-            params={"ARSPD2_USE": use},
+            params={"ARSPD2_USE": use} | params,
             vehicle_type="ArduPlane",
             vehicle_kind="plane",
         )
@@ -301,7 +302,12 @@ def test_an_airspeed_sensor_the_firmware_keeps_disabling():
     (f,) = found((20.0, True), use=1.0)  # 93970_0: once, and flown on without it
     assert f.title == "Airspeed sensor 2 disabled in flight: flown on without it for 80 s"
     assert "read 7 m/s (median) with 14 m/s over the ground" in f.explanation
+    assert "flies on an estimate" in f.explanation
+    assert "flies on an estimate" not in found((20.0, True), use=1.0, ARSPD_USE=1.0)[0].explanation
     assert not found((20.0, True), (35.0, False), use=1.0)  # taken back after 15 s
+    gps = "Airspeed sensor 2, Re-enabled as GPS fall-back"
+    assert not found((20.0, True), (35.0, False), use=1.0, back=gps)
+    assert not found((20.0, True), use=1.0, landed=30.0)  # the next flight is not this one
     assert not found((20.0, True), (40.0, False))  # once: 121573_0, in its crash
     assert not found((2.0, True), (5.0, True), (20.0, True))  # the others on the ground
 

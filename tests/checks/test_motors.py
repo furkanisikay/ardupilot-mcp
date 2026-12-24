@@ -527,7 +527,9 @@ def test_a_quadplane_that_turns_slowly_but_steadily_against_the_controller_at_ta
     assert run(3.0) == ["Yaw spin against the controller right after takeoff"]
     assert run(0.6) == []
     assert run(3.0, Q_FRAME_CLASS=7.0) == []  # a tricopter yaws with a servo
-    assert run(3.0, Q_TILT_ENABLE=1.0) == []
+    assert run(3.0, Q_TILT_ENABLE=1.0, Q_TILT_TYPE=2.0) == []
+    assert run(3.0, Q_TILT_MASK=3.0, Q_TILT_TYPE=2.0) == []  # before 4.2 there was no Q_TILT_ENABLE
+    assert run(3.0, Q_TILT_ENABLE=1.0, Q_TILT_TYPE=0.0) != []  # these tilt only to fly forward
     assert run(3.0, Q_ENABLE=0.0) == []
 
 
@@ -905,7 +907,7 @@ def test_a_quadplane_hover_shows_a_yaw_imbalance():
     assert _quadplane_quad(0.3, mode=5) == []  # on the wing the rudder holds the heading
     assert _quadplane_quad(0.3, speed=15.0) == []
     assert _quadplane_quad(0.3, seconds=8.0) == []  # a few seconds of hover
-    assert _quadplane_quad(0.3, Q_TILT_ENABLE=1.0) == []  # yaws by tilting its motors
+    assert _quadplane_quad(0.3, Q_TILT_ENABLE=1.0, Q_TILT_TYPE=2.0) == []  # yaws by tilting its motors
 
 
 def test_a_quadplane_hover_is_weighed_without_the_time_its_motors_spin_up():
@@ -997,7 +999,7 @@ def test_a_craft_that_turns_the_same_way_at_every_takeoff_has_a_yaw_imbalance():
     assert not found([30.0, 30.0], out=-0.05)  # nothing fights it
     assert not found([30.0, 30.0], from_s=0.0)  # already off its target on the ground (98737_0)
     assert not found([30.0, 30.0], from_s=14.0)  # later in the flight
-    assert not found([30.0, 30.0], Q_TILT_ENABLE=1.0)  # yaws by tilting its motors
+    assert not found([30.0, 30.0], Q_TILT_ENABLE=1.0, Q_TILT_TYPE=2.0)  # yaws by tilting its motors
 
 
 def test_both_motors_of_one_spin_direction_at_their_maximum():

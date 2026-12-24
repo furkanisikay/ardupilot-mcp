@@ -189,12 +189,12 @@ def test_never_armed_log_has_no_onset_and_says_so():
     assert not any("could not be determined" in c for c in tl.caveats)
 
 
-def _plane_stop_log(jolt: float, sink: float | None = 6.0, slowing=(7.0, 3.0)):
+def _plane_stop_log(jolt: float, sink: float | None = 6.0, slowing=(7.0, 3.0), fix=3):
     n = 400  # 40 s at 10 Hz; the plane flies at 15 m/s and stops between 30 and 31 s
     spd = [15.0] * 300 + list(slowing) + [0.0] * (100 - len(slowing))
     acc_z = [-9.8] * n
     acc_z[305] = -9.8 - jolt
-    gps = {"Spd": spd, "Status": [3] * n} | ({} if sink is None else {"VZ": [sink] * n})
+    gps = {"Spd": spd, "Status": [3] * 300 + [fix] * 100} | ({} if sink is None else {"VZ": [sink] * n})
     return make_flight_log(
         {
             "EV": ARMED + [{"TimeUS": 38_000_000, "Id": 11}],
@@ -641,8 +641,12 @@ def _timeline_of(msgs, findings=(), **kw):
 
 def test_a_stop_harder_than_a_slide_is_an_impact_without_a_sink():
     # gh25290_1: a QuadPlane flew flat into the ground, 9.7 to 0 m/s in 0.6 s, sinking at 1.9-2.9 m/s.
-    log = _plane_stop_log(jolt=60.0, sink=2.0, slowing=[10.0, 6.0, 1.0])
-    assert build_timeline(log, diagnose(log).findings).impact_basis == "abrupt stop from flying speed"
+    def basis(**kw):
+        log = _plane_stop_log(jolt=60.0, sink=2.0, slowing=[10.0, 6.0, 1.0], **kw)
+        return build_timeline(log, diagnose(log).findings).impact_basis
+
+    assert basis() == "abrupt stop from flying speed"
+    assert basis(fix=1) != "abrupt stop from flying speed"  # a GPS that lost its fix reads 0 m/s
 
 
 def test_a_cleared_error_is_an_event_and_an_error_has_one_row():

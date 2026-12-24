@@ -184,10 +184,10 @@ def _rally_altitude(log: FlightLog, t: float) -> float | None:
 
 
 def _armed_with_checks(log: FlightLog) -> bool:
-    """An arming from 4.1 on with every arming check on, not forced (ARM.ArmChecks, bit 0 is all of them)."""
+    """An arming from 4.1 on with the check for this conflict on, not forced (ARM.ArmChecks: bit 0 all of them, up to 4.6; bit 6 RC)."""
     m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
     return bool(m and (int(m[1]), int(m[2])) >= (4, 1)) and any(
-        r.get("ArmState") == 1 and r.get("Forced") == 0 and int(r.get("ArmChecks") or 0) & 1
+        r.get("ArmState") == 1 and r.get("Forced") == 0 and int(r.get("ArmChecks") or 0) & 0b1000001
         for r in log.get("ARM")
     )
 

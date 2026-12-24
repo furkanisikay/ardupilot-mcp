@@ -1095,6 +1095,7 @@ def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> floa
     gps = log.instances("GPS")
     t, v = log.series("GPS", "Spd", gps[0] if gps else None)
     tz, vz = log.series("GPS", "VZ", gps[0] if gps else None)  # positive down
+    tf, fix = log.series("GPS", "Status", gps[0] if gps else None)
     imu = log.instances("IMU")
     ti, az = log.series("IMU", "AccZ", imu[0] if imu else None)
     if t.size < 2 or ti.size < 2 or tz.size < 2:
@@ -1120,6 +1121,8 @@ def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> floa
             return hit
         slow = np.flatnonzero(win & (v <= STOP_TO_MS))[0]
         fast = np.flatnonzero((v >= STOP_FROM_MS) & (t < t[slow]))[-1]
+        if tf.size and np.interp(t[slow], tf, fix) < 3:
+            continue  # a receiver that lost its fix reads 0 m/s too
         if (v[fast] - v[slow]) / (t[slow] - t[fast]) >= STOP_DECEL_MS2:
             return hit
     return None

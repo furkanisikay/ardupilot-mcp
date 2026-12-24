@@ -100,6 +100,7 @@ from .model import (
 )
 from .setup_lines import setup_lines
 from .timeline import (
+    END_ARMED_LABEL,
     FLOWN_ON_S,
     REPORTS,
     build_timeline,
@@ -282,7 +283,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings = downgrade_after_impact(findings, log.armed_intervals(), timeline.impact_s)
-    findings = spikes_of_the_crash(findings, timeline.impact_s)
+    if timeline.impact_basis != END_ARMED_LABEL:  # there the recording ended, not the flight
+        findings = spikes_of_the_crash(findings, timeline.impact_s)
     # What came and went long before a flight ended without a loss did not end it.
     findings = downgrade_flown_out(findings, log, timeline.impact_s, hits)
     # A pack that reached its critical level and still carried the vehicle to the end of the flight.

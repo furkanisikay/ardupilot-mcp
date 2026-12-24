@@ -107,6 +107,10 @@ HELI_TAIL_TXT = (
     "needs steadily more pitch than its neutral position gives, and the integrator may add no more than ATC_RAT_YAW_IMAX"
 )
 HELI_HEADING_TXT = " In flight the heading stood {:.1f} deg off its target (median of ATT.DesYaw and Yaw)."
+RTL_KEEPS_YAW = (
+    0,
+    2,
+)  # WP_YAW_BEHAVIOR with which RTL holds the heading and does not wait for one (autoyaw.cpp, default_mode)
 HELI_RTL_TXT = " RTL starts to come down only within 2 deg of the heading it armed with, if WP_YAW_BEHAVIOR turns the nose."
 # Design choice: over home (under RTL_HOME_MS) with a height target that stands still for RTL_HELD_S longer than RTL_LOIT_TIME.
 RTL_HELD_S, RTL_HOME_MS, RTL_LOIT_DEFAULT_MS = 10.0, 1.0, 5000.0
@@ -500,7 +504,9 @@ class FirmwareVerdictsCheck(Check):
                     + ("" if off is None else HELI_HEADING_TXT.format(off))
                     + (
                         HELI_RTL_TXT + _rtl_held_text(log)
-                        if off is not None and off >= HEADING_HELD_DEG
+                        if off is not None
+                        and off >= HEADING_HELD_DEG
+                        and log.params.get("WP_YAW_BEHAVIOR") not in RTL_KEEPS_YAW
                         else ""
                     )
                     + (LOW_LEVEL_TXT if low_level else "")
@@ -722,8 +728,8 @@ def _rtl_held_text(log: FlightLog) -> str:
     flying = log.flying_mask(t)
     if flying is None or min(t.size, tc.size, tg.size) < 2:
         return ""
-    if log.params.get("WP_YAW_BEHAVIOR") == 0 or log.params.get("RTL_ALT_FINAL"):
-        return ""  # RTL does not wait for the heading, or hovers over home by design
+    if log.params.get("RTL_ALT_FINAL"):
+        return ""  # RTL hovers over home by design
     off = np.abs(wrap_180(want - got))
     height = np.interp(t, tc, target)
     level = np.abs(np.interp(t + 1.0, tc, target) - height) < 0.05

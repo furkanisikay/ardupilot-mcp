@@ -755,7 +755,10 @@ def yaws_by_torque(log: FlightLog) -> bool:
     if plane and not log.params.get("Q_ENABLE"):
         return False
     frame = int((log.params.get("Q_FRAME_CLASS") if plane else log.frame()[0]) or 0)
-    return frame not in YAW_SERVO_FRAME_CLASSES and not log.params.get("Q_TILT_ENABLE")
+    # Of the tilt types 2 (vectored yaw) and 3 (bicopter) yaw with the tilt servos (AP_Tiltrotor); the others only fly forward with them.
+    tilts = log.params.get("Q_TILT_ENABLE", log.params.get("Q_TILT_MASK"))
+    by_tilt = plane and tilts and log.params.get("Q_TILT_TYPE", 0) in (2, 3)
+    return frame not in YAW_SERVO_FRAME_CLASSES and not by_tilt
 
 
 def _mean_output(log: FlightLog, t: np.ndarray) -> np.ndarray:

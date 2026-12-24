@@ -768,6 +768,11 @@ def test_an_arming_by_force_names_what_it_overrode():
         return "refused with: " in forced.explanation, "armed by force" in pack.explanation
 
     assert found("Arm: Battery failsafe", 38.0) == (True, True)
+    twice = {"ARM": [{"TimeUS": t, "ArmState": 1, "Forced": 1} for t in (2_000_000, 92_000_000)]}
+    twice["MSG"] = [{"TimeUS": 0, "Message": "Arm: Compass not healthy"}]
+    log = make_flight_log(twice, vehicle_kind="copter")
+    [forced] = [f for f in EventsCheck().run(log) if f.title.startswith("Armed by force")]
+    assert "Just before the one at t=2.0s" in forced.explanation
     assert found("Arm: Compass not healthy", 38.0) == (True, False)
     assert found("Arm: Battery failsafe", 30.0) == (False, False)  # an earlier try
 

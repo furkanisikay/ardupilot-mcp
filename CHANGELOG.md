@@ -1006,6 +1006,7 @@ All notable changes to this project are documented here. The format is based on
     `no_onset` when no onset was found, and notes that start after the impact are marked as such (forum logs 88482, 138468, 71140).
   - `attitude`: a QuadPlane that turns against the asked yaw in a VTOL mode is a warning, one whose heading stays behind is a note (forum log
     143955); a brief spike around the impact is no longer "usually a gust".
+  - `motors`, `attitude` (QuadPlane): only the tilt types that yaw with their servos count as such; before 4.2 they are known by Q_TILT_MASK.
   - `vehicle_profile`: no "healthy power margin" beside a motor that stood at its maximum for a tenth of the flight, or from a hover the log does
     not show; an empty pack is named beside the margin (forum logs 38145, 145200, 87342).
   - `health`: a NaN in a calculation is told as one, dated from its ERR record, with the command just before it and the source line, and no

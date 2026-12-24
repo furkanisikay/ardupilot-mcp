@@ -251,14 +251,15 @@ def test_the_margin_of_the_average_hides_a_motor_at_its_maximum(monkeypatch):
     # Forum log 38145_0: 41% on average, one motor at its maximum half of the time.
     from ardupilot_mcp import profile, setup_lines
 
-    def margin(share):
-        monkeypatch.setattr(setup_lines, "motor_at_maximum", lambda log: (share, 150.0, 10.0))
-        monkeypatch.setattr(profile, "_hover_throttle", lambda log: (0.41, False))
+    def margin(share, hover=0.41):
+        monkeypatch.setattr(setup_lines, "motor_at_maximum", lambda log, until_s: (share, 150.0, 10.0))
+        monkeypatch.setattr(profile, "_hover_throttle", lambda log: (hover, False))
         p = build_profile(make_flight_log(params={"FRAME_CLASS": 1}, vehicle_kind="copter"))
         return next(a for a in p.assessment if "hovers at" in a)
 
     assert "at its maximum for 50% of the flight" in margin(0.5) and "Healthy" not in margin(0.5)
     assert "at its maximum" not in margin(0.02)
+    assert "plenty of authority" in margin(0.02, 0.25) and "plenty" not in margin(0.5, 0.25)
 
 
 def test_a_throttle_margin_does_not_speak_for_a_collapsing_pack():

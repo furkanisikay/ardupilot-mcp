@@ -474,6 +474,7 @@ def test_the_mode_channel_advice_does_not_promise_a_check_the_log_disproves():
         ).recommendation
 
     assert "do not count on that check" in advice()
+    assert "do not count on that check" in advice("ArduCopter V4.7.2", ArmChecks=0x1FFFFE)  # bit 0 is gone
     assert all(
         "from 4.1 the firmware refuses" in a
         for a in (advice(ArmChecks=0), advice(Forced=1), advice("ArduCopter V4.0.7"))
