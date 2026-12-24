@@ -1324,7 +1324,7 @@ def test_only_the_flight_before_the_loss_of_attitude_is_measured_for_a_late_turn
 
 def test_a_copter_that_sinks_at_full_throttle_in_a_hard_lean_is_told():
     # Forum logs 60077_0 (2 m at 16 m/s) and 115598_0 (69 m down at 45 deg).
-    def found(fall=0.2, lean=35.0, throttle=1.0, mode=5, off=0.0):
+    def found(fall=0.2, lean=35.0, throttle=1.0, mode=5, off=0.0, level=0):
         n = 400
         on = [200 <= i < 260 for i in range(n)]
         height = [50.0 - fall * min(max(i - 200, 0), 60) for i in range(n)]
@@ -1340,7 +1340,11 @@ def test_a_copter_that_sinks_at_full_throttle_in_a_hard_lean_is_told():
                 **dict.fromkeys(("DesRoll", "Roll", "DesYaw", "Yaw"), zero),
             ),
             "CTUN": build_series(
-                0.0, 10.0, ThO=[throttle if o else 0.32 for o in on], Alt=height, DAlt=[51.5] * n
+                0.0,
+                10.0,
+                ThO=[throttle if 200 <= i < 260 + level else 0.32 for i in range(n)],
+                Alt=height,
+                DAlt=[51.5] * n,
             ),
             "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
@@ -1355,6 +1359,9 @@ def test_a_copter_that_sinks_at_full_throttle_in_a_hard_lean_is_told():
     assert f.severity is Severity.INFO
     assert not found(fall=0.0) and not found(lean=10.0) and not found(throttle=0.8)
     assert not found(mode=0)  # in Stabilize the pilot holds the height
+    assert found(level=8) and not found(
+        level=20
+    )  # 29795_0: level again and still at full throttle, a weak battery
     assert not found(off=15.0)  # it did not follow its target: that is a failure of its own
 
 

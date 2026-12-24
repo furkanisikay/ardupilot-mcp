@@ -307,9 +307,11 @@ NOISE_D_LEAD = 4.0
 # A copter leaned hard at speed that runs out of throttle and sinks. Leaning by A takes 1 / cos A of the hover thrust, and at
 # speed the air pushes on the tilted craft as well. Design choice: throttle at its limit in an altitude-holding mode with
 # HARD_LEAN_DEG of lean or more, following its target, HARD_LEAN_UNDER_M below its height target and sinking by as much again; a
-# warning from HARD_LEAN_FALL_M on. The forum logs with it are 60077_0, 43244_0, 55480_0, 13799_0 and 115598_0 (69 m down at full lean).
+# warning from HARD_LEAN_FALL_M on. The forum logs with it are 60077_0, 43244_0, 55480_0, 13799_0, 53229_0 and
+# 115598_0 (69 m down at full lean). Throttle still at its limit, under the target, for HARD_LEAN_LEVEL_S with the craft level again means
+# too little thrust, not the lean: 29795_0 (4.9 s, a weak battery) and 31031_0 (2.2 s); the others have 0.8 s at most.
 HARD_LEAN_THROTTLE, HARD_LEAN_DEG, HARD_LEAN_UNDER_M = 0.98, 20.0, 1.0
-HARD_LEAN_S, HARD_LEAN_GAP_S, HARD_LEAN_FALL_M = 0.3, 3.0, 10.0
+HARD_LEAN_S, HARD_LEAN_GAP_S, HARD_LEAN_FALL_M, HARD_LEAN_LEVEL_S = 0.3, 3.0, 10.0, 1.0
 HARD_LEAN_TITLE = "Throttle at its limit in a hard lean: the copter sank"
 # The same jump in a part of the flight only, which the median hides (104386_0: at speed). Design choice: NOISE_SPELL_SHARE of
 # the hover throttle in NOISE_SPELLS windows or more, while the target turned at most TONE_TARGET_SHARE as much as the
@@ -2674,8 +2676,9 @@ def _hard_lean_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
         return None
     lean, aim = (np.interp(t, ta, np.hypot(r, p)) for r, p in ((roll, pitch), (des_roll, des_pitch)))
     off = np.interp(t, ta, np.hypot(wrap_180(roll - des_roll), pitch - des_pitch))
-    top = flying & log.mode_mask(t, ALTITUDE_MODES) & (out >= HARD_LEAN_THROTTLE) & (lean >= HARD_LEAN_DEG)
-    top &= (off < HIT_LEVEL_DEG) & (target - height >= HARD_LEAN_UNDER_M)
+    full = flying & log.mode_mask(t, ALTITUDE_MODES) & (out >= HARD_LEAN_THROTTLE)
+    full &= target - height >= HARD_LEAN_UNDER_M
+    top = full & (lean >= HARD_LEAN_DEG) & (off < HIT_LEVEL_DEG)
     if lost is not None:
         top &= t < lost - 1.0
     at = np.flatnonzero(top)
@@ -2684,6 +2687,9 @@ def _hard_lean_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
         first, last = run[0], run[-1]
         near = (t >= t[first] - 1.0) & (t <= t[last] + 1.0)
         fell = float(height[near][0] - np.nanmin(height[near]))
+        around = (t >= t[first] - 1.0) & (t <= t[last] + HARD_LEAN_GAP_S)
+        if np.sum(full & around & (lean < HARD_LEAN_DEG)) * float(np.median(np.diff(t))) > HARD_LEAN_LEVEL_S:
+            continue
         if t[last] - t[first] >= HARD_LEAN_S and fell >= HARD_LEAN_UNDER_M:
             spells.append((fell, first, last, near))
     if not spells:

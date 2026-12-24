@@ -755,7 +755,7 @@ class EventsCheck(Check):
                         else "Investigate the root cause before flying again; a critical failsafe "
                         "indicates the vehicle hit a hard safety limit."
                         if critical
-                        else "Look at the heading, compass and vibration findings first, then at the GPS receiver."
+                        else "Compare the heading, compass, vibration and GPS findings to see which of them the EKF had wrong."
                         if glitch
                         else "Check the relevant subsystem (sensor/radio) for the cause of this error."
                     ),
