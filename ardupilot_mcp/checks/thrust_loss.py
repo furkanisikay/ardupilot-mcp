@@ -343,7 +343,8 @@ def pwm_range(log: FlightLog, channel: str | None = None) -> tuple[float, float]
 
     Copter 4.6 refuses to arm unless 1 <= MOT_PWM_MIN < MOT_PWM_MAX ("Check MOT_PWM_MIN and
     MOT_PWM_MAX"), so an armed flight with 0 here comes from older firmware, where 0 meant
-    "use the throttle channel's RC3_MIN/RC3_MAX".
+    "use the throttle channel's RC3_MIN/RC3_MAX". A QuadPlane up to Plane 4.1 has its own Q_THR_MIN_PWM and Q_THR_MAX_PWM
+    for that (quadplane.cpp, set_throttle_range).
     """
     mot = motor_prefix(log)
     if int(log.params.get(mot + "PWM_TYPE", 0) or 0) in PWM_TYPES_SERVO_RANGE:
@@ -362,7 +363,8 @@ def pwm_range(log: FlightLog, channel: str | None = None) -> tuple[float, float]
     pmax = float(log.params.get(mot + "PWM_MAX", PWM_MAX_DEFAULT))
     if 1 <= pmin < pmax:
         return pmin, pmax
-    rmin, rmax = log.params.get("RC3_MIN"), log.params.get("RC3_MAX")
+    names = ("Q_THR_MIN_PWM", "Q_THR_MAX_PWM") if mot == "Q_M_" else ("RC3_MIN", "RC3_MAX")
+    rmin, rmax = (log.params.get(name) for name in names)
     if rmin is not None and rmax is not None and 1 <= float(rmin) < float(rmax):
         return float(rmin), float(rmax)
     return PWM_MIN_DEFAULT, PWM_MAX_DEFAULT

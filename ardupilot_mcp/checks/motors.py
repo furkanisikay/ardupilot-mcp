@@ -236,13 +236,15 @@ class MotorsCheck(Check):
                     imbalance[0].evidence.time_start_s = float(flown[0])
                     imbalance[0].evidence.time_end_s = float(flown[-1])
             findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
+        esc_range = _esc_range_finding(log, channels) if configured else None
         for extra in (
             _tip_over_finding(log),
             yaw,
             _yaw_bias_finding(log),
             _diagonal_at_maximum_finding(log),
-            _underpowered_finding(log),
-            _esc_range_finding(log, channels) if configured else None,
+            # An ESC that sleeps through part of its input gives another thrust than the outputs say.
+            None if esc_range else _underpowered_finding(log),
+            esc_range,
             _zero_throttle_climb_finding(log) or _overpowered_finding(log),
             None if pack_gives_way(log) else no_lift_finding(log, self.id),
         ):
@@ -955,6 +957,9 @@ HOVER_USUAL_MAX = 0.6
 # motor is within LIFT_MAX_SLACK of MOT_SPIN_MAX.
 LITTLE_HEADROOM_TITLE = "Little thrust headroom: hovers at"
 LITTLE_HEADROOM_HOVER, LITTLE_HEADROOM_SHARE = 0.5, 0.05
+# From 0.55 on (thrust to weight 1.8) a motor at its maximum for 0.5% of the flight is enough. Of 995 forum logs six more pass:
+# four labelled as short of thrust (141765_0, 47139_1, 50541_0, 77440_0), 9874_0 with a firmware defect and one without a label.
+CLOSE_HEADROOM_HOVER, CLOSE_HEADROOM_SHARE = 0.55, 0.005
 # The least hover throttle the firmware uses (AP_MotorsMulticopter.h AP_MOTORS_THST_HOVER_MIN), the one every altitude-holding
 # mode adds its corrections to.
 THST_HOVER_MIN = 0.125
@@ -1072,7 +1077,8 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
         return None
     level, start, end = hover
     if level < (HOVER_USUAL_MAX if outputs else HOVER_UNDERPOWERED):
-        if outputs is None or level < LITTLE_HEADROOM_HOVER or outputs[3] < LITTLE_HEADROOM_SHARE:
+        enough = CLOSE_HEADROOM_SHARE if level >= CLOSE_HEADROOM_HOVER else LITTLE_HEADROOM_SHARE
+        if outputs is None or level < LITTLE_HEADROOM_HOVER or outputs[3] < enough:
             return None
         return make_finding(
             "motors",
@@ -1080,14 +1086,14 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
             f"{LITTLE_HEADROOM_TITLE} {level * 100:.0f}% of its thrust and reaches a motor's maximum",
             f"In level hover the copter needs {level * 100:.0f}% of the thrust its motors can give (median of all motor outputs, "
             "RCOU, through MOT_SPIN_MIN, MOT_SPIN_MAX and MOT_THST_EXPO), a thrust-to-weight ratio of "
-            f"{1 / level:.1f}, and for {outputs[3] * 100:.0f}% of the flight at least one motor was at its maximum. A motor "
+            f"{1 / level:.1f}, and for {outputs[3] * 100:.{1 if outputs[3] < 0.05 else 0}f}% of the flight at least one motor was at its maximum. A motor "
             "there has nothing left for a climb, a gust or an attitude correction, so the copter overshoots or sinks.",
             recommendation="Reduce the weight or fit more thrust (props, motors, battery cell count) until it hovers at half of "
             "its thrust or less. When it is always the same motor, check that one and the balance of the craft first.",
             time_start_s=start,
             time_end_s=end,
             message_types=["RCOU", "BARO", "CTUN", "ATT"],
-            samples={"hover_throttle": round(level, 2), "at_max_share": round(outputs[3], 2)},
+            samples={"hover_throttle": round(level, 2), "at_max_share": round(outputs[3], 3)},
         )
     param = log.params.get("MOT_THST_HOVER")
     asked = measured_hover(log)
@@ -1129,10 +1135,12 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
 
 def _lift_outputs(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, int]] | None:
     """(times, output share per lift motor, slow and level in a VTOL mode?, {channel: motor number}) of a QuadPlane."""
+    from .thrust_loss import on_motor_range, pwm_range
+
     params = log.params
-    low, high = params.get("Q_M_PWM_MIN", 0.0), params.get("Q_M_PWM_MAX", 0.0)
-    if not params.get("Q_ENABLE") or not high > low > 0:
+    if not params.get("Q_ENABLE"):
         return None
+    low, high = pwm_range(log)
     functions = (
         MOTOR_FUNCTIONS - {TRI_SERVO_FUNCTION}
         if params.get("Q_FRAME_CLASS") == FRAME_TRI
@@ -1157,7 +1165,8 @@ def _lift_outputs(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray, d
         vtol = vtol & (np.cos(roll) * np.cos(pitch) >= np.cos(np.radians(LIFT_LEAN_DEG)))
     # k_motor1 = 33, k_motor9 = 82
     numbers = {c: f - 32 if f < 82 else f - 73 for c, f in motors.items()}
-    return t, (np.array(pwm) - low) / (high - low), armed & vtol, numbers
+    level = np.array([on_motor_range(log, c, p) for c, p in zip(motors, pwm, strict=True)])
+    return t, (level - low) / (high - low), armed & vtol, numbers
 
 
 def _lift_headroom_finding(log: FlightLog) -> Finding | None:

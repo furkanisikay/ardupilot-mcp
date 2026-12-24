@@ -365,6 +365,25 @@ def test_a_hover_over_the_usual_range_or_with_motors_at_their_maximum_has_little
     assert f.severity == Severity.WARN and f.evidence.samples["at_max_share"] >= 0.1
     assert little(0.70, 0) == [] and little(0.70, 4) == []  # a short correction
     assert little(0.55, 30) == []  # thrust to spare: that one motor is the question, not the weight
+    (f,) = little(0.715, 2)  # 141765_0: at 57% a moment at the maximum is enough
+    assert f.evidence.samples["at_max_share"] == 0.01 and "and for 1.0% of the flight" in f.explanation
+    assert little(0.715, 0) == []  # 62426_0: at 55% and never at a maximum
+
+
+def test_an_uncalibrated_esc_range_leaves_out_the_hover_share(monkeypatch):
+    # Forum log 115162_0: ESCs that sleep up to 49% give another thrust than the outputs say.
+    from ardupilot_mcp.checks import motors
+    from ardupilot_mcp.checks.util import make_finding
+
+    asleep = make_finding("motors", Severity.WARN, "Motors stand still", "", message_types=["RCOU"])
+    assert len(_under(_hover_log(0.80, **CURVE))) == 1
+    monkeypatch.setattr(motors, "_esc_range_finding", lambda log, channels: asleep)
+    found = MotorsCheck().run(
+        _hover_log(
+            0.80, SERVO1_FUNCTION=33, SERVO2_FUNCTION=34, SERVO3_FUNCTION=35, SERVO4_FUNCTION=36, **CURVE
+        )
+    )
+    assert asleep in found and not [f for f in found if "hovers at" in f.title]
 
 
 def test_a_motor_function_on_a_second_output_counts_once():
@@ -653,7 +672,7 @@ def test_a_lift_motor_at_its_maximum_in_a_climb_brought_nothing_down():
         assert f.severity == Severity.CRITICAL and "lets it drop" in f.explanation
 
 
-def _lift_headroom(share, *, others=1580.0, climb=0.0, speed=1.0, mode=18, flying=1):
+def _lift_headroom(share, *, others=1580.0, climb=0.0, speed=1.0, mode=18, flying=1, **pwm):
     """A quad QuadPlane in a VTOL mode, motor 2 at its maximum ``share`` of every two seconds."""
     n = 400
     high = [1950.0 if i % 20 < share * 20 else 1800.0 for i in range(n)]
@@ -672,9 +691,17 @@ def _lift_headroom(share, *, others=1580.0, climb=0.0, speed=1.0, mode=18, flyin
         "Q_M_PWM_MAX": 2000.0,
         "Q_M_SPIN_MAX": 0.95,
     }
-    params |= {f"SERVO{4 + k}_FUNCTION": 32.0 + k for k in (1, 2, 3, 4)}
+    params |= {f"SERVO{4 + k}_FUNCTION": 32.0 + k for k in (1, 2, 3, 4)} | pwm
     log = make_flight_log(messages, params=params, vehicle_kind="plane")
     return [f for f in MotorsCheck().run(log) if "headroom in the hover" in f.title]
+
+
+def test_the_lift_motors_of_an_older_quadplane_have_their_own_range():
+    # Forum log 45313_0 (Plane 3.9): Q_M_PWM_MIN and _MAX at 0, RC3 from 1102 to 1926.
+    old = {"Q_M_PWM_MIN": 0.0, "Q_M_PWM_MAX": 0.0, "RC3_MIN": 1102.0, "RC3_MAX": 1926.0}
+    assert len(_lift_headroom(0.5, **old, Q_THR_MIN_PWM=1000.0, Q_THR_MAX_PWM=2000.0)) == 1
+    # On a range up to 2200 the same 1950 us is no maximum.
+    assert _lift_headroom(0.5, **old, Q_THR_MIN_PWM=1000.0, Q_THR_MAX_PWM=2200.0) == []
 
 
 def test_a_lift_motor_at_its_maximum_for_much_of_the_hover_has_no_headroom():
