@@ -930,7 +930,8 @@ All notable changes to this project are documented here. The format is based on
 - `log_summary`, `forum_report`, `compare_logs`: the highest altitude is that of the armed time; on the ground the EKF's height drifts (83360_0:
   30 m for a flight of 15 m).
 - `compare_logs`: vibration is compared in the air only, the hover throttle is the one that was flown, stream rates (SRn_*, MAVn_*) are listed as set by the
-  ground station and not as the user's changes, and a log without a firmware version is no firmware change.
+  ground station and not as the user's changes, a log without a firmware version is no firmware change, and one that was never armed has 0 s of
+  armed time instead of none (144108_0).
 - Telemetry logs (.tlog): **a plane's throttle is in percent like its onboard log's** (it read 0.51 for 51 %); the log lasts as long as its heartbeats
   (46729_3 ended at 26 s of 1270 s); a record with a corrupt clock is left out; without a firmware banner the version comes from AUTOPILOT_VERSION.
 - `forum_report`: a record that repeats is named once with its count (37984_0 listed 240 radio failsafes, 16 KB in one line).

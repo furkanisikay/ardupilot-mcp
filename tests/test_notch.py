@@ -301,11 +301,15 @@ def test_helicopter_gets_a_static_notch():
     assert rec.suggested_params["INS_HNTCH_REF"] == 0.0
 
 
-def _quadplane(hover: float) -> FlightLog:
+def _quadplane(hover: float, speed: float = 0.5) -> FlightLog:
     # One second on the lift motors (80 Hz), then one on the wing with the forward motor (25 Hz, louder).
     lift, cruise = _imu(80.0)[:1024], _imu(25.0)[1024:]
     return make_flight_log(
-        {"IMU": lift + cruise, "QTUN": build_series(0.0, 100.0, ThO=[hover] * 102 + [0.0] * 103)},
+        {
+            "IMU": lift + cruise,
+            "QTUN": build_series(0.0, 100.0, ThO=[hover] * 102 + [0.0] * 103),
+            "GPS": build_series(0.0, 10.0, Spd=[speed] * 21, Status=[3] * 21),
+        },
         params={"Q_ENABLE": 1, "Q_M_THST_HOVER": 0.35},
         vehicle_type="ArduPlane",
         vehicle_kind="plane",
@@ -319,6 +323,8 @@ def test_quadplane_notch_is_that_of_its_lift_motors_in_the_hover():
     assert abs(rec.suggested_params["INS_HNTCH_FREQ"] - 80.0) <= 4.0
     assert rec.suggested_params["INS_HNTCH_REF"] == 0.41  # flown, not Q_M_THST_HOVER's default
     assert analyze_notch(_quadplane(0.0)) is None  # never on its lift motors
+    assert analyze_notch(_quadplane(0.05)) is None  # they only spin up (145754_0)
+    assert analyze_notch(_quadplane(0.41, speed=18.0)) is None  # they assist the wing
 
 
 def test_ref_is_the_throttle_flown_not_the_default():

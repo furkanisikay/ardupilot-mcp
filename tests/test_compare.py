@@ -51,3 +51,10 @@ def test_stream_rates_are_the_ground_stations_and_an_unknown_firmware_is_no_chan
 def test_float32_noise_is_not_a_change():
     c = compare_logs(_log({"P": 0.135}), _log({"P": 0.13500000536441803}))
     assert c.changed == []
+
+
+def test_a_log_that_was_never_armed_flew_zero_seconds():
+    unknown = compare_logs(_log({}), _log({}))
+    assert unknown.metrics["armed_time_s"].a is None  # this log does not tell
+    c = compare_logs(_log({"LOG_DISARMED": 1.0}), _log({}))
+    assert c.metrics["armed_time_s"].a == 0.0

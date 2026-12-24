@@ -75,7 +75,7 @@ def _metrics(log: FlightLog) -> dict[str, float | None]:
     hover = measured_hover(log)
     return {
         "duration_s": log.meta.duration_s,
-        "armed_time_s": sum(b - a for a, b in armed) if armed else None,
+        "armed_time_s": sum(b - a for a, b in armed) if armed or log.arming_complete else None,
         "max_altitude_m": log.meta.max_altitude_m,
         "hover_throttle": hover[0] if hover else _hover_throttle(log)[0],
         "max_VibeX": _flying_max(log, "VIBE", "VibeX"),
