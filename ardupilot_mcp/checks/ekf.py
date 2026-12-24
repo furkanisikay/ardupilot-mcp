@@ -917,13 +917,20 @@ def _height_away_on_ground(log: FlightLog, mtype: str) -> list[Finding]:
         if off >= RANGE_OFFSET_M:
             text += (
                 f" The rangefinder is its height source (EK3_SRC1_POSZ 2). It read {read:.2f} m on the ground, and RNGFND1_POS_Z {offset:g} m is added "
-                f"to that, but on the ground the EKF expects {clear:.2f} m ({clearance}): it corrects the {off:.2f} m between them with every reading "
-                "and never gets there."
+                f"to that, but each time the EKF resets its height on the ground it expects {clear:.2f} m ({clearance}): every reset lifts the height by "
+                f"the {off:.2f} m between them."
+                + (
+                    " Without a heading source (EK3_SRC1_YAW 0) it drops its position and resets its height again and again while it stands there disarmed."
+                    if log.params.get("EK3_SRC1_YAW") == 0
+                    else ""
+                )
             )
             advice = (
                 "Set RNGFND1_POS_Z to the real height of the sensor below the flight controller, in metres, and "
                 f"{clearance} to what the sensor reads on the ground plus that height, in {'centimetres' if in_cm else 'metres'}. Then watch the height on the ground station stay at zero before arming."
             )
+            if log.params.get("EK3_SRC1_YAW") == 0:
+                advice += " Give the EKF a heading source (EK3_SRC1_YAW), or the resets go on."
             samples["rangefinder_offset_m"] = round(off, 2)
     return [
         make_finding(

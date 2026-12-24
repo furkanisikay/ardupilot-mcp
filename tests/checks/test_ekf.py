@@ -871,10 +871,13 @@ def test_an_ekf_height_that_runs_away_before_arming_names_the_rangefinder_offset
         return [f for f in fs if f.title == GROUND_HEIGHT_TITLE]
 
     (f,) = ran(400.0, EK3_SRC1_POSZ=2, RNGFND1_POS_Z=1.0, RNGFND1_GNDCLEAR=0)
-    assert f.severity == Severity.WARN and "corrects the 1.00 m" in f.explanation
+    assert f.severity == Severity.WARN and "lifts the height by the 1.00 m" in f.explanation
+    assert "EK3_SRC1_YAW" not in f.explanation + f.recommendation
     assert "RNGFND1_GNDCLEAR to what" in f.recommendation and "in centimetres" in f.recommendation
     (f,) = ran(400.0, EK3_SRC1_POSZ=2, RNGFND1_POS_Z=1.0, RNGFND1_GNDCLR=0.3)  # Copter 4.7
     assert "expects 0.30 m (RNGFND1_GNDCLR)" in f.explanation and "in metres. Then" in f.recommendation
+    (f,) = ran(400.0, EK3_SRC1_POSZ=2, RNGFND1_POS_Z=1.0, EK3_SRC1_YAW=0)  # what keeps the resets coming
+    assert "again and again" in f.explanation and "heading source" in f.recommendation
     (f,) = ran(400.0, EK3_SRC1_POSZ=1, RNGFND1_POS_Z=1.0)
     assert "rangefinder" not in f.explanation
     assert ran(5.0, EK3_SRC1_POSZ=2, RNGFND1_POS_Z=1.0) == []

@@ -992,6 +992,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `ekf`: **a height that ran away on the ground** says what lifts it: every reset of the height adds the rangefinder offset once, and without a heading source
+  (EK3_SRC1_YAW 0) the resets go on. It said that the EKF corrects the offset with every reading and never gets there (forum log 119838).
 - **The advice names the right gains of a plane before 4.1.** That release turned the old D into P and most of the old P into the feed-forward, so RLL_RATE_P
   is called RLL2SRV_D there, not RLL2SRV_P (PTCH the same). `recommend_tuning` names the feed-forward and P of a plane instead of P and D, and all gains AutoTune sets.
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
