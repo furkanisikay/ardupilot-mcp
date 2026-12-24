@@ -329,10 +329,10 @@ def test_without_the_thrust_curve_the_throttle_output_counts():
     assert _under(_hover_log(0.80, tho=0.50)) == []
 
 
-def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0, turned_round=False, swung=False):
+def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0, turned_round=False, swung=False, settling=0):
     """A copter lifting off with a small tilt; ``sign`` -1 makes its pitch correction act backwards.
 
-    ``turned_round``: from 50 ms after 25 degrees the output pushes the other way, as past the tumble.
+    ``settling``: so many first ATT samples lie 40 degrees off. ``turned_round``: from 50 ms after 25 degrees the output pushes the other way, as past the tumble.
     """
     n, dt = int(seconds * 100), 0.01
     pitch, rate, out = np.zeros(n), np.zeros(n), np.zeros(n)
@@ -347,11 +347,13 @@ def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0, turned_round=False,
         out[over:] = -out[over:]
         if swung:
             rate[over - 60 : over - 50] = -40.0
+    shown = pitch.copy()
+    shown[:settling] = -40.0
     msgs = {
         "RATE": build_series(
             0.0, 100.0, R=zero, ROut=zero, P=rate, POut=out, Y=zero, YOut=zero, YDes=zero, AOut=zero + 0.2
         ),
-        "ATT": build_series(0.0, 100.0, Roll=zero, DesRoll=zero, Pitch=pitch, DesPitch=zero),
+        "ATT": build_series(0.0, 100.0, Roll=zero, DesRoll=zero, Pitch=shown, DesPitch=zero),
         "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [flown_m] * (n // 10 - 10)),
         "RCOU": build_series(0.0, 10.0, **{f"C{k}": [1050.0] * (n // 10) for k in range(1, 5)}),
         "EV": [{"TimeUS": 0, "Id": 10}],
@@ -373,6 +375,13 @@ def test_a_tip_over_whose_output_turned_round_right_after_it_still_counts():
     assert f.severity == Severity.CRITICAL and f.evidence.samples["opposing_output"] >= 0.4
     # 122589_0 and 127808_0: the craft had swung back the other way within the last second, so its correction works.
     assert _takeoff(sign=-1, turned_round=True, swung=True) == []
+
+
+def test_an_attitude_still_settling_at_the_start_does_not_hide_the_tip_over():
+    # Forum log 62779_0 starts armed, with the pitch 40 degrees off for its first samples.
+    (f,) = _takeoff(sign=-1, settling=20)
+    assert f.severity == Severity.CRITICAL and f.evidence.time_start_s > 0.2
+    assert _takeoff(sign=1, settling=20) == []
 
 
 def test_a_correction_that_works_or_a_copter_that_flew_is_not_a_wrong_setup():

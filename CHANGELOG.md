@@ -16,6 +16,17 @@ All notable changes to this project are documented here. The format is based on
 - `events`: a finished AutoTune whose gains were not saved is a warning.
 - `ekf`: **the attitude estimate jumped at an EKF lane switch**: the new core held another attitude, so the craft was steered against a turn
   that never happened; critical when control or the recording was lost right after (forum logs 38764, 138886, 33955).
+- `rcin`: **an RC input that drops out and comes back, again and again, while disarmed**: a receiver, its supply or its wiring (forum log 54620).
+- `param_audit` (Plane): settings the flight contradicts:
+  - **a throttle output that rose past its slew limit**, with the release that corrects it for planes with two motors (forum log 37840).
+  - **a throttle that closed on the switch to an automatic mode**, because the plane flew much faster than its cruise airspeed (forum log 64456).
+  - **a pilot descent speed under 1 m/s that ArduPlane 4.7 cuts to 0**, so the throttle stick cannot bring a QuadPlane down
+    (Q_PILOT_SPD_DN; forum log gh35736).
+- `param_audit` (Copter up to 4.0.3): **a mission that flies on at 2 m/s after a landing item**, because the landing's speed limit stays (forum log 57227).
+- `landing`: **a flare that balloons and then drops the plane**, with the sink and the jolt at the real touchdown. The end of the sink in the air passed
+  for the touchdown before (forum logs 99973, 82633).
+- `ekf`: **the attitude estimate jumped at an EKF lane switch** (critical): the new core held another attitude, so the craft was steered against a turn
+  that never happened (forum logs 38764, 138886, 33955).
 - `firmware` (QuadPlane): a transition that starts over again and again because the airspeed estimate jumps between two values.
 - `sensors`: a rangefinder that stays under its minimum distance while optical flow is the speed source.
 - `motors` (single and coax copter): a control flap at the end of its travel; the flap servos no longer count as motors.
@@ -811,6 +822,8 @@ All notable changes to this project are documented here. The format is based on
 - `firmware`: a mode change by a failsafe while the vehicle stood disarmed is a note, and the mode a log opens in is no change (forum logs 146414, 71030).
 - `sensors`: a craft whose EKF uses optical flow or an external position is not told that its GPS sends nothing (forum log 115549).
 - `esc`: 255 degC, the full byte of the telemetry frame, is no temperature (forum log 124711).
+- `motors`: the tip-over at takeoff against the controller was missed when the attitude had already been off once, as in a log that starts
+  armed while the filter settles (forum logs 62779, 144952).
 - `integrity`: a recording that ends armed but level at its takeoff height is no longer called typical of a crash or a power loss in flight.
 - `calibration`: ailerons held over while the plane lies on its back after a crash are not taken for a roll that does not answer.
 - `motors`: the overpowered finding says how far PSC_ACCZ_P is above the hover throttle and what the initial setup would set.

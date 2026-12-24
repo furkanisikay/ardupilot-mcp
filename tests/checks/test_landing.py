@@ -76,3 +76,41 @@ def test_a_steep_approach_flown_to_the_flare_is_a_warning():
 def test_a_usual_approach_or_one_not_flown_to_the_flare_is_clean():
     assert FlareCheck().run(_approach(7.1)) == []
     assert FlareCheck().run(_approach(16.6, flare=False)) == []
+
+
+def _balloon(after: float, *, jolt: float = 60.0, level_jolt: float = 9.8, level: float = 1.0):
+    # The flare at 10 s stops the sink at 11 s; from 11.5 s on the plane sinks at `after` m/s until 14 s.
+    dh = [-2.0] * 100 + [-level] * 10 + [0.5] * 5 + [-after] * 25 + [0.0] * 60
+    h = [20.0]
+    for v in dh[:-1]:
+        h.append(h[-1] + v / 10)
+    az = [-9.8] * 109 + [-level_jolt] * 3 + [-9.8] * 27 + [-jolt] * 2 + [-9.8] * 59
+    messages = [
+        {"TimeUS": 10_000_000, "Message": "Flare 2.0m sink=2.00 speed=15.0 dist=20.0"},
+        {"TimeUS": 16_000_000, "Message": "Distance from LAND point=129.02m"},
+    ]
+    return make_flight_log(
+        {
+            "TECS": build_series(0.0, 10.0, h=h, dh=dh),
+            "MSG": messages,
+            "IMU": build_series(0.0, 10.0, AccZ=az),
+            "GPS": build_series(0.0, 10.0, Spd=[15.0] * 110 + [10.0] * 90),
+        },
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+
+
+def test_a_flare_that_balloons_and_drops_the_plane():
+    [f] = FlareCheck().run(_balloon(3.0))  # as in 99973_0
+    s = f.evidence.samples
+    assert f.severity == Severity.WARN and "ballooned" in f.title
+    assert s["touchdown_sink_ms"] == 3.0 and s["land_point_distance_m"] == 129 and s["touchdown_s"] > 13.5
+    assert diagnose(_balloon(3.0)).incident.impact_basis == "hard touchdown after the flare"
+
+
+def test_a_sink_that_stops_on_the_ground_or_ends_softly_is_no_balloon():
+    [f] = FlareCheck().run(_balloon(3.0, level_jolt=40.0))  # it touched down when the sink stopped
+    assert "ballooned" not in f.title
+    assert FlareCheck().run(_balloon(0.5, level=0.1)) == []  # floated, then settled
+    assert FlareCheck().run(_balloon(3.0, level=0.1, jolt=15.0)) == []  # no hard contact
