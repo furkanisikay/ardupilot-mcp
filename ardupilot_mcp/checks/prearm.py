@@ -181,6 +181,7 @@ BLOCKED_TITLES = (BLOCKED_TITLE, BLOCKED_AGAIN_TITLE, BLOCKED_THEN_TITLE)
 # From the check_failed calls of Copter-4.6.3, 4.3.8 and 3.6.12: AP_Arming.cpp, ArduCopter/AP_Arming.cpp, ArduPlane/AP_Arming.cpp,
 # AP_AHRS.cpp (attitudes_consistent), AP_Compass.cpp (configured), AP_MotorsMulticopter.cpp (arming_checks).
 _SENSOR, _SETTING, _POSITION, _ESTIMATE, _OPERATOR = range(5)
+_NEEDS_POSITION = "the flight mode or the fence needs a position"
 _MEANING: tuple[tuple[str, int, str, str], ...] = (
     (r"accel.* calibration needed|accels? not calibrated", _SENSOR, "the accelerometer was never calibrated", "run the accelerometer calibration"),
     (r"calibrated requires reboot|requires reboot|reboot$", _SENSOR, "a new calibration or setting counts only after a restart", "restart the autopilot"),
@@ -194,28 +195,33 @@ _MEANING: tuple[tuple[str, int, str, str], ...] = (
     (r"(roll/pitch|yaw) inconsistent", _ESTIMATE, "the attitude estimates differ by more than 10 deg in roll or pitch, or 20 deg in yaw", "keep the vehicle still and wait; if it stays, calibrate the compass and the accelerometers"),
     (r"battery.*(below minimum|low voltage|low capacity|failsafe)", _OPERATOR, "the pack is below the level set for arming, or its failsafe is on", "charge the pack; if it is full, correct the voltage calibration or BATTx_ARM_VOLT and BATTx_LOW_VOLT"),
     (r"battery \d+ unhealthy", _SENSOR, "the battery monitor sends no data", "check its wiring and BATTx_MONITOR"),
+    (r"^baro.* not healthy", _SENSOR, "a barometer sends no data", "restart; if it stays, the barometer is failing"),
+    (r"rangefinder.* no data", _SENSOR, "a rangefinder is set up but sends nothing", "check its wiring and RNGFNDx_TYPE, or set the type to 0 if there is none"),
+    (r"missing takeoff waypoint", _OPERATOR, "the mission does not start with a takeoff", "put a takeoff first, or arm in another mode"),
     (r"airspeed.* not healthy", _SENSOR, "the airspeed sensor sends no data", "check its wiring and ARSPD_TYPE"),
     (r"check fs_thr_value", _SETTING, "RC3_MIN must be more than 10 above FS_THR_VALUE, and FS_THR_VALUE at least 910", "calibrate the radio, then set FS_THR_VALUE below RC3_MIN"),
     (r"motors: check frame class|invalid multicopter frame", _SETTING, "FRAME_CLASS and FRAME_TYPE name no airframe", "set FRAME_CLASS and FRAME_TYPE, then restart"),
     (r"motors: no servox_function", _SETTING, "a motor of this frame has no output", "give each motor an output (SERVOx_FUNCTION 33 and up)"),
     (r"interlock/e-stop conflict", _SETTING, "a motor interlock and an emergency stop switch are both set up", "keep one of the two (RCx_OPTION)"),
     (r"outside fence", _POSITION, "the EKF places the vehicle outside its own fence", "check the position and the fence, or switch the fence off (FENCE_ENABLE)"),
-    (r"fence (enabled|requires)", _POSITION, "a fence is on that needs a position", "wait for the position, or switch the fence off (FENCE_ENABLE)"),
+    (r"fence (enabled|requires)", _POSITION, _NEEDS_POSITION, "wait for a GPS position, or switch the fence off (FENCE_ENABLE)"),
     (r"high gps hdop", _POSITION, "HDOP is above GPS_HDOP_GOOD", "wait for more satellites under a clear sky"),
     (r"gps.* (still configuring|failing configuration)", _POSITION, "the receiver has not taken the autopilot's settings", "wait a minute; if it stays, check the transmit wire to the GPS"),
     (r"gps and ahrs differ|gps positions differ|gps glitching", _POSITION, "the GPS position jumps or two positions do not agree", "wait under a clear sky; look for something that jams the GPS"),
     (r"gps \d.*not healthy", _POSITION, "its data come late, in gaps or not at all", "check the wiring, the baud rate and the update rate of the GPS"),
     (r"need alt estimate", _SENSOR, "the EKF has no height", "look at the barometer and the EKF findings"),
-    (r"ekf (compass|position|velocity|height) variance", _POSITION, "the EKF does not agree with that sensor (FS_EKF_THRESH)", "keep still and wait; look at the EKF findings if it stays"),
-    (r"(position estimate|requires position|bad (gps )?(fix|position)|(3d|gps) fix|waiting for home|numsats|not healthy: gps|^gps)", _POSITION, "the flight mode needs a position", "wait for a GPS position, or arm in a mode without GPS (Stabilize, AltHold)"),
-    (r"(throttle|collective) below failsafe|radio failsafe|rc not found|waiting for rc", _OPERATOR, "the autopilot gets no signal of the transmitter", "switch the transmitter on and check the receiver"),
+    (r"ekf (compass|position|velocity|height) variance", _ESTIMATE, "the EKF does not agree with that sensor (FS_EKF_THRESH)", "keep still and wait; look at the EKF findings if it stays"),
+    (r"(position estimate|requires position|bad (gps )?(fix|position)|(3d|gps) fix|waiting for home|numsats|not healthy: gps|^gps)", _POSITION, _NEEDS_POSITION, "wait for a GPS position, or arm in a mode without GPS (Copter: Stabilize, AltHold)"),
+    (r"(throttle|collective) below failsafe|radio failsafe|rc not found|waiting for rc", _OPERATOR, "the autopilot gets no valid signal of the transmitter", "switch the transmitter on and check the receiver"),
     (r"too high$|not neutral|non-zero throttle", _OPERATOR, "a stick was not at rest", "let go of the named stick; if it was at rest, calibrate the radio (RCx_TRIM, RCx_MIN)"),
     (r"safety switch", _OPERATOR, "the safety switch was not pressed", "press the safety switch until its light stays on, or set BRD_SAFETY_DEFLT 0 if there is none"),
     (r"emergency stop", _OPERATOR, "the emergency stop switch was on", "switch the emergency stop off"),
     (r"disarm switch", _OPERATOR, "the disarm switch was on", "switch the disarm switch off"),
     (r"interlock enabled", _OPERATOR, "the motor interlock must be off to arm", "switch the motor interlock off, arm, then switch it on"),
-    (r"mode not armable", _OPERATOR, "this flight mode does not allow arming", "choose Stabilize, AltHold or Loiter"),
+    (r"mode not armable|mode does not allow arming", _OPERATOR, "this flight mode does not allow arming", "choose another mode (Copter: Stabilize, AltHold or Loiter)"),
     (r"gcs failsafe", _OPERATOR, "the link to the ground station was lost", "connect the ground station again, or switch FS_GCS_ENABLE off"),
+    (r"in landing sequence", _OPERATOR, "the mission still stands in its landing", "set the mission back to its start"),
+    (r"ekf attitude is bad", _ESTIMATE, "the EKF has no valid attitude, mostly because the gyro bias is not learned yet", "keep the vehicle still and wait; restart if it stays"),
     (r"leaning", _OPERATOR, "the vehicle leaned more than ANGLE_MAX", "put the vehicle level"),
     (r"logging (failed|not started)|no sd card", _SENSOR, "the autopilot could not write its log", "check or format the SD card"),
 )  # fmt: skip
@@ -489,11 +495,11 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
     gone = tail >= GONE_AFTER_S and any(tag == "PreArm" and ts >= last - ROUND_S for ts, tag, _ in said)
     attempts = sorted({round(ts) for ts, tag, _ in said if tag == "Arm"})
 
-    root = why_no_position(log, last) if any(_meaning(b)[0] == _POSITION for _, _, b in now) else None
+    root = why_no_position(log, last) if any(_meaning(b)[1] == _NEEDS_POSITION for _, _, b in now) else None
     names, parts, todo = [], [], []
     for _, _, body in now:
-        order, means, do = _meaning(body)
-        if root and order == _POSITION:
+        _, means, do = _meaning(body)
+        if root and means == _NEEDS_POSITION:
             names.append(f"{body} ({root[0]})")
             parts.append(f'"{body}": {root[1]}')
             do = root[2]

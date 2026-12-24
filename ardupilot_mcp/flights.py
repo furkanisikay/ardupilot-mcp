@@ -134,6 +134,11 @@ def _kept_down(log: FlightLog, start: float, end: float) -> str:
         return ""
     if log.meta.vehicle_kind == "heli":
         return ""
+    if any(
+        str(r.get("Message") or "").startswith("Takeoff blocked") and start <= float(r["timestamp"]) <= end
+        for r in log.get("MSG")
+    ):
+        return ""  # the firmware gave its own reason, and the prearm check tells it
     t = log.times("RCIN")
     at = t[(t >= start) & (t <= end)]
     stick = _stick(log, at, "RCMAP_THROTTLE", 3) if at.size > 1 else None

@@ -459,3 +459,17 @@ def test_a_log_that_never_armed_opens_its_summary_with_the_reason():
         "No arming"
         not in diagnose(_bench((90, "PreArm: Internal errors 0x800 l:240 watchdog_rst"))).summary_text
     )
+
+
+def test_the_missing_fix_explains_only_what_needs_a_position():
+    n = 500
+    gps = build_series(0.0, 5.0, I=[0] * n, Status=[1] * n, NSats=[0] * n)
+    lines = [
+        (90, "PreArm: EKF compass variance"),
+        (90, "PreArm: GPS 1: Bad fix"),
+        (90, "PreArm: Something new"),
+    ]
+    (f,) = StartupMessagesCheck().run(_bench(*lines, params={"GPS_TYPE": 1}, GPS=gps))
+    # A setting (or a text nobody explained), the position, then the estimate that needs it.
+    assert f.title == "Would not arm: Something new; GPS 1: Bad fix (no 3D GPS fix); EKF compass variance"
+    assert '"Something new".' in f.explanation  # quoted, no advice made up
