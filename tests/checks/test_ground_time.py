@@ -223,3 +223,13 @@ def test_a_wreck_that_rests_nearly_level_did_crash():
 
     assert told(-9.8) == Severity.WARN
     assert told(-150.0) == Severity.CRITICAL
+
+
+def test_a_gps_that_wanders_does_not_lift_a_copter_with_idle_motors():
+    # Forum log 77069_0: under a roof the GPS read 6 m/s while the copter stood armed for three seconds with the throttle down.
+    def stood(throttle):
+        gps = build_series(0.0, 5.0, Spd=[6.0] * 200, Status=[3] * 200)
+        return bool(_log(throttle=throttle, height=0.0, GPS=gps).on_the_ground())
+
+    assert stood(0.0)
+    assert not stood(0.3)

@@ -4229,6 +4229,7 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
     ti, axes = log.series_many("IMU", ["AccX", "AccY", "AccZ"], next(iter(log.instances("IMU")), None))
     felt = np.sqrt(sum(a**2 for a in axes)) if ti.size else ti
     tg, (speed, fix) = log.series_many("GPS", ["Spd", "Status"], next(iter(log.instances("GPS")), None))
+    tc, throttle = log.series("CTUN", "ThO") if log.meta.vehicle_kind == "copter" else (ta[:0], ta[:0])
     out = []
     for start, end in log.armed_intervals():
         tried = [iv.end_s for iv in stood if start <= iv.start_s <= end]
@@ -4241,6 +4242,10 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
         top = log.climb(start, end)
         fast = speed[(tg >= start) & (tg <= end) & (fix >= FIX_3D)].max(initial=0.0) >= NEVER_FLEW_MS
         if fast:
+            # A GPS that wanders under a roof reads 6 m/s from a copter that stands with its motors idling (77069_0).
+            idle = throttle[(tc >= start) & (tc <= end)]
+            if idle.size and idle.max() <= 0 and _moved(ta, roll, pitch, start, end) is False:
+                out.append((start, end))
             continue
         recorded = log.recorded_flight(np.arange(start, end, 0.2))
         never = log.flight_state_logged and (recorded is None or not recorded.any())
