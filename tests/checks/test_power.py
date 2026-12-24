@@ -181,21 +181,25 @@ def test_slow_decline_is_not_a_sudden_drop():
     assert not any("sudden" in f.title.lower() for f in findings)
 
 
-def test_sag_under_load_info():
-    # Big voltage spread while current is high -> INFO sag finding.
-    volt = [16.0] * 25 + [13.5] * 25  # 2.5 V spread under load
-    curr = [30.0] * 50  # all high current
-    recs = build_series(0.0, 10.0, Volt=volt, Curr=curr)
-    # Keep thresholds low so only the sag INFO fires (no min/drop findings).
+def test_sag_is_the_fall_when_the_load_comes_on():
+    # Forum log 25282_0: 12.7 V at rest and 9 V at 37 A.
     params = {"BATT_LOW_VOLT": 10.0, "BATT_CRT_VOLT": 9.0}
-    findings = PowerCheck().run(_log(recs, params=params))
-    sag = [f for f in findings if "sag" in f.title.lower()]
-    assert sag, "expected a sag-under-load finding"
-    assert sag[0].severity == Severity.INFO
-    assert sag[0].evidence.samples["sag_volt"] == 2.5
-    assert sag[0].evidence.samples["peak_current_a"] == 30.0
-    # The 2.5 V step here happens over 0.1 s but DROP threshold is 2.0 V, so a
-    # drop finding will ALSO fire; that's fine — assert the sag one exists.
+    recs = build_series(0.0, 10.0, Volt=[16.0] * 25 + [14.5] * 25, Curr=[2.0] * 25 + [32.0] * 25)
+    (sag,) = [f for f in PowerCheck().run(_log(recs, params=params)) if "sag" in f.title.lower()]
+    assert sag.severity == Severity.INFO
+    assert sag.evidence.samples["sag_volt"] == 1.5 and sag.evidence.samples["resistance_ohm"] == 0.05
+    assert "from 16.00 to 14.50 V" in sag.explanation and "from 2 to 32 A" in sag.explanation
+
+
+def test_a_volt_on_twelve_cells_is_no_sag():
+    recs = build_series(0.0, 10.0, Volt=[50.0] * 25 + [48.5] * 25, Curr=[2.0] * 25 + [32.0] * 25)
+    assert not [f for f in PowerCheck().run(_log(recs)) if "sag" in f.title.lower()]
+
+
+def test_a_pack_that_empties_under_a_steady_load_does_not_sag():
+    # Forum log 115546_0: 40 A all flight while the pack goes from 23.9 to 22.5 V.
+    recs = build_series(0.0, 10.0, Volt=[23.9 - 0.002 * k for k in range(900)], Curr=[40.0] * 900)
+    assert not [f for f in PowerCheck().run(_log(recs)) if "sag" in f.title.lower()]
 
 
 def test_no_sag_when_current_low():

@@ -102,13 +102,15 @@ class CompassCheck(Check):
         used = _ekf_compasses(log) if len(insts) > 1 else None
         findings: list[Finding] = []
         for inst in insts:
+            off = inst < len(_COMPASS_USE) and log.params.get(_COMPASS_USE[inst]) == 0
             for f in self._stability_findings(log, inst) + self._interference_findings(log, inst):
                 if len(insts) > 1:
-                    f.title += f" (compass {inst + 1})"
+                    f.title += f" (compass {inst + 1}{', switched off' if off else ''})"
                     f.explanation = f"Compass {inst + 1}: " + f.explanation
                     f.evidence.samples["compass_instance"] = inst
-                if inst < len(_COMPASS_USE) and log.params.get(_COMPASS_USE[inst]) == 0:
+                if off:
                     f.severity = Severity.INFO
+                    f.evidence.time_start_s = None  # so it does not lead the notes
                     f.evidence.samples["ekf_unused"] = 1.0
                     f.explanation += (
                         f" {_COMPASS_USE[inst]} is 0, so the autopilot does not use this compass."

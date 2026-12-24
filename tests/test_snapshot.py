@@ -104,3 +104,56 @@ def test_no_row_after_the_last_record(monkeypatch):
     assert event_snapshot("x.bin", end, 2.0, 5.0).rows[-1][0] <= end
     with pytest.raises(ToolError, match="nothing was logged there"):
         event_snapshot("x.bin", end + 50.0, 2.0, 2.0)
+
+
+def _table(monkeypatch, msgs):
+    log = make_flight_log(msgs, vehicle_kind="plane")
+    entry = server._Entry((0, 0, 0), log)
+    monkeypatch.setattr(server, "_entry", lambda _p: entry)
+    table = event_snapshot("x.bin", 10.0, 4.0, 4.0)
+    return table, lambda name: [r[table.columns.index(name)] for r in table.rows]
+
+
+def test_a_mode_without_a_target_shows_none(monkeypatch):
+    # Forum log 48430_0: MANUAL keeps the 45 deg of the mode before in ATT.DesRoll.
+    att = build_series(0.0, 10.0, DesRoll=[45.0] * 200, Roll=[-60.0] * 200)
+    modes = [{"TimeUS": 0, "Mode": 15, "ModeNum": 15}, {"TimeUS": 10_000_000, "Mode": 0, "ModeNum": 0}]
+    table, column = _table(monkeypatch, {"ATT": att, "MODE": modes})
+    assert (
+        column("asked_roll")[0] == 45.0 and column("asked_roll")[-1] is None and column("roll")[-1] == -60.0
+    )
+    assert "empty in MANUAL" in table.sources["asked_roll"]
+
+
+def test_a_value_logged_slower_than_the_rows_says_so(monkeypatch):
+    # Forum log 25282_0: the current once a second beside a throttle that changed within it.
+    bat = build_series(0.0, 1.0, Volt=[12.0] * 20, Curr=[25.0] * 20)
+    msgs = {"BAT": bat, "ATT": build_series(0.0, 10.0, Roll=[0.0] * 200)}
+    table, _ = _table(monkeypatch, msgs)
+    assert "logged every 1.0 s" in table.sources["amps"] and "logged every" not in table.sources["roll"]
+
+
+def test_query_timeseries_names_the_outputs_in_use_when_the_asked_ones_drive_nothing(monkeypatch):
+    # Forum log 41928_0: a quad on outputs 11 to 14.
+    rcou = build_series(0.0, 10.0, C1=[0.0] * 50, C9=[1500.0] * 50)
+    log = _use(monkeypatch, {"RCOU": rcou}, {"FRAME_CLASS": 1, "FRAME_TYPE": 1, "SERVO9_FUNCTION": 33})
+    assert log.has("RCOU")
+    assert "motor1 C9" in server.query_timeseries("x.bin", "RCOU", ["C1"]).note
+    assert server.query_timeseries("x.bin", "RCOU", ["C1", "C9"]).note is None
+    # The motors' own outputs before the arming are 0 too.
+    _use(monkeypatch, {"RCOU": rcou}, {"FRAME_CLASS": 1, "FRAME_TYPE": 1, "SERVO1_FUNCTION": 33})
+    assert server.query_timeseries("x.bin", "RCOU", ["C1"]).note is None
+
+
+def test_the_sources_say_what_a_target_does_not_show(monkeypatch):
+    zero, n = [0.0] * 200, 200
+    att = build_series(0.0, 10.0, DesRoll=zero, DesPitch=zero, DesYaw=[90.0] * n, Yaw=[80.0] * n)
+    tecs = build_series(0.0, 10.0, hdem=[8.0 - 0.1 * k for k in range(n)])
+    table, _ = _table(
+        monkeypatch, {"ATT": att, "TECS": tecs, "MODE": [{"TimeUS": 0, "Mode": 2, "ModeNum": 2}]}
+    )
+    assert (
+        "0 in STABILIZE" in table.sources["asked_roll"] and "0 in STABILIZE" in table.sources["asked_pitch"]
+    )
+    assert "below the ground in a landing flare" in table.sources["asked_alt"]
+    assert "kept near yaw" in table.sources["asked_yaw"]

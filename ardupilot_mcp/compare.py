@@ -74,11 +74,12 @@ def _armed_min(log: FlightLog, mtype: str, field: str) -> float | None:
 def _metrics(log: FlightLog) -> dict[str, float | None]:
     armed = log.armed_intervals()
     hover = measured_hover(log)
+    learned, guessed = _hover_throttle(log)
     return {
         "duration_s": log.meta.duration_s,
         "armed_time_s": sum(b - a for a, b in armed) if armed or log.arming_complete else None,
         "max_altitude_m": log.meta.max_altitude_m,
-        "hover_throttle": hover[0] if hover else _hover_throttle(log)[0],
+        "hover_throttle": hover[0] if hover else None if guessed else learned,
         "max_VibeX": _flying_max(log, "VIBE", "VibeX"),
         "max_VibeY": _flying_max(log, "VIBE", "VibeY"),
         "max_VibeZ": _flying_max(log, "VIBE", "VibeZ"),

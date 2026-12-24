@@ -363,3 +363,13 @@ def test_a_craft_that_moves_beside_its_lean_has_a_wrong_heading():
     )  # in a fast turn the GPS delay looks like a wrong heading
     assert not _leaning_flight(error_deg=50.0, seconds=15)
     assert not _leaning_flight(error_deg=50.0, kind="plane")
+
+
+def test_a_compass_switched_off_beside_one_in_use_says_so_in_its_title():
+    # Forum log 145667_1: "212% of the measured field" on a compass with COMPASS_USE2 0 led the report.
+    log = _two_compasses([])
+    assert [f for f in CompassCheck().run(log) if "compass 2" in f.title]
+    log.params["COMPASS_USE2"] = 0.0
+    (f,) = [f for f in CompassCheck().run(log) if "compass 2" in f.title]
+    assert f.title.endswith("(compass 2, switched off)") and f.severity == Severity.INFO
+    assert f.evidence.time_start_s is None

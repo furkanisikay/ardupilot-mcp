@@ -76,6 +76,17 @@ def test_a_single_low_current_sample_is_a_glitch():
     assert EscCheck().run(_flight(curr, [14.9] * N, [1300] * N)) == []
 
 
+def test_a_cut_that_the_end_of_the_recording_cuts_short_counts():
+    # Forum log 29310_0: five samples at 0.1 A before the log ends, the outputs at up to 1950 us.
+    curr, volt = [20.0] * 150 + [0.1] * 6, [23.6] * 150 + [24.5] * 6
+    (f,) = EscCheck().run(_flight(curr, volt, [1600] * 156))
+    assert f.title == "Motors lost power while still commanded"
+    assert "to the end of the recording" in f.explanation
+    assert (
+        EscCheck().run(_flight(curr[:-3], volt[:-3], [1600] * 153)) == []
+    )  # too few samples to tell from a glitch
+
+
 def _esc(temps_by_inst):
     return interleave_instances(
         "Instance",

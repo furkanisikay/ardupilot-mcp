@@ -1567,15 +1567,22 @@ class ParamAuditCheck(Check):
             param = log.param_name(new, f"ATC_ACCEL_{letter}_MAX")
             default = "1100 deg/s/s" if param == new else "110000 cdeg/s/s"
             v = log.params.get(param)
+            if v == 0.0 and "ATC_ACCEL_RP_MAX" in log.params:
+                continue  # Copter 3.2 ships with 0 (AC_AttitudeControl.h, ArduCopter-3.2.1) and has one limit for roll and pitch
             if v is not None and v == 0.0:
                 out.append(
                     make_finding(
                         self.id,
                         Severity.WARN,
                         f"{axis.capitalize()} acceleration limit disabled",
-                        f"{param}=0 disables the {axis} angular-acceleration limit, so the attitude "
-                        "controller can demand unlimited rate-of-change — a known cause of violent, "
-                        "oscillation-prone response (a real oscillation crash was traced to exactly this).",
+                        f"{param}=0 switches the {axis} angular-acceleration limit off, so the rate the controller asks for "
+                        "jumps to what the stick or the autopilot wants instead of ramping up"
+                        + (
+                            ": the motors get steps in yaw, the axis with the least control."
+                            if axis == "yaw"
+                            else " — a known cause of violent, oscillation-prone response (a real oscillation crash was "
+                            "traced to exactly this)."
+                        ),
                         recommendation=f"Set {param} to a non-zero limit (the default for roll and pitch is {default}).",
                         samples={param: 0.0},
                     )

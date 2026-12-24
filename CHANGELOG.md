@@ -940,6 +940,10 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `esc`: **motors that lost their power less than a second before the recording ends** are found (forum log 29310).
+- `motors`, `esc`: outputs still set to motors the frame does not have no longer halve the thrust and the mean output of the others: forum log 38145
+  hovers on 62% of its thrust, not 41%.
+- `param_audit`: no warning about the acceleration limit of 0 that Copter 3.2 ships with (forum logs 25282, 17266).
 - `thrust_loss`: **a thrust loss that names three motors or two opposite ones in an oscillating copter is a warning**. Its text already said that no
   motor failed, but it stood as critical (forum logs 53734, 81810).
 - **Ground time that counted as flight.** Copter's land detector reports no landing for a craft that tips over at idle or lies armed where it crashed.
@@ -1601,6 +1605,16 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `power`: **"Voltage sag under load" is the fall when the load comes on**, with the current before and after and the resistance it makes. It used to be the
+  spread over the whole flight, which is the discharge (forum logs 145446, 115546, 48430), and missed the voltage at rest (forum log 25282).
+- `vehicle_profile`, `motors`: **the hover throttle says which one it is**: the share of full thrust the motor outputs give, or CTUN.ThO, the throttle asked
+  for before the corrections for battery voltage and air density. Where they differ both are given (forum logs 62426, 126130, 137257). Without a level hover
+  to measure or a learned value there is none, and no thrust-to-weight ratio (forum log 48434).
+- `vehicle_profile`: `yaw_output_median`, the steady yaw correction, also below the limit of the warning (forum logs 137257, 145667).
+- `event_snapshot`: a target the mode does not set is left empty (Plane's MANUAL kept the last one, forum log 48430), and `sources` says when a value is
+  logged more slowly than the rows and what a target does not show (forum logs 25282, 142805, 27180).
+- `query_timeseries`: RCOU outputs that drive nothing name the ones the motors are on (forum log 41928).
+- `compass`: what is found on a compass that COMPASS_USEn 0 switches off says so in its title and closes the list (forum logs 48430, 145667).
 - `power`: a pack that fell below the critical voltage is a warning when nobody had set that level and the pack stayed above 3.0 V per cell, the usual
   cut-off of a LiPo (forum logs 74176, 145846, 53637). The finding also gives the lowest voltage of the whole log, which can come in a later flight
   (forum logs 34700, 21768).
