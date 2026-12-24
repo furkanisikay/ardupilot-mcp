@@ -82,6 +82,7 @@ only then did it join the benchmark. These rows are never re-measured.
 | 45 forum flights, 8 of them without a fault, December 2026 | `4e0aeb0` | 10 / 31 | 16 / 31 | 10 / 34 | 13 / 34 | 19 |
 | 73 forum flights, 10 of them without a fault, December 2026 | `4e0aeb0` | 24 / 61 | 40 / 61 | 17 / 62 | 27 / 62 | 33 |
 | 78 forum flights, 12 of them without a fault, December 2026 | `b9eb05d` | 23 / 60 | 33 / 60 | 19 / 66 | 30 / 66 | 47 |
+| 74 forum flights, 11 of them without a fault, December 2026 | `542c801` | 19 / 55 | 29 / 55 | 15 / 63 | 25 / 63 | 28 |
 
 Of the 76 flights, 21 labels are weak (a guess in the thread, or one its owner doubted). Those flights did not join the benchmark; the 55
 others score 17 / 49, 31 / 49, 14 / 51, 22 / 51 and 18 false criticals. Of the 72 flights, 16 labels are weak and stay out too; the 56 others score
@@ -91,6 +92,10 @@ Of the 78 flights, 6 labels are weak; the 72 others score 20 / 55, 30 / 55, 17 /
 
 The 78 flights also scored `4e0aeb0`: 24 / 60, 32 / 60, 20 / 66, 29 / 66 and 50 false criticals. Between the two commits the checks gained many
 rules for settings, and the strict score on the benchmark rose from 313 to 338 of 482: rules written from single logs did not carry over.
+
+Of the 74 flights, 3 labels are weak and none of them is scored. The 74 also scored two older commits: `a56fd88` with 19 / 55, 27 / 55, 15 / 63,
+23 / 63 and 36 false criticals, `ab41ec4` with 11 / 55, 23 / 55, 9 / 63, 15 / 63 and 51. Eight of the 63 causes are firmware bugs, eleven are
+settings: the tool states one of these nineteen first.
 
 A setting that causes the fault is what the tool misses most on new flights: of the 38 such causes in the last three batches it states two first.
 
