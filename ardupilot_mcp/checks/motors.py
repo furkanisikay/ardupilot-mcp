@@ -1013,7 +1013,7 @@ def hover_thrust(log: FlightLog) -> tuple[float, float, float, float] | None:
     carried = (thrust > 0.05) & (lean_deg < LIFT_LEAN_DEG)
     if flying is not None:
         carried &= flying
-    at_max = float((out >= spin_max - LIFT_MAX_SLACK).any(axis=0)[carried].mean())
+    at_max = float(np.mean((out >= spin_max - LIFT_MAX_SLACK).max(axis=0)[carried]))
     return float(np.median(thrust[hover])), float(t[hover][0]), float(t[hover][-1]), at_max
 
 
