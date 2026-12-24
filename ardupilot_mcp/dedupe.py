@@ -26,7 +26,7 @@ This pass merges echoes into the finding that measured the event:
   critical ERR record the firmware wrote again.
 
 * In the ranked list a finding that says the same of another EKF core, IMU or vibration axis joins the first of them
-  (``join_twins``).
+  (``join_twins``). So does the other axis of a plane's attitude loss, when it names the first and no cause of its own.
 
 Nothing is dropped: every absorbed finding is named in ``related`` with its time.
 """
@@ -270,6 +270,7 @@ def merge_duplicates(findings: list[Finding], params: dict[str, float] | None = 
 
 
 _AXES = re.compile(r"(?<=^Elevated )(Vibe[XYZ](?:, | and )?)+(?= vibration)")
+_LOST_AXIS = re.compile(r"(?<=^Attitude tracking failure \()(roll|pitch)(?=\)$)")
 # The part of a title that tells one core or IMU from another.
 _UNIT = re.compile(r" \((?:core |IMU)\d+\)$")
 
@@ -294,6 +295,8 @@ def join_twins(findings: list[Finding]) -> list[Finding]:
             # The line names every axis that shook as hard, and has what only the other one is advised.
             axes = sorted(set(re.findall("Vibe[XYZ]", host.title + f.title)))
             host.title = _AXES.sub(re.sub(", (?=Vibe.$)", " and ", ", ".join(axes)), host.title)
+            if _is_second_axis(f, host):
+                host.title = _LOST_AXIS.sub("roll and pitch", host.title)
             told = host.recommendation or ""
             more = [s for s in re.split(r"(?<=[.]) ", f.recommendation or "") if s not in told]
             host.recommendation = " ".join([told, *more]).strip() or None
@@ -304,7 +307,20 @@ def join_twins(findings: list[Finding]) -> list[Finding]:
     return kept
 
 
+def _is_second_axis(f: Finding, host: Finding) -> bool:
+    """Whether a plane's attitude loss is the other axis of the loss ``host`` reports, with no cause of its own."""
+    return (
+        bool(_LOST_AXIS.search(f.title) and _LOST_AXIS.search(host.title))
+        and host.title in f.explained_by
+        and set(f.explained_by) <= {host.title, *host.explained_by}
+        and f.after_impact == host.after_impact
+        and f.severity.rank <= host.severity.rank
+    )
+
+
 def _is_twin(f: Finding, host: Finding) -> bool:
+    if _is_second_axis(f, host):
+        return True
     name = _UNIT.sub("", _AXES.sub("", f.title))
     if name == f.title or name != _UNIT.sub("", _AXES.sub("", host.title)) or f.title == host.title:
         return False

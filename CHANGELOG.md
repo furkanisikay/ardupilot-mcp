@@ -1500,6 +1500,7 @@ All notable changes to this project are documented here. The format is based on
   count that rises through the log. Five false criticals fewer, one more first-place hit, none lost (forum logs 71140, 28290, 80437, 125871, 40649).
 - `power`: **a pack that only just reached its low level and landed the vehicle** is a warning, as one at its critical level already was, although the
   battery failsafe acted on it (forum logs 9874, 70970).
+- A plane that lost **roll and pitch in one event** gets one critical finding for it, not two (forum logs 97108, 57706).
 - `rcin`: **a switch to Stabilize with the stick at zero during critical vibration or an EKF height rejection** names what made the pilot take over
   (forum logs 11778, 136738).
 - `rcin`: a switch to Stabilize or Acro with the throttle stick down counts from 2 m of height on, not 3 m (forum log 79294, which fell from 2.9 m).
