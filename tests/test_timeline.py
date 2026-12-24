@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ardupilot_mcp.checks.attitude import SLOW_RATE_TITLE, SLUGGISH_TITLE
+from ardupilot_mcp.checks.attitude import LATE_LOOP_TITLE, SLOW_RATE_TITLE, SLUGGISH_TITLE
 from ardupilot_mcp.checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.flights import flights
@@ -433,7 +433,7 @@ def test_a_hard_touchdown_the_plane_went_around_from_is_no_impact():
     assert impact(0.0, stat=False) == 20.0  # it may as well stand on the runway, armed
 
 
-@pytest.mark.parametrize("title", [SLUGGISH_TITLE, SLOW_RATE_TITLE, VCC_UNSTABLE_TITLE])
+@pytest.mark.parametrize("title", [SLUGGISH_TITLE, SLOW_RATE_TITLE, LATE_LOOP_TITLE, VCC_UNSTABLE_TITLE])
 def test_a_craft_that_follows_late_all_flight_is_a_condition_and_not_the_onset(title):
     late = make_finding("attitude", Severity.WARN, title, "x.", time_start_s=30.0, time_end_s=60.0)
     timeline = build_timeline(_crash_log(), [late])

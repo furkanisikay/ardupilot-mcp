@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `calibration`: **negative COMPASS_DIA_X/Y/Z**, which turn the measured field round and the heading by about 180 degrees (forum logs 27480, 26675).
+- `attitude`: a copter that **sinks at full throttle in a hard lean** is told, with its lean, speed and height loss; a warning from 10 m on (forum logs
+  60077, 115598).
+- `attitude`: a copter whose **rate controller output oscillates only in parts of the flight**, for example at speed, is a warning; the median over the
+  flight hid it (forum log 104386).
+- `attitude`: **turn rates that come too late for the angle gain** are a warning on any rate gain: gain times delay over pi / 2 cannot be stable (forum
+  logs 40664, 90552).
+- `events`: **an AutoTune that hardly tested anything** says what it waited for: a stick outside its dead zone, or a copter that never came to rest (forum
+  logs 131743, 146483, 96277, 17593). **An angle P that AutoTune cut to half or less** is a warning, with the one-sided twitches behind it (forum
+  logs 18457, 53734).
+- `prearm`: "AutoTune: Twitch Size Determination Failed" and the other ways AutoTune gives up are explained, and a warning from the air is no longer
+  called a pre-arm message (forum log 137245).
 - `launch`: **an automatic take-off that noticed the throw and never started the motor** is reported with the condition that failed, TKOFF_THR_MINSPD or a
   "Bad launch AUTO" (forum logs 91664, 80437 and 123764). "Throw harder" was the wrong advice there.
 - `gps`: a **position that drifts while the speed of the same receiver stands still**, in a mode that holds the position, so the craft follows it (forum
@@ -1023,6 +1035,17 @@ All notable changes to this project are documented here. The format is based on
   - "No lift-off at full throttle" names the motor that stood alone at its maximum when it showed the thrust-loss pattern as well (forum log 28770);
   - a craft that went over and whose target the firmware then set onto it is no "brief spike" any more, and the motor it fell toward is named
     (forum log 17584).
+- `events`, `firmware`: a **GPS glitch** report says when it was the EKF that disagreed with a receiver that rated itself good, and names a wrong heading
+  flown at that time, instead of reading like a GPS failure (forum log 27480).
+- `attitude`: "there was control left to ask for" looked at the first second only: an aileron or elevator that reaches its end within 5 s, toward the
+  target, now says so, and the advice names the airspeed and the linkage (forum log 92798).
+- `gps`: a receiver that **went silent** is no longer told as a 0.2 s dip of its satellite count (forum log 18553).
+- `motors`: a tip-over at takeoff also tells how the craft had fought its controller before it (forum log 71298).
+- `param_audit`: the finding on a hover throttle set far too high no longer promises a jump at the change to an altitude-holding mode: the firmware hands
+  the flown throttle over there. It says what the middle of the stick gives in Stabilize instead, and keeps the jump for a value the integrator cannot
+  reach (forum logs 73296, 62151).
+- `recommend_tuning`: the note on a small tracking error names the oscillation `analyze_log` reports on that axis, instead of reading as nothing to
+  review (forum log 91334).
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).
@@ -1760,6 +1783,8 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `compass`: interference or an unstable field on a compass the **EKF never used** is information, no longer a warning ahead of the real cause (forum
+  log 11524).
 - `power`: **"Voltage sag under load" is the fall when the load comes on**, with the current before and after and the resistance it makes. It used to be the
   spread over the whole flight, which is the discharge (forum logs 145446, 115546, 48430), and missed the voltage at rest (forum log 25282).
 - `vehicle_profile`, `motors`: **the hover throttle says which one it is**: the share of full thrust the motor outputs give, or CTUN.ThO, the throttle asked

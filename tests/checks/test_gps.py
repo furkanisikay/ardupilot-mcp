@@ -264,6 +264,15 @@ def test_single_sample_dropout_is_a_warning():
     assert any("dropped out briefly" in f.title for f in findings)
 
 
+def test_a_receiver_that_went_silent_is_not_a_short_dip_of_its_satellite_count():
+    # Forum log 18553_0: no frame for 4 s, one record with no satellites, then nothing to the end of the log.
+    recs = build_series(0.0, 5.0, Status=[3] * 50, NSats=[15] * 50, HDop=[0.8] * 50)
+    recs += build_series(13.8, 5.0, Status=[0], NSats=[0], HDop=[99.99])
+    (f,) = [f for f in GpsCheck().run(_log(recs)) if "satellite count" in f.title]
+    assert f.severity == Severity.WARN and "dropout" not in f.explanation
+    assert "had stopped sending: its last frame came at t=9.8s" in f.explanation
+
+
 def test_no_fix_ever_reports_the_fix_not_the_satellite_count():
     # Indoors: 0 satellites and no fix for the whole flight. "Never achieved a 3D fix" says
     # it; a separate critical "0 satellites" finding would only repeat it louder.

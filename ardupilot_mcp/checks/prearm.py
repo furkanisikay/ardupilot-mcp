@@ -293,6 +293,40 @@ def _gives_up(low: str) -> bool:
     return any(tok in low for tok in IN_FLIGHT_TOKENS) and not low.startswith("no ")
 
 
+# What AC_AutoTune_Multi was measuring when it gave up (twitching_abort_rate, updating_rate_d_down,
+# updating_angle_p_down; Copter-4.6.3).
+_AUTOTUNE_FAILURES = {
+    "twitch size": "the craft reached the lean limit of the test before its turn rate had peaked and settled, even with the smallest "
+    "twitch. It overshoots or answers too slowly: the starting rate gains, the filters or the frame are too far off",
+    "rate d gain": "the bounce after a twitch stayed too large down to the smallest D allowed (AUTOTUNE_MIN_D). Gyro noise, a "
+    "flexing frame or late ESCs do that",
+    "rate p gain": "the craft still passed the target rate, or bounced back too far, at the smallest P allowed. It is very strong "
+    "for its weight or bounces for another reason",
+    "angle p gain": "the craft still passed the target angle at the smallest angle P allowed. Wind, a flexing frame or rate gains "
+    "that overshoot do that",
+    "failed to level": "the craft did not hold still between the twitches for long enough. Find what shakes it first",
+}
+
+
+def _autotune_failure(text: str) -> str:
+    """What an AutoTune failure line means, and what the firmware does then."""
+    low = text.lower()
+    if not low.startswith("autotune:") or "failed" not in low:
+        return ""
+    why = next((w for k, w in _AUTOTUNE_FAILURES.items() if k in low), None)
+    return (
+        "AutoTune gave up"
+        + (f": {why}" if why else "")
+        + ". It put the gains from before the tune back, and nothing was saved. "
+        + (
+            "Set the initial parameters for the propeller and battery, tune the rate gains by hand until quick stick inputs "
+            "settle at once, and then run AutoTune again. "
+            if why  # these lines are a multicopter's
+            else ""
+        )
+    )
+
+
 def _is_notable(low: str) -> bool:
     return any(tok in low for tok in NOTABLE_TOKENS)
 
@@ -367,6 +401,8 @@ class StartupMessagesCheck(Check):
                     + ", and it never left the ground after this. Compare ESC.RPM of each motor with that; no ESC record at all means no "
                     "telemetry. TKOFF_RPM_MIN 0 switches the check off."
                     if sev is Severity.WARN and _blocks_takeoff(text)
+                    else f"{_autotune_failure(text)}It came in flight: look at what the vehicle did then."
+                    if sev is Severity.WARN and in_flight
                     else "This is a pre-arm / configuration / health message the autopilot "
                     "emitted itself; review it before flying."
                     if sev is Severity.WARN

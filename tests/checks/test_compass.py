@@ -214,11 +214,11 @@ def test_interference_counts_to_full_throttle_as_compassmot_does():
     (f,) = _turning_craft((0.0, 0.0, 220.0), current=False, reach=0.34)
     assert f.severity == Severity.WARN and "CompassMot counts to full throttle" in f.explanation
     assert f.evidence.samples["interference_full_pct"] > 100 > 60 > f.evidence.samples["interference_pct"]
-    # 121404_0: on a compass the EKF never used that is a note, unless the field itself passed the limit (350 mGauss of 500).
+    # 121404_0: on a compass the EKF never used that is a note, whatever its size (11524_1: 84%).
     (f,) = _turning_craft((0.0, 0.0, 220.0), current=False, reach=0.34, backup=True)
     assert f.severity == Severity.INFO and "never used this compass" in f.explanation
     (f,) = _turning_craft((0.0, 350.0, 0.0), current=False, backup=True)
-    assert f.severity == Severity.WARN
+    assert f.severity == Severity.INFO
 
 
 def test_a_turning_craft_without_interference_is_clean():
@@ -242,10 +242,10 @@ def _two_compasses(msgs):
     return make_flight_log({"MAG": interleave_instances("I", {0: good, 1: bad}), "MSG": msg})
 
 
-def test_an_unstable_backup_compass_the_ekf_never_used_is_a_warning():
+def test_an_unstable_backup_compass_the_ekf_never_used_is_a_note():
     log = _two_compasses(["EKF3 IMU0 MAG0 in-flight yaw alignment complete"])
     f = [x for x in CompassCheck().run(log) if "compass 2" in x.title]
-    assert [x.severity for x in f] == [Severity.WARN]
+    assert [x.severity for x in f] == [Severity.INFO]
     assert "never used this compass" in f[0].explanation
 
 
@@ -278,9 +278,9 @@ def test_without_ekf_compass_messages_an_unstable_compass_stays_critical():
     assert [x.severity for x in f] == [Severity.CRITICAL]
 
 
-def test_an_unstable_compass_xkfs_never_selected_is_a_warning():
+def test_an_unstable_compass_xkfs_never_selected_is_a_note():
     # Forum log 142017: no MSG names the compass, XKFS.MI stays on the first one all flight.
-    for selected, severity in ((0, Severity.WARN), (1, Severity.CRITICAL)):
+    for selected, severity in ((0, Severity.INFO), (1, Severity.CRITICAL)):
         log = _two_compasses([])
         log = make_flight_log(
             {
@@ -294,7 +294,7 @@ def test_an_unstable_compass_xkfs_never_selected_is_a_warning():
 
 
 def test_before_xkfs_the_ekf_record_names_the_compass_in_use():
-    for ekf_type, severity in ((2.0, Severity.WARN), (3.0, Severity.CRITICAL)):
+    for ekf_type, severity in ((2.0, Severity.INFO), (3.0, Severity.CRITICAL)):
         ekf2 = build_series(0.0, 10.0, C=[0] * 50, MI=[0] * 50)
         ekf3 = build_series(0.0, 10.0, C=[0] * 50, MI=[1] * 50)  # both ran, one steered
         log = make_flight_log(

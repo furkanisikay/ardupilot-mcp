@@ -40,6 +40,7 @@ from .checks.attitude import (
     height_over_takeoff,
 )
 from .checks.calibration import (
+    BACKWARDS_TITLE,
     BOARD_WRONG_TITLE,
     COLLECTIVE_REVERSED_TITLE,
     NOSE_FALLS_TITLE,
@@ -62,7 +63,7 @@ from .checks.ekf import (
 )
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, ERR_CRASH_CHECK, INTERLOCK_TITLE, MOTOR_STOP_TITLE
-from .checks.firmware import BATTERY_FAILSAFE_TITLE
+from .checks.firmware import BATTERY_FAILSAFE_TITLE, GPS_GLITCH_TITLE
 from .checks.gps import (
     ALT_RUNAWAY_TITLE,
     LATE_EKF_FOLLOW_S,
@@ -2299,15 +2300,38 @@ def link_rejections_to_wrong_gps(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+GLITCH_LAG_S = (
+    2.0  # design choice: the EKF rejects for 1 s before the firmware calls it a glitch (calcGpsGoodForFlight)
+)
+
+
 def link_rejections_to_wrong_heading(findings: list[Finding], log: FlightLog) -> list[Finding]:
-    """EKF velocity, position and compass rejections nothing else explains, during stretches flown on a wrong heading, name it."""
+    """EKF rejections, and the GPS glitch the firmware makes of them, that nothing else explains name a wrong heading flown then."""
     heading = next((f for f in findings if f.title.startswith(HEADING_TITLE)), None)
     if heading is None:
         return findings
     seen = heading.evidence.samples
+    backwards = next((f for f in findings if BACKWARDS_TITLE in f.title), None)
+    if backwards is not None:
+        heading.explained_by.append(backwards.title)
+        heading.explanation += " The compass has negative scale factors, which turn the heading round (see that finding): set them right first."
     upsets = [(a, b) for a, b, _, _ in _loss_of_control(findings)]
     for f in findings:
         t, end = f.evidence.time_start_s, f.evidence.time_end_s
+        if (
+            f.title in ("Error: GPS (ECode 2)", GPS_GLITCH_TITLE)
+            and f.severity != Severity.INFO
+            and not f.explained_by
+            and t is not None
+            and seen["off_from_s"] <= t <= seen["off_to_s"] + GLITCH_LAG_S
+            and not any(a <= t <= b for a, b in upsets)
+        ):
+            f.explained_by.append(heading.title)
+            f.explanation += (
+                f" The craft flew on a heading about {abs(seen['heading_error_deg']):.0f} deg wrong then (see that finding), so the EKF expected "
+                "it to move another way than the GPS showed. That is no fault of the GPS."
+            )
+            continue
         if (
             f.check_id != "ekf"
             or not any(ratio in f.title for ratio in ("(SM)", "(SV)", "(SP)"))

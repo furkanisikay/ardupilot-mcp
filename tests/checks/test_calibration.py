@@ -98,6 +98,17 @@ def test_very_large_offset_stays_warn():
     assert all(s != Severity.CRITICAL for s in sev.values())
 
 
+def test_negative_compass_scale_factors_turn_the_field_round():
+    # Forum logs 27480_0 (heading 158 deg wrong in flight) and 26675_0.
+    ofs = {"COMPASS_OFS_X": 159.0, "COMPASS_OFS_Y": 172.0, "COMPASS_OFS_Z": -179.0}
+    dia = {"COMPASS_DIA_X": -0.94, "COMPASS_DIA_Y": -1.17, "COMPASS_DIA_Z": -0.86}
+    (f,) = _run({**ofs, **dia})
+    assert f.severity == Severity.WARN and "COMPASS_DIA_X/Y/Z are negative" in f.title
+    assert "-0.94/-1.17/-0.86" in f.explanation
+    assert _run({**ofs, **dia, "COMPASS_USE": 0.0}) == []  # switched off
+    assert _run({**ofs, **dia, "COMPASS_DIA_X": 0.94}) == []
+
+
 def test_large_secondary_offset_warns():
     findings = _run(
         {

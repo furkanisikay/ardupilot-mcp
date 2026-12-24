@@ -116,13 +116,11 @@ class CompassCheck(Check):
                         f" {_COMPASS_USE[inst]} is 0, so the autopilot does not use this compass."
                     )
                 elif used and inst not in used:
-                    # A backup the EKF never selected did not steer the heading in this flight.
+                    # A backup the EKF never selected did not steer the heading in this flight. Of 52 labelled forum logs whose
+                    # unused compass was a warning one is about its compasses, and that one's heading finding says so too.
                     f.evidence.samples["ekf_unused"] = 1.0
                     f.evidence.time_start_s = None  # so it does not lead the report
-                    measured = f.evidence.samples.get("interference_pct", 100.0) > INTERFERENCE_BAD_PCT
-                    f.severity = min(
-                        f.severity, Severity.WARN if measured else Severity.INFO, key=lambda s: s.rank
-                    )
+                    f.severity = Severity.INFO
                     in_use = ", ".join(str(i + 1) for i in sorted(used))
                     f.explanation += (
                         f" The EKF never used this compass in this log: it selected only compass {in_use} (MI in XKFS, XKF2 or NKF2, MSG). "

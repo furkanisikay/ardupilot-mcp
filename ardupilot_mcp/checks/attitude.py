@@ -324,6 +324,20 @@ NOISE_HOVER_SHARE, NOISE_FLOOR = 0.3, 0.02
 # noise. The logged output shows less of it (81822_0: 0.05). Design choice: of the forum QuadPlanes the
 # two tailsitters with Q_A_RAT_PIT_D 0.04 (81822_0, 80746_0) have 0.09 and 0.06, 7.5 and 8 times P; the next with 0.06 has 2.2 times P (136161_0).
 NOISE_D_LEAD = 4.0
+# A copter leaned hard at speed that runs out of throttle and sinks. Leaning by A takes 1 / cos A of the hover thrust, and at
+# speed the air pushes on the tilted craft as well. Design choice: throttle at its limit in an altitude-holding mode with
+# HARD_LEAN_DEG of lean or more, following its target, HARD_LEAN_UNDER_M below its height target and sinking by as much again; a
+# warning from HARD_LEAN_FALL_M on. The forum logs with it are 60077_0, 43244_0, 55480_0, 13799_0, 53229_0 and
+# 115598_0 (69 m down at full lean). Throttle still at its limit, under the target, for HARD_LEAN_LEVEL_S with the craft level again means
+# too little thrust, not the lean: 29795_0 (4.9 s, a weak battery) and 31031_0 (2.2 s); the others have 0.8 s at most.
+HARD_LEAN_THROTTLE, HARD_LEAN_DEG, HARD_LEAN_UNDER_M = 0.98, 20.0, 1.0
+HARD_LEAN_S, HARD_LEAN_GAP_S, HARD_LEAN_FALL_M, HARD_LEAN_LEVEL_S = 0.3, 3.0, 10.0, 1.0
+HARD_LEAN_TITLE = "Throttle at its limit in a hard lean: the copter sank"
+# The same jump in a part of the flight only, which the median hides (104386_0: at speed). Design choice: NOISE_SPELL_SHARE of
+# the hover throttle in NOISE_SPELLS windows or more, while the target turned at most TONE_TARGET_SHARE as much as the
+# craft. Of 780 forum copters 45 have it and all but 104386_0 were reported as oscillating already; the count is 33 at
+# the whole of the hover throttle.
+NOISE_SPELL_SHARE, NOISE_SPELLS = 0.5, 3
 TWITCH_GAP_S = 0.3  # design choice: this close to an ATDE record AutoTune is twitching, or the craft still swings from it
 NOISE_TITLE = "Rate controller output oscillates"
 # A rate loop that oscillates by itself: in TONE_WIN_S of flight one frequency carries TONE_SHARE of the body rate's
@@ -509,6 +523,14 @@ SLUGGISH_TITLE = "Sluggish roll and pitch: the helicopter follows its targets la
 # by 0.02 s at most in nine of ten.
 RATE_LAG_WARN_S, RATE_LAG_STEP_S, RATE_LAG_MIN_CORR = 0.22, 0.02, 0.5
 SLOW_RATE_TITLE = "Roll and pitch rate gains too low: the copter follows its targets late"
+# With the gains at the default or above, the delay alone has to show it: an angle loop of gain ATC_ANG_xxx_P (1/s) around a
+# turn rate that comes a time T late swings by itself from gain * T = pi / 2 on, the stability limit of an integrator with a dead
+# time. Half of LAG_MIN_S is enough then. Of 633 forum copters that can be judged two have it on both axes with such gains, both
+# labelled with their tune (40664_0: 1.8 and 1.8; 90552_1: 2.3 and 2.7).
+LATE_LOOP_GAIN, LATE_LOOP_MIN_S = math.pi / 2, 30.0
+LATE_LOOP_TITLE = (
+    "Roll and pitch turn rates come too late for the angle gain: the copter swings around its targets"
+)
 # AC_ATC_HELI_RATE_RP_*, the same from Copter 4.3 to 4.7. PARM.Default is no help: up to 4.6 it logs these as 0.
 HELI_RATE_DEFAULTS = {"FF": 0.15, "D": 0.001, "P": 0.024}
 # A copter whose lean target swings because its horizontal velocity loop does, while the attitude
@@ -576,6 +598,8 @@ DEMAND_LAG_S, DEMAND_LAG_MATCH = 1.5, 0.85
 ROOM_S, ROOM_SLACK = 1.0, 0.02
 # Design choice: only an output at its end for half of that second had nothing left as the loss began (57348_0: 8%, reached at its end).
 ROOM_GONE_SHARE = 0.5
+# Design choice: a plane's surface that reaches its end this soon after the loss began, toward the target, had nothing left either.
+ROOM_LATE_S = 5.0
 
 NOT_ACHIEVED = (
     " The aircraft could not achieve the commanded attitude — consistent with "
@@ -760,6 +784,9 @@ class AttitudeTrackingCheck(Check):
             _height_swing_finding(log, self.id),
         ]
         found = [f for f in findings if f is not None]
+        starts = [f.evidence.time_start_s for f in found if f.severity == Severity.CRITICAL]
+        sank = _hard_lean_finding(log, self.id, min((s for s in starts if s is not None), default=None))
+        found += [sank] if sank is not None else []
         return found + _oscillation_findings(log, self.id, found)
 
     def _vtol_heading_finding(self, log: FlightLog) -> Finding | None:
@@ -1282,7 +1309,7 @@ class AttitudeTrackingCheck(Check):
                 samples.update(flat[1])
                 rec += flat[2]
                 types += [m for m in flat[3] if m not in types]
-            elif (room := _surface_room_note(log, axis, t0)) is not None:
+            elif (room := _surface_room_note(log, axis, t0, t1)) is not None:
                 msg += room
                 types.append("AETR")
         if axis_errs is not None and worst is not None:
@@ -1441,13 +1468,22 @@ def _motor_room_note(log: FlightLog, t0: float | None) -> str | None:
     )
 
 
-def _surface_room_note(log: FlightLog, axis: str, t0: float | None) -> str | None:
+def _surface_room_note(log: FlightLog, axis: str, t0: float | None, t1: float | None) -> str | None:
     """The same for a plane on its wing: was the aileron or elevator output at its end when the axis left its target?"""
     name, field = {"roll": ("aileron", "Ail"), "pitch": ("elevator", "Elev")}.get(axis, ("", ""))
     if t0 is None or not field or field not in log.fields("AETR"):
         return None
     t, out = log.series("AETR", field)
     during = (t >= t0) & (t <= t0 + ROOM_S)
+    ta, (want, got) = log.series_many("ATT", [f"Des{axis.capitalize()}", axis.capitalize()])
+    back = np.sign(np.interp(t, ta, want) - np.interp(t, ta, got)) if ta.size else np.zeros(t.size)
+    # both outputs count positive for a positive roll or pitch: at its end toward the target
+    later = (
+        (t > t0 + ROOM_S)
+        & (t <= min(t1 or t0, t0 + ROOM_LATE_S))
+        & (out * back >= (1.0 - ROOM_SLACK) * AILERON_FULL_SCALE)
+    )
+    ran_out = float(t[later][0]) if later.any() else None
     t, used = t[during], np.abs(out[during]) / AILERON_FULL_SCALE
     if (
         used.size < 3
@@ -1465,10 +1501,14 @@ def _surface_room_note(log: FlightLog, axis: str, t0: float | None) -> str | Non
                 else "."
             )
         )
-    return (
-        f" In the first {ROOM_S:.0f} s the {name} output used at most {float(np.max(used)):.0%} of its travel (AETR.{field}): there was control left to ask for, so "
-        "look at the gains and the linkage."
-    )
+    first = f" In the first {ROOM_S:.0f} s the {name} output used at most {float(np.max(used)):.0%} of its travel (AETR.{field})"
+    if ran_out is not None:
+        # 92798_0: 58% in the first second, at its end 1.5 s later while the bank grew on to 80 deg.
+        return (
+            f"{first}, but at {ran_out:.1f} s it was at its end and the {axis} was still off its target: full {name} did not bring it back. Look at "
+            f"the airspeed (a stalled wing does not answer), at the {name} linkage and servo, and at the surface's travel."
+        )
+    return f"{first}: there was control left to ask for, so look at the gains and the linkage."
 
 
 def _autotune_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
@@ -1808,7 +1848,11 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
         tones[-1] = _yaw_swing_finding(log, check_id, lost)
     tones = [f or _heli_jump_finding(log, check_id, a, lost) for f, a in zip(tones, quiet, strict=True)]
     if noise is None and tones[0] is None and tones[1] is None:
-        tones.append(_pair_finding(log, check_id, lost) or _wing_sway_finding(log, check_id, lost))
+        tones.append(
+            _noise_spells_finding(log, check_id, lost)
+            or _pair_finding(log, check_id, lost)
+            or _wing_sway_finding(log, check_id, lost)
+        )
     more = (
         *tones,
         _lean_target_finding(log, check_id, lost),
@@ -2645,6 +2689,61 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
     )
 
 
+def _hard_lean_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
+    """Copter: out of throttle in a hard lean and sinking (HARD_LEAN_*)."""
+    if log.meta.vehicle_kind != "copter":
+        return None
+    t, (out, height, target) = log.series_many("CTUN", ["ThO", "Alt", "DAlt"])
+    ta, (roll, des_roll, pitch, des_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < TONE_MIN_SAMPLES or ta.size < 2 or np.nanmax(out) > 1.0:
+        return None
+    lean, aim = (np.interp(t, ta, np.hypot(r, p)) for r, p in ((roll, pitch), (des_roll, des_pitch)))
+    off = np.interp(t, ta, np.hypot(wrap_180(roll - des_roll), pitch - des_pitch))
+    full = flying & log.mode_mask(t, ALTITUDE_MODES) & (out >= HARD_LEAN_THROTTLE)
+    full &= target - height >= HARD_LEAN_UNDER_M
+    top = full & (lean >= HARD_LEAN_DEG) & (off < HIT_LEVEL_DEG)
+    if lost is not None:
+        top &= t < lost - 1.0
+    at = np.flatnonzero(top)
+    spells = []
+    for run in np.split(at, np.flatnonzero(np.diff(t[at]) > HARD_LEAN_GAP_S) + 1) if at.size else []:
+        first, last = run[0], run[-1]
+        near = (t >= t[first] - 1.0) & (t <= t[last] + 1.0)
+        fell = float(height[near][0] - np.nanmin(height[near]))
+        around = (t >= t[first] - 1.0) & (t <= t[last] + HARD_LEAN_GAP_S)
+        if np.sum(full & around & (lean < HARD_LEAN_DEG)) * float(np.median(np.diff(t))) > HARD_LEAN_LEVEL_S:
+            continue
+        if t[last] - t[first] >= HARD_LEAN_S and fell >= HARD_LEAN_UNDER_M:
+            spells.append((fell, first, last, near))
+    if not spells:
+        return None
+    fell, first, last, near = max(spells, key=lambda s: s[0])
+    hover = _hover_output(log)
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    fast = safe_max(speed[(tg >= t[first] - 1.0) & (tg <= t[last] + 1.0)])
+    return make_finding(
+        check_id,
+        Severity.WARN if fell >= HARD_LEAN_FALL_M else Severity.INFO,
+        HARD_LEAN_TITLE,
+        f"From t={t[first]:.1f}s to t={t[last]:.1f}s the throttle output reached {float(np.nanmax(out[near])):.0%} (CTUN.ThO) and the copter still went down by "
+        f"{fell:.1f} m, up to {float(np.nanmax((target - height)[near])):.1f} m under its height target (CTUN.Alt, DAlt). It leaned up to "
+        f"{float(np.nanmax(lean[near])):.0f} deg then"
+        + (f" at up to {fast:.0f} m/s" if fast else "")
+        + f", and its lean target went between {float(np.nanmin(aim[near])):.0f} and {float(np.nanmax(aim[near])):.0f} deg."
+        + (f" In the hover it needs {hover:.0%}." if hover else "")
+        + " A leaned copter lifts with a part of its thrust only, and at speed the air pushes down on the tilted frame: the motors had "
+        "nothing left to hold the height with.",
+        recommendation="Fly slower or lean less: lower the speed limit of the mode (LOIT_SPEED in Loiter, WPNAV_SPEED in AUTO) or the lean limit "
+        "(ANGLE_MAX) until the throttle stays clear of its limit in the fastest leg. If nobody asked for that lean, find out "
+        "what did: a wrong position or heading estimate makes the copter chase its target at full lean.",
+        time_start_s=float(t[first]),
+        time_end_s=float(t[last]),
+        message_types=["CTUN", "ATT"],
+        samples={"height_lost_m": round(fell, 1), "lean_deg": round(float(np.nanmax(lean[near])), 1)},
+    )
+
+
 def _height_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
     """Copter: height, height target and rangefinder distance swing together over one spot (HEIGHT_SWING_*)."""
     from .sensors import RFND_GOOD, _rangefinder_readings  # late: that check reads this module
@@ -2899,12 +2998,70 @@ def _output_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
     )
 
 
+def _noise_spells_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
+    """A copter's roll or pitch output that oscillates in parts of the flight only (NOISE_SPELL_*)."""
+    hover = _hover_output(log) if log.meta.vehicle_kind == "copter" else None
+    if hover is None:
+        return None
+    found: list[tuple[int, str, float, float, float, float, float]] = []
+    for axis, letter in (("roll", "R"), ("pitch", "P")):
+        t, (target, rate, out) = log.series_many("RATE", [f"{letter}Des", letter, f"{letter}Out"])
+        flying = log.flying_mask(t)
+        if flying is None or t.size < TONE_MIN_SAMPLES:
+            continue
+        flying = flying & ~_twitched(log, t) & (t < (np.inf if lost is None else lost - 1.0))
+        spells = []
+        for start in np.arange(t[0], t[-1] - NOISE_WINDOW_S, NOISE_WINDOW_S):
+            win = slice(*np.searchsorted(t, [start, start + NOISE_WINDOW_S]))
+            if win.stop <= win.start or not flying[win].all():
+                continue
+            jump = _jump_level(t[win], out[win], NOISE_WINDOW_S)
+            turned, asked = float(np.std(rate[win])), float(np.std(target[win]))
+            if (
+                jump is not None
+                and jump >= NOISE_SPELL_SHARE * hover
+                and turned >= 2 * TONE_RATE_DPS
+                and asked <= TONE_TARGET_SHARE * turned
+            ):
+                spells.append((float(start), jump, turned, asked))
+        if len(spells) >= NOISE_SPELLS:
+            _, jump, turned, asked = max(spells, key=lambda s: s[1])
+            found.append(
+                (len(spells), axis, jump, turned, asked, spells[0][0], spells[-1][0] + NOISE_WINDOW_S)
+            )
+    if not found:
+        return None
+    count, axis, jump, turned, asked, first, last = max(found)
+    gains = log.param_name(f"ATC_RAT_{'RLL' if axis == 'roll' else 'PIT'}_P").removesuffix("P")
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        f"{NOISE_TITLE} in parts of the flight ({axis})",
+        f"For {count * NOISE_WINDOW_S:.0f} s in all between t={first:.0f}s and t={last:.0f}s the {axis} shook without being asked to: it turned at "
+        f"{turned:.0f} deg/s rms where its target moved by {asked:.0f} (RATE), and the {axis} output of the rate controller jumped by {jump:.0%} of "
+        f"full output from one 0.1 s to the next. The copter hovers on {hover:.0%}, so the motors swing by a large part of what carries it. "
+        "The rest of the flight is calm, so the gains fit the hover and are too high for what the copter did then: hard stick inputs, "
+        "speed, or more throttle.",
+        recommendation=f"Lower {gains}P, I and D by a quarter and fly the same part again; repeat until the shaking is gone. Stronger motors or "
+        "larger propellers than the tune was made for need lower gains too.",
+        time_start_s=first,
+        time_end_s=last,
+        message_types=["RATE", "CTUN"],
+        samples={
+            f"{axis}_output_rms": round(jump, 3),
+            f"{axis}_rate_rms": round(turned, 1),
+            "hover_throttle": round(hover, 3),
+        },
+    )
+
+
 def _tracking_lag(
     log: FlightLog,
     fields: tuple[str, str, str],
     before: float,
     step: float = LAG_STEP_S,
     min_corr: float = LAG_MIN_CORR,
+    min_s: float = LAG_MIN_S,
 ) -> tuple[float, float, float] | None:
     """(lag s, start, end) at which a signal matches its target best in flight before a time, None if it cannot be told.
 
@@ -2916,7 +3073,7 @@ def _tracking_lag(
     t, want, got = t[flying], want[flying], got[flying]
     grid = np.arange(t[0], t[-1], step)
     ok = np.diff(t)[np.searchsorted(t[:-1], grid, side="right") - 1] <= LAG_GAP_S
-    if ok.sum() * step < LAG_MIN_S:
+    if ok.sum() * step < min_s:
         return None
     x, y = np.interp(grid, t, want), np.interp(grid, t, got)
     if x[ok].std() < LAG_MIN_SD_DEG or y[ok].std() == 0:
@@ -2930,15 +3087,26 @@ def _tracking_lag(
 
 
 def _slow_rate_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
-    """Multicopter: the turn rate comes as late as the angle loop acts, on rate gains below the firmware's default."""
+    """Multicopter: the turn rate comes as late as the angle loop acts, on rate gains below the firmware's default.
+
+    With higher gains only a delay the angle loop cannot be stable with (LATE_LOOP_GAIN)."""
     gains = [log.params.get(log.param_name(f"ATC_RAT_{a}_P")) for a in ("RLL", "PIT")]
-    default = rate_defaults(log)["P"]
-    # A parameter is a float32: the default 0.135 reads 0.1350000054.
-    if log.meta.vehicle_kind != "copter" or any(g is None or not 0 < round(g, 6) < default for g in gains):
+    if log.meta.vehicle_kind != "copter" or any(not g for g in gains):
         return None
+    # A parameter is a float32: the default 0.135 reads 0.1350000054.
+    default = rate_defaults(log)["P"]
+    low = all(round(g or 0.0, 6) < default for g in gains)
     before = lost if lost is not None else np.inf
     roll, pitch = (
-        _tracking_lag(log, ("RATE", f"{a}Des", a), before, RATE_LAG_STEP_S, RATE_LAG_MIN_CORR) for a in "RP"
+        _tracking_lag(
+            log,
+            ("RATE", f"{a}Des", a),
+            before,
+            RATE_LAG_STEP_S,
+            RATE_LAG_MIN_CORR,
+            LAG_MIN_S if low else LATE_LOOP_MIN_S,
+        )
+        for a in "RP"
     )
     if roll is None or pitch is None:
         return None
@@ -2949,6 +3117,27 @@ def _slow_rate_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
     ):
         return None
     names, angles = ([log.param_name(f"ATC_{k}_{a}_P") for a in ("RLL", "PIT")] for k in ("RAT", "ANG"))
+    if not low:
+        products = [lag[0] / act for lag, act in zip((roll, pitch), acts, strict=True)]
+        if min(products) < LATE_LOOP_GAIN:
+            return None
+        return make_finding(
+            check_id,
+            Severity.WARN,
+            LATE_LOOP_TITLE,
+            f"In flight the roll rate follows its target {roll[0]:.2f} s late and the pitch rate {pitch[0]:.2f} s (RATE.RDes and R, PDes "
+            f"and P). The angle loop around them ({angles[0]} {1 / acts[0]:.3g}, {angles[1]} {1 / acts[1]:.3g}) corrects an error within "
+            f"{min(acts):.2f} s. Its gain times the delay is {products[0]:.1f} in roll and {products[1]:.1f} in pitch, and above "
+            f"{LATE_LOOP_GAIN:.1f} such a loop swings by itself: each correction arrives when the copter is already on its way back. "
+            f"{names[0]} is {log.params[names[0]]:.3g} and {names[1]} {log.params[names[1]]:.3g}, not both under the firmware's default.",
+            recommendation=f"Lower {angles[0]} and {angles[1]} below {1 / max(roll[0], pitch[0]):.1f} for the next low hover, and stay out "
+            "of Loiter, RTL and AUTO until it hovers steadily. Then find what is slow: a gyro or rate filter set too low, large "
+            "propellers on slow motors or ESCs, weight far from the middle, or a rate D of nearly zero.",
+            time_start_s=roll[1],
+            time_end_s=roll[2],
+            message_types=["RATE", "PARM"],
+            samples={"roll_rate_lag_s": round(roll[0], 2), "pitch_rate_lag_s": round(pitch[0], 2)},
+        )
     old = names[0].startswith("RATE_")  # up to Copter 3.3
     filters = (
         "RATE_xxx_FILT_HZ is"

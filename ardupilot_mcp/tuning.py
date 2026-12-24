@@ -22,6 +22,8 @@ concrete numbers (frequencies, RMS errors, sample counts) that produced it.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .ardupilot_meta import names_in_log
@@ -41,6 +43,7 @@ PID_MIN_DATA_S = 10.0
 PID_LOSS_MARGIN_S = 1.0
 # Findings that say the gains are too high, or that a loop swings: more gain is the wrong advice.
 _TOO_MUCH_GAIN = ("oscillat", "unusually high", "overpowered", "swinging the lean target")
+_OTHER_AXIS = re.compile("roll|pitch|yaw|throttle", re.IGNORECASE)
 
 # Rate-PID parameter families per vehicle, as the firmware names them (bundled parameter
 # metadata, data/params): Copter and Heli ATC_RAT_RLL/PIT_*; Plane's fixed-wing rate loops
@@ -142,13 +145,14 @@ def _analyze_pid(log: FlightLog, findings: list[Finding], notes: list[str]) -> l
 
     roll_fam, pitch_fam = (log.param_name(f"{fam}_P").removesuffix("_P") for fam in _PID_FAMILIES[kind])
     losses = _losses(findings)
-    too_much = next((f.title for f in findings if any(k in f.title.lower() for k in _TOO_MUCH_GAIN)), None)
+    swings = [f.title for f in findings if any(k in f.title.lower() for k in _TOO_MUCH_GAIN)]
     # (actual field, desired field, axis label, rate-PID param family)
     axes = (
         ("Roll", "DesRoll", "roll", roll_fam),
         ("Pitch", "DesPitch", "pitch", pitch_fam),
     )
     for actual_f, des_f, label, fam in axes:
+        too_much = next((s for s in swings if label in s.lower() or not _OTHER_AXIS.search(s)), None)
         t_act, (act, des) = log.series_many("ATT", [actual_f, des_f])
         n = act.size
         if n == 0:
@@ -177,7 +181,12 @@ def _analyze_pid(log: FlightLog, findings: list[Finding], notes: list[str]) -> l
         if rms <= PID_RMS_WARN_DEG:
             notes.append(
                 f"pid, {label}: the tracking error is {rms:.1f} deg RMS (peak {peak:.1f}), under the {PID_RMS_WARN_DEG:.0f} deg that "
-                "call for a review; an oscillation or a short loss is analyze_log's to report."
+                "call for a review; "
+                + (
+                    f"but analyze_log reports '{too_much}', which this number does not show: follow that finding."
+                    if too_much
+                    else "an oscillation or a short loss is analyze_log's to report."
+                )
             )
             continue
         t0, t1 = float(t_kept[0]), float(t_kept[-1])

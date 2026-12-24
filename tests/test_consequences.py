@@ -1264,6 +1264,30 @@ def test_rejections_while_flying_on_a_wrong_heading_name_it():
     assert not explained("EKF velocity variance (SV)", 30.0, 35.0, others=[_att(28.0, 36.0)])
 
 
+def test_a_gps_glitch_while_flying_on_a_wrong_heading_names_it():
+    # Forum log 27480_0: a healthy receiver, a heading 158 deg wrong from negative COMPASS_DIA values.
+    from ardupilot_mcp.consequences import link_rejections_to_wrong_heading
+
+    title = "Heading is about 158 deg wrong in flight"
+
+    def linked(t, others=()):
+        off = {"heading_error_deg": -158.0, "off_from_s": 13.0, "off_to_s": 53.0}
+        heading = make_finding("compass", Severity.WARN, title, "x.", samples=off)
+        glitch = make_finding("events", Severity.WARN, "Error: GPS (ECode 2)", "x.", time_start_s=t)
+        link_rejections_to_wrong_heading([heading, glitch, *others], make_flight_log({}))
+        return glitch, heading
+
+    glitch, heading = linked(19.4)
+    assert glitch.explained_by == [title] and "no fault of the GPS" in glitch.explanation
+    assert heading.explained_by == []
+    assert linked(80.0)[0].explained_by == [] and linked(5.0)[0].explained_by == []
+    assert linked(19.4, [_att(18.0, 30.0)])[0].explained_by == []  # it was tumbling
+    backwards = "Compass 1 reads the field backwards: COMPASS_DIA_X/Y/Z are negative"
+    assert linked(19.4, [make_finding("calibration", Severity.WARN, backwards, "x.")])[1].explained_by == [
+        backwards
+    ]
+
+
 def test_height_rejections_in_barometer_lane_switches_name_the_barometer():
     # Forum logs 146571_0, 145480_0 and 145480_1.
     from ardupilot_mcp.checks.ekf import LANE_BARO_TITLE
