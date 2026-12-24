@@ -38,6 +38,7 @@ from .ardupilot_meta import (
     mode_name,
 )
 from .checks.attitude import (
+    LATE_LOOP_TITLE,
     NO_LIFT_FLOWN_M,
     NOISE_TITLE,
     PLANE_NO_TARGET_MODES,
@@ -206,6 +207,7 @@ _CONDITION_TITLES = (
     NOISE_TITLE,
     SLUGGISH_TITLE,
     SLOW_RATE_TITLE,
+    LATE_LOOP_TITLE,
     VCC_UNSTABLE_TITLE,
     # A supply that runs low is a state. When the autopilot loses it, the log stops, and that finding has its own title. Of the
     # forum logs that opened with this warning one in seven is about the supply.

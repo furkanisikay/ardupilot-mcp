@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude`: a copter whose **rate controller output oscillates only in parts of the flight**, for example at speed, is a warning; the median over the
+  flight hid it (forum log 104386).
+- `attitude`: **turn rates that come too late for the angle gain** are a warning on any rate gain: gain times delay over pi / 2 cannot be stable (forum
+  logs 40664, 90552).
 - `events`: **an AutoTune that hardly tested anything** says what it waited for: a stick outside its dead zone, or a copter that never came to rest (forum
   logs 131743, 146483, 96277, 17593). **An angle P that AutoTune cut to half or less** is a warning, with the one-sided twitches behind it (forum
   logs 18457, 53734).

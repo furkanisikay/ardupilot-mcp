@@ -10,6 +10,7 @@ import pytest
 from ardupilot_mcp.checks.attitude import (
     BOUNCE_TITLE,
     HEIGHT_SWING_TITLE,
+    LATE_LOOP_TITLE,
     NOISE_TITLE,
     OSC_AT_LOSS,
     SLOW_RATE_TITLE,
@@ -1234,7 +1235,16 @@ def test_a_helicopter_that_tracks_well_or_shows_too_little_is_not_sluggish():
 
 
 def _late_copter(
-    late_roll, late_pitch, *, seconds=90, hz=10.0, size=5.0, vehicle="copter", lost_at=None, **params
+    late_roll,
+    late_pitch,
+    *,
+    seconds=90,
+    hz=10.0,
+    size=5.0,
+    vehicle="copter",
+    lost_at=None,
+    title=SLOW_RATE_TITLE,
+    **params,
 ):
     """Turn-rate targets that wander at 0.1 to 0.6 Hz, followed the given times later."""
     t = np.arange(int(seconds * hz)) / hz
@@ -1257,7 +1267,7 @@ def _late_copter(
     }
     gains = {"ATC_RAT_RLL_P": 0.1, "ATC_RAT_PIT_P": 0.1, "ATC_ANG_RLL_P": 4.5, **params}
     log = make_flight_log(msgs, vehicle_kind=vehicle, params=gains)
-    return [f for f in AttitudeTrackingCheck().run(log) if f.title == SLOW_RATE_TITLE]
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title == title]
 
 
 @pytest.mark.parametrize("hz", [10.0, 400.0])
@@ -1285,10 +1295,50 @@ def test_a_late_turn_rate_without_low_gains_or_enough_flight_names_no_gain():
     assert _late_copter(0.30, 0.30, vehicle="heli") == []  # a helicopter flies on its feed-forward
 
 
+def test_a_turn_rate_too_late_for_the_angle_gain_is_named_on_any_rate_gain():
+    # Forum log 40664_0: 0.30 s late on an angle P of 6, with rate gains over the default. 56 s of flight.
+    gains = {"ATC_RAT_RLL_P": 0.167, "ATC_RAT_PIT_P": 0.167, "ATC_ANG_RLL_P": 6.0, "ATC_ANG_PIT_P": 6.0}
+    (f,) = _late_copter(0.30, 0.30, seconds=56, title=LATE_LOOP_TITLE, **gains)
+    assert f.severity is Severity.WARN
+    assert "1.8 in roll and 1.8 in pitch" in f.explanation and "below 3.3" in f.recommendation
+    assert _late_copter(0.24, 0.30, title=LATE_LOOP_TITLE, **gains) == []  # 1.44 in roll: still stable
+    assert _late_copter(0.30, 0.30, title=LATE_LOOP_TITLE, **{**gains, "ATC_RAT_RLL_P": 0.0}) == []
+
+
 def test_only_the_flight_before_the_loss_of_attitude_is_measured_for_a_late_turn_rate():
     assert _late_copter(0.30, 0.30, seconds=90, lost_at=45.0) == []
     (f,) = _late_copter(0.30, 0.30, seconds=300, lost_at=80.0)
     assert f.evidence.time_end_s < 80.0 and f.evidence.samples["roll_rate_lag_s"] == 0.3
+
+
+def test_an_output_that_oscillates_in_parts_of_the_flight_is_told_with_them():
+    # Forum log 104386_0: calm in the hover on 6% throttle, shaking at speed. The other 44 logs with it are reported already.
+    def found(turned=40.0, asked=5.0, jump=0.08, spells=3, hover=0.06):
+        n = 600
+        on = [i // 50 % 4 == 0 and i // 200 < spells for i in range(n)]
+        side = [(-1) ** (i // 2) for i in range(n)]
+        zero = [0.0] * n
+        rate = {
+            "R": [turned * s * o for s, o in zip(side, on, strict=True)],
+            "RDes": [asked * s * o for s, o in zip(side, on, strict=True)],
+            "ROut": [jump * s * o for s, o in zip(side, on, strict=True)],
+        }
+        msgs = {
+            "RATE": build_series(0.0, 10.0, **rate, P=zero, PDes=zero, POut=zero),
+            "ATT": build_series(
+                0.0, 10.0, **dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), zero)
+            ),
+            "CTUN": build_series(0.0, 10.0, ThO=[hover] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        return [f for f in AttitudeTrackingCheck().run(log) if "in parts of the flight" in f.title]
+
+    (f,) = found()
+    assert f.title == f"{NOISE_TITLE} in parts of the flight (roll)" and f.severity is Severity.WARN
+    assert "For 15 s in all" in f.explanation and "ATC_RAT_RLL_P, I and D" in f.recommendation
+    assert not found(asked=30.0)  # the pilot asked for it
+    assert not found(spells=2) and not found(hover=0.3) and not found(turned=5.0)
 
 
 def test_an_output_that_oscillates_all_flight_is_a_warning():
