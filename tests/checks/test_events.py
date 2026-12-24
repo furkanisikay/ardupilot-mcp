@@ -914,13 +914,13 @@ def test_a_motor_test_that_turned_nothing_is_left_out():
 
 def test_a_leap_of_the_arm_switch_channel_with_others_disarmed_the_copter():
     # 129676_0: damaged frames threw RC7, the arm switch, and the disarm came as it fell back.
-    def found(leap, others=3, option=154.0):
+    def found(leap, others=3, option=154.0, back=100):
         log = _aloft_disarm_log()
         n = 300
         cols = {f"C{i}": [1500.0] * n for i in range(1, 9)}
-        cols["C7"] = [1000.0] * 185 + [leap] * 15 + [1000.0] * 100
+        cols["C7"] = [1000.0] * 185 + [leap] * (115 - back) + [1000.0] * back
         for i in range(1, others + 1):
-            cols[f"C{i}"] = [1500.0] * 185 + [1100.0] * 15 + [1500.0] * 100
+            cols[f"C{i}"] = [1500.0] * 185 + [1100.0] * (115 - back) + [1500.0] * back
         msgs = {k: log.get(k) for k in ("EV", "BARO", "ATT", "ARM")} | {
             "RCIN": build_series(0.0, 10.0, **cols)
         }
@@ -930,5 +930,6 @@ def test_a_leap_of_the_arm_switch_channel_with_others_disarmed_the_copter():
     f = found(1500.0)
     assert f.severity == Severity.CRITICAL and "RCIN" in f.evidence.message_types
     assert "RC7_OPTION 154" in f.explanation and "with 3 others" in f.explanation
-    for more in ({"others": 0}, {"leap": 0.0}, {"option": 9.0}):  # a hand, no pulse, not the arm switch
+    # A hand, no pulse, not the arm switch, and a pilot who threw every switch in the fall (100868_0, 109349_0): they stay there.
+    for more in ({"others": 0}, {"leap": 0.0}, {"option": 9.0}, {"back": 0}):
         assert "RCIN" not in found(**{"leap": 1500.0, **more}).evidence.message_types

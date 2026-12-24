@@ -986,12 +986,14 @@ def _switch_channels(log: FlightLog) -> list[tuple[str, int]]:
 
 
 def arm_switch_glitch(log: FlightLog, disarmed: float) -> tuple[int, float, float, float, int] | None:
-    """(channel, when, from us, to us, other channels) when the arm switch's channel had leapt with others just before a disarm."""
+    """(channel, when, from us, to us, other channels) when the arm switch's channel had leapt with others and come back
+    just before a disarm. Channels that stay where they went are switches a pilot threw (100868_0, 109349_0)."""
     names = [f"C{n}" for n in range(1, 17) if f"C{n}" in log.fields("RCIN")]
     t, cols = log.series_many("RCIN", names)
     if t.size < 2:
         return None
-    step = np.abs(np.diff(np.vstack(cols), axis=1)) > JUMP_US
+    ch = np.vstack(cols)
+    step = np.abs(np.diff(ch, axis=1)) > JUMP_US
     step &= ~_overridden_steps(log, t, names)
     near = (t[1:] > disarmed - SWITCH_GLITCH_S) & (t[1:] <= disarmed)
     for what, n in _switch_channels(log):
@@ -1000,8 +1002,11 @@ def arm_switch_glitch(log: FlightLog, disarmed: float) -> tuple[int, float, floa
         row = names.index(f"C{n}")
         for i in np.flatnonzero(step[row] & near & (step.sum(axis=0) >= JUMP_CHANNELS)).tolist():
             old, new = float(cols[row][i]), float(cols[row][i + 1])
+            after = ch[:, i + 2 :][:, t[i + 2 :] <= disarmed]
+            back = (np.abs(after - ch[:, [i]]) <= JUMP_BACK_US) & step[:, [i]]
+            returned = back[row] & (back.sum(axis=0) >= JUMP_CHANNELS)
             # The firmware takes no switch position from a channel without a pulse.
-            if min(old, new) > DEAD_US:
+            if min(old, new) > DEAD_US and returned.any():
                 return n, float(t[i + 1]), old, new, int(step[:, i].sum()) - 1
     return None
 
