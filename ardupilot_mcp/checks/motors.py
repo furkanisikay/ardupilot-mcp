@@ -457,7 +457,7 @@ def _turns_at_each_takeoff(log: FlightLog) -> Finding | None:
         Severity.WARN,
         "Yaw imbalance: constant yaw correction in flight",
         f"In each of the {flights} flights the craft turned {side} away from its heading target within {YAW_TURN_TO_S:.0f} s of "
-        f"leaving the ground, by up to {abs(furthest[2]):.0f} deg (ATT.Yaw against DesYaw), while the yaw controller pushed {back} "
+        f"leaving the ground, in this log by up to {abs(furthest[2]):.0f} deg (ATT.Yaw against DesYaw), while the yaw controller pushed {back} "
         f"with {abs(held):.2f} of its full authority (median, RATE.YOut). The same way every time is no gust: a constant yaw "
         "torque turns the craft until the controller has learnt to hold against it. Twisted or misaligned motor mounts, a motor or "
         "prop making more torque than the others, or a badly calibrated ESC do this.",
