@@ -35,9 +35,10 @@ CRIT_CV = 0.60
 # exceeded 0.60 on 55 (36 %) while CV > 0.30 did so on 10 (6 %); none of the labelled
 # flights among the 55 was a compass fault (bench/real_crashes.json).
 # Design choice: the swing is a missing calibration, not the motors, when one constant offset taken out of the field leaves a strength
-# steady to FIXED_OFFSET_CV and within the 185-875 mGauss the firmware arms with. The craft must have turned enough for the fit: the
-# field spread over FIXED_OFFSET_SPREAD of that strength in a second direction. A plane shows it most, because it banks.
-FIXED_OFFSET_CV, FIXED_OFFSET_SPREAD = 0.06, 0.2
+# steady to FIXED_OFFSET_CV and within the 185-875 mGauss the firmware arms with. The fit needs a craft that banked: the field spread
+# over FIXED_OFFSET_SPREAD of that strength in its narrowest direction too. Four forum logs, all of wings (0.16 to 0.37), leave
+# 0.010 to 0.017; the next one that banked as much leaves 0.058. Copters that stay near level reach 0.07 at most with a good fit.
+FIXED_OFFSET_CV, FIXED_OFFSET_SPREAD = 0.04, 0.1
 FIELD_MIN_MGAUSS, FIELD_MAX_MGAUSS = 185.0, 875.0
 # Need a meaningful number of samples before the statistics mean anything.
 MIN_SAMPLES = 10
@@ -308,7 +309,7 @@ def _fixed_offset(field: np.ndarray) -> tuple[float, float] | None:
     )[0]
     strength = np.linalg.norm(field - fit[:3], axis=1)
     mean, left = float(strength.mean()), float(strength.std() / strength.mean())
-    spread = float(np.linalg.svd(field - field.mean(axis=0), compute_uv=False)[1]) / len(field) ** 0.5
+    spread = float(np.linalg.svd(field - field.mean(axis=0), compute_uv=False)[2]) / len(field) ** 0.5
     if (
         left > FIXED_OFFSET_CV
         or not FIELD_MIN_MGAUSS <= mean <= FIELD_MAX_MGAUSS

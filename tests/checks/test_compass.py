@@ -72,15 +72,18 @@ def test_a_constant_offset_is_a_missing_calibration_and_not_the_motors():
         recs = build_series(
             0.0,
             10.0,
-            MagX=list(500 * np.cos(angle) + 500),
-            MagY=list(500 * np.sin(angle) + noise * np.sin(7 * angle)),
-            MagZ=[100.0] * 200,
+            MagX=list(np.sqrt(500**2 - (200 * np.sin(angle / 2)) ** 2) * np.cos(angle) + 500),
+            MagY=list(
+                np.sqrt(500**2 - (200 * np.sin(angle / 2)) ** 2) * np.sin(angle) + noise * np.sin(7 * angle)
+            ),
+            MagZ=list(200 * np.sin(angle / 2) + 100),
         )
         (f,) = CompassCheck().run(_log(recs))
         return f
 
     f = found(0.0)
     assert f.severity == Severity.WARN and "One constant offset" in f.explanation
+    assert abs(f.evidence.samples["fixed_offset_mgauss"] - (500**2 + 100**2) ** 0.5) < 1.0
     assert "motor/current" not in f.explanation and "Calibrate" in f.recommendation
     f = found(300.0)  # what is left still swings
     assert "motor/current" in f.explanation and "fixed_offset_mgauss" not in f.evidence.samples

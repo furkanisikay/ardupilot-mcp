@@ -1538,7 +1538,7 @@ All notable changes to this project are documented here. The format is based on
   - `attitude`: a weak roll or pitch oscillation of a wing (under 25 deg/s rms) is a note; three healthy planes do that (forum logs 115620, 80380, gh16166).
   - `esc`: a forward motor's current that fell as the throttle came down and came back later is a note: the air turned the propeller (forum logs
     42576, 109650).
-  - `calibration`: a pitch stick alone that rests off its trim is a note on a plane or helicopter, where the pilot trims it on the transmitter
+  - `calibration`: a pitch stick alone that rests off its trim is a note on a plane or helicopter, where it may be a trim set on the transmitter
     (forum logs 80211, 80380).
   - `vibration`: a helicopter that shakes only sideways, and never over 60 m/s^2, gets a note (forum logs 145022, 145269).
   - `compass`: a field strength that swings because the craft banks with an uncalibrated compass is no longer blamed on the motors: the finding

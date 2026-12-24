@@ -101,8 +101,9 @@ FORWARD_REFERENCE_S = 5.0
 FORWARD_ENERGY_LOST_M = 5.0
 FORWARD_GRID_S = 0.5
 # Design choice: a current that came back later and had fallen as the throttle came down by more than FORWARD_SAME_THROTTLE from
-# its highest in the FORWARD_EASED_S before is a propeller that the air turns. 109650_0, 42576_0 and 98734_0 do (11 to 28 points),
-# none labelled with the motor; in the seven that lost it the throttle stood still or rose.
+# its highest in the FORWARD_EASED_S before is taken for a propeller that the air turns. 109650_0, 42576_0 and 98734_0 do (28, 11
+# and 26 points), none labelled with the motor. The throttle alone does not tell: it had come down 14 points in 140979_1 too, whose
+# motor did cut out. That one stays critical because its current did not come back for long.
 FORWARD_EASED_S = 5.0
 # Without a current sensor the energy alone shows it. Design choice: over GLIDE_S with the throttle at GLIDE_THROTTLE or
 # more on average, asked to hold or raise the nose and never banked past GLIDE_BANK_DEG, the plane lost height plus

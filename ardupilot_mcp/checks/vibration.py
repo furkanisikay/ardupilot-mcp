@@ -347,8 +347,8 @@ class VibrationCheck(Check):
             for f in shaking if max(peaks, default=0.0) <= CRIT_MS2 else []:
                 f.severity = Severity.INFO
                 f.explanation += (
-                    " On a helicopter the rotors shake the frame sideways like this, and the height estimate rests on the "
-                    "vertical axis, which did not reach the warning level."
+                    f" Only the sideways axes passed {WARN_MS2:.0f} m/s^2 for long and none passed {CRIT_MS2:.0f}: healthy helicopters in the "
+                    "forum logs do that too."
                 )
         # Those above the normal level; a passing peak carries no advice.
         raised = [f for f in out if f.recommendation]
