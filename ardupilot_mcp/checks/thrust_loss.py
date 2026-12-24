@@ -190,8 +190,8 @@ LEVEL_FROM_S, LEVEL_TO_S, LEVEL_ERR_DEG = 5.0, 10.0, 15.0
 # merely unbalanced hexacopters at 0.52-0.68 and leads of 0.15-0.19, and 53734_3, whose averages add up to 1 s.
 CARRIED_FULL, CARRIED_LEAD, CARRIED_S = 0.75, 0.2, 3.0
 # A craft that meanwhile turns at SPIN_DPS against a yaw output past SPIN_OUT has lost that motor's torque as well, so less is
-# enough. Design choice: SPUN_FULL and SPUN_LEAD over SPUN_S, for one motor only. Of 995 forum logs three pass (32965_0, 77581_0,
-# 78702_0), and each is labelled with that motor. In 118122_0, whose motors turn the wrong way, three motors in turn do.
+# enough. Design choice: SPUN_FULL and SPUN_LEAD over SPUN_S, for one motor only. Of 995 forum logs four pass (32965_0, 69170_0,
+# 77581_0, 78702_0), and each is labelled with that motor. In 118122_0, which spins from the takeoff on, three motors in turn do.
 SPUN_FULL, SPUN_LEAD, SPUN_S = 0.6, 0.12, 1.0
 # QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
 # quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
