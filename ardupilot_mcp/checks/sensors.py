@@ -780,8 +780,7 @@ def _rangefinder_zero_finding(log: FlightLog) -> Finding | None:
     """The rangefinder reports 0 m, and calls that good, with the craft well off the ground."""
     from .attitude import height_over_takeoff
 
-    for inst in log.instances("RFND"):
-        t, (dist, status) = log.series_many("RFND", ["Dist", "Stat"], inst)
+    for number, t, dist, status in _rangefinder_readings(log):
         flying = log.flying_mask(t)
         up = height_over_takeoff(log, t) if t.size else None
         if flying is None or up is None:
@@ -791,8 +790,7 @@ def _rangefinder_zero_finding(log: FlightLog) -> Finding | None:
         if not runs:
             continue
         run = max(runs, key=lambda r: r.duration_s)
-        number = inst + 1
-        low = log.param_name(f"RNGFND{number}_MIN", f"RNGFND{number}_MIN_CM")  # renamed, in metres, in 4.7
+        low = log.param_name(f"RNGFND{number}_MIN")
         zero_low = log.params.get(low) == 0
         use = log.param_name("WP_RFND_USE", "WPNAV_RFND_USE")  # renamed in 4.7
         tc, target = log.series("CTUN", "DAlt")
@@ -854,8 +852,7 @@ def _rangefinder_too_low_finding(log: FlightLog) -> Finding | None:
     ):
         return None
     number = (inst or 0) + 1
-    low = log.param_name(f"RNGFND{number}_MIN", f"RNGFND{number}_MIN_CM")
-    least = log.params.get(low, 0.0) / (100.0 if low.endswith("_CM") else 1.0)
+    low, least = log.param_name(f"RNGFND{number}_MIN"), log.param(f"RNGFND{number}_MIN") or 0.0
     most = float(dist[armed].max())
     up = height_over_takeoff(log, t[armed])
     flew = up is not None and float(np.max(up)) > least + 1.0
@@ -922,8 +919,8 @@ def _rangefinder_unfollowing_finding(log: FlightLog) -> Finding | None:
         if flying is None or up is None:
             continue
         prefix = f"RNGFND{number}" if f"RNGFND{number}_TYPE" in log.params or number > 1 else "RNGFND"
-        name = log.param_name(f"{prefix}_MAX", f"{prefix}_MAX_CM")
-        most = log.params.get(name, np.inf) / (100.0 if name.endswith("_CM") else 1.0)
+        most = log.param(f"RNGFND{number}_MAX")
+        most = np.inf if most is None else most
         steady = (
             flying
             & (status == RFND_GOOD)

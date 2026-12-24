@@ -174,7 +174,8 @@ def test_zero_offsets_but_use_zero_no_finding():
     assert findings == []
 
 
-def test_zero_offsets_but_compass_disabled_no_finding():
+@pytest.mark.parametrize("switch", ["COMPASS_ENABLE", "MAG_ENABLE"])  # MAG_ENABLE: Copter up to 3.6
+def test_zero_offsets_but_compass_disabled_no_finding(switch):
     # COMPASS_ENABLE == 0 overrides USE -> not enabled.
     findings = _run(
         {
@@ -182,7 +183,7 @@ def test_zero_offsets_but_compass_disabled_no_finding():
             "COMPASS_OFS_Y": 0.0,
             "COMPASS_OFS_Z": 0.0,
             "COMPASS_USE": 1.0,
-            "COMPASS_ENABLE": 0.0,
+            switch: 0.0,
             "COMPASS_DEV_ID": 12345.0,
         }
     )

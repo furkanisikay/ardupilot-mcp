@@ -829,3 +829,26 @@ def vehicle_kind(vehicle_type: str | None, frame_class: float | int | None = Non
             pass
         return "copter"
     return "unknown"
+
+
+#: Parameters renamed since Copter 3.3: name the checks use -> {earlier name: factor to today's unit}, newest first. Only
+#: names whose factor the firmware's own conversion gives: Copter::convert_pid_parameters (3.3 to 3.4) and the conversion
+#: tables of ArduCopter/Parameters.cpp and ArduPlane/Parameters.cpp (Copter-3.5.7, 3.6.12, 4.0.7),
+#: RangeFinder::convert_params (4.0) and AP_RangeFinder_Params::convert_min_max_params (4.7). Left out on purpose:
+#: MOT_SPIN_ARMED (a pulse width the firmware never converted), THR_MID (Copter 3.3 learns its hover throttle elsewhere)
+#: settings whose numbers mean something else now (EKx_ALT_SOURCE, EKx_GPS_TYPE, ARMING_CHECK), and FS_BATT_VOLTAGE, the
+#: only level of the old failsafe: in place of the level the power check works out from the cells it hid empty packs.
+RENAMED_PARAMS: dict[str, dict[str, float]] = {
+    **{f"ATC_RAT_{a}_{g}": {f"RATE_{a}_{g}": 0.9} for a in ("RLL", "PIT", "YAW") for g in "PID"},
+    **{f"ATC_RAT_{a}_IMAX": {f"RATE_{a}_IMAX": 1 / 4500} for a in ("RLL", "PIT", "YAW")},
+    **{f"ATC_ANG_{a}_P": {f"STB_{a}_P": 1.0} for a in ("RLL", "PIT", "YAW")},
+    "BATT_LOW_MAH": {"FS_BATT_MAH": 1.0},
+    "COMPASS_ENABLE": {"MAG_ENABLE": 1.0},
+    **{
+        f"RNGFND{k}_{end}": {f"RNGFND{k}_{end}_CM": 0.01} | ({f"RNGFND_{end}_CM": 0.01} if k == 1 else {})
+        for k in range(1, 10)
+        for end in ("MIN", "MAX")
+    },
+}
+#: The rate gains of a frame that is no X, V or H (Copter's FRAME 1, 2 and 3), and a helicopter's, went up instead of down.
+OLD_RATE_GAIN_OTHER_FRAME = 1.27

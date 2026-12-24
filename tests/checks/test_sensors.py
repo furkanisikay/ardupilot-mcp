@@ -556,23 +556,26 @@ def test_an_ekf_that_answers_a_barometer_jump_names_it():
 
 def test_a_rangefinder_that_calls_zero_a_good_distance_in_the_air():
     # Forum log 86311_1: RNGFND1_MIN_CM 0, and the mission's landing climbed to 50 m.
-    def found(dist=0.0, status=4, up=20.0, target=lambda t: 6.0 + max(0.0, t - 20.0), mode=3, **params):
+    def found(
+        dist=0.0, status=4, up=20.0, target=lambda t: 6.0 + max(0.0, t - 20.0), mode=3, old=False, **params
+    ):
         t = np.arange(600) / 10
+        readings = {"Dist": [dist if x >= 10 else 5.0 for x in t], "Stat": [status] * 600}
+        if old:  # 3.6 to 4.0: two sensors in one record, the second one absent here
+            fields = {f"{k}1": v for k, v in readings.items()} | {"Orient1": [25] * 600}
+            fields |= {k: [0] * 600 for k in ("Dist2", "Stat2", "Orient2")}
+        else:
+            fields = readings | {"Instance": [0] * 600}
         log = make_flight_log(
             {
                 "EV": [{"TimeUS": 0, "Id": 10}],
                 "MODE": [{"TimeUS": 0, "ModeNum": mode, "Mode": mode}],
                 "BARO": build_series(0.0, 10.0, I=[0] * 600, Alt=[0.0 if x < 5 else up for x in t]),
                 "CTUN": build_series(0.0, 10.0, Alt=[up] * 600, DAlt=[target(x) for x in t]),
-                "RFND": build_series(
-                    0.0,
-                    10.0,
-                    Instance=[0] * 600,
-                    Dist=[dist if x >= 10 else 5.0 for x in t],
-                    Stat=[status] * 600,
-                ),
+                "RFND": build_series(0.0, 10.0, **fields),
             },
-            params={"RNGFND1_TYPE": 20.0, "RNGFND1_MIN_CM": 0.0} | params,
+            params=({"RNGFND_MIN_CM": 0.0} if old else {"RNGFND1_TYPE": 20.0, "RNGFND1_MIN_CM": 0.0})
+            | params,
             vehicle_kind="copter",
         )
         return [f for f in SensorsCheck().run(log) if f.title.startswith("Rangefinder reads zero")]
@@ -587,6 +590,7 @@ def test_a_rangefinder_that_calls_zero_a_good_distance_in_the_air():
     assert [f.severity for f in found(target=lambda t: 6.0)] == [Severity.INFO]
     assert [f.severity for f in found(mode=5)] == [Severity.INFO]  # the pilot climbed in Loiter
     assert not found(status=2) and not found(dist=0.2) and not found(up=1.0)
+    assert "(RNGFND_MIN_CM is 0)" in found(old=True)[0].title and not found(old=True, dist=0.2)
 
 
 def test_a_rangefinder_whose_distance_does_not_follow_the_height():
