@@ -748,6 +748,30 @@ def test_an_arming_by_force_is_a_note():
     assert found(1) and not found(0)
 
 
+def test_an_arming_by_force_names_what_it_overrode():
+    """Forum log 120347_0: the pack had set off its failsafe, and the refused arming was forced."""
+    from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
+
+    def found(refusal, at):
+        arm = [
+            {"TimeUS": 0, "ArmState": 1, "Forced": 0},
+            {"TimeUS": 20_000_000, "ArmState": 0, "Forced": 0},
+            {"TimeUS": 40_000_000, "ArmState": 1, "Forced": 1},
+        ]
+        msg = [
+            {"TimeUS": 10_000_000, "Message": "Battery Failsafe"},
+            {"TimeUS": int(at * 1e6), "Message": refusal},
+        ]
+        log = make_flight_log({"ARM": arm, "MSG": msg}, vehicle_kind="copter")
+        [forced] = [f for f in EventsCheck().run(log) if f.title.startswith("Armed by force")]
+        [pack] = [f for f in FirmwareVerdictsCheck().run(log) if "battery failsafe" in f.title]
+        return "refused with: " in forced.explanation, "armed by force" in pack.explanation
+
+    assert found("Arm: Battery failsafe", 38.0) == (True, True)
+    assert found("Arm: Compass not healthy", 38.0) == (True, False)
+    assert found("Arm: Battery failsafe", 30.0) == (False, False)  # an earlier try
+
+
 def test_a_disarm_whose_motors_carried_nothing_was_on_the_ground():
     # 144054_0, 109568_0, 141495_1: isFlying lags the landing, the vehicle weighs on its wheels throughout.
     def found(*, force=9.8, speed=0.0, drop=0.0, height=1.5, kind="copter", gps=True, hz=25.0):

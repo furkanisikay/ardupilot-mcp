@@ -90,6 +90,10 @@ class Verdict:
 BATTERY_FAILSAFE_TITLE = "Firmware triggered a battery failsafe"
 ALT_ASSIST_TITLE = "VTOL motors assisted: altitude too low"
 # Matched against the start of each MSG line (case-sensitive, as the firmware writes it).
+FORCED_ON_BATTERY_TXT = (
+    " Afterwards the arming checks refused to arm because of the battery, and the craft was armed by force all the same (last at t={:.1f}s, "
+    "{} time(s) in all)."
+)
 YAW_IMBALANCE_TITLE = "Firmware reported a yaw imbalance"
 # On a helicopter that integrator holds the tail against the main rotor's torque, so the message is about the tail's
 # neutral pitch and no motor. RTL waits over home until the heading is within 2 deg of the one it armed with (ArduCopter/
@@ -387,7 +391,7 @@ class FirmwareVerdictsCheck(Check):
         return []
 
     def _message_verdicts(self, log: FlightLog) -> list[Finding]:
-        from .events import inflight_disarms  # events imports this module
+        from .events import forced_over, inflight_disarms  # events imports this module
 
         disarms = sorted(
             float(r["timestamp"])
@@ -467,6 +471,12 @@ class FirmwareVerdictsCheck(Check):
                 if v.title.startswith("Firmware switched on vibration")
                 else ""
             )
+            if v.title == BATTERY_FAILSAFE_TITLE and times:
+                over = [
+                    t for t, why in forced_over(log) if t > min(times) and any("attery" in w for w in why)
+                ]
+                if over:
+                    note = FORCED_ON_BATTERY_TXT.format(max(over), len(over))
             level = level_at_the_crash_check(log, times) if v.title == CRASH_TITLE else None
             if level is not None:
                 sev = Severity.WARN

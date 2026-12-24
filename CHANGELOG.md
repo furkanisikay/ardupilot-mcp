@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format is based on
   meanwhile (forum log 93970, 135 s). Until now only a sensor dropped twice or more was.
 - `firmware`: the yaw-imbalance message of a helicopter says when **RTL stood over home and did not come down** because the heading stayed off
   (forum log 124060: 42 s).
+- `events`, `firmware`: an arming by force names **what the arming checks had just refused with**, and a battery failsafe says when the craft was armed by
+  force afterwards although the battery still stopped it (forum log 120347).
 - **What the log shows and no finding said**:
   - `baro`: a barometer that rises by metres as the motors stop under a craft that stands still (forum log 121399). The check now runs without a GPS
     too, for the parts that need none.
