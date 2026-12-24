@@ -1007,3 +1007,13 @@ def test_a_weak_motor_below_its_maximum_lets_its_side_fall():
     assert (
         run(lean=-30.0) == []
     )  # it falls away from the motor that works hardest: that is the correction's lag
+
+
+def test_a_thrust_loss_message_names_the_other_motors_that_ran_as_high():
+    # Forum log 77975_0: motor 6 is named, motor 2 beside it stands at the maximum too.
+    def told(outputs):
+        [f] = ThrustLossCheck().run(_flight(outputs, msgs=[(12.0, "Potential Thrust Loss (2)")]))
+        return f.explanation
+
+    assert "Motor 3 ran as high then" in told((1300.0, 1950.0, 1930.0, 1300.0))
+    assert "ran as high then" not in told((1300.0, 1950.0, 1850.0, 1300.0))

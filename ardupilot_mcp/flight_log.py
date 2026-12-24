@@ -829,6 +829,7 @@ class FlightLog:
         * The same goes for a later flight of the log: a second disarm with a takeoff before it
           (EV AUTO_ARMED or NOT_LANDED) had an arm the logger was not yet running for.
 
+        An arm after another arm starts a new flight when the record paused there (``_back_from_pause``).
         An arm with no matching disarm (crash, truncated log) runs to the end of the log, or to
         the end of the hole in the record that swallowed the disarm (``_disarm_lost``).
         Returns ``[]`` when arming cannot be determined.
@@ -862,6 +863,14 @@ class FlightLog:
                 disarmed = t
             if armed and start is None:
                 start = t
+            elif (
+                armed
+                and start is not None
+                and t > start + SAME_EVENT_S
+                and (back := self._back_from_pause(t)) is not None
+            ):
+                out.append((start, t))
+                start = back
             elif not armed and start is not None:
                 if t >= start:  # a disarm stamped before the log's clock started is no interval
                     out.append((start, t))
@@ -870,6 +879,16 @@ class FlightLog:
             last = self._disarm_lost(start) or (end if end is not None else start)
             out.append((start, max(start, last)))
         return out
+
+    def _back_from_pause(self, t: float) -> float | None:
+        """When the record goes on after an ARMED at ``t`` that no disarm came before, if it had paused; else None.
+
+        Copter 3.2 turns the log's writing off as it disarms, and the disarm can be missing. Its events carry no time, so the ARMED that ends the
+        pause gets the time of the last record before it. Without a pause it says nothing: a ground station can send the arm
+        command to a vehicle that is armed.
+        """
+        after = (times := self.times("ATT"))[times > t]
+        return float(after[0]) if after.size and after[0] - t >= ARM_PERSIST_GAP_S else None
 
     def _disarm_lost(self, since: float) -> float | None:
         """End of a stretch without records that swallowed the disarm: the motors moved before it and stand still, stopped, after it.

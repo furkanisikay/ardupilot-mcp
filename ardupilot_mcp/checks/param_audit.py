@@ -45,6 +45,9 @@ from .util import intervals_above, make_finding, wrap_180
 # AC_AttitudeControl_Heli.h), so a low or zero P is normal there.
 RATE_P_DEFAULT = 0.135
 RATE_P_LOW = 0.04  # well below default -> unusually low
+# Design choice: a tenth of the default or less is a warning whatever the hover says. Of 815 forum logs two flights have it
+# (146624_0, and 48434_0, which wobbled on the ground with P 0.01 and I and D 0.0001).
+RATE_P_NEXT_TO_NOTHING = 0.1 * RATE_P_DEFAULT
 # A strong copter needs little gain: the same output turns it harder, the lower it hovers. Design choice: from this median
 # throttle in flight on, a gain under RATE_P_LOW is a warning. Of 14 forum copters below RATE_P_LOW the five that hover at
 # 0.11 or less are strong ones; of the nine at 0.155 and more four are labelled with their tune (69913_0, 113718_0, 132485_0,
@@ -57,6 +60,12 @@ ANGLE_P_MIN = 3.0
 # charge used. 120807_0 (1000 of 1300 mAh) is the only one of 278 forum logs from 0.4 up.
 LOW_MAH_SHARE = 0.5
 HEIGHT_SOURCE_TITLE = "EKF height source is not the barometer"
+HEIGHT_SOURCE_BLIND_TITLE = "The rangefinder is the EKF's height source and reads far too low"
+# Design choice: RANGE_CHECK_M off the ground by the barometer, and half of that by the GPS, for RANGE_CHECK_S, in RANGE_LOW_SHARE of
+# which every rangefinder that looks down reads less than RANGE_LOW of that height and calls it good. Of the 11 forum logs that fly on
+# EK3_SRC1_POSZ 2 one does (137641_0: 0.05 m at 4.3 m). 119838_0 reads 0.9 m at a barometric 5.7 m indoors, without a GPS to tell
+# which of the two is wrong; the next highest share is 0.3% (96600_0).
+RANGE_CHECK_M, RANGE_CHECK_S, RANGE_LOW, RANGE_LOW_SHARE = 3.0, 5.0, 0.25, 0.9
 LOW_MAH_TITLE = "Low-battery failsafe fires with most of the pack left"
 RATE_P_HIGH = 0.5  # above the usual valid range -> unusually high
 _MULTIROTOR = {"copter", "heli", None}
@@ -73,6 +82,10 @@ AIRSPEED_OVER_MAX_FRACTION = 0.20
 # many times AIRSPEED_MAX. Of 23 forum planes over it for a fifth of the flight five stay at 1.03 to 1.08, none labelled with its
 # airspeed parameters; the lowest that is has 1.104 (142491_1).
 AIRSPEED_FAR_OVER = 1.1
+# Without a sensor the airspeed is an estimate. Design choice: one of more than twice the GPS speed at the same time is wrong; no wind
+# does that in every direction. Of the 21 forum logs over the maximum one has it (91518_0, 41 against 14 m/s); the others have 0.77 to 1.2.
+AIRSPEED_GUESS_WRONG = 0.5
+AIRSPEED_GUESS_TITLE = "The airspeed estimate runs far above the speed flown"
 # At twice SCALING_SPEED the speed scaler is at 0.5, the firmware's own lower limit unless AIRSPEED_MAX is above SCALING_SPEED
 # (Plane::calc_speed_scaler, Plane-4.6.2). Median airspeed at or above AIRSPEED_MIN over SCALING_SPEED in 376 forum
 # logs: 2.4 to 3.3 on the three planes whose thread blames it, at most 1.98 on the others.
@@ -1056,7 +1069,7 @@ class ParamAuditCheck(Check):
             out.extend(_collective_angles(log) or _landed_in_the_air(log) + _collective_floor(log))
             out.extend(_rotor_speed(log))
             out.extend(_autotune_range(log))
-        out.extend(self._height_source(p))
+        out.extend(self._height_source(log))
         out.extend(self._unused_custom_mounting(log))
         if log.meta.vehicle_kind in ("copter", "heli"):
             out.extend(self._compassless_yaw_source(p, log))
@@ -1136,8 +1149,10 @@ class ParamAuditCheck(Check):
             )
         ]
 
-    def _height_source(self, p: dict[str, float]) -> list[Finding]:
+    def _height_source(self, log: FlightLog) -> list[Finding]:
         """EKF3 primary height source other than the barometer, as the EKF sources wiki weighs it."""
+        p = log.params
+        blind = None
         if p.get("AHRS_EKF_TYPE", 3) != 3:
             return []
         src = p.get("EK3_SRC1_POSZ")
@@ -1147,6 +1162,14 @@ class ParamAuditCheck(Check):
                 "says this should almost never be used: it is only appropriate indoors over a flat floor with no "
                 "clutter, and surface tracking and terrain following do not need it."
             )
+            blind = _rangefinder_far_too_low(log)
+            if blind is not None:
+                msg += (
+                    f" In this flight it read far too low: for {blind[0]:.0f} s the barometer, with the GPS, had the craft more than "
+                    f"{RANGE_CHECK_M:g} m above its takeoff point (median {blind[1]:.1f} m), and nearly all that time the rangefinder read "
+                    f"less than a quarter of that (median {blind[2]:.2f} m) and called it good. The height that AltHold, Loiter and the automatic modes "
+                    "hold comes from it, so the craft climbs and sinks with an estimate that has little to do with its height."
+                )
         elif src == HEIGHT_SRC_GPS:
             msg = (
                 "EK3_SRC1_POSZ=3 makes GPS the EKF's primary height source. The EKF sources page recommends it "
@@ -1159,11 +1182,22 @@ class ParamAuditCheck(Check):
         return [
             make_finding(
                 self.id,
-                Severity.INFO,
-                HEIGHT_SOURCE_TITLE,
+                Severity.WARN if blind else Severity.INFO,
+                HEIGHT_SOURCE_BLIND_TITLE if blind else HEIGHT_SOURCE_TITLE,
                 msg,
-                recommendation="Unless the vehicle needs it, use the barometer (EK3_SRC1_POSZ=1), the default.",
-                samples={"ek3_src1_posz": float(src)},
+                recommendation="Unless the vehicle needs it, use the barometer (EK3_SRC1_POSZ=1), the default."
+                + (
+                    " Then find what the rangefinder sees: a leg, a cable or the frame in its view, or a wrong type or scale."
+                    if blind
+                    else ""
+                ),
+                message_types=["RFND", "BARO", "GPS"] if blind else None,
+                samples={"ek3_src1_posz": float(src)}
+                | (
+                    {"baro_height_m": round(blind[1], 1), "rangefinder_m": round(blind[2], 2)}
+                    if blind
+                    else {}
+                ),
             )
         ]
 
@@ -1198,7 +1232,7 @@ class ParamAuditCheck(Check):
             return out
         envelope = flew_above_airspeed_max(log)
         if envelope is None:
-            return out + _scaling_speed_too_low(log)
+            return out + (_airspeed_guess_finding(log) or _scaling_speed_too_low(log))
         max_name, vmax, frac, times, aspd = envelope
         over = aspd > vmax
         scaling = _p(p, "SCALING_SPEED")
@@ -1531,7 +1565,7 @@ class ParamAuditCheck(Check):
                 out.append(
                     make_finding(
                         self.id,
-                        Severity.WARN if weak else Severity.INFO,
+                        Severity.WARN if weak or v <= RATE_P_NEXT_TO_NOTHING else Severity.INFO,
                         f"Unusually low {axis} rate gain",
                         f"{param}={v:.4f} is well below the ~{RATE_P_DEFAULT} default; very low rate gains give "
                         "sluggish, mushy control and can let the craft oscillate or fail to hold attitude."
@@ -1698,6 +1732,84 @@ def _flown_below_airspeed_min(log: FlightLog) -> list[Finding]:
     ]
 
 
+def _rangefinder_far_too_low(log: FlightLog) -> tuple[float, float, float] | None:
+    """(seconds high enough, median barometric height, median distance) when no rangefinder that looks down sees the ground."""
+    from .attitude import height_over_takeoff
+    from .sensors import RFND_DOWN, RFND_GOOD
+
+    found = None
+    tg, (level, fix) = log.series_many("GPS", ["Alt", "Status"], min(log.instances("GPS"), default=None))
+    tg, level = tg[fix >= 3], level[fix >= 3]
+    if tg.size < 2:
+        return None  # indoors the barometer alone can be the one that is wrong (119838_0)
+    for inst in log.instances("RFND"):
+        t, (dist, status) = log.series_many("RFND", ["Dist", "Stat"], inst)
+        if "Orient" in log.fields("RFND") and not (log.series("RFND", "Orient", inst)[1] == RFND_DOWN).any():
+            continue
+        flying, up = log.flying_mask(t), height_over_takeoff(log, t) if t.size else None
+        if flying is None or up is None:
+            return None
+        armed = np.array([a for a, _ in log.armed_intervals()] or [float(t[0])])
+        since = armed[np.maximum(np.searchsorted(armed, t, side="right") - 1, 0)]
+        climbed = np.interp(t, tg, level) - np.interp(since, tg, level)
+        high = flying & (up > RANGE_CHECK_M) & (climbed > RANGE_CHECK_M / 2) & (status == RFND_GOOD)
+        seconds = float(np.minimum(np.diff(t, append=t[-1]), 0.5)[high].sum())
+        if seconds < RANGE_CHECK_S or float(np.mean(dist[high] < RANGE_LOW * up[high])) < RANGE_LOW_SHARE:
+            return None
+        found = seconds, float(np.median(up[high])), float(np.median(dist[high]))
+    return found
+
+
+def _airspeed_guessed_wrong(log: FlightLog) -> tuple[float, float, np.ndarray, np.ndarray] | None:
+    """(median estimate, median GPS speed, times, estimate) where a plane without an airspeed sensor reads far more than it flies.
+
+    The estimate is then the GPS velocity less the wind the EKF works out (AP_AHRS::airspeed_estimate), and a wrong wind makes it.
+    """
+    vmax = log.param("AIRSPEED_MAX", "ARSPD_FBW_MAX")
+    if not vmax or (log.params.get("ARSPD_TYPE", 1) != 0 and log.params.get("ARSPD_USE", 1) != 0):
+        return None
+    times, aspd = _inflight_airspeed(log)
+    tg, (ground, fix) = log.series_many("GPS", ["Spd", "Status"], min(log.instances("GPS"), default=None))
+    tg, ground, over = tg[fix >= 3], ground[fix >= 3], aspd > vmax
+    if tg.size < 2 or float(np.mean(over) if over.size else 0.0) < AIRSPEED_OVER_MAX_FRACTION:
+        return None
+    guess, real = float(np.median(aspd[over])), float(np.median(np.interp(times[over], tg, ground)))
+    return (guess, real, times[over], aspd[over]) if real < AIRSPEED_GUESS_WRONG * guess else None
+
+
+def _airspeed_guess_finding(log: FlightLog) -> list[Finding]:
+    """Plane: the airspeed the autopilot works with is a wrong guess, not the speed flown."""
+    wrong = _airspeed_guessed_wrong(log)
+    if wrong is None:
+        return []
+    guess, real, times, aspd = wrong
+    scaler = float(np.median(speed_scaler(log, aspd)))
+    told = bool(_p(log.params, "SCALING_SPEED"))
+    return [
+        make_finding(
+            ParamAuditCheck.id,
+            Severity.WARN,
+            AIRSPEED_GUESS_TITLE,
+            f"No airspeed sensor is in use, so the autopilot works its airspeed out from the GPS speed and the EKF's wind estimate. From "
+            f"t={times[0]:.0f}s that gave a median {guess:.0f} m/s (CTUN.As) while the GPS showed a median {real:.0f} m/s over the ground: the wind "
+            "estimate was wrong, and the plane did not fly that fast."
+            + (
+                f" The surfaces are scaled by SCALING_SPEED / airspeed, so they got a median {scaler:.2f}x of their deflection, too little for "
+                "the real speed, and the plane answered weakly."
+                if told
+                else ""
+            ),
+            recommendation="Do not change the airspeed limits for this. Find why the EKF had the wrong wind (a yaw estimate that was wrong or "
+            "came late, often without a compass), or fit and calibrate an airspeed sensor.",
+            time_start_s=float(times[0]),
+            time_end_s=float(times[-1]),
+            message_types=["CTUN", "GPS"],
+            samples={"median_estimate_ms": round(guess, 1), "median_gps_speed_ms": round(real, 1)}
+            | ({"median_speed_scaler": round(scaler, 2)} if told else {}),
+        )
+    ]
+
+
 def flew_above_airspeed_max(log: FlightLog) -> tuple[str, float, float, np.ndarray, np.ndarray] | None:
     """A plane that spent AIRSPEED_OVER_MAX_FRACTION of its flight AIRSPEED_FAR_OVER or more above AIRSPEED_MAX.
 
@@ -1710,7 +1822,7 @@ def flew_above_airspeed_max(log: FlightLog) -> tuple[str, float, float, np.ndarr
     if not vmax or vmax <= 0:
         return None
     times, aspd = _inflight_airspeed(log)
-    if aspd.size < 20:
+    if aspd.size < 20 or _airspeed_guessed_wrong(log) is not None:
         return None
     frac = float(np.mean(aspd > vmax))
     if frac < AIRSPEED_OVER_MAX_FRACTION or np.median(aspd[aspd > vmax]) < AIRSPEED_FAR_OVER * vmax:

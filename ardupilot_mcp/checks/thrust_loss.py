@@ -203,6 +203,10 @@ DETECTION_SLACK_S = 2.0
 SERVO_OUTPUTS = 32
 _MOTOR_FUNCTION = {k: 32 + k for k in range(1, 9)} | {k: 73 + k for k in range(9, 13)}
 
+EQUAL_SHARE = (
+    0.03  # design choice: outputs this close, of the motors' range, are equal; the message picks one of them
+)
+
 
 def _hold(src_t: np.ndarray, src_v: np.ndarray, t: np.ndarray) -> np.ndarray:
     """Sample-and-hold ``src_v`` at ``t`` (NaN before the first sample)."""
@@ -440,6 +444,27 @@ def spin_pairs_at_limit(log: FlightLog, times: list[float]) -> list[tuple[int, i
             return None
         pairs.append((min(first, second) + 1, max(first, second) + 1))
     return list(dict.fromkeys(pairs))
+
+
+def _as_high_as(log: FlightLog, times: list[float], motor: int) -> list[int]:
+    """The other 1-based motors that ran within EQUAL_SHARE of ``motor`` in the second before every one of ``times``."""
+    geo = frame_geometry(log)
+    if geo is None or not times or motor > len(geo):
+        return []
+    chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+    if not set(chans) <= set(log.fields("RCOU")):
+        return []
+    t, pwm = log.series_many("RCOU", chans)
+    low, high = pwm_range(log)
+    out = np.array([on_motor_range(log, c, p) for c, p in zip(chans, pwm, strict=True)]) / (high - low)
+    near = set(range(len(geo))) - {motor - 1}
+    for ts in times:
+        last = (t >= ts - 1.0) & (t <= ts)
+        if not last.any():
+            return []
+        level = out[:, last].mean(axis=1)
+        near = {k for k in near if level[k] >= level[motor - 1] - EQUAL_SHARE}
+    return sorted(k + 1 for k in near)
 
 
 def _opposite_idles(log: FlightLog, times: list[float], motors: list[int], lead: float) -> bool:
@@ -1274,6 +1299,13 @@ class ThrustLossCheck(Check):
                 else ""
             )
         )
+        equal = _as_high_as(log, fw["times"], named[0]) if named and not (even or heavy or pairs) else []
+        if equal:
+            explanation += (
+                f" Motor{'s' if len(equal) > 1 else ''} {' and '.join(str(m) for m in equal)} ran as high then "
+                f"(within {EQUAL_SHARE:.0%} of the output range, RCOU): the message names only the highest output, so check "
+                f"{'them' if len(equal) > 1 else 'it'} too, and what loads that side."
+            )
         samples: dict[str, float] = {
             "messages": fw["messages"],
             "errors": fw["errors"],

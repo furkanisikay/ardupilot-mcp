@@ -2009,3 +2009,25 @@ def test_a_lane_jump_without_a_yaw_source_names_the_missing_source():
     assert link_lane_jump_to_yaw_source([jump])[0].explained_by == []
     link_lane_jump_to_yaw_source([jump, source])  # 138886_0
     assert jump.explained_by == [source.title]
+
+
+def test_a_plane_that_lost_its_attitude_while_its_airspeed_jumped_names_the_sensor():
+    # Forum log gh7188_0: nine jumps in the ten seconds before the loss.
+    from ardupilot_mcp.checks.sensors import AIRSPEED_JUMP_TITLE
+    from ardupilot_mcp.consequences import link_attitude_loss_to_airspeed_jumps
+    from tests.helpers import build_series, make_flight_log
+
+    def linked(until, severity=Severity.WARN):
+        speed = [0.0 if i < until * 10 and i % 20 == 10 else 25.0 for i in range(600)]
+        log = make_flight_log(
+            {"ARSP": build_series(0.0, 10.0, I=[0] * 600, Airspeed=speed)}, vehicle_kind="plane"
+        )
+        jumps = make_finding("sensors", severity, AIRSPEED_JUMP_TITLE, "x", time_start_s=5.0)
+        att = _att(50.0, 55.0)
+        link_attitude_loss_to_airspeed_jumps([jumps, att], log)
+        return att
+
+    att = linked(60)
+    assert att.explained_by == [AIRSPEED_JUMP_TITLE] and "had jumped 5 times" in att.explanation
+    assert not linked(35).explained_by  # it had been steady for 15 s
+    assert not linked(60, Severity.INFO).explained_by  # the autopilot did not fly on it

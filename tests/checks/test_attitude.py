@@ -2239,3 +2239,45 @@ def test_a_copter_that_stands_on_the_ground_is_not_out_of_control():
 )
 def test_a_copter_that_flies_falls_or_lies_on_its_side_is_judged(case):
     assert _copter_on_the_ground(**case) == [Severity.CRITICAL]
+
+
+def test_an_oscillation_with_the_firmware_gains_asks_for_a_mechanical_cause():
+    # Forum log 64484_1: all gains at their defaults, a twisted motor mount.
+    def told(**gains):
+        log = _oscillating_copter()
+        stock = {
+            f"ATC_RAT_{a}_{k}": v
+            for a in ("RLL", "PIT")
+            for k, v in (("P", 0.135), ("I", 0.135), ("D", 0.0036))
+        }
+        log.params.update(stock | gains)
+        return AttitudeTrackingCheck().run(log)[0]
+
+    assert "firmware's defaults" in told().explanation
+    assert told().recommendation.startswith("Inspect the motor mounts")
+    raised = told(ATC_RAT_RLL_P=0.2)
+    assert "firmware's defaults" not in raised.explanation and raised.recommendation.startswith("Retune")
+
+
+def test_the_twitches_of_autotune_are_no_output_oscillation():
+    # Forum log 83297_1: loud in the twitches (ATDE), quiet while it levels. 96277_0: AutoTune never got level enough to twitch.
+    n = 600
+
+    def found(quiet_level, twitches=True):
+        shaken = [i % 50 < 15 for i in range(n)]
+        out = [0.0 if quiet_level and not s else 0.09 if i % 2 else -0.09 for i, s in enumerate(shaken)]
+        attitude = dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * n)
+        msgs = {
+            "RATE": build_series(0.0, 10.0, ROut=out, POut=[0.0] * n),
+            "ATT": build_series(0.0, 10.0, **attitude),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "MODE": [{"TimeUS": 0, "Mode": 15, "ModeNum": 15}],
+        }
+        if twitches:
+            msgs["ATDE"] = [{"TimeUS": i * 100_000, "Angle": 1.0, "Rate": 9.0} for i in range(n) if shaken[i]]
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        return [f.title for f in AttitudeTrackingCheck().run(log) if f.title.startswith(NOISE_TITLE)]
+
+    assert found(quiet_level=True) == []
+    assert found(quiet_level=False) == [f"{NOISE_TITLE} (roll)"]  # it oscillates while it levels too
+    assert found(quiet_level=False, twitches=False) == [f"{NOISE_TITLE} (roll)"]

@@ -282,3 +282,52 @@ def test_a_recording_cut_after_the_landing_shows_no_impact():
 
     assert not timeline(18.0).log_ended_armed and timeline(18.0).impact_s is None
     assert timeline(19.7).log_ended_armed  # a crash sets the flag too, at the very end (11283_0)
+
+
+@pytest.mark.parametrize(
+    ("sink", "jolt", "ended", "bad"),
+    [
+        (2.4, 60.0, "came down hard at 15 s, still sinking at 2.4 m/s, then landed at about 16 s and disarmed", False),
+        (4.5, 60.0, "hit the ground at 15 s, sinking at 4.5 m/s", True),
+        (1.2, 60.0, "landed at about 16 s and disarmed", False),  # a bounce at a normal sink
+        (2.4, 15.0, "landed at about 16 s and disarmed", False),  # fast down, slowed before the ground
+    ],
+)  # fmt: skip
+def test_a_hard_touchdown_is_no_plain_landing(sink, jolt, ended, bad):
+    # Forum log 94432_4: "landed", with a jolt at 2.4 m/s down.
+    # It shakes before the ground, so no hit out of a calm ends the flight by itself (54786_0).
+    acc = [
+        -9.8 - (jolt if i == 150 else 25.0 * (i % 2) if 100 < i < 150 else 0.01 * (i % 2)) for i in range(200)
+    ]
+    imu = build_series(0.0, 10.0, AccX=[0.0] * 200, AccY=[0.0] * 200, AccZ=acc)
+    ev = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in ((0, 10), (1, 28), (16, 18), (20, 11))]
+    log = _log(UP[:75] + [0.0] * 45, [0.0] * 60 + [sink] * 16 + [0.0] * 44, [0.0] * 120, EV=ev, IMU=imu)
+    (flight,) = flights(log, None, None)
+    assert (flight.ended, flight.ended_badly) == (ended, bad)
+
+
+def test_a_recording_that_stops_on_the_ground_while_armed():
+    # Forum log 45751_0: "never left the ground", but the file ends with the throttle on its way up.
+    def ended(throttle, disarm_s=None):
+        ctun = build_series(0.0, 10.0, ThO=[throttle] * 240)
+        log = _log([0.0, 0.1] * 60, [0.0] * 120, [0.0] * 120, disarm_s=disarm_s, CTUN=ctun)
+        return flights(log, None, None)[0].ended
+
+    assert ended(0.58) == "never left the ground; the recording stops armed, the throttle at 58%"
+    assert ended(0.0) == "never left the ground; the recording stops armed"
+    assert ended(0.58, disarm_s=20.0) == "never left the ground"
+
+
+def test_the_summary_names_the_flight_of_a_finding():
+    # Forum log 9874_0: the battery finding belongs to the flight after the crash.
+    volts = build_series(0.0, 5.0, Volt=[16.0] * 200 + [9.0] * 100, Curr=[10.0] * 300)
+    ev = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in ((0, 10), (20, 11), (30, 10), (59, 11))]
+    alt = ([0.0] * 10 + [20.0] * 80 + [0.0] * 60) * 2
+    log = _log(alt, [0.5] * 300, [1.0] * 300, EV=ev, BAT=volts)
+    log.params["BATT_LOW_VOLT"] = 14.0
+    assert "@ 40s (flight 2)" in diagnose(log).summary_text
+    one = _log(
+        alt[:150], [0.5] * 150, [1.0] * 150, BAT=build_series(0.0, 5.0, Volt=[9.0] * 150, Curr=[10.0] * 150)
+    )
+    one.params["BATT_LOW_VOLT"] = 14.0
+    assert "(flight" not in diagnose(one).summary_text

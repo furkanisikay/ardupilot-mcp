@@ -925,6 +925,13 @@ def _airspeed_jump_finding(log: FlightLog) -> Finding | None:
     return None
 
 
+def airspeed_jumps_in(log: FlightLog, start: float, end: float) -> int:
+    """How often the first airspeed sensor jumped by ARSPD_JUMP_MS between two times."""
+    t, speed = log.series("ARSP", "Airspeed", min(log.instances("ARSP"), default=None))
+    size, _ = _jumps(t, speed)
+    return len(_starts(t, np.where((t >= start) & (t <= end), size, 0.0), ARSPD_JUMP_MS))
+
+
 def _airspeed_dead_finding(log: FlightLog) -> Finding | None:
     """Plane: an airspeed sensor in use reads next to nothing while the craft flies on the wing."""
     from .attitude import PLANE_Q_MODES, vtol_motors_on

@@ -75,6 +75,8 @@ from .vibration import trigger_note
 # LogErrorSubsystem::FAILSAFE_VIBE (AP_Logger.h): the vibration compensation switching on.
 ERR_FAILSAFE_VIBE = 29
 ERR_FAILSAFE_RADIO = 5
+# AP_Arming_Copter::pilot_throttle_checks / rc_throttle_failsafe_checks (Copter 4.0 to 4.6)
+RADIO_REFUSAL_RE = re.compile(r"^(PreArm|Arm): .*(radio failsafe|throttle below failsafe)", re.IGNORECASE)
 ERR_EKF = (16, 17)  # EKFCHECK, FAILSAFE_EKFINAV
 ERR_FAILSAFE_BATT = 6
 ERR_FAILSAFE_FENCE = 9
@@ -249,6 +251,30 @@ def _glided(log: FlightLog, start: float, end: float) -> bool:
     at = np.arange(start, end, 0.1)
     fastest = float(np.max(np.interp(at, tb, alt) - np.interp(at + 1.0, tb, alt), initial=0.0))
     return fastest < GLIDE_MS and not any(start < h <= end + 2.0 for h in hard_hits(log))
+
+
+def _radio_kept_disarmed(log: FlightLog, ts: float | None) -> str:
+    """The firmware's own word, after ``ts``, that the radio failsafe is why it would not arm; "" without one.
+
+    After a flight it only says that the pilot switched the transmitter off.
+    """
+    if any(start < (ts or 0.0) for start, _ in log.armed_intervals()):
+        return ""
+    said = next(
+        (
+            r
+            for r in log.get("MSG")
+            if RADIO_REFUSAL_RE.match(str(r.get("Message", "")))
+            and float(r.get("timestamp") or 0.0) >= (ts or 0.0)
+        ),
+        None,
+    )
+    if said is None:
+        return ""
+    return (
+        f' But it kept the vehicle from arming: "{str(said["Message"]).strip()}" at t={float(said["timestamp"]):.0f}s. '
+        "Look at the RC link before the other arming messages."
+    )
 
 
 @register_check
@@ -580,11 +606,14 @@ class EventsCheck(Check):
                     + (trigger_note(log, ts) if subsys == ERR_FAILSAFE_VIBE else "")
                     + (
                         " The vehicle was disarmed at the time, so it acted on nothing in flight."
+                        + (_radio_kept_disarmed(log, ts) if subsys == ERR_FAILSAFE_RADIO else "")
                         if disarmed
                         else ""
                     )
                     + (
                         " This is a safety-critical failsafe/fault that directly affects flight safety."
+                        if critical and not disarmed
+                        else ""
                         if critical
                         else " Review the surrounding telemetry to understand the cause."
                     ),

@@ -1059,3 +1059,14 @@ def test_a_copter_that_stays_on_the_ground_at_full_throttle():
     assert found(low_v=12.0) == [("motors", "No lift-off at full throttle")]
     assert found(height=20.0) == []
     assert found(wobble=6.0) == []
+
+
+def test_a_corrupt_vcc_record_is_not_a_board_voltage():
+    # Forum log 11283_0: one record of 1655 reads 655.3 V, the top of the logged 16-bit value.
+    def vcc(*odd):
+        volts = [5.05] * 40 + list(odd) + [5.05] * (60 - len(odd))
+        log = make_flight_log(_armed({"POWR": build_series(0.0, 10.0, Vcc=volts)}))
+        return [x for x in PowerCheck().run(log) if "Vcc" in x.title]
+
+    assert vcc(655.34) == []
+    assert vcc(*[6.2] * 20)  # too high for the board, but a voltage

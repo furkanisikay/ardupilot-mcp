@@ -304,6 +304,13 @@ def _is_twin(f: Finding, host: Finding) -> bool:
 MAX_REPEATS_LISTED = 10  # design choice: the forum report prints every line
 
 
+def _repeat_size(f: Finding) -> float:
+    """How large a repeat is: the largest number a startup message names, or the length of a logging gap; 0 for an ERR record."""
+    if f.check_id == "prearm":
+        return max((float(n) for n in re.findall(r"\d+(?:\.\d+)?", f.title)), default=0.0)
+    return f.evidence.samples.get("gap_s", 0.0)
+
+
 def join_repeats(findings: list[Finding]) -> list[Finding]:
     """Findings with each repeated warning (the same ERR record again, another logging gap) joined to its first one.
 
@@ -340,4 +347,8 @@ def join_repeats(findings: list[Finding]) -> list[Finding]:
             host.related.append(f"and {len(lines) - MAX_REPEATS_LISTED} more")
         host.evidence.time_end_s = max(_window(f)[1] for f in (host, *repeats))  # type: ignore[index]
         host.explanation += f" The same came again later, the last time at t={host._repeats_s[-1]:.1f}s."
+        top = max((host, *repeats), key=_repeat_size)
+        if _repeat_size(top) > _repeat_size(host):
+            said = top.title if top.check_id == "prearm" else top.explanation.split(". ", 1)[0]
+            host.explanation += f" The largest came at t={top.evidence.time_start_s:.1f}s: {said}."
     return [f for f in findings if id(f) not in joined]
