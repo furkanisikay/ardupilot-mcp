@@ -718,6 +718,8 @@ def _rtl_held_text(log: FlightLog) -> str:
     flying = log.flying_mask(t)
     if flying is None or min(t.size, tc.size, tg.size) < 2:
         return ""
+    if log.params.get("WP_YAW_BEHAVIOR") == 0 or log.params.get("RTL_ALT_FINAL"):
+        return ""  # RTL does not wait for the heading, or hovers over home by design
     off = np.abs(wrap_180(want - got))
     height = np.interp(t, tc, target)
     level = np.abs(np.interp(t + 1.0, tc, target) - height) < 0.05

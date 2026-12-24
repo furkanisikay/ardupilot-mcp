@@ -59,7 +59,7 @@ def test_yaw_imbalance_on_a_helicopter_is_about_its_tail():
 
 
 def test_a_helicopter_that_rtl_kept_over_home_for_its_heading_says_so():
-    def text(speed=0.2, sink=0.0, off=4.0):
+    def text(speed=0.2, sink=0.0, off=4.0, **params):
         msgs = {
             "MSG": _msgs((0, "boot"), (30, "Yaw Imbalance 38%")),
             "MODE": [{"TimeUS": 0, "ModeNum": 2}, {"TimeUS": 20_000_000, "ModeNum": 6}],
@@ -69,7 +69,7 @@ def test_a_helicopter_that_rtl_kept_over_home_for_its_heading_says_so():
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
         [f] = FirmwareVerdictsCheck().run(
-            make_flight_log(msgs, vehicle_kind="heli", params={"RTL_LOIT_TIME": 5000.0})
+            make_flight_log(msgs, vehicle_kind="heli", params={"RTL_LOIT_TIME": 5000.0, **params})
         )
         return f.explanation
 
@@ -77,6 +77,7 @@ def test_a_helicopter_that_rtl_kept_over_home_for_its_heading_says_so():
         "from t=20s RTL stood over home at one height for 40 s with the heading 4.0 deg off" in text()
     )  # 124060_0
     assert "held it up" not in text(speed=5.0) + text(sink=0.5) + text(off=1.0)
+    assert "held it up" not in text(WP_YAW_BEHAVIOR=0.0) + text(RTL_ALT_FINAL=200.0)
 
 
 def test_crash_disarm_is_critical():
