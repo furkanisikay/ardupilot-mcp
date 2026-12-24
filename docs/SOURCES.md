@@ -559,6 +559,7 @@ MCP spec) on 2026-06-14. Generated from a fan-out verification pass over **198 a
 | `ardupilot_mcp/notch.py` · ESC_RPM_MIN | ESC telemetry counts as RPM tracking when its median in-flight RPM exceeds 500 |
 | `ardupilot_mcp/notch.py` · MAX_HARMONIC, HARMONIC_SLACK | A gyro line is a motor harmonic k (up to 4) when it lies within k times the motors' in-flight speed range (5th-95th percentile of ESC RPM / 60), widened by 10% |
 | `ardupilot_mcp/notch.py` · _esc_advice, _filter_above_motors | In ESC mode FREQ is the in-flight 5th percentile of motor speed (below hover), floored at INS_GYRO_FILTER + 1 Hz. Design choice: no values are suggested when that floor is above the median motor speed, because the notch never goes below FREQ |
+| `ardupilot_mcp/notch.py` · FILTER_EDGE, _imu_doubt | IMU.Gyr* is get_gyro(), after the low-pass and the harmonic notch (AP_InertialSensor_Logging.cpp Write_IMU_instance). Design choice: a peak within twice INS_GYRO_FILTER is not taken for the motors; with batches or ESC RPM to check by, it was not theirs in 9 of 13 forum logs, above it theirs in 4 of 4 | |
 | `ardupilot_mcp/notch.py` · MIN_BATCHES_HIGH | Design choice: a batch-sampler peak has high confidence from 3 pre-filter batches on |
 | `ardupilot_mcp/notch.py` · RAW_PASS_DB | A second batch pass of unknown kind that is less than 6 dB quieter at the peak is flagged as possibly raw |
 | `ardupilot_mcp/notch.py` · _ac | A gyro axis that varies less than float32 resolution is representation noise and adds nothing to the spectrum |

@@ -924,9 +924,11 @@ All notable changes to this project are documented here. The format is based on
   layout, and a submarine no hover throttle and thrust-to-weight. MOT_THST_HOVER 0.35 and BATT_CAPACITY 3300 are the firmware's defaults: the first
   is not taken for a measured hover, the second is named as one.
 - `recommend_tuning`: the throttle notch takes INS_HNTCH_REF from the throttle that was flown, not from MOT_THST_HOVER (142783_0 hovered at
-  0.13 and got 0.35); a QuadPlane's notch is measured only while its lift motors hold it over one spot, not in the cruise on the forward motor; no notch values for
-  firmware that has no harmonic notch (23293_0, Plane 3.8.3) or for motors slower than INS_GYRO_FILTER, where the notch would never reach them
+  0.10 and got 0.35); a QuadPlane's notch is measured only while its lift motors hold it over one spot, not in the cruise on the forward motor; no notch values for
+  firmware that has no harmonic notch (31535_1, Plane 3.8.5) or for motors slower than INS_GYRO_FILTER, where the notch would never reach them
   (138917_1: 116 Hz for motors at 19 Hz); a peak from one or two batches is of medium confidence.
+  IMU.Gyr* is logged after the filters: a peak within twice INS_GYRO_FILTER (102616_0: 29 Hz for motors at 81 Hz), or one that a running notch
+  leaves over (145429_1: 45 Hz would have moved to 171), no longer gives notch values.
 - `log_summary`, `forum_report`, `compare_logs`: the highest altitude is that of the armed time; on the ground the EKF's height drifts (83360_0:
   30 m for a flight of 15 m).
 - `compare_logs`: vibration is compared in the air only, the hover throttle is the one that was flown, stream rates (SRn_*, MAVn_*) are listed as set by the

@@ -76,6 +76,10 @@ FFT_AGREE_FRACTION = 0.2
 FFT_LIMIT_SLACK_HZ = 1.0
 # Design choice: under this many batches a peak may be one gust or one manoeuvre; the advice is then of medium confidence.
 MIN_BATCHES_HIGH = 3
+# Design choice: IMU.Gyr* is logged after INS_GYRO_FILTER, which hides the motors and leaves the airframe's motion below it. A peak
+# up to this many times the filter's frequency is not taken for the motors: with batches or ESC RPM to check it by, it was not
+# theirs in 9 of 13 forum logs (102616_0: 29 Hz for motors at 81 Hz); above it, it was theirs in all 4.
+FILTER_EDGE = 2.0
 # ESC telemetry counts as RPM tracking when its median RPM in flight exceeds this.
 ESC_RPM_MIN = 500.0
 # Design choice: a gyro line is a motor harmonic when it lies within k times the motors'
@@ -427,6 +431,21 @@ def _filter_above_motors(log: FlightLog, speed: MotorSpeed) -> bool:
     return math.floor(float(log.params.get("INS_GYRO_FILTER", 0))) + 1.0 > speed.median
 
 
+def _imu_doubt(log: FlightLog, peak: NoisePeak, fft_agrees: bool) -> str | None:
+    """Why a peak of the logged gyro, which has been through the filters, does not tell where the motors are."""
+    if peak.source != "IMU" or fft_agrees:
+        return None
+    lowpass = float(log.params.get("INS_GYRO_FILTER", 0))
+    if float(log.params.get("INS_HNTCH_ENABLE", 0)) > 0:
+        return "IMU.Gyr* is logged after the harmonic notch that is already on, so this is what the notch leaves over."
+    if peak.hz <= FILTER_EDGE * lowpass:
+        return (
+            f"IMU.Gyr* is logged after INS_GYRO_FILTER ({lowpass:.0f} Hz), which hides motor noise; a peak this close to it is "
+            "often the airframe's own motion."
+        )
+    return None
+
+
 def _batch_confidence(peak: NoisePeak) -> str:
     enough = peak.source == "batch sampler" and peak.samples["batches"] >= MIN_BATCHES_HIGH
     return "high" if enough else "medium"
@@ -519,32 +538,39 @@ def analyze_notch(log: FlightLog) -> TuningRecommendation | None:
         return _keep_tracking(log, peak, configured)
     mode, ref, why = _mode(log, speed)
     extra: dict[str, float] = {}
-    blocked = False
+    withheld = False  # the advice then carries no values
     if speed is not None:
         freq, parts, confidence, extra = _esc_advice(log, peak, speed)
         title = f"Harmonic notch on ESC RPM, from {freq:.0f} Hz"
-        if blocked := _filter_above_motors(log, speed):
+        if _filter_above_motors(log, speed):
+            withheld = True
             confidence = "medium"
             title = "Harmonic notch on ESC RPM: INS_GYRO_FILTER is above the motor speed"
     else:
         assert peak is not None
         freq = float(round(peak.hz))
         ratio_txt = f", {peak.ratio:.1f}x the surrounding noise floor" if peak.ratio is not None else ""
+        fft = from_fft(log) if peak.source != "in-flight FFT" else None
+        agrees = fft is not None and abs(fft.hz - peak.hz) <= FFT_AGREE_FRACTION * peak.hz
+        title = f"Harmonic notch at {freq:.0f} Hz"
+        if doubt := _imu_doubt(log, peak, agrees):
+            title = f"Noise peak at {freq:.0f} Hz, not confirmed as the motors'"
+            withheld = True
+            doubt += " No values are suggested: log the raw gyro with the batch sampler (INS_LOG_BAT_MASK 1) in a hover first."
         parts = [
-            f"Motor noise peaks at {peak.hz:.0f} Hz ({peak.source}{ratio_txt}). {peak.detail}",
-            "A harmonic notch centred there removes it before the rate controllers and the EKF.",
+            f"{'The logged gyro' if doubt else 'Motor noise'} peaks at {peak.hz:.0f} Hz ({peak.source}{ratio_txt}). {peak.detail}",
+            doubt or "A harmonic notch centred there removes it before the rate controllers and the EKF.",
         ]
-        confidence = _batch_confidence(peak)
-        if peak.source != "in-flight FFT" and (fft := from_fft(log)) is not None:
-            if abs(fft.hz - peak.hz) <= FFT_AGREE_FRACTION * peak.hz:
+        confidence = "low" if doubt else _batch_confidence(peak)
+        if fft is not None:
+            if agrees:
                 parts.append(f"The in-flight FFT agrees (median centre {fft.hz:.0f} Hz).")
             else:
-                confidence = "medium"
+                confidence = "low" if doubt else "medium"
                 parts.append(
                     f"The in-flight FFT centres on {fft.hz:.0f} Hz instead (FTN1.PkAvg, its energy-weighted "
                     "roll/pitch peak); compare both in a spectrum view before choosing."
                 )
-        title = f"Harmonic notch at {freq:.0f} Hz"
     bw = float(round(freq / 2.0))
     suggested = {
         "INS_HNTCH_ENABLE": 1.0,
@@ -557,14 +583,16 @@ def analyze_notch(log: FlightLog) -> TuningRecommendation | None:
     suggested.update(extra)
     if "INS_GYRO_FILTER" in log.params and "INS_HNTCH_ENABLE" not in log.params:
         # Its group is in the parameter list without it: firmware before 4.0, or a build that left the notch out.
-        suggested = {}
+        withheld = True
+        title = f"Noise at {freq:.0f} Hz: this firmware has no harmonic notch"
         parts.append(
             "This log's firmware has no INS_HNTCH_ENABLE: the harmonic notch needs newer firmware (or a build that has it), "
             "so no values are suggested."
         )
-    elif blocked:
+    if withheld:
         suggested = {}
-    parts.append(f"Mode {mode} ({why}); BW is half of FREQ, as the parameter documentation advises.")
+    else:
+        parts.append(f"Mode {mode} ({why}); BW is half of FREQ, as the parameter documentation advises.")
     if (
         float(log.params.get("INS_HNTCH_ENABLE", 0)) > 0
         and (cf := log.params.get("INS_HNTCH_FREQ")) is not None

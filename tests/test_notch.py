@@ -328,7 +328,7 @@ def test_quadplane_notch_is_that_of_its_lift_motors_in_the_hover():
 
 
 def test_ref_is_the_throttle_flown_not_the_default():
-    # 142783_0 hovered at 0.13 with MOT_THST_HOVER still at its default of 0.35.
+    # 142783_0 hovered at 0.10 with MOT_THST_HOVER still at its default of 0.35.
     rec = analyze_notch(make_flight_log({"IMU": _imu(80.0)}, params={"MOT_THST_HOVER": 0.35}))
     assert rec is not None and "INS_HNTCH_REF" not in rec.suggested_params
 
@@ -360,3 +360,24 @@ def test_an_fft_held_at_the_end_of_its_range_is_left_out():
     assert analyze_notch(make_flight_log({"FTN1": _ftn1(85.0)}, params=params)) is None
     assert analyze_notch(make_flight_log({"FTN1": _ftn1(450.0)}, params=params)) is None
     assert analyze_notch(make_flight_log({"FTN1": _ftn1(120.0)}, params=params)) is not None
+
+
+def test_a_peak_of_the_filtered_gyro_is_not_taken_for_the_motors():
+    # 102616_0's batches put its motors at 81 Hz; its gyro, filtered at 20 Hz, peaks at 29.
+    near = analyze_notch(
+        make_flight_log({"IMU": _imu(30.0)}, params={"INS_GYRO_FILTER": 20, "INS_HNTCH_ENABLE": 0})
+    )
+    assert near is not None and near.suggested_params == {} and near.confidence == "low"
+    assert "INS_GYRO_FILTER (20 Hz)" in near.explanation
+    far = analyze_notch(
+        make_flight_log({"IMU": _imu(80.0)}, params={"INS_GYRO_FILTER": 20, "INS_HNTCH_ENABLE": 0})
+    )
+    assert far is not None and abs(far.suggested_params["INS_HNTCH_FREQ"] - 80.0) <= 4.0
+
+
+def test_what_a_running_notch_leaves_over_does_not_move_it():
+    # 145429_1: a throttle notch at 45 Hz was on, and the advice was to move it to the 171 Hz that was left.
+    params = {"INS_HNTCH_ENABLE": 1, "INS_HNTCH_MODE": 1, "INS_HNTCH_FREQ": 45, "INS_GYRO_FILTER": 20}
+    rec = analyze_notch(make_flight_log({"IMU": _imu(100.0)}, params=params))
+    assert rec is not None and rec.suggested_params == {}
+    assert "already on" in rec.explanation and "FREQ 45 Hz" in rec.explanation
