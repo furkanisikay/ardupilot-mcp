@@ -18481,6 +18481,675 @@
    "label_post": "https://discuss.ardupilot.org/t/30493/20",
    "rationale": "Added healthy flight: T-Rex 500 on 3.6.0-rc3 after a servo repair; every mode from ACRO to AUTO, RTL and LAND was normal and everything looks good. The EKF message he mentions belongs to the log download on the ground.",
    "layer": "extra"
+  },
+  {
+   "id": "96751_1",
+   "topic_url": "https://discuss.ardupilot.org/t/96751",
+   "title": "Drone Crash due to motor failure",
+   "source_url": "https://drive.usercontent.google.com/download?id=1udZ_rnp_FRt4zSW8JKhX3b2oEoY9VoJd&export=download&confirm=t",
+   "sha256": "f02cb9d602b1736859cacfdd8016905382ade61fe631925336992d1408d007b3",
+   "bytes": 26193920,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "vibration",
+    "tuning_oscillation"
+   ],
+   "confidence": "expert",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/96751/2",
+   "rationale": "Motor 2 loses thrust, motor 1 is cut to hold the attitude and the copter falls; vibration too high and gains at their defaults besides.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude|firmware|events",
+     "^(?!.*(toward motor|tipped)).*(motor (no\\.? ?|#)?2\\b|\\bESC (no\\.? ?|#)?2\\b)"
+    ],
+    [
+     "thrust_loss|esc|motors|events|firmware",
+     "^(?!.*(motor \\d|for lack|yaw spin|forward|in a descent|no failed)).*(thrust.loss|THRUST_LOSS_CHECK|motor (lost|failed|stopped|fail))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "67240_0",
+   "topic_url": "https://discuss.ardupilot.org/t/67240",
+   "title": "RTL caused the craft to ascend and then immediately descend to RTL alt",
+   "source_url": "https://www.dropbox.com/s/xwkyd6tkn04rdf4/log_10_2021-2-5-18-03-30.bin.zip?dl=1",
+   "sha256": "0a3aad049782a586d904804691b47bd9aad83cc74eb57d086cd85dfe4b3c13a0",
+   "bytes": 14688256,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "firmware_bug",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "stavros",
+   "label_post": "https://discuss.ardupilot.org/t/67240/5",
+   "rationale": "RTL climbs by RTL_CLIMB_MIN and then drops straight back to the RTL altitude: a firmware defect, fixed afterwards.",
+   "cause": [
+    [
+     "firmware|known_bugs|health|events|config|param_audit|prearm|limits|integrity",
+     "(bug|defect|fixed in)\\b.*(\\bRTL\\b|return to launch|climb)|(\\bRTL\\b|return to launch)\\b.*(bug|defect|fixed in)"
+    ],
+    [
+     "param_audit|config|limits|plane_settings|firmware|events",
+     "RTL_CLIMB_MIN|\\bRTL\\b.*(minimum climb|climb.*(discard|lost|not kept|given up)|(drop|div|descend|sank|came down).*(at once|immediately|straight|after the climb))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "47031_0",
+   "topic_url": "https://discuss.ardupilot.org/t/47031",
+   "title": "[Log Analysis] Questions about expected behavior on compass failure",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/3X/9/c/9c6c376aa7bc61a577aada4dd3e648f468751049.bin",
+   "sha256": "349af342a348f9ccbea289ee1b9fe4f9bb29705df8fe892729a54746a20a1dfb",
+   "bytes": 389120,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "compass_interference",
+   "secondary": [
+    "ekf",
+    "firmware_bug"
+   ],
+   "confidence": "expert",
+   "labelled_by": "tridge",
+   "label_post": "https://discuss.ardupilot.org/t/47031/3",
+   "rationale": "The first external compass glitches heavily; one bad reading made the EKF reset its yaw to a wrong heading, after which it would take neither compass; EKF failsafe landing at speed. The developer calls the yaw reset a firmware defect.",
+   "cause": [
+    [
+     "compass|calibration|ekf|events|firmware|prearm|sensors",
+     "^(?!.*(external nav|compass-less)).*(compass|magnetomet|magnetic|heading (is|was|error|wrong|off)|heading.*(wrong|offset)|yaw (reset|error|innovation|variance|inconsisten)|\\bMAG\\b|\\bMAG_)"
+    ],
+    [
+     "firmware|known_bugs|health|events|config|param_audit|prearm|limits|integrity",
+     "(bug|defect|fixed in)\\b.*(yaw reset|compass|magnetomet|heading|lane)|(yaw reset|compass|magnetomet\\w*|heading)\\b.*(bug|defect|fixed in)"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "141332_0",
+   "topic_url": "https://discuss.ardupilot.org/t/141332",
+   "title": "Desired yaw angle keeps drifting without Yaw input",
+   "source_url": "https://drive.usercontent.google.com/download?id=1_Q4FidLEXA8RjdfiyXXnfhXCOp5RNoAc&export=download&confirm=t",
+   "sha256": "84477d703907f82ad2b73a1202c981ebda36474d310043033edfc89e199f0a71",
+   "bytes": 9487911,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "rc_failsafe_link"
+   ],
+   "confidence": "expert",
+   "labelled_by": "Allister",
+   "label_post": "https://discuss.ardupilot.org/t/141332/2",
+   "rationale": "The desired yaw creeps away with nobody on the stick: the RC trim is 1521 with a deadzone of 20 while the stick rests at 1500, so a slight yaw input stays on.",
+   "cause": [
+    [
+     "calibration|param_audit|config|rcin|limits|attitude|circling",
+     "RC\\d(_TRIM|_DZ)|^(?!.*throttle).*(\\bstick\\w*\\b.*(trim|dead.?zone|neutral|off cent|not cent(re|er)ed|steer)|(trim|dead.?zone).*stick)|\\b(yaw|rudder)\\b.*(\\btrim|dead.?zone|neutral|input.*(rest|constant|steady|hands))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "56706_0",
+   "topic_url": "https://discuss.ardupilot.org/t/56706",
+   "title": "Companion Computer Precision Landing Oscillations",
+   "source_url": "https://www.dropbox.com/s/iu0ch7gxnnchwx0/2020-05-20%2015-32-16.bin?dl=1",
+   "sha256": "9c5ff21e3d9adc433eeba70e56d7b02e578014d073a15d542cd9d6bc722ba8e2",
+   "bytes": 6414970,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "tuning_oscillation"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "Zak5254",
+   "label_post": "https://discuss.ardupilot.org/t/56706/4",
+   "rationale": "Wild swinging over the marker in precision landing: the raw sensor estimator was in use; much better with PLND_EST_TYPE = 1 (Kalman filter).",
+   "cause": [
+    [
+     "param_audit|config|landing|sensors|limits",
+     "PLND_(EST|LAG|OPT|TYPE)|^(?!.*stick input).*precision land.*(estimat|raw|filter|oscillat|swing|noisy|jump|target)"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "22675_0",
+   "topic_url": "https://discuss.ardupilot.org/t/22675",
+   "title": "Loiter does not work F450 + APM 2.8 + UBLOX 7M",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/d/dcaa9061f5418dddacca5a5ba5212914d3c00e2e.bin",
+   "sha256": "bef0c6f5703b120bd8734a358599284b25518d30914c7165c4c43e984b708f36",
+   "bytes": 391776,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "compass_interference",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "ArcsinX",
+   "label_post": "https://discuss.ardupilot.org/t/22675/5",
+   "rationale": "Flies away in LOITER: the external compass was wired to the I2C port with the jumper left in place, so the internal compass was used; rewired and calibrated it loiters well.",
+   "cause": [
+    [
+     "compass|calibration|ekf|events|firmware|prearm|sensors",
+     "^(?!.*(external nav|compass-less)).*(compass|magnetomet|magnetic|heading (is|was|error|wrong|off)|heading.*(wrong|offset)|yaw (error|innovation|variance|inconsisten)|\\bMAG\\b|\\bMAG_)"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "21456_0",
+   "topic_url": "https://discuss.ardupilot.org/t/21456",
+   "title": "Auto LAND in loiter mode",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/8/83452675681e7123de21cd3f9fd038afc88ec8d2.zip",
+   "sha256": "feb41c8bfcd754532d7455feb621cc40f33a9835b75ff62734072a8f519973a2",
+   "bytes": 718080,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "compass_interference",
+   "secondary": [
+    "configuration",
+    "ekf"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "igorx64",
+   "label_post": "https://discuss.ardupilot.org/t/21456/13",
+   "rationale": "LOITER falls into LAND after seconds and the copter runs off: the internal-compass jumper was still fitted on the APM 2.8; with it changed all works (found in post 11).",
+   "cause": [
+    [
+     "compass|calibration|ekf|events|firmware|prearm|sensors",
+     "^(?!.*(external nav|compass-less)).*(compass|magnetomet|magnetic|heading (is|was|error|wrong|off)|heading.*(wrong|offset)|yaw (error|innovation|variance|inconsisten)|\\bMAG\\b|\\bMAG_)"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "13799_0",
+   "topic_url": "https://discuss.ardupilot.org/t/13799",
+   "title": "Big crash, weird radio channels behaviour",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/f/fd9034e41d98e29641d3bfdb1873f481e0d2d613.bin",
+   "sha256": "cce7c6ffef2d96938e193d9657b0053b46bfcb1566d5ee8740ebc83e6de535d9",
+   "bytes": 116688,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "rc_failsafe_link",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "swein",
+   "label_post": "https://discuss.ardupilot.org/t/13799/12",
+   "rationale": "Roll and pitch input jump to their extremes and the copter falls: an oxidised connector of the transmitter's stick gimbal lost contact in the cold.",
+   "cause": [
+    [
+     "rcin|calibration|events|limits|config|firmware",
+     "^(?!.*(no RC input in this log|throttle at zero)).*(RC glitch|RC input (drops|jump)|(\\bRC\\d*\\b|radio|receiver|transmitter|stick|(roll|pitch) (input|channel))s?\\b.*(glitch|jump|jitter|spike|erratic|noisy|unsteady|cross|fell to one value|intermittent|bad contact|drops? out|extreme))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "141786_0",
+   "topic_url": "https://discuss.ardupilot.org/t/141786",
+   "title": "Battery Failsafe Parameters",
+   "source_url": "https://drive.usercontent.google.com/download?id=1oI3ynFB0_AevBY1TAac6poQiMLgeU38i&export=download&confirm=t",
+   "sha256": "aa0caac6dda130918a63d35852f128e09263589ea9602269eb9aa57ec0606c63",
+   "bytes": 6997771,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "power_brownout"
+   ],
+   "confidence": "expert",
+   "labelled_by": "Juergen-Fahlbusch",
+   "label_post": "https://discuss.ardupilot.org/t/141786/3",
+   "rationale": "RTL after three minutes: BATT_CRT_MAH was 4500 of a 5200 mAh pack, so the battery failsafe fires as soon as 0.75 Ah are used (also post 2).",
+   "cause": [
+    [
+     "power|config|events|firmware|param_audit|limits",
+     "most of the pack left|^(?!.*(throttle|FS_THR|too low|overridden|\\bvolt(age)?\\b)).*(battery failsafe|FAILSAFE_BATT|BATT\\d?_(LOW_MAH|CRT_MAH|FS_\\w*ACT)|(failsafe|remaining|capacity|mAh).*(too (high|early)|set (wrong|too high)))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "54758_0",
+   "topic_url": "https://discuss.ardupilot.org/t/54758",
+   "title": "\"Failsafe: Terrain data missing\" when attempting to set auto mode",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/qvb9b3J37iFXBemARPWJhe9em5P.bin",
+   "sha256": "7ff4f5bf346d1cc16011446bc2f7ee4f4c8130650f55b86903057a94970450c9",
+   "bytes": 337150,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "gps",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "Humpelstilzchen",
+   "label_post": "https://discuss.ardupilot.org/t/54758/3",
+   "rationale": "AUTO is refused with 'Failsafe: Terrain data missing', a misleading text: the GPS fix was too poor for a home position to be set; a larger GPS antenna cured it.",
+   "cause": [
+    [
+     "gps|sensors|prearm|events|config|ekf|firmware",
+     "HDOP|satellite|3D fix|GPS.*(weak|signal|poor|accura|not good|waiting|no fix)|no home|home (position )?(is |was )?(not|never)|(no|without) (GPS )?fix"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "15871_0",
+   "topic_url": "https://discuss.ardupilot.org/t/15871",
+   "title": "Crash When Increase waypoint speed from 5m/s to 8m/s",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/d/d7ae2f8817ba7f2cd856ab0fc9303252d630f698.bin",
+   "sha256": "7284d925ad43a38ba8551826f09f9c45c21c1a50d671dfd877bf0b8292bf2fc8",
+   "bytes": 930758,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "Lestertoh",
+   "label_post": "https://discuss.ardupilot.org/t/15871/5",
+   "rationale": "Crashes on the way to the third waypoint: motor 4 goes to its maximum, motor 3 to its minimum (post 2); the owner finds a broken solder joint on motor 4.",
+   "cause": [
+    [
+     "thrust_loss|esc|motors|attitude|firmware|events",
+     "^(?!.*(toward motor|tipped)).*(motor (no\\.? ?|#)?4\\b|\\bESC (no\\.? ?|#)?4\\b)"
+    ],
+    [
+     "thrust_loss|esc|motors|events|firmware",
+     "^(?!.*(motor \\d|for lack|yaw spin|forward|in a descent|no failed)).*(thrust.loss|THRUST_LOSS_CHECK|motor (lost|failed|stopped|fail))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "141726_0",
+   "topic_url": "https://discuss.ardupilot.org/t/141726",
+   "title": "Altitude inconsistent",
+   "source_url": "https://drive.usercontent.google.com/download?id=1UUH7kKnOIxFRX_XVOlCyY3XftYti7Jtb&export=download&confirm=t",
+   "sha256": "35dc516eaa05997297a86c700cb4f7b19c1b8c25720e9b08554726bfd8ba9346",
+   "bytes": 15848581,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "ekf"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "Gowshika_J",
+   "label_post": "https://discuss.ardupilot.org/t/141726/2",
+   "rationale": "Altitude shown ten metres too high on the ground and in flight: an EK3_SRC setting was wrong; the owner does not say which one.",
+   "cause": [
+    [
+     "param_audit|config|ekf|sensors|gps|baro|prearm",
+     "EK3_SRC|POSZ|EK[23]_ALT|height source|altitude source|height.*(from|taken from|by) (the )?GPS|took its height"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "56305_0",
+   "topic_url": "https://discuss.ardupilot.org/t/56305",
+   "title": "LOIT_SPEED Issue/Glitch?",
+   "source_url": "https://www.dropbox.com/s/nidmmie2pwcsu8n/00000331.BIN?dl=1",
+   "sha256": "c8e0da797d1e366d3a38e71fee4eb322baf7eb7a7419caa44ba16b4104f1bc7d",
+   "bytes": 1220608,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Leonardthall",
+   "label_post": "https://discuss.ardupilot.org/t/56305/4",
+   "rationale": "LOIT_SPEED changes the braking in LOITER: works as designed, acceleration follows from maximum speed and lean angle (also post 8).",
+   "layer": "random"
+  },
+  {
+   "id": "33064_0",
+   "topic_url": "https://discuss.ardupilot.org/t/33064",
+   "title": "Arduplan servo output problem/question [SOLVED]",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/3X/2/1/2114cb40a08f2a7cf7b8e4159b38642362070ec8.bin",
+   "sha256": "31876d61c80a7ac9153fb40563baf4d7b6c9e7884a903958ca3fd89ecd10ab45",
+   "bytes": 376832,
+   "vehicle": "plane",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "rc_failsafe_link"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "tridge",
+   "label_post": "https://discuss.ardupilot.org/t/33064/4",
+   "rationale": "Elevons twitch in MANUAL on pitch input: RC2_MIN 1486 and RC2_MAX 1487, so the range of the pitch channel is one microsecond wide; cured with a proper RC calibration.",
+   "cause": [
+    [
+     "rcin|config|param_audit|calibration|limits|prearm",
+     "^(?!.*rests at).*(RC\\d_(MIN|MAX)|RC2_TRIM|\\bRC\\b.*(calibrat|range|end ?point)|(radio|transmitter|stick|pitch|elevator) .*(calibrat|\\brange|end ?point))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "88291_0",
+   "topic_url": "https://discuss.ardupilot.org/t/88291",
+   "title": "High Vibration only in X axis",
+   "source_url": "https://drive.usercontent.google.com/download?id=1lMe6FB6eARrsG-srXYfGz88fLbHpGXLp&export=download&confirm=t",
+   "sha256": "95e596db69622cd9328f87cc9d76309c98405505ecc55b1fb1c6e537de2e970a",
+   "bytes": 2111488,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "mechanical_frame"
+   ],
+   "confidence": "expert",
+   "labelled_by": "xfacta",
+   "label_post": "https://discuss.ardupilot.org/t/88291/8",
+   "rationale": "Strong vibration on the X axis: propeller or motor balance and unevenly placed damping foam under the flight controller (balance also in posts 2 and 6).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware|sensors",
+     "vibrat|VIBE|clipping|clipped|aliasing"
+    ],
+    [
+     "vibration|motors|attitude|tuning|esc|thrust_loss",
+     "loose|frame (flex|resonan|shak|stiff|twist)|flex(es|ing|ible)|resonan|structur\\w+|(soft|weak) (frame|arm|mount)|\\b(prop\\w*|motors?) (is |are )?(out of balance|unbalanced|balance)"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "55598_0",
+   "topic_url": "https://discuss.ardupilot.org/t/55598",
+   "title": "Crash in PosHold",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/fcTEnf35iNaTl08nQGJdzpuywYr.bin",
+   "sha256": "4794ac2d17c781a4254efbcff7a18d87291b62e04b65cf6917d355c89361d44f",
+   "bytes": 793587,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "thrust_loss_motor_esc",
+   "secondary": [
+    "mechanical_frame",
+    "configuration"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "webmotions",
+   "label_post": "https://discuss.ardupilot.org/t/55598/10",
+   "rationale": "Flies off to the right at once and crashes in POSHOLD: a redundancy board between autopilot and ESCs had a short between two PWM lines, so two motors were driven alike; rebuilt, it flies perfectly.",
+   "cause": [
+    [
+     "motors|config|param_audit|attitude|calibration|esc|thrust_loss",
+     "motor (order|mapping|layout|output)s?\\b.*(wrong|swapped|mixed|short|same|not follow)|(outputs?|wiring|wires?|signal)\\b.*(short|swapped|tied|crossed|mixed up)|wrong motor|motors? .*(do(es)? not (follow|answer|respond)|wrong (order|place|output|corner))|tipped over.*against the controller"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "11018_0",
+   "topic_url": "https://discuss.ardupilot.org/t/11018",
+   "title": "Crash on 550 quad with Pixhawk on 3.3.3",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/b/bedc38547e39ca1f7d1d225ae2cca874a8f17ad9.bin",
+   "sha256": "7437059db8068b39083def1820fb7287ad2eb6224021345a7eb8017c0f3528eb",
+   "bytes": 203135,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "tuning_oscillation",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "iseries",
+   "label_post": "https://discuss.ardupilot.org/t/11018/2",
+   "rationale": "Rolls wildly after take-off and crashes: the P gain of roll and pitch rate was zero (the owner found the same in post 3, no flight with new gains reported).",
+   "cause": [
+    [
+     "attitude|tuning|param_audit|config",
+     "^(?!.*(slow motors|ATC_INPUT_TC|yaw rate gain|too high)).*((rate|roll|pitch|\\bP\\b|\\bPIDs?\\b).*\\b(gains?|PIDs?|P)\\b.*(\\bzero|\\b0(?![.\\d])|too low|unusually low|missing)|(\\bzero|\\blow|missing)\\b.*\\bgains?|RATE_(RLL|PIT)_P|RAT_(RLL|PIT)_P|sluggish|control too weak)"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "56476_0",
+   "topic_url": "https://discuss.ardupilot.org/t/56476",
+   "title": "Motors_interlock_enabled in Loiter mode",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/geqNAMaboSzdyNcGfy5bw63TIBi.BIN",
+   "sha256": "011accf96f7c513617e1abfcdae47758445fc2850b4ae9028766291ff7462035",
+   "bytes": 234481,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Eosbandi",
+   "label_post": "https://discuss.ardupilot.org/t/56476/2",
+   "rationale": "Motors stop on the ground some seconds after the switch to LOITER: normal, the copter disarms itself when no throttle is given; the interlock message is normal too.",
+   "layer": "random"
+  },
+  {
+   "id": "20162_0",
+   "topic_url": "https://discuss.ardupilot.org/t/20162",
+   "title": "Hexa copter crash",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/d/d56cf8d8ec066016c9a9ec36cca5a4fb88a5d6fd.bin",
+   "sha256": "6cb5690839c76d1d24b341f6ab326fd85780920400b7afc2ce7b9f88a4b8d542",
+   "bytes": 982115,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "power_brownout",
+   "secondary": [
+    "configuration",
+    "vibration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "mboland",
+   "label_post": "https://discuss.ardupilot.org/t/20162/2",
+   "rationale": "Hexacopter comes down on a roof: the battery failsafe had fired long before, the pack was at 9.2 V already and there was not enough power left; vibration quite high too.",
+   "cause": [
+    [
+     "power|health|thrust_loss|motors|esc",
+     "^(?!.*(feed was cut|most of the pack left)).*(critical voltage|low.?voltage|(voltage|battery).*(sag|dip|drop|collaps)|undervolt|(flat|empty|weak|exhausted|depleted|drained|discharged) (battery|pack|cells?)|(battery|pack|cells?)\\b.*(flat|empty|weak|exhaust|deplet|drained|ran out|run down|too small|cannot supply)|\\b(volts?|V) per cell|battery gives way)"
+    ],
+    [
+     "power|config|events|firmware|param_audit",
+     "^(?!.*(most of the pack left|is above)).*(battery failsafe|FAILSAFE_BATT|BATT\\d?_(LOW|FS|CRT))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "10077_0",
+   "topic_url": "https://discuss.ardupilot.org/t/10077",
+   "title": "Sudden CTUN.ALT altitude change during takeoff in AltHold",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/9/9ce6b8ba2e3554ef74962193ba5f87d5200ab348.zip",
+   "sha256": "3cdf44f8e24e0f21d5e8c429d6e94324c4677f482f837d1435e82aaf211d5c4c",
+   "bytes": 1798475,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "firmware_bug",
+   "secondary": [
+    "ekf"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "ivereninov",
+   "label_post": "https://discuss.ardupilot.org/t/10077/2",
+   "rationale": "Climbs on by itself in ALT_HOLD right after a reboot while the logged height stays at zero although the barometer is right: a defect of 3.4-rc1, addressed in a pull request; the owner marks that as the solution.",
+   "cause": [
+    [
+     "firmware|known_bugs|health|events|config|param_audit|prearm|limits|integrity",
+     "^(?!.*(VTOL|airspeed)).*((bug|defect|fixed in)\\b.*(height|altitude|alt.?hold|climb|EKF origin)|(height|altitude|alt.?hold)\\b.*(bug|defect|fixed in)|development (version|build)|pre-?release|release candidate|-rc\\d\\b|not (an official|a stable) release)"
+    ],
+    [
+     "ekf|events|firmware|launch|baro|sensors",
+     "^(?!.*(acceleromet|airspeed|lane)).*(EKF\\w*.*(height|altitude).*(diverg|zero|froze|stuck|wrong|late|jump|reset|not)|(height|altitude) (estimate|reset).*(zero|froze|stuck|wrong|late|jump|in flight))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "20928_0",
+   "topic_url": "https://discuss.ardupilot.org/t/20928",
+   "title": "EKF err crash ck on bench test",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/9/96b554a958efc015f2da1186ddaa75055f22a244.bin",
+   "sha256": "419009b24c4640c051395b77540ead2b48fa60e26e0abeb268ddc19a00f54209",
+   "bytes": 1002363,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "servoman1",
+   "label_post": "https://discuss.ardupilot.org/t/20928/5",
+   "rationale": "EKF error and crash disarm in a bench run without propellers: the autopilot believes it flies and nothing moves (explained in post 2); with propellers on it flew great.",
+   "layer": "random"
+  },
+  {
+   "id": "97071_0",
+   "topic_url": "https://discuss.ardupilot.org/t/97071",
+   "title": "FFT didn't perform as expected",
+   "source_url": "https://drive.usercontent.google.com/download?id=1XHwx474Op-h33zJlVxR5jAg8srueUMsv&export=download&confirm=t",
+   "sha256": "162881dca45c28fb5519e1c247475e0685b1551358e8c8949313d1291954f079",
+   "bytes": 19858335,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [],
+   "confidence": "confirmed",
+   "labelled_by": "rost",
+   "label_post": "https://discuss.ardupilot.org/t/97071/3",
+   "rationale": "The FFT of the batch sampler shows nothing useful: INS_LOG_BAT_OPT was set to a value that the old firmware does not know (found in post 2); works after the update.",
+   "cause": [
+    [
+     "param_audit|config|firmware|vibration|known_bugs",
+     "INS_LOG_BAT|batch.?(sampl|log)|\\bFFT\\b"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "20857_0",
+   "topic_url": "https://discuss.ardupilot.org/t/20857",
+   "title": "Copter 3.5.2: 450mm Quadcopter Alt Hold Crash (PixHawk 2.4.8)",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/2X/b/b53904fafc76cb3034faf74c530c59c1767061ee.bin",
+   "sha256": "7752833b7882ccce41ddad7fc2f00142c65bd9daa69cab9159e482eb884ede61",
+   "bytes": 825775,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "vibration",
+   "secondary": [
+    "ekf"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "sarojj7",
+   "label_post": "https://discuss.ardupilot.org/t/20857/9",
+   "rationale": "Climbs or sinks fast by itself in ALT_HOLD indoors: vibration, cured with damping. This is the log in which it sank and landed, the crash into the roof is in the other one. An earlier reply had blamed the battery (post 2).",
+   "cause": [
+    [
+     "vibration|ekf|events|firmware|sensors",
+     "vibrat|VIBE|clipping|clipped|aliasing"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "56291_0",
+   "topic_url": "https://discuss.ardupilot.org/t/56291",
+   "title": "Slow throttle response in AltHold and Loiter",
+   "source_url": "https://www.dropbox.com/s/wlwc72brlqr4j2e/00000325.BIN?dl=1",
+   "sha256": "c794e362ffc124739dedded45d9caffd4e9e1f8390e36b8e411bcd335b7504fd",
+   "bytes": 811008,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "not_a_fault",
+   "secondary": [],
+   "confidence": "expert",
+   "labelled_by": "Leonardthall",
+   "label_post": "https://discuss.ardupilot.org/t/56291/10",
+   "rationale": "Owner finds the climb response in ALT_HOLD and LOITER slow: the vehicle does what it should, the controller limits the pilot's vertical acceleration and the jerk by design.",
+   "layer": "random"
+  },
+  {
+   "id": "37713_0",
+   "topic_url": "https://discuss.ardupilot.org/t/37713",
+   "title": "Yaw Drift with new F550 Hexacopter",
+   "source_url": "https://discuss.ardupilot.org/uploads/default/original/3X/b/8/b849925d60e01203ca5d81ee5dedf2ab71c3cb1b.bin",
+   "sha256": "62174f84fbc8d5cb481b8f0dca1d91a1cac2f5deb1366c5c9f8c682400e1fee5",
+   "bytes": 701412,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "configuration",
+   "secondary": [
+    "rc_failsafe_link"
+   ],
+   "confidence": "expert",
+   "labelled_by": "mlebret",
+   "label_post": "https://discuss.ardupilot.org/t/37713/2",
+   "rationale": "New hexacopter turns steadily although nobody asks for it: the trim of the yaw channel stands at 1411 instead of 1500, left over from a former user (owner agrees in post 3).",
+   "cause": [
+    [
+     "calibration|param_audit|config|rcin|limits|attitude|circling",
+     "RC\\d(_TRIM|_DZ)|^(?!.*throttle).*(\\bstick\\w*\\b.*(trim|dead.?zone|neutral|off cent|not cent(re|er)ed|steer)|(trim|dead.?zone).*stick)|\\b(yaw|rudder)\\b.*(\\btrim|dead.?zone|neutral|input.*(rest|constant|steady|hands))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "98276_0",
+   "topic_url": "https://discuss.ardupilot.org/t/98276",
+   "title": "Drone lost control while following a waypoint in guided mode arducopter 4.3.3",
+   "source_url": "https://drive.usercontent.google.com/download?id=1JGKdk0cLysGqn1LYfE5T44sEeKXW0O4U&export=download&confirm=t",
+   "sha256": "602e05f91810e74a261876ff2242cae0c80d76d4214664c3dd9829cde6c819a5",
+   "bytes": 8904704,
+   "vehicle": "copter",
+   "crashed": false,
+   "category": "pilot_error",
+   "secondary": [
+    "configuration"
+   ],
+   "confidence": "expert",
+   "labelled_by": "manavgandhi17",
+   "label_post": "https://discuss.ardupilot.org/t/98276/2",
+   "rationale": "Would not stop when the pilot took over: he had switched to STABILIZE, not LOITER, so nothing held the position and it coasted on (mode change shown again in post 4).",
+   "cause": [
+    [
+     "events|rcin|config|param_audit|firmware|attitude|limits",
+     "^(?!.*throttle).*((mode|switch\\w*|changed|dropped|took over|taken over|put)\\b.*\\bSTABILI[ZS]E\\b|\\bSTABILI[ZS]E\\b.*(mode|switch|channel|by the pilot|no position|drift|coast))"
+    ]
+   ],
+   "layer": "random"
+  },
+  {
+   "id": "53637_0",
+   "topic_url": "https://discuss.ardupilot.org/t/53637",
+   "title": "LAND mode - drifts with the wind",
+   "source_url": "https://discuss.ardupilot.org/uploads/short-url/ZCPUzJ53IqgWY78jkTN5q7EToi.BIN",
+   "sha256": "992259317b482c757721317370e478c7909da4121ccbdeff8b41e849ec9c5eeb",
+   "bytes": 598016,
+   "vehicle": "copter",
+   "crashed": true,
+   "category": "ekf",
+   "secondary": [
+    "gps",
+    "pilot_error"
+   ],
+   "confidence": "confirmed",
+   "labelled_by": "dkemxr",
+   "label_post": "https://discuss.ardupilot.org/t/53637/5",
+   "rationale": "LAND drifts with the wind and the copter tips over on touchdown: the EKF had an initial error and began to use the GPS only after LAND was chosen, he had taken off too early; waiting longer cured it (post 7).",
+   "cause": [
+    [
+     "ekf|gps|events|prearm|config|firmware|landing|integrity",
+     "^(?!.*(during the flight|dropped out|altitude|dead.reckoning)).*((EKF|GPS|position)\\b.*(not (yet )?(ready|settled|initiali[sz]ed|using|used|available)|before|never|no (position|fix|3D)|late|waiting|wait|not aiding|without)|(no|without|lost|lacks?|before)\\b.*(position (estimate|fix|solution)|GPS (lock|fix)|3D fix|home)|armed before|took off before)"
+    ]
+   ],
+   "layer": "random"
   }
  ]
 }
