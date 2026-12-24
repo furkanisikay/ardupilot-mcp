@@ -2613,7 +2613,7 @@ def test_a_craft_that_never_moved_since_arming_did_not_lose_its_attitude():
     assert lost(baro=False) == [Severity.CRITICAL]  # nothing tells its height
 
 
-def test_a_loss_that_began_with_a_far_stick_says_so():
+def test_a_loss_that_began_with_a_far_stick_says_so(monkeypatch):
     # 67656_0: the pitch stick back to two thirds, and the quad went over backwards a second later.
     def found(stick, *, before=0.0):
         n, at = 60, 20  # the stick moves at 2.0 s, the error passes 30 deg at 2.6 s
@@ -2633,6 +2633,8 @@ def test_a_loss_that_began_with_a_far_stick_says_so():
     assert (
         "stick_share" not in found(1900.0, before=-20.0).evidence.samples
     )  # it leaned already: a correction
+    monkeypatch.setattr("ardupilot_mcp.timeline.hard_hits", lambda _log: [2.3])
+    assert "stick_share" not in found(1900.0).evidence.samples  # 99712_0: it struck meanwhile
 
 
 def test_a_plane_too_slow_all_flight_long_says_it_can_stall():
@@ -2664,16 +2666,21 @@ def test_a_plane_flown_into_the_ground_on_a_full_nose_down_stick(monkeypatch):
     # 87408_0: a tailsitter in FBWA.
     monkeypatch.setattr("ardupilot_mcp.timeline.hard_hits", lambda _log: [10.0])
 
-    def found(stick, down=-30.0):
+    def found(stick, down=-30.0, mode=5, mixing=1.0):
         n = 110
         pitch = [0.0] * 80 + list(np.linspace(0.0, down, 20)) + [0.0] * 10
         zero = [0.0] * n
         msgs = {
             "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero, DesPitch=pitch, Pitch=pitch),
             "RCIN": build_series(0.0, 10.0, C2=[1500.0] * 80 + [stick] * 30),
+            "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}],
         }
-        log = make_flight_log(msgs, vehicle_type="ArduPlane", vehicle_kind="plane")
+        log = make_flight_log(
+            msgs, params={"STICK_MIXING": mixing}, vehicle_type="ArduPlane", vehicle_kind="plane"
+        )
         return [f.title for f in AttitudeTrackingCheck().run(log)]
 
     assert found(1100.0) == ["Flew into the ground with the pitch stick fully nose down"]
     assert found(1900.0) == found(1400.0) == found(1100.0, down=5.0) == []
+    assert found(1100.0, mode=10, mixing=0.0) == []  # AUTO without stick mixing: the stick had no say
+    assert found(1100.0, mixing=0.0)  # FBWA follows it either way

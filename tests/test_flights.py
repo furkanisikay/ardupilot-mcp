@@ -533,3 +533,77 @@ def test_a_log_without_arming_records_that_stops_high_up_ended_armed():
         return build_timeline(log, []).log_ended_armed
 
     assert ended_armed(17.0) and not ended_armed(4.0)
+
+
+def test_a_slow_rover_is_not_told_as_a_flight():
+    def told(kind):
+        n = 600
+        msgs = {
+            "ARM": [
+                {"TimeUS": 1_000_000, "ArmState": 1, "Method": 1},
+                {"TimeUS": 59_000_000, "ArmState": 0, "Method": 1},
+            ],
+            "ATT": build_series(
+                0.0, 10.0, Roll=[0.0] * n, Pitch=[0.1] * n, Yaw=[i * 2 % 360 for i in range(n)]
+            ),
+            "GPS": build_series(0.0, 5.0, Alt=[100.0] * 300, Spd=[2.5] * 300, Status=[3.0] * 300),
+            "BARO": build_series(0.0, 10.0, Alt=[0.1] * n),
+        }
+        return flights(make_flight_log(msgs, vehicle_kind=kind), None, None)[0].in_the_air_s
+
+    assert told("rover") == told("sub") == 0.0
+
+
+def test_full_power_on_the_ground_does_not_hide_the_flight_after_it():
+    # The props turn at 95% for 5 s before it lifts, and it then flies for 30 s at 3 m within one arming.
+    def told(lean):
+        n = 600
+        alt = (
+            [0.0] * 150
+            + [min(3.0, i / 10) for i in range(300)]
+            + [3.0 - min(3.0, i / 10) for i in range(150)]
+        )
+        roll = [0.3] * 150 + [lean * np.sin(i / 5) for i in range(300)] + [0.3] * 150
+        msgs = {
+            "ARM": [
+                {"TimeUS": 1_000_000, "ArmState": 1, "Method": 1},
+                {"TimeUS": 59_000_000, "ArmState": 0, "Method": 1},
+            ],
+            "EV": [{"TimeUS": 15_000_000, "Id": 28}, {"TimeUS": 50_000_000, "Id": 18}],
+            "ATT": build_series(
+                0.0, 10.0, Roll=roll, Pitch=[0.0] * n, Yaw=[0.0] * n, DesRoll=roll, DesPitch=[0.0] * n
+            ),
+            "CTUN": build_series(
+                0.0, 10.0, ThO=[0.0] * 100 + [0.95] * 50 + [0.85] * 300 + [0.1] * 150, Alt=alt, CRt=[0.0] * n
+            ),
+            "BARO": build_series(0.0, 10.0, Alt=alt),
+        }
+        return flights(make_flight_log(msgs, vehicle_kind="copter"), None, None)[0]
+
+    assert told(6.0).max_height_m == 3.0 and told(6.0).in_the_air_s > 25.0
+    assert told(0.0).max_height_m == 0.0  # only the barometer moved: the props' wash
+
+
+def test_a_drifting_height_is_no_flight_when_nothing_moved():
+    # 108398_1: 1.9 m on a drifting GPS and barometer, no flight in the records and the lean within 1 deg.
+    def told(lean):
+        n = 400
+        msgs = {
+            "EV": [
+                {"TimeUS": at * 1_000_000, "Id": what}
+                for at, what in (
+                    (0, 10),
+                    (29, 11),
+                    (31, 10),
+                    (32, 28),
+                    (38, 18),
+                    (39, 11),
+                )  # the second one flew
+            ],
+            "ATT": build_series(0.0, 10.0, Roll=[lean * np.sin(i / 5) for i in range(n)], Pitch=[0.0] * n),
+            "BARO": build_series(0.0, 10.0, Alt=[i / 150 for i in range(n)]),
+        }
+        return flights(make_flight_log(msgs, vehicle_kind="copter"), None, None)[0]
+
+    assert (told(0.5).ended, told(0.5).max_height_m) == ("never left the ground", 0.0)
+    assert told(6.0).max_height_m > 1.5

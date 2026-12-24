@@ -176,7 +176,13 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         low = False
         if start in grounded:
             flew, top = False, 0.0  # what the barometer drifted meanwhile is no height
-        elif not flew and air.size and ta.size and (top is not None or log.flight_state_logged):
+        elif (
+            log.meta.vehicle_kind in ("copter", "heli", "plane")
+            and not flew
+            and air.size
+            and ta.size
+            and (top is not None or log.flight_state_logged)
+        ):
             flew = low = True  # it moved, under FLEW_M or at a height nothing tells
         elif top is None and not flew:
             flew = None

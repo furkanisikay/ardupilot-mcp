@@ -2962,9 +2962,9 @@ def _stick(log: FlightLog, axis: str) -> tuple[np.ndarray, np.ndarray, str]:
 
 def _far_stick_note(log: FlightLog, axis: str, t0: float | None) -> tuple[str, dict[str, float], bool] | None:
     """A stick that went far out shortly before the loss, with the craft going the way it asked; True when the demand does not hold it."""
-    from .plane_settings import STICK_MIXING_OFF, sticks_act
+    from ..timeline import hard_hits  # late: the timeline reads the checks
 
-    if axis not in ("roll", "pitch") or t0 is None:
+    if axis not in ("roll", "pitch") or t0 is None or not _stick_steers(log, t0):
         return None
     t, s, field = _stick(log, axis)
     i = int(np.searchsorted(t, t0, side="right")) - 1
@@ -2981,6 +2981,8 @@ def _far_stick_note(log: FlightLog, axis: str, t0: float | None) -> tuple[str, d
     lean = float(np.interp(t[j], ta, act))
     if abs(lean) > STICK_LEVEL_DEG or side * lean < -STICK_LEVEL_DEG / 2:
         return None  # it already leaned: that stick is a correction, not the start
+    if any(t[j] <= hit <= t0 for hit in hard_hits(log)):
+        return None  # the ground moved it as well (99712_0)
     went = side * (np.interp(t0, ta, act) - np.interp(t[j], ta, act))
     plane = log.meta.vehicle_kind == "plane"
     wanted = side * (np.interp(t0, ta, asked) - np.interp(t[j], ta, asked))
@@ -2994,17 +2996,25 @@ def _far_stick_note(log: FlightLog, axis: str, t0: float | None) -> tuple[str, d
         f"({field}), and the craft went that way, from {np.interp(t[j], ta, act):.0f} to {np.interp(t0, ta, act):.0f} deg at {t0:.1f} s. "
         "So look first at whether that input was meant."
     )
-    mixed = (
-        plane
-        and bool(sticks_act(log, np.array([t0]))[0])
-        and log.params.get("STICK_MIXING", 1.0) not in STICK_MIXING_OFF
-    )
+    from .plane_settings import STEERS_ITSELF
+
+    mixed = plane and bool(log.mode_mask(np.array([t0]), STEERS_ITSELF)[0])
     if mixed:
         text += (
             " The mode steered itself, and STICK_MIXING adds the stick to that: the demand in the log does not hold all the stick "
             "asked for, so part of this error is the plane obeying the pilot."
         )
     return text, {"stick_share": round(float(s[i]), 2), "stick_far_s": round(t0 - float(t[j]), 1)}, mixed
+
+
+def _stick_steers(log: FlightLog, at: float) -> bool:
+    """Whether the stick had a say at ``at``: a plane in AUTO or RTL follows it only through STICK_MIXING."""
+    from .plane_settings import STEERS_ITSELF, STICK_MIXING_OFF, sticks_act
+
+    now = np.array([at])
+    if log.meta.vehicle_kind != "plane" or not log.mode_mask(now, STEERS_ITSELF)[0]:
+        return True
+    return bool(sticks_act(log, now)[0]) and log.params.get("STICK_MIXING", 1.0) not in STICK_MIXING_OFF
 
 
 def _slow_note(log: FlightLog, f: Finding) -> None:
@@ -3051,6 +3061,7 @@ def _dive_finding(log: FlightLog) -> Finding | None:
             or s[i] > -STICK_END
             or t[i] - t[j] < DIVE_STICK_S
             or log.mode_mask(t[j : i + 1], PLANE_Q_MODES).any()
+            or not _stick_steers(log, float(t[j]))
         ):
             continue
         began, ended = (float(np.interp(x, ta, pitch)) for x in (t[j], hit - 0.1))
@@ -3626,16 +3637,22 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
     tg, (speed, fix) = log.series_many("GPS", ["Spd", "Status"], next(iter(log.instances("GPS")), None))
     out = []
     for start, end in log.armed_intervals():
-        if any(start <= iv.start_s <= end for iv in stood):
+        tried = [iv.end_s for iv in stood if start <= iv.start_s <= end]
+        if tried and not _lifted_off(log, max(tried), end, ta, roll, pitch):
             out.append((start, end))
             continue
         top = log.climb(start, end)
         fast = speed[(tg >= start) & (tg <= end) & (fix >= FIX_3D)].max(initial=0.0) >= NEVER_FLEW_MS
-        if fast or (top or 0.0) >= FLEW_M:
+        if fast:
             continue
-        seconds = np.arange(start, end, 0.2)
-        recorded = log.recorded_flight(seconds)
-        if log.flight_state_logged and (recorded is None or not recorded.any()):
+        recorded = log.recorded_flight(np.arange(start, end, 0.2))
+        never = log.flight_state_logged and (recorded is None or not recorded.any())
+        if (top or 0.0) >= FLEW_M:
+            # The heights drift on the ground too (108398_1: 1.9 m in 28 s, no flight on record and the lean within 1 deg).
+            if never and _moved(ta, roll, pitch, start, end) is False:
+                out.append((start, end))
+            continue
+        if never:
             out.append((start, end))
             continue
         during = log.recorded_flight(ta)
@@ -3653,6 +3670,22 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
         if float(np.percentile(lean, 98)) <= STANDING_MAX_DEG and not _lost_weight(ti[near], felt[near]):
             out.append((start, end))
     return out
+
+
+def _lifted_off(
+    log: FlightLog, tried: float, end: float, ta: np.ndarray, roll: np.ndarray, pitch: np.ndarray
+) -> bool:
+    """Whether a craft that stood at full power did fly after it: height and a moving lean, as wash moves the barometer alone."""
+    return (log.climb(tried, end) or 0.0) >= FLEW_M and bool(_moved(ta, roll, pitch, tried, end))
+
+
+def _moved(ta: np.ndarray, roll: np.ndarray, pitch: np.ndarray, start: float, end: float) -> bool | None:
+    """Whether the lean left STANDING_MAX_DEG around its median between ``start`` and ``end``; None with too few samples."""
+    at = (ta >= start) & (ta <= end)
+    if at.sum() < 5:
+        return None
+    lean = np.hypot(*(a[at] - np.median(a[at]) for a in (roll, pitch)))
+    return float(np.percentile(lean, 98)) > STANDING_MAX_DEG
 
 
 def _lost_weight(t: np.ndarray, felt: np.ndarray) -> bool:
