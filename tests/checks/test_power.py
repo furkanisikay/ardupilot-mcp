@@ -269,6 +269,18 @@ def test_vcc_brownout_before_arming_is_ignored():
     assert [x for x in PowerCheck().run(log) if "Vcc" in x.title] == []
 
 
+def test_a_board_voltage_that_never_moves_is_no_measurement():
+    # Forum log 71963_0: 3.295-3.297 V through 23 minutes of flight.
+    def vcc(values):
+        log = make_flight_log(_armed({"POWR": build_series(0.0, 50.0, Vcc=values)}))
+        return [f.title for f in PowerCheck().run(log) if "Vcc" in f.title]
+
+    assert vcc([3.295 + 0.001 * (i % 3) for i in range(500)]) == []
+    assert vcc([4.30 + 0.02 * (i % 3) for i in range(500)]) == [
+        "Flight-controller board voltage (Vcc) below 4.6 V"
+    ]
+
+
 def test_vcc_ripple_is_warn():
     vcc = [5.0, 5.35] * 50
     log = make_flight_log(_armed({"POWR": build_series(0.0, 10.0, Vcc=vcc)}))
@@ -559,7 +571,7 @@ def test_a_log_that_ends_armed_after_the_landing_did_not_brown_out_in_flight():
         acc = [-9.8] * 1000
         acc[int(flying_s * 10) - 10] -= jolt
         messages = {
-            "POWR": build_series(0.0, 10.0, Vcc=[4.5] * 1000),
+            "POWR": build_series(0.0, 10.0, Vcc=[4.5, 4.45] * 500),
             "EV": [{"TimeUS": 0, "Id": 10}],
             "STAT": build_series(0.0, 10.0, isFlying=[float(i < flying_s * 10) for i in range(1000)]),
             "IMU": build_series(0.0, 10.0, AccX=[0.0] * 1000, AccY=[0.0] * 1000, AccZ=acc),

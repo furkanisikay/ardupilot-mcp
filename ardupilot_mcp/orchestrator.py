@@ -28,6 +28,7 @@ from .consequences import (
     downgrade_transition_flown_home,
     downgrade_vibration_from_loss,
     downgrade_voltage_drop_after_loss_of_control,
+    earlier_flight_last,
     explanations_first,
     flown_through_warnings,
     is_shifted_accelerometer,
@@ -267,6 +268,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings.sort(key=lambda f: _finding_sort_key(f, critical, log.meta.vehicle_kind == "plane", flown))
     # A navigation fault the vehicle had flown through is not the first suspect for a loss of control.
     findings = survived_faults_last(findings)
+    # Nor is a bare loss of attitude in a flight before the one that crashed.
+    findings = earlier_flight_last(findings, timeline._impact_flight[0] if timeline._impact_flight else None)
     # Nor are sensor warnings before a loss of attitude the vehicle happened to recover from.
     findings = recovered_loss_first(findings)
     # A finding another one names as its explanation is listed before it.

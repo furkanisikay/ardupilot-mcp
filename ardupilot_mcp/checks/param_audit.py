@@ -1284,7 +1284,8 @@ class ParamAuditCheck(Check):
                 f"All {len(last)} parameters ArduPilot's tuning guide sets before the first flight (rate PIDs, "
                 "gyro filter, MOT_THST_EXPO, MOT_BAT_VOLT_MAX/MIN, acceleration limits, harmonic notch) are at "
                 "their firmware defaults (PARM.Default). Defaults are a starting point, not a tune for this "
-                "airframe: the copter flew untuned."
+                "airframe"
+                + (": the copter has not been tuned." if log.never_armed else ": the copter flew untuned.")
                 + (
                     " MOT_BAT_VOLT_MAX 0 leaves out battery-voltage compensation."
                     if off("MOT_BAT_VOLT_MAX")

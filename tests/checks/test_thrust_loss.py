@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ardupilot_mcp.checks.events import EventsCheck
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
 from ardupilot_mcp.checks.motors import MotorsCheck
 from ardupilot_mcp.checks.thrust_loss import (
@@ -24,6 +25,7 @@ from ardupilot_mcp.checks.thrust_loss import (
 )
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.motor_geometry import FRAME_GEOMETRY
+from ardupilot_mcp.timeline import build_timeline
 from tests.helpers import build_series, make_flight_log
 
 QUAD_PLUS = {"FRAME_CLASS": 1, "FRAME_TYPE": 0}
@@ -187,6 +189,51 @@ def test_large_requested_lean_is_not_the_firmware_pattern():
     (f,) = ThrustLossCheck().run(_flight(des_roll=25.0))
     assert f.title == "Thrust loss on motor 2"
     assert f.evidence.samples["peak_err_deg"] > 30
+
+
+def test_a_motor_pinned_by_a_hit_is_not_what_failed():
+    # Forum log 32040_0: flew into something, was thrown over and then had motors at their maximum fighting it.
+    def found(hit_s):
+        acc = [-9.8 - 0.1 * (i % 2) for i in range(1300)]
+        acc[int(hit_s * 100)] -= 80.0
+        imu = build_series(0.0, 100.0, AccX=[0.0] * 1300, AccY=[0.0] * 1300, AccZ=acc)
+        zero = [0.0] * 260
+        att = build_series(
+            0.0, 20.0, DesRoll=zero, Roll=[0.0] * 210 + [-35.0] * 50, DesPitch=zero, Pitch=zero
+        )  # the motor is pinned from 10.0 s, the attitude goes at 10.5 s
+        return [f.title for f in ThrustLossCheck().run(_flight(extra={"IMU": imu, "ATT": att}))]
+
+    assert found(10.3) == []
+    assert found(10.7) == ["Thrust loss on motor 2"]  # it had tipped over before it hit anything
+
+
+def test_a_firmware_pattern_that_lasts_is_critical():
+    # Forum log 29778_0: motor 6 alone at its maximum for 16 s on firmware 3.x, which has no thrust-loss check.
+    assert [f.severity for f in ThrustLossCheck().run(_flight(seconds=2.0))] == [Severity.WARN]
+    (f,) = ThrustLossCheck().run(_flight(seconds=8.0))
+    assert f.severity == Severity.CRITICAL and f.title.startswith("Thrust-loss pattern on motor 2")
+
+
+def test_a_thrust_loss_message_with_the_motors_at_idle_is_no_motor_failure():
+    # Forum log 65833_0: armed, the stick up and the interlock off; the check goes by the throttle that is asked for.
+    msgs = [(12.5, "Potential Thrust Loss (1)")]
+    idle = (1010.0,) * 4
+    assert ThrustLossCheck().run(_flight(idle, msgs=msgs)) == []
+    err = [{"TimeUS": 12_500_000, "Subsys": 25, "ECode": 1}]
+    log = _flight(idle, extra={"ERR": err})
+    assert [f.severity for f in EventsCheck().run(log) if "THRUST" in f.title] == [Severity.INFO]
+    assert build_timeline(log, []).onset_s is None
+    (f,) = ThrustLossCheck().run(_flight(msgs=msgs))
+    assert f.severity == Severity.CRITICAL
+
+
+def test_two_opposite_motors_named_in_turn_are_marked():
+    def marked(second):  # quad plus: 1 sits opposite 2
+        msgs = [(11.0, "Potential Thrust Loss (2)"), (12.0, f"Potential Thrust Loss ({second})")]
+        (f,) = ThrustLossCheck().run(_flight(msgs=msgs))
+        return f.evidence.samples.get("opposite_motors_named")
+
+    assert marked(1) == 1.0 and marked(3) is None
 
 
 def test_a_pinned_motor_that_ends_in_lost_attitude_is_a_critical_thrust_loss():

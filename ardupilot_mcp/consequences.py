@@ -136,19 +136,26 @@ SURVIVED_GAP_S, SURVIVED_RUN_S = 10.0, 60.0
 # Design choice: a quad has at most two motors on one side, so three numbers in the thrust-loss messages are not one
 # weak motor, nor one side.
 MOTORS_NAMED_MIN = 3
+# Design choice: a pack cut off this soon after a motor's thrust was lost went as the craft came down. Three forum logs have the two
+# within 3.1 s (103707_1, 129529_0, 134401_0), each with a jolt or a hard hit at the cut.
+FEED_CUT_FALL_S = 10.0
 # The firmware reports a lost RC link RC_FS_TIMEOUT (1 s) after the last good frame.
 RC_REPORT_S = 1.0
 # The motors findings in which the craft is already turning over or spinning.
 TUMBLE_TITLES = ("Tipped over at takeoff", "Yaw spin against the controller")
 # Design choice: a released stick that demands this lean or more on the axis that was lost explains the loss.
 TRIM_LEAN_DEG = 10.0
+# A loss of attitude that names no cause, and the firmware's word on it.
+BARE_LOSS = re.compile(r"Attitude tracking failure \((roll|pitch|roll and pitch)\)")
+CRASH_REPORT_TITLE = "Firmware detected a crash and disarmed"
 # The findings that report the RC link loss itself (rcin, firmware and events checks).
+RADIO_MODE_TITLE = "Mode changed by radio failsafe"
 RC_LOSS_TITLES = {
     "RC signal loss",
     "Firmware triggered a radio failsafe",
     "Radio failsafe: no action taken",
     "Error: FAILSAFE_RADIO (ECode 1)",
-    "Mode changed by radio failsafe",
+    RADIO_MODE_TITLE,
 }
 # CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
 # (check, title part, what the attitude finding says about it).
@@ -523,6 +530,18 @@ def downgrade_voltage_drop_after_loss_of_control(findings: list[Finding]) -> lis
                     f" It came {t - first[0]:.1f} s after the control was lost ({first[1].title.lower()}, t={first[0]:.1f}s), "
                     f"when the vehicle was already more than {DROP_TILT_DEG:.0f} degrees off its target, so it did not "
                     "start the upset."
+                )
+                continue
+            if (
+                f.title == FEED_CUT_TITLE
+                and first
+                and first[1].check_id == "thrust_loss"
+                and t - first[0] <= FEED_CUT_FALL_S
+            ):
+                f.severity = Severity.WARN
+                f.explanation += (
+                    f" It came {t - first[0]:.1f} s after a motor had lost its thrust ({first[1].title.lower()}, "
+                    f"t={first[0]:.1f}s) and the copter was coming down, so the supply went with the crash and did not start it."
                 )
                 continue
         if (
@@ -1693,6 +1712,7 @@ def link_thrust_loss_to_oscillation(findings: list[Finding]) -> list[Finding]:
     s0 = swing.evidence.time_start_s if swing else None
     for f in findings:
         t = f.evidence.time_start_s
+        opposed = f.evidence.samples.get("opposite_motors_named")
         if swing is None or s0 is None or t is None or f.check_id != "thrust_loss" or f.explained_by:
             continue
         s1 = swing.evidence.time_end_s or s0
@@ -1704,12 +1724,18 @@ def link_thrust_loss_to_oscillation(findings: list[Finding]) -> list[Finding]:
                 "too late in the same way: stop the oscillation before looking for a motor."
             )
             continue
-        if f.evidence.samples.get("motors_named", 0) < MOTORS_NAMED_MIN or not s0 <= t <= s1 + SLACK_S:
+        many = f.evidence.samples.get("motors_named", 0) >= MOTORS_NAMED_MIN
+        if not (many or opposed) or not s0 <= t <= s1 + SLACK_S:
             continue
         f.explained_by.append(swing.title)
         f.explanation += (
-            f" It named {f.evidence.samples['motors_named']:.0f} different motors, so this is not one motor that failed. "
-            "The outputs were already oscillating (see that finding), and peaks that reach the maximum take away the "
+            (
+                f" It named {f.evidence.samples['motors_named']:.0f} different motors, so this is not one motor that failed. "
+                if many
+                else " It named two motors that sit opposite each other, in turn. When one motor fails, the mixer lowers the one "
+                "opposite it, so that one is never the highest: this is not one motor that failed. "
+            )
+            + "The outputs were already oscillating (see that finding), and peaks that reach the maximum take away the "
             "thrust the craft needs: fix the oscillation before looking for a motor."
         )
     return findings
@@ -2377,8 +2403,10 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     for f in findings:
         t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
         navigation = f.check_id in ("gps", "compass", "ekf") or f.title.startswith("No EKF yaw source")
+        # A motor that fails long after the radio failsafe changed the mode did not fail for want of a link (29778_0).
+        radio = f.title == RADIO_MODE_TITLE and loss.check_id in ("esc", "thrust_loss")
         shaking = f.check_id == "vibration" and loss.check_id in ("esc", "thrust_loss")
-        if not (navigation or shaking) or f.severity != Severity.CRITICAL or f.title in named:
+        if not (navigation or shaking or radio) or f.severity != Severity.CRITICAL or f.title in named:
             continue
         if t0 is None or t1 is None or f.after_impact:
             continue
@@ -2390,7 +2418,7 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
         pinned = shaking and "peak_err_deg" in loss.evidence.samples
         run = SURVIVED_GAP_S if pinned else SURVIVED_RUN_S
         outlasted = (heading or shaking) and t0 <= t - run and loss.check_id != "events"
-        if t1 <= t - SURVIVED_GAP_S or outlasted:
+        if t1 <= t - SURVIVED_GAP_S or outlasted or (radio and t0 <= t - SURVIVED_GAP_S):
             survived.append(f)
             f.explanation += (
                 f" The vehicle flew on under control until {t:.1f}s, {t - t0:.0f} s after this began, "
@@ -2410,6 +2438,35 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
     rest = [f for f in findings if f not in survived]
     at = max(rest.index(f) for f in losses) + 1
     return rest[:at] + survived + rest[at:]
+
+
+def earlier_flight_last(findings: list[Finding], flight_start_s: float | None) -> list[Finding]:
+    """Move a bare loss of attitude, and the crash report on it, of an earlier flight behind the CRITICALs of the flight that crashed.
+
+    Runs on the sorted list. That loss says no why, and the vehicle was armed again after it (103707_1: a tip-over at takeoff five
+    minutes before a motor gave out). An earlier finding that names a fault stays in its place.
+    """
+    if flight_start_s is None:
+        return findings
+
+    def earlier(f: Finding) -> bool:
+        t = f.evidence.time_end_s if f.evidence.time_end_s is not None else f.evidence.time_start_s
+        bare = BARE_LOSS.fullmatch(f.title) or f.title == CRASH_REPORT_TITLE
+        return bool(bare) and f.severity == Severity.CRITICAL and t is not None and t < flight_start_s
+
+    named = [
+        i
+        for i, f in enumerate(findings)
+        if f.severity == Severity.CRITICAL
+        and not f.after_impact
+        and f.check_id in ("thrust_loss", "esc")
+        and (f.evidence.time_start_s or 0.0) >= flight_start_s
+    ]
+    if not named:
+        return findings
+    at = max(named) + 1
+    moved = [f for f in findings[:at] if earlier(f)]
+    return [f for f in findings[:at] if f not in moved] + moved + findings[at:]
 
 
 def recovered_loss_first(findings: list[Finding]) -> list[Finding]:

@@ -221,6 +221,20 @@ def test_a_log_of_a_refused_arming_alone_never_armed(said, never_armed):
 
 
 @pytest.mark.parametrize(
+    ("events", "never_armed"), [((), True), ((10,), False), ((11,), False), ((28,), False)]
+)
+def test_a_log_that_only_speaks_of_failed_prearm_checks_never_armed(events, never_armed):
+    # Forum logs 100173_0 and 102950_0: "PreArm: ..." comes only while disarmed; an arm, a disarm or a takeoff leaves its event.
+    att = build_series(0.0, 10.0, Roll=[0.0] * 300)
+    msg = [{"TimeUS": 5_000_000, "Message": "PreArm: Compass not calibrated"}]
+    ev = [{"TimeUS": 20_000_000, "Id": i} for i in events]
+    log = make_flight_log(
+        {"ATT": att, "MSG": msg, "EV": ev}, params={"LOG_DISARMED": 0}, firmware_version="ArduCopter V4.4.2"
+    )
+    assert log.never_armed is never_armed
+
+
+@pytest.mark.parametrize(
     ("params", "sink", "flying_until"),
     [
         ({}, 0.0, 6.0),  # stopped at 6 s, the flag falls at 8 s

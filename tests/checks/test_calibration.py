@@ -746,7 +746,9 @@ def test_a_bank_that_stays_where_it_is_is_a_warning_and_one_that_comes_back_is_n
 # -- the airspeed sensor against GPS -------------------------------------------------
 
 
-def _circles(factor=1.0, *, wind=(4.0, -3.0), seconds=240, turning=True, density=1.0, **params):
+def _circles(
+    factor: float | np.ndarray = 1.0, *, wind=(4.0, -3.0), seconds=240, turning=True, density=1.0, **params
+):
     """A plane that circles at 18 m/s in a steady wind, with a sensor that reads ``factor`` times its speed."""
     n = seconds * 5
     yaw = np.arange(n) * (0.06 if turning else 0.0)
@@ -775,6 +777,16 @@ def test_an_airspeed_sensor_off_by_a_constant_factor_is_a_warning():
     )
     [f] = _circles(1.25, ARSPD_USE=1.0)  # 139620_0
     assert f.title.endswith("25% too high") and "flew by this reading" in f.explanation
+
+
+def test_an_airspeed_sensor_that_changes_in_flight_is_not_a_wrong_ratio():
+    # Forum log 63860_0: the reading sank from 10 to 1.5 m/s in a steady cruise.
+    half = np.arange(240 * 5) >= 120 * 5
+    [f] = _circles(np.where(half, 0.6, 0.85))
+    assert f.severity == Severity.WARN and f.title == "Airspeed sensor 1 changed its reading in flight"
+    assert (f.recommendation or "").startswith("Leave ARSPD_RATIO alone")
+    [f] = _circles(np.where(half, 0.84, 0.86))  # the scatter of a sensor that is off by one factor
+    assert "reads about 15% too low" in f.title
 
 
 def test_an_airspeed_ratio_outside_the_normal_range_sends_to_the_tube_first():

@@ -1451,6 +1451,19 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- **A log that was never armed is no flight**: "PreArm: ..." lines without any arm, disarm or takeoff record mean the vehicle stayed disarmed, so bench
+  logs opened at boot get no onset and no in-flight findings (forum logs 100173, 102950).
+- `thrust_loss`: a "Potential Thrust Loss" while every motor stood at idle (interlock off, stick up) is no motor failure (65833); a motor at its
+  maximum because the copter had just hit something does not count (32040); a firmware pattern of 3 s or more on one motor is critical (29778);
+  two motors that sit opposite each other, named in turn during an oscillation, are the oscillation (81810).
+- Ranking: a radio failsafe the vehicle flew on from comes after the motor that failed later (29778), and a bare loss of attitude in an earlier
+  flight after the motor failure of the flight that crashed (103707). A battery feed cut in the fall of a failed motor is a warning.
+- `incident_timeline`: the impact is in the last flight when that one ended in a loss of control (103707), also when a hit threw a copter over and it
+  came to lie level (32040); a low board voltage is a condition and not the onset (142786, 65833).
+- `power`: a board voltage that never moves is no measurement and gives no finding (71963).
+- `calibration`: an airspeed sensor whose error changes in flight is reported as that, and no new ARSPD_RATIO is suggested (63860).
+- `integrity`: a recording that stops while the logger was dropping records is a warning about the card, not about the supply (141549).
+- `attitude`: a short attitude jump in ACRO or FLIP reads as a flip, not as a crash (30493).
 - The leading event is never a symptom: a warning that roll or pitch missed its target with no word on why, circling, an ERR code or a slipped heading.
   Such a roll or pitch warning and circling are now listed after the other warnings too.
 - `motors`: a hover counts as underpowered from 60% of the measured thrust, the top of ArduPilot's usual range (was 62%).

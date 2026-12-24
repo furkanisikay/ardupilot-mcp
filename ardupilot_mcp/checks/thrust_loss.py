@@ -45,6 +45,7 @@ Motor9-12 = 82-85).
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 import numpy as np
 
@@ -100,6 +101,10 @@ FALLEN_MIN_HEIGHT_M = (
 # before the episode, and the attitude must have been under that error throughout CONTROL_BEFORE_S
 # before the run started (the motor failed first, not a tumble that pinned it).
 LOST_AFTER_S = 1.0
+# The firmware's conditions in the outputs, without its message: once they held this long the craft came down with that motor.
+# Design choice: of the three forum logs with it, 1.3 s was an underpowered copter that flew on for 140 s (29795_0), 3.6 s and 16 s
+# were the falls of 29701_0 and 29778_0, on firmware 3.x that has no such check yet.
+PATTERN_LASTS_S = 3.0
 CONTROL_BEFORE_S = 0.5
 # Design choice: a motor that grips again after such an episode throws the craft the other way. That counts too
 # when the opposite motor had been within SPIN_MIN_MARGIN of its minimum, so no correction was left to make.
@@ -379,6 +384,28 @@ def undriven_spans(log: FlightLog) -> list[tuple[float, float]]:
     heli = log.meta.vehicle_kind == "heli"
     runup = float(log.params.get("H_RSC_RUNUP_TIME", H_RSC_RUNUP_DEFAULT_S)) if heli else 0.0
     return log.motor_stops() + [(a, b + runup) for a, b in log.interlock_stops()]
+
+
+def held_motors(log: FlightLog) -> Callable[[float], bool]:
+    """Whether the motors were held at a time: by a switch (undriven_spans), or with every output at idle or below for the
+    second before it. The firmware's check goes by the throttle that is asked for, so it also fires on a copter that stands
+    with the stick up while the motors wait for the interlock after an arm (65833_0): no motor can lose thrust then."""
+    spans = undriven_spans(log)
+    n = len(frame_geometry(log) or [])
+    chans = [motor_channel(log, k + 1) for k in range(n)]
+    logged = [c for c in chans if c in log.fields("RCOU")] if n else []
+    t, cols = log.aligned("RCOU", logged) if logged else (np.empty(0), {})
+    low, high = pwm_range(log)
+    idle = low + float(log.params.get(motor_prefix(log) + "SPIN_MIN", SPIN_MIN_DEFAULT)) * (high - low)
+    top = np.max([on_motor_range(log, c, cols[c]) for c in logged], axis=0) if logged else np.empty(0)
+
+    def held(ts: float) -> bool:
+        if any(a <= ts < b for a, b in spans):
+            return True
+        last = (t >= ts - THRUST_LOSS_CHECK_TRIGGER_SEC) & (t <= ts)
+        return len(logged) == n > 0 and bool(last.any()) and bool(np.nanmax(top[last]) <= idle)
+
+    return held
 
 
 def slowing_descent(log: FlightLog, ts: float) -> tuple[float, float, float, bool] | None:
@@ -792,15 +819,31 @@ class ThrustLossCheck(Check):
             ]
             return [self._firmware_finding(log, firmware, sig, min(pinned + carried, default=None))]
         if episodes:
-            return self._weak_motor_findings(log) or [
-                self._signature_finding(max(episodes, key=lambda e: e["duration"]))
-            ]
+            longest = max(episodes, key=lambda e: e["duration"])
+            end = longest["end"]
+            for e in episodes:  # in time for each motor; a bounce off its maximum does not end it
+                if e["motor"] == longest["motor"] and end < e["start"] <= end + RECOVERED_S:
+                    end = e["end"]
+            return self._weak_motor_findings(log) or [self._signature_finding({**longest, "end": end})]
+        from ..timeline import hard_hits  # late: the timeline reads the checks
+
+        hits = hard_hits(log) if log.has("IMU") else []
+
+        def hit_first(e: dict) -> bool:
+            # Pushed over by what it hit, before that motor had been at its maximum for the second the pattern takes: it then
+            # fights the push, and that is no sign of a failed motor (32040_0).
+            return any(
+                e["run_start"] <= h < e["run_start"] + THRUST_LOSS_CHECK_TRIGGER_SEC and h <= e["past_s"]
+                for h in hits
+            )
+
         # Outside the firmware's gates its check cannot fire; the same output pattern on a
         # controlled vehicle that then tips toward that motor is the motor failing.
         lost = [
             e
             for e in self._signature_episodes(log, firmware_gate=False)
             if e["peak_err_deg"] > CRASH_CHECK_ANGLE_DEVIATION_DEG
+            and not hit_first(e)
             and e["controlled_before"]
             and (e["toward"] or e["rebound"])
             and not not_that_motor(log, e["run_start"], e["channel"])
@@ -1037,7 +1080,14 @@ class ThrustLossCheck(Check):
         its power.
         """
         # These modules import this one.
-        from .attitude import LEAN_CRIT_DEG, WARN_DEG, corner_note, height_over_takeoff, oscillation_note
+        from .attitude import (
+            LEAN_CRIT_DEG,
+            WARN_DEG,
+            _hit_just_before,
+            corner_note,
+            height_over_takeoff,
+            oscillation_note,
+        )
         from .esc import EscCheck
         from .motors import _tip_over_finding
 
@@ -1052,6 +1102,8 @@ class ThrustLossCheck(Check):
         starts = [float(a) for a in t[lost][np.diff(t[lost], prepend=-np.inf) > RECOVERED_S]]
         corner = None
         for t0 in starts:
+            if _hit_just_before(log, t0):
+                continue  # what it hit turned it over (32040_0)
             if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
                 continue
             if t0 != starts[0]:  # after the first one the craft may lie on the ground and roll over
@@ -1196,12 +1248,12 @@ class ThrustLossCheck(Check):
 
     @staticmethod
     def _firmware_evidence(log: FlightLog) -> dict | None:
-        """The detection as the log records it. The check still runs while an emergency stop holds the motors, and
+        """The detection as the log records it. The check still runs while the motors are held (held_motors), and
         a craft falling at full demand passes it: what comes then says nothing about a motor."""
-        stops = undriven_spans(log)
+        held = held_motors(log)
 
         def stopped(t: object) -> bool:
-            return isinstance(t, (int, float)) and any(a <= t < b for a, b in stops)
+            return isinstance(t, (int, float)) and held(float(t))
 
         times: list[float] = []
         motors: list[int] = []
@@ -1229,8 +1281,7 @@ class ThrustLossCheck(Check):
         armed = log.armed_mask(t_mb)
         if armed is not None:
             boost &= armed
-        for a, b in stops:
-            boost &= (t_mb < a) | (t_mb >= b)
+        boost[boost] = [not held(float(t)) for t in t_mb[boost]]
         boost_s = float(np.sum(np.diff(t_mb)[boost[:-1]])) if t_mb.size > 1 else 0.0
         if not texts and not errs and not boost.any():
             return None
@@ -1353,6 +1404,9 @@ class ThrustLossCheck(Check):
             samples["signature_s"] = round(sig["duration"], 2)
         if len(named) > 1:
             samples["motors_named"] = len(named)
+            geo = frame_geometry(log) or ()
+            if any(b - 1 in opposite_side(geo, a - 1) for a in named for b in named if max(a, b) <= len(geo)):
+                samples["opposite_motors_named"] = 1.0
         onset = _onset(fw["start"], sig)
         if pinned is not None and onset is not None and pinned < onset:
             explanation += (
@@ -1510,6 +1564,7 @@ class ThrustLossCheck(Check):
                         "run_start": run_start,
                         "controlled_before": controlled,
                         "toward": toward,
+                        "past_s": float(t[past[0]]) if past.size else np.inf,
                         "rebound": rebound,
                     }
                 )
@@ -1644,7 +1699,7 @@ class ThrustLossCheck(Check):
     def _signature_finding(self, sig: dict) -> Finding:
         return make_finding(
             self.id,
-            Severity.WARN,
+            Severity.CRITICAL if sig["duration"] >= PATTERN_LASTS_S else Severity.WARN,
             f"Thrust-loss pattern on motor {sig['name']}",
             (
                 f"For {sig['duration']:.1f} s from t={sig['start']:.1f}s motor {sig['name']} ({sig['channel']}) was at "

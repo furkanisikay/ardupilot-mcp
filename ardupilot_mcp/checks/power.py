@@ -125,6 +125,9 @@ TUMBLE_LEAN_DEG, TUMBLE_S = 30.0, 3.0
 # Design choice: a median outside this is not a 5 V rail reading, so skip.
 VCC_PLAUSIBLE_MIN_V = 3.0
 VCC_PLAUSIBLE_MAX_V = 6.0
+# A reading that never moved by this much is no measurement: every rail moves with its load. Of the 52 forum logs under 4.6 V with a
+# plausible reading 51 moved by 0.044 V or more in flight; 71963_0 read 3.295-3.297 V through 23 minutes (13750 samples).
+VCC_FLAT_V, VCC_FLAT_SAMPLES = 0.02, 100
 VCC_CORRUPT_V = (
     10.0  # design choice: of 815 forum logs one has a reading past 7 V, 655 V in a single corrupt record
 )
@@ -163,6 +166,7 @@ IDLE_CURRENT_A, IDLE_CURRENT_S = 5.0, 5.0
 # ...judged over at least this much flight, so a hop off the ground is not enough.
 DEAD_MONITOR_MIN_FLIGHT_S = 10.0
 DEAD_MONITOR_HEIGHT_M = 0.5
+VCC_LOW_TITLE = f"Flight-controller board voltage (Vcc) below {VCC_MIN_V:.1f} V"
 VCC_UNSTABLE_TITLE = "Flight-controller board voltage (Vcc) unstable"
 NO_VOLTAGE_TITLE = "Battery monitor reads no pack voltage in flight"
 
@@ -445,6 +449,8 @@ class PowerCheck(Check):
             return []  # not a 5 V rail reading (unpowered sensor / other scale)
         vmin, vmax = float(np.min(vcc)), float(np.max(vcc))
         spread = vmax - vmin
+        if spread < VCC_FLAT_V and vcc.size >= VCC_FLAT_SAMPLES:
+            return []  # the board does not measure its supply
         t_min = float(times[int(np.argmin(vcc))])
         samples = {"min_vcc": round(vmin, 3), "max_vcc": round(vmax, 3), "spread_v": round(spread, 3)}
         if vmin < VCC_MIN_V:
@@ -485,7 +491,7 @@ class PowerCheck(Check):
                     Severity.CRITICAL if browned_out or cut_off else Severity.WARN,
                     "Flight-controller board voltage (Vcc) low, then the log stopped in flight"
                     if browned_out or cut_off
-                    else f"Flight-controller board voltage (Vcc) below {VCC_MIN_V:.1f} V",
+                    else VCC_LOW_TITLE,
                     f"The flight controller's board supply (POWR.Vcc) fell to {vmin:.2f} V while armed "
                     f"(median {med:.2f} V), below the {VCC_MIN_V:.1f} V minimum ArduPilot's LogAnalyzer "
                     "applied."

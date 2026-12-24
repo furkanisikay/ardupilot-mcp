@@ -37,6 +37,9 @@ _UNKNOWN_FLAG = 9.0
 # tumble, so the craft stood there (39211_0, 146624_0; not 102892_0, a plane that had stalled 19 s before).
 NEAR_GROUND_M, NEAR_GROUND_LEAN_DEG, NEAR_GROUND_S = 2.5, 10.0, 3.0
 STOOD_THROTTLE_SHARE, TUMBLE_LEAN_DEG = 0.25, 60.0
+# Design choice: a logger that refused this many records a second at the end could not write any more. The forum logs that stop in
+# the air under control refused none to 44 a second, but for two: about 1000 (144427_0, its board supply had sagged too) and 2840.
+DROPPING_HZ = 100.0
 CUT_UNDER_CONTROL_TITLE = "Recording ended while armed, in the air and under control"
 
 
@@ -61,6 +64,15 @@ def _level_near_ground(log: FlightLog) -> bool:
         and bool(np.all(np.abs(up) <= NEAR_GROUND_M))
         and bool(np.all(np.hypot(roll, pitch)[last] <= NEAR_GROUND_LEAN_DEG))
     )
+
+
+def _records_dropped_at_end(log: FlightLog) -> float:
+    """Records a second the logger refused between its last two reports (DSF.Dp counts them), or 0 under DROPPING_HZ."""
+    t, dropped = log.series("DSF", "Dp")
+    if t.size < 2 or t[-1] <= t[-2]:
+        return 0.0
+    rate = float((dropped[-1] - dropped[-2]) / (t[-1] - t[-2]))
+    return rate if rate >= DROPPING_HZ else 0.0
 
 
 @register_check
@@ -97,6 +109,7 @@ class IntegrityCheck(Check):
         )  # local: timeline imports the checks package
 
         controlled = stopped_under_control(log)
+        dropping = _records_dropped_at_end(log)
         shaking = not controlled and stopped_under_control(log, shaking=True)
         # A log recorded only while armed (LOG_DISARMED=0) with no arm/disarm record at all says nothing about how it
         # ended, unless it stops in the middle of the flight.
@@ -109,7 +122,11 @@ class IntegrityCheck(Check):
         return [
             make_finding(
                 "integrity",
-                Severity.INFO if landed else Severity.CRITICAL if controlled or shaking else Severity.WARN,
+                Severity.INFO
+                if landed
+                else Severity.CRITICAL
+                if (controlled and not dropping) or shaking
+                else Severity.WARN,
                 CUT_UNDER_CONTROL_TITLE
                 if controlled
                 else "Recording ended while armed" + (", in the air and shaking" if shaking else ""),
@@ -124,8 +141,14 @@ class IntegrityCheck(Check):
                     if landed
                     else "In its last second the vehicle was off the ground, followed its roll and pitch targets, did not "
                     "fall and was not jolted: this is not the end of a flight. If the file is complete, the autopilot stopped in "
-                    "the air. Most often it lost its supply (battery lead, power module or its connector, regulator); a "
-                    "firmware reset looks the same in the log, and so does a card that failed or was full."
+                    "the air. "
+                    + (
+                        f"But the logger was refusing {dropping:.0f} records a second by then (DSF.Dp): the card or the flash could not "
+                        "keep up, so the recording may have stopped while the vehicle flew on. The stop says little about the supply."
+                        if dropping
+                        else "Most often it lost its supply (battery lead, power module or its connector, regulator); a "
+                        "firmware reset looks the same in the log, and so does a card that failed or was full."
+                    )
                     if controlled
                     else "In its last second the vehicle was well above its takeoff height and still near its roll and pitch "
                     "targets, but it turned back and forth far faster than the controller asked for. A craft that shakes like that "
@@ -144,7 +167,10 @@ class IntegrityCheck(Check):
                 recommendation="Disarm before unplugging the battery."
                 if landed
                 else (
-                    "First compare the file's size with the one on the autopilot: an incomplete download ends like this. Then "
+                    "Replace or format the card, turn off the fast logging options you do not need (LOG_BITMASK), and compare "
+                    "with what was seen in the air before looking for a power fault."
+                    if controlled and dropping
+                    else "First compare the file's size with the one on the autopilot: an incomplete download ends like this. Then "
                     "pull on and inspect the battery lead, the power module's solder joints and its cable to the autopilot, "
                     "and add a second supply. If the vehicle flew on, look for a second log written after a restart, and "
                     "check the SD card."

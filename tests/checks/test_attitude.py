@@ -1583,18 +1583,27 @@ def test_plane_upside_down_on_the_ground_or_by_command_is_not_rolled_over():
             assert titles(mode=5, params={name: value}, RCIN=rcin) == expected
 
 
-def _spike(peak):
+def _spike(peak, mode=0):
     n = 50
     zero = [0.0] * n
     roll = [0.0] * 20 + [peak] * 3 + [0.0] * 27
     att = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero)
-    return [f for f in AttitudeTrackingCheck().run(_log(att)) if f.title.startswith("Brief")]
+    log = make_flight_log({"ATT": att, "MODE": [{"TimeUS": 0, "ModeNum": mode}]}, vehicle_kind="copter")
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Brief")]
 
 
 def test_a_spike_past_a_quarter_turn_is_not_called_a_gust():
     (small,), (large,) = _spike(35.0), _spike(170.0)  # 142491_0: 170 deg at the crash
     assert "usually a gust" in small.explanation and "gust" in small.recommendation
     assert "usually a gust" not in large.explanation and "gust" not in large.recommendation
+
+
+def test_a_spike_in_acro_is_a_flip_and_not_a_crash():
+    # Forum log 30493_0: a helicopter looping in ACRO; near the vertical the roll angle jumps.
+    (f,) = _spike(170.0, mode=1)
+    assert "ACRO or FLIP" in f.explanation and "as in a tumble or a crash" not in f.explanation
+    (f,) = _spike(170.0, mode=2)
+    assert "as in a tumble or a crash" in f.explanation
 
 
 def test_the_roll_error_is_wrapped():

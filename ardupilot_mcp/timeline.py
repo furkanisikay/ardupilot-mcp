@@ -46,7 +46,8 @@ from .checks.attitude import (
 )
 from .checks.firmware import FAILSAFE_REASONS, RESTART_TITLE, verdict_for
 from .checks.gps import FIX_3D
-from .checks.power import VCC_UNSTABLE_TITLE
+from .checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
+from .checks.thrust_loss import ERR_THRUST_LOSS_CHECK, THRUST_LOSS_MSG, held_motors
 from .checks.util import flown_after, wrap_180
 from .flight_log import FlightLog
 from .model import Finding, IncidentTimeline, Severity, TimelineEvent
@@ -94,6 +95,9 @@ END_DIVE_WINDOW_S = 1.0
 # it (the 30 deg of Copter's crash check), or the first GPS receiver read a descent of STOP_SINK_MS or more there. Copter's
 # own crash check says so only after 2 s of motionless lying (CRASH_CHECK_TRIGGER_SEC, crash_check.cpp).
 HIT_DOWN_S, UPSET_DEG = 15.0, 30.0
+# ... or a copter that had followed its targets lay past CAPSIZED_DEG within THROWN_S of it: it flew into something and was thrown
+# over (32040_0: from 5 deg off to 102 deg in 0.3 s, then it thrashed about for 5 s). Design choice.
+CAPSIZED_DEG, THROWN_S = 80.0, 1.0
 HIT_LABEL = "hard hit that ended the flight"
 # A fall that ends in stillness: a GPS sink of STOP_SINK_MS or more, FALL_REST_S or less before the craft lies as still as
 # REST_* for LIE_S, with a jolt of FALL_JOLT_MS2 in between, which is the impact. A landing touches down far slower; a
@@ -182,6 +186,9 @@ _CONDITION_TITLES = (
     SLUGGISH_TITLE,
     SLOW_RATE_TITLE,
     VCC_UNSTABLE_TITLE,
+    # A supply that runs low is a state. When the autopilot loses it, the log stops, and that finding has its own title. Of the
+    # forum logs that opened with this warning one in seven is about the supply.
+    VCC_LOW_TITLE,
     "Overpowered: hovers at",
     "Underpowered: hovers at",
     "Little thrust headroom: hovers at",
@@ -390,6 +397,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     events: list[TimelineEvent] = []
     anomalies: list[tuple[float, str, str]] = []  # (time, source, label)
     impacts: list[tuple[float, str]] = []
+    held = held_motors(log)
 
     for rec in log.get("MSG"):
         text, t = rec.get("Message"), _num(rec.get("timestamp"))
@@ -402,7 +410,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         events.append(TimelineEvent(time_s=t, source="firmware", label=label, severity=v.severity, phase=""))
         if label.startswith("Crash: Disarming"):
             impacts.append(_crash_check_hit(log, t, f'firmware "{label}"'))
-        elif _in_armed(t, armed, never_armed):
+        elif _in_armed(t, armed, never_armed) and not (THRUST_LOSS_MSG.match(label) and held(t)):
             anomalies.append((t, "firmware", label))
 
     for rec in log.get("ERR"):
@@ -421,7 +429,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         events.append(TimelineEvent(time_s=t, source="err", label=label, severity=Severity.WARN, phase=""))
         if int(sub) == ERR_CRASH_CHECK and int(code) == ERR_CRASH_CODE_CRASH:
             impacts.append(_crash_check_hit(log, t, label))
-        elif _in_armed(t, armed, never_armed):
+        elif _in_armed(t, armed, never_armed) and not (int(sub) == ERR_THRUST_LOSS_CHECK and held(t)):
             anomalies.append((t, "err", label))
 
     for rec in log.get("MODE"):
@@ -492,8 +500,16 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         impacts.append((stop, "abrupt stop from flying speed"))
     impacts += [(h, HIT_LABEL) for h in hard_hits(log) if _ended_the_flight(log, h)]
     impacts += [(h, FALL_LABEL) for h in _falls_to_rest(log)]
-    # A recording that stops armed says less than a hit or a crash check before it.
-    if any(what != END_ARMED_LABEL for _, what in impacts):
+    # A recording that stops armed says less than a hit or a crash check before it. Not less than one of an earlier flight, when
+    # the last flight had lost a motor or the attitude shortly before (103707_1: a tip-over at takeoff, then the crash).
+    ended_lost = armed and any(
+        f.check_id in ("thrust_loss", "attitude", "esc")
+        and f.severity == Severity.CRITICAL
+        and f.evidence.time_start_s is not None
+        and f.evidence.time_start_s >= max(armed[-1][0], armed[-1][1] - FLOWN_ON_S)
+        for f in findings
+    )
+    if any(what != END_ARMED_LABEL and (not ended_lost or t >= armed[-1][0]) for t, what in impacts):
         impacts = [i for i in impacts if i[1] != END_ARMED_LABEL]
     # The first impact of the last flight that had one: what a log is sent in for is at its end.
     crashed = max((a for a, _ in armed if a <= max(t for t, _ in impacts)), default=0.0) if impacts else 0.0
@@ -751,7 +767,16 @@ def _ended_the_flight(log: FlightLog, hit: float) -> bool:
     t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
     after = (t >= hit + 1.0) & (t < hit + 6.0)
     lay = after.any() and float(np.median(np.hypot(roll, pitch)[after])) >= FELL_OVER_DEG
-    return _upset_before(log, hit) or bool(lay)
+    return _upset_before(log, hit) or bool(lay) or _thrown_over(log, hit)
+
+
+def _thrown_over(log: FlightLog, hit: float) -> bool:
+    """Whether a copter that was following its targets lay past CAPSIZED_DEG within THROWN_S of ``hit``."""
+    if log.meta.vehicle_kind != "copter":
+        return False
+    t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    after = (t >= hit) & (t <= hit + THROWN_S)
+    return bool((np.maximum(np.abs(roll), np.abs(pitch))[after] >= CAPSIZED_DEG).any())
 
 
 def _upset_before(log: FlightLog, hit: float) -> bool:

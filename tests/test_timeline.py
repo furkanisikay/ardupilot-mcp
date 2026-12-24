@@ -5,11 +5,11 @@ from __future__ import annotations
 import pytest
 
 from ardupilot_mcp.checks.attitude import SLOW_RATE_TITLE, SLUGGISH_TITLE
-from ardupilot_mcp.checks.power import VCC_UNSTABLE_TITLE
+from ardupilot_mcp.checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.orchestrator import diagnose
-from ardupilot_mcp.timeline import END_DIVE_LABEL, build_timeline, leading_finding
+from ardupilot_mcp.timeline import END_DIVE_LABEL, _ended_the_flight, build_timeline, leading_finding
 from tests.helpers import build_series, make_flight_log
 
 ARMED = [{"TimeUS": 5_000_000, "Id": 10}]
@@ -353,6 +353,49 @@ def test_crash_flight_without_anomalies_has_no_onset():
     tl = build_timeline(_two_flights([gps, {"TimeUS": 70_000_000, "Subsys": 12, "ECode": 1}]), [])
     assert tl.impact_s == 70.0 and tl.onset_s is None
     assert any("earlier flight" in c for c in tl.caveats)
+
+
+def test_the_flight_that_ended_in_a_loss_of_control_is_the_crash_and_not_an_earlier_tip_over():
+    # Forum log 103707_1: the crash check disarmed at takeoff, five minutes later a motor failed and the log ended armed.
+    crash = {"TimeUS": 20_000_000, "Subsys": 12, "ECode": 1}
+    end = {"TimeUS": 80_000_000, "Subsys": 6, "ECode": 0}
+
+    def impact(lost_s):
+        f = make_finding(
+            "thrust_loss", Severity.CRITICAL, "Thrust loss on motor 1", "x.", time_start_s=lost_s
+        )
+        return build_timeline(_two_flights([crash, end]), [f]).impact_s
+
+    assert impact(77.0) == 80.0
+    assert impact(42.0) == 20.0  # it flew on for a while, so the recording says nothing about its end
+
+
+def test_a_low_board_voltage_is_a_condition_and_not_the_onset():
+    low = make_finding("power", Severity.WARN, VCC_LOW_TITLE, "x.", time_start_s=5.0)  # forum log 142786_0
+    batt = {"TimeUS": 60_000_000, "Subsys": 6, "ECode": 1}
+    assert build_timeline(_two_flights([batt], landed=True), [low]).onset_s == 60.0
+    stopped = "Flight-controller board voltage (Vcc) low, then the log stopped in flight"
+    f = make_finding("power", Severity.CRITICAL, stopped, "x.", time_start_s=5.0)
+    assert build_timeline(_two_flights([batt], landed=True), [f]).onset_s == 5.0
+
+
+@pytest.mark.parametrize(("lean", "ended"), [(110.0, True), (40.0, False)])
+def test_a_hit_that_threw_the_copter_over_ended_the_flight(lean, ended):
+    # Forum log 32040_0: from its target to 102 degrees within 0.3 s of the hit, then it came to lie level.
+    n = 300
+    acc = [-9.8 - 0.1 * (i % 2) for i in range(n)]
+    acc[200] -= 80.0
+    roll = [0.0] * 200 + [lean] * 8 + [0.0] * 92
+    zero = [0.0] * n
+    log = make_flight_log(
+        {
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "IMU": build_series(0.0, 10.0, AccX=zero, AccY=zero, AccZ=acc),
+            "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero),
+        },
+        vehicle_kind="copter",
+    )
+    assert _ended_the_flight(log, 20.0) is ended
 
 
 def test_a_hard_touchdown_the_plane_went_around_from_is_no_impact():

@@ -53,6 +53,7 @@ WARN_DEG = 15.0
 BRIEF_WARN_DEG = 30.0
 # Design choice: a tracking error past a quarter turn is an aircraft on its side or beyond, not a gust.
 GUST_MAX_DEG = 90.0
+COPTER_STUNT_MODES = {1, 14}  # ACRO and FLIP (ArduCopter/mode.h)
 # Checks whose findings are settings: parameters, calibration, what is wired or reversed.
 SETTING_CHECKS = {"param_audit", "calibration", "config"}
 AIRFRAME_ADVICE = (
@@ -948,7 +949,18 @@ class AttitudeTrackingCheck(Check):
                 f"{axis.capitalize()} tracking error briefly spiked to {peak_err:.0f} deg "
                 f"(>{BRIEF_WARN_DEG:.0f} deg) for under {SUSTAINED_S:.1f} s ({dur:.2f} s). "
             )
-            if peak_err > GUST_MAX_DEG:
+            stunt = (
+                worst is not None
+                and log.meta.vehicle_kind in ("copter", "heli")
+                and bool(log.mode_mask(np.array([worst.start_s]), COPTER_STUNT_MODES)[0])
+            )
+            if stunt:
+                msg += (
+                    "It came in ACRO or FLIP, where the craft is asked to turn at a rate and may go right over: near the "
+                    "vertical and upside down the roll and pitch angles jump, and their error with them, without any loss of control."
+                )
+                rec = "Nothing to do if that flip or steep turn was flown on purpose."
+            elif peak_err > GUST_MAX_DEG:
                 msg += (
                     "An error this large is no gust: the aircraft was rolling over, as in a tumble or a crash, "
                     "or the attitude estimate jumped."
@@ -1051,7 +1063,7 @@ class AttitudeTrackingCheck(Check):
                 title += f" after a {osc[2]} oscillation"
                 rec = osc[3] + rec
                 types.append("RATE")
-            corner = corner_note(log, t0)
+            corner = corner_note(log, t0) if t0 is None or not _hit_just_before(log, t0) else None
             if corner is not None:
                 msg += corner[0]
                 samples.update(corner[1])
@@ -1369,13 +1381,19 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
     return out + [f for f in more if f is not None]
 
 
+def _hit_just_before(log: FlightLog, lost: float) -> bool:
+    """Whether a hard hit came within OSC_HIT_S before ``lost``: what the craft hit turned it, not a motor."""
+    from ..timeline import hard_hits  # late: the timeline and the thrust-loss check read this module
+
+    return any(lost - OSC_HIT_S <= h <= lost for h in hard_hits(log))
+
+
 def _other_cause_open(log: FlightLog, lost: float) -> bool:
     """Whether a hit came just before ``lost``, or the log cannot show a failed motor: then no oscillation is to blame."""
-    from ..timeline import hard_hits  # late: the timeline and the thrust-loss check read this module
     from .thrust_loss import corner_geometry
 
     unseen = log.meta.vehicle_kind != "heli" and (not log.has("RCOU") or corner_geometry(log) is None)
-    return unseen or any(lost - OSC_HIT_S <= h <= lost for h in hard_hits(log))
+    return unseen or _hit_just_before(log, lost)
 
 
 def flew_on_level(log: FlightLog, end: float, hold_s: float = LEVEL_AGAIN_S) -> bool:
