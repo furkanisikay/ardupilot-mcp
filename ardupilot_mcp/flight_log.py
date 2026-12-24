@@ -54,6 +54,7 @@ BARO_SANK_M = 3.0
 # in the BARO_SANK_S after the disarm too (83770_0 drifts by 25 m on the ground). They disagree when they lie APART_M apart in
 # APART_SHARE of the time: propeller wash alone gives 1.5 m (113798_0).
 BARO_SANK_S, APART_M, APART_SHARE = 3.0, 2.0, 0.2
+TAILSITTER_FRAME_CLASS = 10  # Q_FRAME_CLASS: AP_Motors_Class.h MOTOR_FRAME_TAILSITTER
 EXTERNAL_NAV = 6  # EK3_SRCn_VELZ, AP_NavEKF_Source.h SourceZ
 # Two heights without a third to judge between them: a barometer this much over twice the GPS climb jumped (126100_0).
 BARO_BEYOND_GPS_M = 100.0
@@ -611,6 +612,14 @@ class FlightLog:
         """Field names logged for ``mtype`` (excluding the derived ``timestamp``)."""
         tb = self._tables.get(mtype)
         return [k for k in tb.cols if k != "timestamp"] if tb is not None else []
+
+    @property
+    def is_tailsitter(self) -> bool:
+        """A VTOL that stands on its tail. Before Q_TAILSIT_ENABLE (Plane 4.1) the frame class or a motor mask made it one
+        (Tailsitter::setup, Plane-4.6.3)."""
+        p = self.params
+        mask = "Q_TAILSIT_ENABLE" not in p and p.get("Q_TAILSIT_MOTMX", 0) != 0
+        return p.get("Q_TAILSIT_ENABLE", 0) > 0 or p.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS or mask
 
     def frame(self) -> tuple[int | None, int | None]:
         """Copter's (FRAME_CLASS, FRAME_TYPE), before 3.5 from its "Frame:" message and the FRAME parameter."""

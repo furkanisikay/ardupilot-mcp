@@ -1006,6 +1006,11 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `attitude`: a lost heading is no longer put down to a motor mixer without room when the yaw controller never asked for more than MOT_YAW_HEADROOM
+  always leaves it: the yaw rate gain is named instead (forum log 17089).
+- `attitude`: a brief excursion is no longer called "a gust or aggressive input" when the target stood still (forum log 64179).
+- `attitude`: a tailsitter that turns onto its tail after a switch to a VTOL mode has not lost its attitude (forum log 45514). Tailsitters set up before
+  Q_TAILSIT_ENABLE with Q_TAILSIT_MOTMX are now recognised everywhere.
 - `motors`, `power`: the "runs as plain PWM" note on a copter that does not lift is also given when the start-up line lists the PWM outputs in two groups, and no longer with BRD_IO_DSHOT on, where
   that line comes too early.
 - `consequences`: a climb with the throttle closed no longer says that MOT_THST_HOVER can lift the craft alone: it only sets how far the mixer may raise the motors.

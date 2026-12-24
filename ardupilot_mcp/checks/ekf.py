@@ -157,7 +157,6 @@ LANE_BARO_TITLE = "EKF lane switches driven by the barometer height"
 # the gyros measured. Seven forum logs reach it, by 34 to 176 deg. Critical when the attitude is off target by as much again
 # half a second to two seconds later, or a hard hit or the end of the log follows within 5 s (five of the seven); the other two flew on.
 LANE_JUMP_DEG, LANE_JUMP_OVER_GYRO, LANE_JUMP_NEAR_S = 30.0, 3.0, 0.35
-FRAME_TAILSITTER = 10  # Q_FRAME_CLASS before 4.1
 LANE_JUMP_AFTER_S, LANE_JUMP_END_S = (0.5, 2.0), 5.0
 LANE_JUMP_TITLE = "The attitude estimate jumped at an EKF lane switch"
 AFFINITY_BARO = 2  # EK3_AFFINITY bit 1, EnableBaroAffinity
@@ -564,7 +563,7 @@ class EKFCheck(Check):
         """The new primary core held another attitude than the old one, so the estimate turned while the craft did not."""
         from ..timeline import hard_hits  # late: the timeline reads the checks
 
-        if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == FRAME_TAILSITTER:
+        if log.is_tailsitter:
             return []  # ATT changes its frame by 90 deg at every transition
         times, pi = log.series(mtype, "PI")
         t, (roll, pitch, des_r, des_p) = log.series_many("ATT", ["Roll", "Pitch", "DesRoll", "DesPitch"])

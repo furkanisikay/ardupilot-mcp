@@ -1888,19 +1888,70 @@ def test_plane_upside_down_on_the_ground_or_by_command_is_not_rolled_over():
             assert titles(mode=5, params={name: value}, RCIN=rcin) == expected
 
 
-def _spike(peak, mode=0):
+def _spike(peak, mode=0, asked=0.0):
     n = 50
     zero = [0.0] * n
     roll = [0.0] * 20 + [peak] * 3 + [0.0] * 27
-    att = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero)
+    want = [0.0] * 15 + [asked] * 5 + [0.0] * 30
+    att = build_series(0.0, 10.0, DesRoll=want, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero)
     log = make_flight_log({"ATT": att, "MODE": [{"TimeUS": 0, "ModeNum": mode}]}, vehicle_kind="copter")
     return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Brief")]
 
 
 def test_a_spike_past_a_quarter_turn_is_not_called_a_gust():
-    (small,), (large,) = _spike(35.0), _spike(170.0)  # 142491_0: 170 deg at the crash
+    (small,), (large,) = _spike(35.0, asked=14.0), _spike(170.0)  # 142491_0: 170 deg at the crash
     assert "usually a gust" in small.explanation and "gust" in small.recommendation
     assert "usually a gust" not in large.explanation and "gust" not in large.recommendation
+
+
+def test_a_spike_without_a_moving_target_is_no_input():
+    # Forum log 64179_0: 39 deg of pitch on lift-off with the stick in the middle.
+    (f,) = _spike(39.0)
+    assert "moved by only 0 deg" in f.explanation and "aggressive input" not in f.explanation
+
+
+@pytest.mark.parametrize(("p", "out", "short"), [(0.05, 0.12, True), (0.05, 0.5, False), (0.18, 0.12, False)])
+def test_a_heading_lost_with_a_yaw_controller_that_hardly_asks_is_not_the_mixers(p, out, short):
+    # Forum log 17089_0: 90 deg/s short of its target with 15% of the output, on a yaw P of 0.05.
+    n = 50
+    log = make_flight_log(
+        {
+            "ATT": _copter(n, Yaw=[0.0] * 10 + [60.0] * 30 + [0.0] * 10).get("ATT"),
+            "RATE": build_series(0.0, 10.0, YOut=[out] * n),
+        },
+        params={"ATC_RAT_YAW_P": p, "MOT_YAW_HEADROOM": 200},
+        vehicle_kind="copter",
+    )
+    (f,) = [f for f in AttitudeTrackingCheck().run(log) if f.title == "Heading not held (yaw)"]
+    assert ("asked for too little" in f.explanation) == short == ("raise ATC_RAT_YAW_P" in f.recommendation)
+
+
+@pytest.mark.parametrize(
+    ("params", "back", "lost"),
+    [
+        ({"Q_TAILSIT_MOTMX": 15.0}, 15, False),
+        ({"Q_TAILSIT_ENABLE": 1.0}, 15, False),
+        ({"Q_TAILSIT_ENABLE": 1.0}, 90, True),  # it never stood up
+        ({}, 15, True),
+    ],
+)
+def test_a_tailsitter_that_stands_up_has_not_lost_its_attitude(params, back, lost):
+    # Forum log 45514_20: 76 deg off its target for 1.1 s after the switch from FBWA to QHOVER, all of it the turn onto the tail.
+    n = 200
+    zero = [0.0] * n
+    pitch = [0.0] * 50 + [-80.0] * back + [0.0] * (150 - back)
+    log = make_flight_log(
+        {
+            "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero, DesPitch=zero, Pitch=pitch),
+            "MODE": [{"TimeUS": 0, "ModeNum": 5}, {"TimeUS": 5_000_000, "ModeNum": 18}],
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+        },
+        params={"Q_ENABLE": 1.0, "Q_FRAME_CLASS": 1.0} | params,
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    found = [f for f in AttitudeTrackingCheck().run(log) if f.severity == Severity.CRITICAL]
+    assert bool(found) == lost
 
 
 def test_a_spike_in_acro_is_a_flip_and_not_a_crash():

@@ -36,6 +36,7 @@ from .checks.attitude import (
     SLUGGISH_TITLE,
     STALL_TITLE,
     TONE_TITLE,
+    TURNED_TXT,
     flew_on_level,
     height_over_takeoff,
 )
@@ -2507,7 +2508,8 @@ def spikes_of_the_crash(findings: list[Finding], impact_s: float | None) -> list
     """A brief attitude error in the last moments before the impact, or after it, is no passing gust."""
     for f in findings:
         t = f.evidence.time_start_s
-        if impact_s is None or t is None or GUST_TXT not in f.explanation:
+        read_as = GUST_TXT if GUST_TXT in f.explanation else TURNED_TXT
+        if impact_s is None or t is None or read_as not in f.explanation:
             continue
         if f.after_impact:
             when = f"It came {t - impact_s:.1f} s after the impact at t={impact_s:.1f}s: the wreck moving, not the flight."
@@ -2515,7 +2517,7 @@ def spikes_of_the_crash(findings: list[Finding], impact_s: float | None) -> list
             when = f"It came {impact_s - t:.1f} s before the impact at t={impact_s:.1f}s: read it as part of the crash, not as a gust."
         else:
             continue
-        f.explanation = f.explanation.replace(GUST_TXT, when)
+        f.explanation = f.explanation.replace(read_as, when)
         f.recommendation = "Look at what happened in the seconds before the impact."
     return findings
 

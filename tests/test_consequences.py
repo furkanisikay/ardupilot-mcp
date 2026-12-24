@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ardupilot_mcp.checks.attitude import GUST_TXT
+from ardupilot_mcp.checks.attitude import GUST_TXT, TURNED_TXT
 from ardupilot_mcp.checks.ekf import LANE_JUMP_TITLE
 from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
 from ardupilot_mcp.checks.power import OVERLOAD_TITLE
@@ -2457,14 +2457,15 @@ def test_an_attitude_loss_on_an_axis_without_integrator_names_the_lean_error_bef
     assert not run(lambda t: np.full(t.size, 5.0), "ATC_RAT_YAW_IMAX")
 
 
+@pytest.mark.parametrize("text", [GUST_TXT, TURNED_TXT])
 @pytest.mark.parametrize(
     ("start", "after", "says"),
     [(20.4, True, "after the impact"), (18.7, False, "before the impact"), (10.0, False, "gust")],
 )
-def test_a_spike_of_the_crash_is_no_gust(start, after, says):
+def test_a_spike_of_the_crash_is_no_gust(start, after, says, text):
     # Forum log 71140_1: "usually a gust" about the wreck.
     f = make_finding(
-        "attitude", Severity.INFO, "Brief attitude tracking spike (roll)", GUST_TXT, time_start_s=start
+        "attitude", Severity.INFO, "Brief attitude tracking spike (roll)", text, time_start_s=start
     )
     f.after_impact = after
     spikes_of_the_crash([f], 20.0)
