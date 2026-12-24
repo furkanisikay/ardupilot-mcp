@@ -161,6 +161,7 @@ PLANE_AUTO = 10
 INVERTED_OPTION = 43  # RC_Channel.h AUX_FUNC INVERTED: upside down on purpose
 TAILSITTER_FRAME_CLASS = 10  # AP_Motors_Class.h MOTOR_FRAME_TAILSITTER
 # ArduPlane VTOL modes run the multicopter attitude controller, not the fixed-wing one.
+PLANE_AUTOTUNE = 8
 PLANE_Q_MODES = {17, 18, 19, 20, 21, 22, 23, 25}  # QSTABILIZE..QACRO, LOITER_ALT_QLAND
 # Plane's roll and pitch rate controllers command the surface as the sum of their P, I, D, FF
 # and DFF terms, in degrees of deflection (AP_RollController / AP_PitchController
@@ -326,6 +327,16 @@ TONE_TITLE = "Uncommanded {} oscillation"
 # labels name one, and two without a label. With one window, or from 1.2 Hz on, other labels join (18 logs with 11, 12 with 9).
 PAIR_HZ, PAIR_RATE_DPS, PAIR_TARGET_SHARE, PAIR_WINDOWS = 1.5, 8.0, 0.2, 2
 PAIR_TITLE = TONE_TITLE.format("roll and pitch")
+# A helicopter's rate outputs drive the swashplate and the tail, so NOISE_* does not judge them; the body rate itself tells. Design
+# choice: over HELI_JUMP_S of flight the rate jumps (_jump_level) by HELI_JUMP_DPS rms from one NOISE_STEP_S to the next, and by
+# HELI_JUMP_TARGET times what its target does.
+HELI_JUMP_DPS, HELI_JUMP_TARGET, HELI_JUMP_S = 35.0, 3.0, 10.0
+# A plane whose roll or pitch swings around a target that stands still for most of the flight. The rate target swings along then,
+# because the angle loop makes it from the error (error / PTCH2SRV_TCONST), so the attitude target is the one to compare with.
+# Design choice: windows of TONE_WIN_S sliding by SWAY_STEP_S on the wing, SWAY_WINDOWS or more, over half of them with a swing of
+# SWAY_MIN_HZ or faster and SWAY_DEG rms (2 deg from peak to peak) that holds SWAY_SHARE of the motion faster than SWAY_FLOOR_HZ.
+SWAY_STEP_S, SWAY_WINDOWS, SWAY_PART = 2.5, 8, 0.5
+SWAY_MIN_HZ, SWAY_DEG, SWAY_SHARE, SWAY_FLOOR_HZ = 0.75, 0.7, 0.7, 0.4
 # A wing damps and gusts excite its own slow pitch and roll, and turns break a run, so the fixed-wing controller is judged on
 # windows anywhere in the flight, WING_WINDOWS of them, at WING_MIN_HZ or faster with WING_OUTPUT of full deflection (2.3 deg
 # rms: a surface seen to flutter). Design choices: 73403_0 (its owner's twitching surfaces) has 26 in pitch and 23 in roll,
@@ -1396,8 +1407,9 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
     tones = [_tone_finding(log, check_id, a, lost) for a in quiet]
     if tones[-1] is None:
         tones[-1] = _yaw_swing_finding(log, check_id, lost)
+    tones = [f or _heli_jump_finding(log, check_id, a, lost) for f, a in zip(tones, quiet, strict=True)]
     if noise is None and tones[0] is None and tones[1] is None:
-        tones.append(_pair_finding(log, check_id, lost))
+        tones.append(_pair_finding(log, check_id, lost) or _wing_sway_finding(log, check_id, lost))
     more = (
         *tones,
         _lean_target_finding(log, check_id, lost),
@@ -1860,6 +1872,109 @@ def _pair_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding 
             "roll_rate_rms_dps": round(roll, 1),
             "pitch_rate_rms_dps": round(pitch, 1),
         },
+    )
+
+
+def _wing_sway_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
+    """Plane: roll or pitch swings around an attitude target that stands still, for most of the flight on the wing (SWAY_*)."""
+    if log.meta.vehicle_kind != "plane":
+        return None
+    t, (des_roll, roll, des_pitch, pitch) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < TONE_MIN_SAMPLES:
+        return None
+    flying = flying & ~vtol_motors_on(log, t)
+    flying &= ~log.mode_mask(t, PLANE_NO_TARGET_MODES | PLANE_Q_MODES | {PLANE_AUTOTUNE})
+    if lost is not None:
+        flying &= t < lost
+    wins = [
+        slice(*np.searchsorted(t, [start, start + TONE_WIN_S]))
+        for start in np.arange(t[0], t[-1] - TONE_WIN_S, SWAY_STEP_S)
+    ]
+    wins = [w for w in wins if w.stop - w.start >= TONE_MIN_SAMPLES and flying[w].all()]
+    if len(wins) < SWAY_WINDOWS:
+        return None
+    best: tuple[float, str, list[tuple[float, float, float, float]]] = (SWAY_PART, "", [])
+    for axis, target, angle in (("roll", des_roll, roll), ("pitch", des_pitch, pitch)):
+        found = []
+        for win in wins:
+            tone = _tone(t[win], angle[win], floor=SWAY_FLOOR_HZ)
+            if tone is None or tone[0] < SWAY_MIN_HZ or tone[1] < SWAY_DEG or tone[2] < SWAY_SHARE:
+                continue
+            asked = _tone(t[win], target[win], tone[0])
+            if asked is not None and asked[1] <= TONE_TARGET_SHARE * tone[1]:
+                found.append((float(t[win][0]), tone[0], tone[1], asked[1]))
+        if len(found) > best[0] * len(wins):
+            best = (len(found) / len(wins), axis, found)
+    part, axis, found = best
+    if not found:
+        return None
+    hz, size, asked_deg = (float(np.median([f[i] for f in found])) for i in (1, 2, 3))
+    new, old = {"roll": ("RLL", "RLL2SRV_"), "pitch": ("PTCH", "PTCH2SRV_")}[axis]
+    prefix = f"{new}_RATE_" if f"{new}_RATE_P" in log.params else old
+    gains = [f"{prefix}{g}" for g in ("P", "I", "D", "FF") if f"{prefix}{g}" in log.params]
+    tconst = f"{old}TCONST"
+    listed = ", ".join(f"{n} {log.params[n]:.3g}" for n in [*gains, tconst] if n in log.params)
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        TONE_TITLE.format(axis),
+        f"In {part:.0%} of the flight on the wing the {axis} angle swung back and forth about {hz:.1f} times a second around a target "
+        f"that stood nearly still: {size:.1f} deg rms against {asked_deg:.1f} deg in the target (ATT, medians), up to "
+        f"{max(f[2] for f in found):.1f} deg. Gusts come and go; a swing that lasts most of a flight is the {axis} loop swinging by "
+        "itself, or play in the surface or its linkage." + (f" The gains are {listed}." if listed else ""),
+        recommendation="Before the next flight check the control surfaces, horns and linkages for play. Then raise "
+        f"{tconst}, which makes the angle loop ask for less rate, and if the swing stays halve "
+        f"{prefix}P, {prefix}I and {prefix}D. Compare {axis} and its target in ATT after each step.",
+        time_start_s=found[0][0],
+        time_end_s=found[-1][0] + TONE_WIN_S,
+        message_types=["ATT"],
+        samples={
+            f"{axis}_osc_hz": round(hz, 2),
+            f"{axis}_osc_deg_rms": round(size, 2),
+            f"{axis}_target_deg_rms": round(asked_deg, 2),
+            f"{axis}_osc_flight_share": round(part, 2),
+        },
+    )
+
+
+def _heli_jump_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) -> Finding | None:
+    """Helicopter: a body rate that jumps to and fro through the whole flight, far more than its target (HELI_JUMP_*)."""
+    if log.meta.vehicle_kind != "heli":
+        return None
+    letter = axis[0].upper()
+    t, (target, rate) = log.series_many("RATE", [f"{letter}Des", letter])
+    flying = log.flying_mask(t)
+    if flying is None:
+        return None
+    flying = flying & ~_twitched(log, t) & ~log.mode_mask(t, COPTER_STUNT_MODES | {COPTER_SYSTEMID})
+    if lost is not None:
+        flying &= t < lost
+    t = t[flying]
+    jump, asked = _jump_level(t, rate[flying], HELI_JUMP_S), _jump_level(t, target[flying], HELI_JUMP_S)
+    if jump is None or asked is None or jump < max(HELI_JUMP_DPS, HELI_JUMP_TARGET * asked):
+        return None
+    prefix = {"roll": "ATC_RAT_RLL_", "pitch": "ATC_RAT_PIT_", "yaw": "ATC_RAT_YAW_"}[axis]
+    gains = [f"{prefix}{g}" for g in "PID" if f"{prefix}{g}" in log.params]
+    part = (
+        "the tail blades, their bearings and pitch slider, and the tail servo and its linkage"
+        if axis == "yaw"
+        else "the blade tracking and balance, the head dampers, and the swashplate servos and links"
+    )
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        TONE_TITLE.format(axis),
+        f"Through most of the flight the {axis} rate jumped by {jump:.0f} deg/s (rms) from one {NOISE_STEP_S:g} s to the next, while its "
+        f"target jumped by {asked:.0f} deg/s (RATE.{letter}, RATE.{letter}Des). A body this heavy does not turn to and fro that fast "
+        "by itself: the rate loop shakes it because its gains are too high, or a worn, loose or unbalanced part does."
+        + (f" The gains are {', '.join(f'{n} {log.params[n]:.3g}' for n in gains)}." if gains else ""),
+        recommendation=f"Halve {prefix}P, {prefix}I and {prefix}D and hover briefly; repeat until the shaking stops. If lower gains do not change "
+        f"it, look at {part}.",
+        time_start_s=float(t[0]),
+        time_end_s=float(t[-1]),
+        message_types=["RATE"],
+        samples={f"{axis}_rate_jump_dps": round(jump, 1), f"{axis}_target_jump_dps": round(asked, 1)},
     )
 
 

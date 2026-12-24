@@ -41,6 +41,11 @@ All notable changes to this project are documented here. The format is based on
 - `attitude`: **a short oscillation of roll and pitch at one frequency** that neither target asked for, on copters and helicopters, read from ATT. The
   other rules want 15 s of it or a very hard shake (forum logs 144691, 129104, 54349, 143910: the four labelled ones of the six
   among 995 that get it).
+- `attitude`: **oscillations the other rules did not see**:
+  - a helicopter whose roll, pitch or yaw rate jumps to and fro through the whole flight, the tail included (forum log 126741).
+  - a plane that swings around a still roll or pitch target for most of the flight (forum log 140393).
+- `vibration`: **a helicopter that shakes at one fast frequency** in which its rate controller has no part (forum log 59724, mostly cured by
+  balancing the rotor).
 - `vibration`: **vibration that moves between the axes** counts as one level: above 30 m/s^2 on one axis or another for 10% of the flight is a warning,
   also when no single axis is that long (forum logs 141422, 96442). Benchmark, cause named: first 443 to 445, first three 514 to 518 of 688.
 - `attitude`: **a height that swings slowly in the hover together with its target and the rangefinder**, with the test that tells a late rangefinder from

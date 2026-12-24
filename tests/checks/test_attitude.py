@@ -1795,6 +1795,60 @@ def test_a_short_swing_of_roll_and_pitch_at_one_frequency():
     assert found(on=(20.0, 20.5)) == []  # one bump
 
 
+def _heli_jumps(axis, jump, *, asked=0.0, kind="heli", seconds=60):
+    """A helicopter whose ``axis`` rate is noise of ``jump`` deg/s rms at 10 Hz, with ``asked`` of it in the target."""
+    n = seconds * 10
+    rate = {a: [0.0] * n for a in "RPY"} | {axis: list(np.random.default_rng(1).normal(0.0, jump, n))}
+    rate |= {f"{a}Des": [asked * v for v in rate[a]] for a in "RPY"} | {f"{a}Out": [0.0] * n for a in "RPY"}
+    return _tone_log(kind=kind, seconds=seconds, RATE=build_series(0.0, 10.0, **rate), PIDR=[])
+
+
+def test_a_helicopters_rate_that_jumps_through_the_flight():
+    # Forum log 126741_0: the tail shook by 55 deg/s from one record to the next, its target by 13.
+    (f,) = _heli_jumps("Y", 55.0)
+    assert f.title == "Uncommanded yaw oscillation" and f.severity == Severity.WARN
+    assert "tail servo" in f.recommendation and f.evidence.samples["yaw_rate_jump_dps"] > 45
+    (f,) = _heli_jumps("R", 55.0)
+    assert f.title == "Uncommanded roll oscillation" and "blade tracking" in f.recommendation
+    assert _heli_jumps("Y", 25.0) == []
+    assert _heli_jumps("Y", 55.0, asked=0.5) == []  # the pilot or the heading loop asked for it
+    assert _heli_jumps("Y", 55.0, kind="copter") == []  # NOISE_* judges a copter by its output
+    assert _heli_jumps("Y", 55.0, seconds=8) == []
+
+
+def _sway_log(hz=1.0, size=2.0, asked=0.0, until=40.0, mode=10, kind="plane", field="Roll", **params):
+    """A plane in AUTO for 60 s whose angle swings around its target until ``until``."""
+    n = 60 * 25
+    wave = [size * math.sin(2 * math.pi * hz * i / 25) if i / 25 < until else 0.0 for i in range(n)]
+    angles = dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * n)
+    angles |= {field: wave, f"Des{field}": [asked * w for w in wave]}
+    msgs = {
+        "ATT": build_series(0.0, 25.0, **angles),
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        "ARM": [{"TimeUS": 0, "ArmState": 1}],
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * 600),
+    }
+    log = make_flight_log(msgs, vehicle_kind=kind, vehicle_type="ArduPlane", params=params)
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Uncommanded")]
+
+
+def test_a_plane_that_swings_around_a_still_target_for_most_of_the_flight():
+    # Forum log 140393_0: roll swings once a second by 1.3 deg rms in 61% of the flight; the rate target swings along.
+    (f,) = _sway_log(RLL_RATE_P=0.1, RLL2SRV_TCONST=0.5)
+    assert f.title == "Uncommanded roll oscillation" and f.severity == Severity.WARN
+    assert (
+        "RLL_RATE_P 0.1, RLL2SRV_TCONST 0.5" in f.explanation and "raise RLL2SRV_TCONST" in f.recommendation
+    )
+    assert 0.5 < f.evidence.samples["roll_osc_flight_share"] < 0.75
+    assert _sway_log(field="Pitch", PTCH2SRV_P=1.0)[0].recommendation.count("PTCH2SRV_P")  # up to Plane 4.0
+    assert _sway_log(until=25.0) == []  # gusts or turns: less than half of the flight
+    assert _sway_log(size=0.8) == [] and _sway_log(hz=0.6) == []
+    assert _sway_log(asked=0.7) == []  # the navigation asked for it
+    assert (
+        _sway_log(mode=0) == [] and _sway_log(mode=8) == []
+    )  # MANUAL has no target; AUTOTUNE shakes on purpose
+
+
 def test_a_yaw_oscillation_needs_more_output_than_a_roll_oscillation():
     # Forum logs 135787_0 and 80581_0 swing in yaw on 1 to 2% of full output, both with another fault.
     def found(out):

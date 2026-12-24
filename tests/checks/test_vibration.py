@@ -280,6 +280,30 @@ def test_a_helicopter_collective_that_swings_end_to_end_is_critical():
     assert len(found(calm + [0.25, 0.25, 0.75, 0.75] * 30)) == 1  # exactly the smallest swing that counts
 
 
+def test_a_helicopter_that_shakes_at_one_frequency_without_its_rate_controller():
+    def found(hz=39.0, size=17.0, out=0.0005, rate_hz=400.0, kind="heli", until=60.0):
+        t = np.arange(0.0, 60.0, 1 / rate_hz)
+        wave = np.sin(2 * np.pi * hz * t) * (t < until)
+        zero = np.zeros(t.size)
+        log = make_flight_log(
+            {
+                "RATE": build_series(0.0, rate_hz, R=size * wave, ROut=out * wave, P=zero, POut=zero),
+                "VIBE": build_series(0.0, 10.0, VibeX=[5.0] * 600, VibeY=[5.0] * 600, VibeZ=[5.0] * 600),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            vehicle_kind=kind,
+        )
+        return [f for f in VibrationCheck().run(log) if f.title.startswith("Fast shaking")]
+
+    (f,) = found()  # forum log 59724_1: balancing the rotor cured it
+    assert f.severity == Severity.WARN and "39 Hz is one shake per turn at 2340 rpm" in f.explanation
+    assert found(out=0.05) == []  # the rate loop drives it: a matter of the gains
+    assert found(size=9.0) == [] and found(hz=5.0) == []
+    assert found(rate_hz=100.0) == []  # a slower record can fold a faster shake down
+    assert found(until=20.0) == []
+    assert found(kind="copter") == []
+
+
 def test_clips_on_the_ground_are_not_a_rise_in_flight():
     # Forum log 73868_0: most of the clips came as the vehicle lay on the ground.
     def clip_severity(landed_s: float) -> Severity:

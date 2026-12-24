@@ -93,6 +93,14 @@ COLLECTIVE_SWING, COLLECTIVE_WINDOW_S, COLLECTIVE_CROSSINGS, COLLECTIVE_FOR_S = 
 COLLECTIVE_BEFORE_S = 10.0
 COLLECTIVE_SWING_TITLE = "Collective swings end to end while holding height"
 
+# A helicopter whose body turns to and fro at one fast frequency while the rate controller leaves it alone: a gain would show in
+# the output, so a part that turns is the first suspect. Design choice: ROTOR_SHAKE_HZ or faster by ROTOR_SHAKE_DPS rms with
+# ROTOR_SHAKE_SHARE of the motion and under ROTOR_SHAKE_OUTPUT of full output, in half of the ROTOR_SHAKE_WIN_S windows of the
+# flight and ROTOR_SHAKE_WINDOWS of them. Only in a RATE record of ROTOR_TRUE_HZ or more, which cannot fold a faster shake down.
+ROTOR_SHAKE_HZ, ROTOR_SHAKE_DPS, ROTOR_SHAKE_SHARE, ROTOR_SHAKE_OUTPUT = 15.0, 10.0, 0.5, 0.01
+ROTOR_SHAKE_WIN_S, ROTOR_SHAKE_WINDOWS = 5.0, 5
+ROTOR_SHAKE_TITLE = "Fast shaking at one frequency that the rate controller does not make"
+
 # Shaken accelerometers put the EKF's climb rate off, and every mode that holds height follows it
 # (https://ardupilot.org/copter/docs/vibration-failsafe.html). Design choice: the climb rate of the lane flying the vehicle
 # differs from the barometer's by UPSET_CLIMB_MS for UPSET_FOR_S while its IMU shakes above WARN_MS2. Of the 12 forum copters
@@ -165,6 +173,64 @@ def _collective_swing_finding(log: FlightLog) -> Finding | None:
         time_end_s=b,
         message_types=["CTUN", "VIBE"],
         samples=samples,
+    )
+
+
+def _rotor_shake_finding(log: FlightLog) -> Finding | None:
+    """Helicopter: roll or pitch rate shakes at one fast frequency that the rate controller does not make (ROTOR_SHAKE_*)."""
+    from .attitude import ROTOR_TRUE_HZ, _tone, _twitched
+
+    if log.meta.vehicle_kind != "heli":
+        return None
+    t, (roll, roll_out, pitch, pitch_out) = log.series_many("RATE", ["R", "ROut", "P", "POut"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 2 or float(np.median(np.diff(t))) * ROTOR_TRUE_HZ > 1:
+        return None
+    flying = flying & ~_twitched(log, t)
+    wins = [
+        slice(*np.searchsorted(t, [a, a + ROTOR_SHAKE_WIN_S]))
+        for a in np.arange(t[0], t[-1] - ROTOR_SHAKE_WIN_S, ROTOR_SHAKE_WIN_S)
+    ]
+    wins = [w for w in wins if w.stop > w.start and flying[w].all()]
+    best: tuple[str, list[tuple[float, float, float]]] = ("", [])
+    for axis, rate, out in (("roll", roll, roll_out), ("pitch", pitch, pitch_out)):
+        found = []
+        for w in wins:
+            tone = _tone(t[w], rate[w], floor=0.5)
+            if (
+                tone is None
+                or tone[0] < ROTOR_SHAKE_HZ
+                or tone[1] < ROTOR_SHAKE_DPS
+                or tone[2] < ROTOR_SHAKE_SHARE
+            ):
+                continue
+            drive = _tone(t[w], out[w], tone[0])
+            if drive is not None and drive[1] < ROTOR_SHAKE_OUTPUT:
+                found.append((float(t[w][0]), tone[0], tone[1]))
+        if len(found) > len(best[1]):
+            best = (axis, found)
+    axis, found = best
+    if len(found) < max(ROTOR_SHAKE_WINDOWS, len(wins) / 2):
+        return None
+    hz, size = (float(np.median([f[i] for f in found])) for i in (1, 2))
+    return make_finding(
+        "vibration",
+        Severity.WARN,
+        f"{ROTOR_SHAKE_TITLE} ({axis})",
+        f"In {len(found) / len(wins):.0%} of the flight the {axis} rate shook at {hz:.0f} Hz by {size:.0f} deg/s rms (RATE.{axis[0].upper()}), "
+        f"while the rate controller moved by less than {ROTOR_SHAKE_OUTPUT:.0%} of its output at that frequency. A gain set "
+        f"too high would show there, so a part that turns is the first suspect. {hz:.0f} Hz is one shake per turn at {60 * hz:.0f} rpm, or two per turn at {30 * hz:.0f} rpm; compare it with the "
+        "speed of the rotor and of the motor.",
+        recommendation="Balance the rotor blades and check their tracking, the spindle, the main shaft and the head dampers before the next flight. "
+        "Tune the gains only after that: a shaken frame makes a good tune look bad.",
+        time_start_s=found[0][0],
+        time_end_s=found[-1][0] + ROTOR_SHAKE_WIN_S,
+        message_types=["RATE"],
+        samples={
+            f"{axis}_shake_hz": round(hz, 1),
+            f"{axis}_shake_dps": round(size, 1),
+            "shake_flight_share": round(len(found) / len(wins), 2),
+        },
     )
 
 
@@ -288,7 +354,7 @@ class VibrationCheck(Check):
     title = "Vibration levels"
     category = "vibration"
     requires = {"VIBE"}
-    description = "Per-axis vibration magnitude and accelerometer clipping from VIBE (without it, the accelerometers' own range), an accelerometer whose average vibration shifts, and a helicopter collective that swings end to end."
+    description = "Per-axis vibration magnitude and accelerometer clipping from VIBE (without it, the accelerometers' own range), an accelerometer whose average vibration shifts, a helicopter collective that swings end to end, and a helicopter that shakes at one fast frequency its rate controller does not make (RATE)."
 
     def applicable(self, log: FlightLog) -> tuple[bool, str | None]:
         ok, reason = super().applicable(log)
@@ -305,6 +371,8 @@ class VibrationCheck(Check):
         _note_upset_estimate(log, findings)
         if (swing := _collective_swing_finding(log)) is not None:
             findings.append(swing)
+        if (shake := _rotor_shake_finding(log)) is not None:
+            findings.append(shake)
         from .sensors import accel_shift_finding  # it reads lane_imu from here
 
         if (shift := accel_shift_finding(log)) is not None and shift.check_id == self.id:
