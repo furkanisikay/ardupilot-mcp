@@ -185,13 +185,17 @@ def _texts(log: FlightLog) -> list[str]:
 
 
 def _stop(log: FlightLog) -> Sign:
+    """Told without a time: a finding at the last moment of the recording would count as a consequence of the end itself."""
     from ..timeline import stopped_under_control  # late: the timeline reads the checks
     from .health import _WDG_TEXT, AFTER_RESET
 
     if log.get("WDOG") or any(m.startswith(AFTER_RESET) or _WDG_TEXT.match(m) for m in _texts(log)):
         return None, "This boot followed a watchdog reset."
     if stopped_under_control(log):
-        return log.meta.duration_s, "The recording stops in the air with the craft under control."
+        return (
+            None,
+            f"The recording stops at t={log.meta.duration_s:.0f}s in the air with the craft under control.",
+        )
     return None, ""
 
 
@@ -204,12 +208,12 @@ def _crsf_stop(log: FlightLog) -> Sign:
     from .attitude import height_over_takeoff
     from .rcin import RCInputCheck
 
-    at, measured = _stop(log)
+    stopped = _stop(log)
     t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
     last = t <= (log.meta.duration_s or 0.0)  # the last sample may come after the last armed moment
     flying = log.flying_mask(t[last][-1:]) if log.flight_state_logged else None
-    if measured or log.meta.end_unread or flying is None or not flying.any():
-        return at, measured
+    if stopped[1] or log.meta.end_unread or flying is None or not flying.any():
+        return stopped
     height = height_over_takeoff(log, t[last][-1:])
     if (
         height is None
@@ -219,8 +223,8 @@ def _crsf_stop(log: FlightLog) -> Sign:
         return None, ""
     if not any(f.title.startswith("RC glitches") for f in RCInputCheck().run(log)):
         return None, ""
-    return log.meta.duration_s, (
-        f"The recording stops in the air, {height[0]:.0f} m above the takeoff, and the RC channels had jumped to wrong values in "
+    return None, (
+        f"The recording stops at t={log.meta.duration_s:.0f}s in the air, {height[0]:.0f} m above the takeoff, and the RC channels had jumped to wrong values in "
         "this flight, so damaged frames did arrive."
     )
 
