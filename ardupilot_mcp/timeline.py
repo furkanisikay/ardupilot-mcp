@@ -1059,16 +1059,18 @@ def _climbed_away(log: FlightLog, hit: float) -> bool:
     end = next((b for a, b in log.armed_intervals() if a <= hit <= b), None)
     if end is None or end <= hit + 1.0:
         return False
-    rose = log.climb(hit, end) or 0.0
     # A jolt at 7 m, 5 m of climb and the fall eight seconds later (53229_0). A plane that hits a tree falls out of it.
-    if log.meta.vehicle_kind == "copter" and rose >= NO_LIFT_FLOWN_M:
+    if log.meta.vehicle_kind == "copter" and (log.climb(hit, end) or 0.0) >= NO_LIFT_FLOWN_M:
         if any(hit + 1.0 < fell <= end for fell in _falls_to_rest(log)):
             return True
     over = height_over_takeoff(log, np.arange(hit, end, 0.1))
     if over is None:
         return False
     # Not a failing barometer (143577_0): a craft that climbs away stays above the height of the hit.
-    if rose >= CUT_ALOFT_M and np.min(over[: np.argmax(over) + 1]) > over[0] - 1.0:
+    high = (
+        float(np.sort(over)[-10]) - over[0] >= CUT_ALOFT_M
+    )  # for a second, not one jump of a sensor (28155_0)
+    if high and np.min(over[: np.argmax(over) + 1]) > over[0] - 1.0:
         return True
     return bool(np.min(over) > over[0] - 1.0 and np.min(over[-5:]) >= max(over[0], 0.0) + NO_LIFT_FLOWN_M)
 

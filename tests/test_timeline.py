@@ -412,6 +412,7 @@ def test_a_hit_that_threw_the_copter_over_ended_the_flight(lean, ended):
     for alt, flew_on in (
         ([0.0] * 220 + [22.0] * 40, True),
         ([0.0] * 210 + [-30.0] * 10 + [22.0] * 40, False),
+        ([0.0] * 220 + [22.0] * 3 + [0.0] * 37, False),  # one jump of a sensor (28155_0)
     ):
         up = {m: build_series(0.0, 10.0, Alt=alt + [0.0] * 40) for m in ("BARO", "CTUN")}
         after = _ended_the_flight(make_flight_log(msgs | up, vehicle_kind="copter"), 20.0)
