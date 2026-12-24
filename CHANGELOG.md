@@ -992,6 +992,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- Telemetry logs without a firmware banner call a beta or a release candidate that, not a development build, so the known firmware bugs are looked up for them too.
 - `ekf`: two cores that lie apart by a constant height no longer look like a height that left the barometer and the GPS after a lane switch.
 - `ekf`: **a height that ran away on the ground** says what lifts it: every reset of the height adds the rangefinder offset once, and without a heading source
   (EK3_SRC1_YAW 0) the resets go on. It said that the EKF corrects the offset with every reading and never gets there (forum log 119838).

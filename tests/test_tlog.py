@@ -351,6 +351,9 @@ def test_the_version_message_names_the_firmware_without_a_banner(tmp_path):
 
     assert _beats(tmp_path, version(0x040505FF)).meta.firmware_version == "ArduCopter V4.5.5"
     assert _beats(tmp_path, version(0x04070000)).meta.firmware_version == "ArduCopter V4.7.0-dev"
+    # Copter's V4.7.4-beta1 sends 128 (ArduCopter/version.h); the number behind "beta" is only in the banner.
+    assert _beats(tmp_path, version(0x04070480)).meta.firmware_version == "ArduCopter V4.7.4-beta"
+    assert _beats(tmp_path, version(0x030600C0)).meta.firmware_version == "ArduCopter V3.6.0-rc"
     assert _beats(tmp_path, version(0)).meta.firmware_version is None  # 15598_0 sends no number
 
 
