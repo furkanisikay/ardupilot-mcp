@@ -672,7 +672,7 @@ def test_a_lift_motor_at_its_maximum_in_a_climb_brought_nothing_down():
         assert f.severity == Severity.CRITICAL and "lets it drop" in f.explanation
 
 
-def _lift_headroom(share, *, others=1580.0, climb=0.0, speed=1.0, mode=18, flying=1):
+def _lift_headroom(share, *, others=1580.0, climb=0.0, speed=1.0, mode=18, flying=1, **pwm):
     """A quad QuadPlane in a VTOL mode, motor 2 at its maximum ``share`` of every two seconds."""
     n = 400
     high = [1950.0 if i % 20 < share * 20 else 1800.0 for i in range(n)]
@@ -691,9 +691,17 @@ def _lift_headroom(share, *, others=1580.0, climb=0.0, speed=1.0, mode=18, flyin
         "Q_M_PWM_MAX": 2000.0,
         "Q_M_SPIN_MAX": 0.95,
     }
-    params |= {f"SERVO{4 + k}_FUNCTION": 32.0 + k for k in (1, 2, 3, 4)}
+    params |= {f"SERVO{4 + k}_FUNCTION": 32.0 + k for k in (1, 2, 3, 4)} | pwm
     log = make_flight_log(messages, params=params, vehicle_kind="plane")
     return [f for f in MotorsCheck().run(log) if "headroom in the hover" in f.title]
+
+
+def test_the_lift_motors_of_an_older_quadplane_have_their_own_range():
+    # Forum log 45313_0 (Plane 3.9): Q_M_PWM_MIN and _MAX at 0, RC3 from 1102 to 1926.
+    old = {"Q_M_PWM_MIN": 0.0, "Q_M_PWM_MAX": 0.0, "RC3_MIN": 1102.0, "RC3_MAX": 1926.0}
+    assert len(_lift_headroom(0.5, **old, Q_THR_MIN_PWM=1000.0, Q_THR_MAX_PWM=2000.0)) == 1
+    # On a range up to 2200 the same 1950 us is no maximum.
+    assert _lift_headroom(0.5, **old, Q_THR_MIN_PWM=1000.0, Q_THR_MAX_PWM=2200.0) == []
 
 
 def test_a_lift_motor_at_its_maximum_for_much_of_the_hover_has_no_headroom():

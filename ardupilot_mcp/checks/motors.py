@@ -1135,10 +1135,12 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
 
 def _lift_outputs(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, int]] | None:
     """(times, output share per lift motor, slow and level in a VTOL mode?, {channel: motor number}) of a QuadPlane."""
+    from .thrust_loss import on_motor_range, pwm_range
+
     params = log.params
-    low, high = params.get("Q_M_PWM_MIN", 0.0), params.get("Q_M_PWM_MAX", 0.0)
-    if not params.get("Q_ENABLE") or not high > low > 0:
+    if not params.get("Q_ENABLE"):
         return None
+    low, high = pwm_range(log)
     functions = (
         MOTOR_FUNCTIONS - {TRI_SERVO_FUNCTION}
         if params.get("Q_FRAME_CLASS") == FRAME_TRI
@@ -1163,7 +1165,8 @@ def _lift_outputs(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray, d
         vtol = vtol & (np.cos(roll) * np.cos(pitch) >= np.cos(np.radians(LIFT_LEAN_DEG)))
     # k_motor1 = 33, k_motor9 = 82
     numbers = {c: f - 32 if f < 82 else f - 73 for c, f in motors.items()}
-    return t, (np.array(pwm) - low) / (high - low), armed & vtol, numbers
+    level = np.array([on_motor_range(log, c, p) for c, p in zip(motors, pwm, strict=True)])
+    return t, (level - low) / (high - low), armed & vtol, numbers
 
 
 def _lift_headroom_finding(log: FlightLog) -> Finding | None:

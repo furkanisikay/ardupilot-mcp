@@ -877,6 +877,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- QuadPlanes up to Plane 4.1 drive their lift motors between Q_THR_MIN_PWM and Q_THR_MAX_PWM. The checks on a lift motor at its maximum skipped
+  them, and the others read RC3_MIN and RC3_MAX, on which a motor at 86% could pass for one at its maximum (forum logs 20763, 45313).
 - `events`: a disarm counts as a drop from the air only when the GPS, where it has a fix, shows that height too; a failing barometer alone no longer makes
   a landed copter fall.
 - `attitude`: **a slow yaw oscillation (0.5 to 1.4 Hz) is found**: the angle loop turns such a swing into a rate target of its own, which counted as
