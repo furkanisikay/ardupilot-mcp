@@ -915,6 +915,26 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `query_timeseries`: **a long window keeps its peaks.** It used to show every n-th record and lost the moment that mattered: 58812_0 rolled to -121 deg
+  and read as -32, 142574_0 sagged to 11.8 V and read as 22.5 V, and 69 of 366 logs lost over a quarter of their VibeZ range. It now shows the
+  records that hold each field's lowest and highest value in every stretch, and says that they are not to be averaged.
+- `list_events`: a change of the primary EKF core is named as one, not as "EKF_PRIMARY error" or "cleared", and an unknown name in ``kinds`` is
+  refused instead of answered with an empty list.
+- `vehicle_profile`, `forum_report`: a rover or boat is no longer called a quad with four motors (forum log 144108_0), a helicopter has no "X"
+  layout, and a submarine no hover throttle and thrust-to-weight. MOT_THST_HOVER 0.35 and BATT_CAPACITY 3300 are the firmware's defaults: the first
+  is not taken for a measured hover, the second is named as one.
+- `recommend_tuning`: the throttle notch takes INS_HNTCH_REF from the throttle that was flown, not from MOT_THST_HOVER (142783_0 hovered at
+  0.13 and got 0.35); a QuadPlane's notch is measured only while its lift motors hold it over one spot, not in the cruise on the forward motor; no notch values for
+  firmware that has no harmonic notch (23293_0, Plane 3.8.3) or for motors slower than INS_GYRO_FILTER, where the notch would never reach them
+  (138917_1: 116 Hz for motors at 19 Hz); a peak from one or two batches is of medium confidence.
+- `log_summary`, `forum_report`, `compare_logs`: the highest altitude is that of the armed time; on the ground the EKF's height drifts (83360_0:
+  30 m for a flight of 15 m).
+- `compare_logs`: vibration is compared in the air only, the hover throttle is the one that was flown, stream rates (SRn_*, MAVn_*) are listed as set by the
+  ground station and not as the user's changes, and a log without a firmware version is no firmware change.
+- Telemetry logs (.tlog): **a plane's throttle is in percent like its onboard log's** (it read 0.51 for 51 %); the log lasts as long as its heartbeats
+  (46729_3 ended at 26 s of 1270 s); a record with a corrupt clock is left out; without a firmware banner the version comes from AUTOPILOT_VERSION.
+- `forum_report`: a record that repeats is named once with its count (37984_0 listed 240 radio failsafes, 16 KB in one line).
+- `get_params`: a name that matches nothing says how to search. `load_param_file`: a line whose name is no parameter name is skipped.
 - QuadPlanes up to Plane 4.1 drive their lift motors between Q_THR_MIN_PWM and Q_THR_MAX_PWM. The checks on a lift motor at its maximum skipped
   them, and the others read RC3_MIN and RC3_MAX, on which a motor at 86% could pass for one at its maximum (forum logs 20763, 45313).
 - `events`: a disarm counts as a drop from the air only when the GPS, where it has a fix, shows that height too; a failing barometer alone no longer makes

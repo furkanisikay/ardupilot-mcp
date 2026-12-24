@@ -144,6 +144,30 @@ def test_the_profile_prefers_the_hover_it_can_measure():
     assert any("Underpowered" in a and "measured from the motor outputs" in a for a in p.assessment)
 
 
+def test_a_rover_and_a_helicopter_have_no_copter_frame():
+    def airframe(kind, **params):
+        return build_profile(make_flight_log(params={"FRAME_TYPE": 0, **params}, vehicle_kind=kind))
+
+    rover = airframe("rover", FRAME_CLASS=2, SERVO1_FUNCTION=26)
+    assert (rover.frame_class_name, rover.frame_type_name, rover.motor_count) == ("Boat", None, None)
+    assert rover.assessment == ["Airframe: Boat."] and rover.outputs == {"ground_steering": "RCOU.C1"}
+    heli = airframe("heli", FRAME_CLASS=6)
+    assert (heli.frame_class_name, heli.frame_type_name) == ("Heli", None)
+
+
+def test_a_submarine_has_no_hover_throttle():
+    p = build_profile(make_flight_log(params={"MOT_THST_HOVER": 0.5}, vehicle_kind="sub"))
+    assert p.hover_throttle is None and p.power_margin_pct is None
+
+
+def test_firmware_defaults_are_not_told_as_the_craft():
+    bat = build_series(0.0, 10.0, Volt=[25.0] * 50, Curr=[1.0] * 50)
+    params = {"FRAME_CLASS": 1, "MOT_THST_HOVER": 0.3499999940395355, "BATT_CAPACITY": 3300}
+    p = build_profile(make_flight_log({"BAT": bat}, params=params, vehicle_kind="copter"))
+    assert p.hover_throttle is None and p.thrust_to_weight_estimate is None
+    assert any("may never have been entered" in a for a in p.assessment)
+
+
 def test_plane_cruise_throttle_is_not_a_hover_throttle():
     from ardupilot_mcp.profile import _hover_throttle
 

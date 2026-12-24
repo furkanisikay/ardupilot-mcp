@@ -41,6 +41,7 @@ def parse_param_file(path: str) -> dict[str, float]:
                 v = float(value)
             except ValueError:
                 continue
-            if math.isfinite(v):
+            # A spreadsheet's "NAME;0,15" would otherwise read as a parameter "NAME;0" of 15.
+            if math.isfinite(v) and re.fullmatch(r"\w+", name):
                 out[name.upper()] = v
     return out

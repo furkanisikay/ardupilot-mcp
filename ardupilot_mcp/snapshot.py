@@ -24,6 +24,7 @@ OUTPUTS: dict[int, str] = {
     21: "rudder",
     24: "flaperon_left",
     25: "flaperon_right",
+    26: "ground_steering",
     31: "rotor_speed",
     **{32 + n: f"motor{n}" for n in range(1, 9)},
     41: "motor_tilt",

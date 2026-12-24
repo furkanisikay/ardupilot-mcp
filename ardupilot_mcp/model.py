@@ -138,7 +138,7 @@ class LogSummary(BaseModel):
     message_counts: dict[str, int] = Field(default_factory=dict)
     flight_modes: list[str] = Field(default_factory=list)
     max_altitude_m: float | None = Field(
-        default=None, description="Highest altitude above home/take-off (m) — not AMSL."
+        default=None, description="Highest altitude above home/take-off while armed (m) — not AMSL."
     )
     integrity: LogIntegrity = LogIntegrity.OK
     integrity_detail: str | None = None
@@ -407,11 +407,16 @@ class LogComparison(BaseModel):
     )
     learned_changed: list[ParamChange] = Field(
         default_factory=list,
-        description="Values the autopilot learns or counts itself (STAT_*, MOT_THST_HOVER, gyro offsets...).",
+        description="Values the autopilot learns or counts itself, or the ground station sets (STAT_*, MOT_THST_HOVER, gyro "
+        "offsets, SRn_* stream rates...).",
     )
     added: list[str] = Field(default_factory=list, description="Parameters only in log B.")
     removed: list[str] = Field(default_factory=list, description="Parameters only in log A.")
-    metrics: dict[str, MetricPair] = Field(default_factory=dict, description="Flight metrics side by side.")
+    metrics: dict[str, MetricPair] = Field(
+        default_factory=dict,
+        description="Flight metrics side by side. max_Vibe* are of the time in the air, a crash included; hover_throttle is "
+        "measured in level hover, else learned (MOT_THST_HOVER).",
+    )
     notes: list[str] = Field(default_factory=list)
 
 

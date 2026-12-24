@@ -332,3 +332,34 @@ def test_a_tumble_while_the_demand_is_missing_is_measured_against_the_demand_aro
     msgs = [att(0.5, 2.0), nav(0.6), nav(1.0), att(1.4, 40.0), att(2.0, rolled), att(3.0, 40.0), nav(3.6)]
     demand = [r.get("DesRoll") for r in _beats(tmp_path, *msgs).get("ATT")]
     assert demand == ([None, *[pytest.approx(2.0)] * 3] if known else [None] * 4)
+
+
+def test_a_plane_has_its_throttle_in_percent_as_onboard(tmp_path):
+    # 10124: median 0.51 in the tlog, 49 in the .bin of the same flight.
+    hud = [(1.0 + i, mav.MAVLink_vfr_hud_message(15, 15, 90, 51, 5.0, 0)) for i in range(5)]
+    plane = _beats(tmp_path, *hud, kind=mav.MAV_TYPE_FIXED_WING)
+    assert plane.get("CTUN")[0]["ThO"] == 51.0
+    assert _beats(tmp_path, *hud).get("CTUN")[0]["ThO"] == 0.51
+
+
+def test_the_version_message_names_the_firmware_without_a_banner(tmp_path):
+    def version(number: int):
+        return (
+            0.5,
+            mav.MAVLink_autopilot_version_message(0, number, 0, 0, 0, [0] * 8, [0] * 8, [0] * 8, 0, 0, 0),
+        )
+
+    assert _beats(tmp_path, version(0x040505FF)).meta.firmware_version == "ArduCopter V4.5.5"
+    assert _beats(tmp_path, version(0x04070000)).meta.firmware_version == "ArduCopter V4.7.0-dev"
+    assert _beats(tmp_path, version(0)).meta.firmware_version is None  # 15598_0 sends no number
+
+
+def test_the_log_lasts_as_long_as_its_heartbeats(tmp_path):
+    # 46729_3: attitude for the first 26 s, heartbeats for 1270 s; 12242_1 has one record 12 000 years ahead.
+    msgs = [(i * 0.1, mav.MAVLink_attitude_message(i * 100, 0, 0, 0, 0, 0, 0)) for i in range(20)]
+    msgs += [(float(i), heartbeat(0, i > 5)) for i in range(60)]
+    log = parse_tlog(build_tlog(str(tmp_path / "f.tlog"), msgs))
+    assert log.meta.duration_s == 59.0
+    assert log.armed_intervals() == [(6.0, 59.0)]
+    log = parse_tlog(build_tlog(str(tmp_path / "g.tlog"), [*msgs, (3.8e9, heartbeat(0, True))]))
+    assert log.meta.duration_s == 59.0

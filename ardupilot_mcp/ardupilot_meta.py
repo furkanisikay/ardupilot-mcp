@@ -727,6 +727,10 @@ FRAME_TYPES: dict[int, str] = {
 }
 
 
+#: Rover's FRAME_CLASS (Rover/Parameters.cpp): the kind of vehicle.
+ROVER_FRAME_CLASSES = {1: "Rover", 2: "Boat", 3: "BalanceBot"}
+
+
 def frame_class_name(frame_class: float | int | None) -> str | None:
     if frame_class is None:
         return None

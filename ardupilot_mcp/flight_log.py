@@ -460,7 +460,8 @@ class FlightLog:
         finite = [f for f in finite if f.size]
         if not finite:
             return
-        ref = self._reference_span()
+        # Every tlog record carries the ground station's clock: its whole span counts, also when only heartbeats still arrive.
+        ref = self._reference_span() if self.meta.source != "tlog" else None
         if ref is not None:
             lo, hi = ref  # robust FC-stream span (origin + duration)
             # Event records share the flight controller's clock and can come before the

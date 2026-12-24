@@ -6,6 +6,7 @@ import math
 
 import numpy as np
 
+from ardupilot_mcp.flight_log import FlightLog
 from ardupilot_mcp.model import TuningArea
 from ardupilot_mcp.notch import NOTCH_MIN_HZ, analyze_notch
 from ardupilot_mcp.parser import parse_bin
@@ -231,9 +232,7 @@ def _esc(rpm_mid: float) -> list[dict]:
 
 def test_esc_rpm_selects_the_esc_notch_from_the_low_motor_speed():
     # 80 Hz gyro line; motors at 4800 rpm = 80 Hz median, 5th percentile ~73 Hz.
-    rec = analyze_notch(
-        make_flight_log({"IMU": _imu(80.0), "ESC": _esc(4800.0)}, params={"INS_GYRO_FILTER": 20})
-    )
+    rec = analyze_notch(make_flight_log({"IMU": _imu(80.0), "ESC": _esc(4800.0)}, params=_has_notch(20)))
     assert rec is not None
     p = rec.suggested_params
     assert p["INS_HNTCH_MODE"] == 3.0 and p["INS_HNTCH_REF"] == 1.0
@@ -243,11 +242,29 @@ def test_esc_rpm_selects_the_esc_notch_from_the_low_motor_speed():
     assert "ESC" in rec.evidence.message_types
 
 
+def _has_notch(gyro_filter: float) -> dict[str, float]:
+    return {"INS_GYRO_FILTER": gyro_filter, "INS_HNTCH_ENABLE": 0}
+
+
 def test_esc_freq_stays_above_the_gyro_filter():
-    rec = analyze_notch(make_flight_log({"ESC": _esc(1500.0)}, params={"INS_GYRO_FILTER": 40}))
+    rec = analyze_notch(make_flight_log({"ESC": _esc(2520.0)}, params=_has_notch(40)))
     assert rec is not None  # ESC telemetry alone is enough for the ESC notch
-    assert rec.suggested_params["INS_HNTCH_FREQ"] == 41.0
+    assert rec.suggested_params["INS_HNTCH_FREQ"] == 41.0  # the slowest motors turn at 38 Hz
     assert rec.confidence == "medium"
+
+
+def test_a_gyro_filter_above_the_motors_leaves_no_esc_notch_to_suggest():
+    # 138917_1: motors at 19 Hz, INS_GYRO_FILTER 115; a notch from 116 Hz never reaches them.
+    rec = analyze_notch(make_flight_log({"ESC": _esc(1500.0)}, params=_has_notch(115)))
+    assert rec is not None and rec.suggested_params == {}
+    assert "lower INS_GYRO_FILTER" in rec.explanation
+
+
+def test_firmware_without_a_harmonic_notch_gets_no_notch_parameters():
+    # 23293_0, Plane 3.8.3: INS_GYRO_FILTER is in its list, INS_HNTCH_ENABLE is not.
+    rec = analyze_notch(make_flight_log({"IMU": _imu(80.0)}, params={"INS_GYRO_FILTER": 20}))
+    assert rec is not None and rec.suggested_params == {}
+    assert "needs newer firmware" in rec.explanation
 
 
 def test_a_motor_harmonic_outside_hmncs_is_added():
@@ -284,17 +301,30 @@ def test_helicopter_gets_a_static_notch():
     assert rec.suggested_params["INS_HNTCH_REF"] == 0.0
 
 
-def test_quadplane_uses_the_vtol_hover_throttle():
-    log = make_flight_log(
-        {"IMU": _imu(80.0)},
-        params={"Q_ENABLE": 1, "Q_M_THST_HOVER": 0.41},
+def _quadplane(hover: float) -> FlightLog:
+    # One second on the lift motors (80 Hz), then one on the wing with the forward motor (25 Hz, louder).
+    lift, cruise = _imu(80.0)[:1024], _imu(25.0)[1024:]
+    return make_flight_log(
+        {"IMU": lift + cruise, "QTUN": build_series(0.0, 100.0, ThO=[hover] * 102 + [0.0] * 103)},
+        params={"Q_ENABLE": 1, "Q_M_THST_HOVER": 0.35},
         vehicle_type="ArduPlane",
         vehicle_kind="plane",
     )
-    rec = analyze_notch(log)
+
+
+def test_quadplane_notch_is_that_of_its_lift_motors_in_the_hover():
+    rec = analyze_notch(_quadplane(0.41))
     assert rec is not None
     assert rec.suggested_params["INS_HNTCH_MODE"] == 1.0
-    assert rec.suggested_params["INS_HNTCH_REF"] == 0.41
+    assert abs(rec.suggested_params["INS_HNTCH_FREQ"] - 80.0) <= 4.0
+    assert rec.suggested_params["INS_HNTCH_REF"] == 0.41  # flown, not Q_M_THST_HOVER's default
+    assert analyze_notch(_quadplane(0.0)) is None  # never on its lift motors
+
+
+def test_ref_is_the_throttle_flown_not_the_default():
+    # 142783_0 hovered at 0.13 with MOT_THST_HOVER still at its default of 0.35.
+    rec = analyze_notch(make_flight_log({"IMU": _imu(80.0)}, params={"MOT_THST_HOVER": 0.35}))
+    assert rec is not None and "INS_HNTCH_REF" not in rec.suggested_params
 
 
 def test_rover_gets_a_throttle_notch_without_a_guessed_ref():
