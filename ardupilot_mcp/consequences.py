@@ -79,7 +79,14 @@ from .checks.param_audit import (
     WEAK_PITCH_TITLE,
     WEAK_ROLL_TITLE,
 )
-from .checks.power import CELL_EMPTY_V, DROP_TILT_DEG, FEED_CUT_TITLE, LEVEL_NEVER_READ_TITLE, PER_CELL_CRIT_V
+from .checks.power import (
+    CELL_EMPTY_V,
+    DROP_TILT_DEG,
+    FEED_CUT_TITLE,
+    LEVEL_NEVER_READ_TITLE,
+    LOW_VOLTAGE_TITLE,
+    PER_CELL_CRIT_V,
+)
 from .checks.rcin import (
     DROP_TITLE,
     FLEW_ON_S,
@@ -159,6 +166,9 @@ RC_LOSS_TITLES = {
     RADIO_MODE_TITLE,
 }
 # The findings that report satellites or a fix lost in flight, of one receiver or several.
+# Design choice: the antenna no longer faces the sky at a lean of SKY_LEAN_DEG or more in the SKY_LEAN_S before the loss. On the
+# benchmark logs it was 76 to 157 deg in a fall and 13 deg or less where the label names the GPS.
+SKY_LEAN_DEG, SKY_LEAN_S = 60.0, 3.0
 GPS_LOSS_TITLE = re.compile(r"GPS\d* lost 3D fix during the flight|Low GPS\d* satellite count, min \d+")
 # CRITICAL findings that take the attitude control with them while they run (and SLACK_S after):
 # (check, title part, what the attitude finding says about it).
@@ -510,10 +520,8 @@ def downgrade_rc_loss_after_loss_of_control(
     return findings
 
 
-def downgrade_gps_loss_after_loss_of_control(
-    findings: list[Finding], log: FlightLog | None = None
-) -> list[Finding]:
-    """A GPS fix or satellite count first lost during a loss of control did not start it: a WARN."""
+def downgrade_gps_loss_after_loss_of_control(findings: list[Finding], log: FlightLog) -> list[Finding]:
+    """A GPS fix or satellite count first lost during a loss of control, by a craft on its side, did not start it: a WARN."""
     windows = [
         (a, b, what) for a, b, what, f in _loss_of_control(findings, log) if f.severity == Severity.CRITICAL
     ]
@@ -526,12 +534,15 @@ def downgrade_gps_loss_after_loss_of_control(
         if any(f.title in other.explained_by for other in findings):
             continue
         hit = [(a, what) for a, b, what in windows if a < t <= b + SLACK_S]
-        if hit:
+        ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+        tilt = np.degrees(np.arccos(np.cos(np.radians(roll)) * np.cos(np.radians(pitch))))
+        lean = float(tilt[(ta >= t - SKY_LEAN_S) & (ta <= t)].max(initial=0.0))
+        if hit and lean >= SKY_LEAN_DEG:
             onset, what = min(hit)
             f.severity = Severity.WARN
             f.explanation += (
-                f" It came {t - onset:.1f} s after {what} began at t={onset:.1f}s, so it did not start it: the antenna of a "
-                "tumbling or crashed vehicle no longer faces the sky."
+                f" It came {t - onset:.1f} s after {what} began at t={onset:.1f}s, so it did not start it: the vehicle had "
+                f"leaned {lean:.0f} deg by then, and its antenna no longer faced the sky."
             )
             f.evidence.samples["after_loss_of_control_s"] = round(t - onset, 1)
     return findings
@@ -1386,11 +1397,12 @@ THROTTLE_CUT_LEAN_DEG = (
 
 
 def _battery_held(f: Finding, by_cells: bool = False) -> bool:
-    """Whether a "critical voltage" finding's pack stayed near its critical level: too much voltage left to stop a motor.
+    """Whether a pack stayed near its critical level (or the low one it is judged by): too much voltage left to stop a motor.
 
     ``by_cells``: a level set higher than PER_CELL_CRIT_V per cell says nothing about the pack, so that is the level then.
     """
-    low, crit = f.evidence.samples.get("min_volt"), f.evidence.samples.get("crit_volt")
+    low = f.evidence.samples.get("min_volt")
+    crit = f.evidence.samples.get("crit_volt", f.evidence.samples.get("low_volt"))
     cell = f.evidence.samples.get("min_cell_volt")
     if cell is not None and cell <= CELL_EMPTY_V:
         return False  # whatever the level is set to
@@ -1640,7 +1652,10 @@ DROP_AFTER_FAILURE_S = 10.0
 
 
 def downgrade_manual_throttle_drop_after_failure(findings: list[Finding]) -> list[Finding]:
-    """A copter switched to Stabilize with the stick down while it was already failing did not fall through the switch."""
+    """A copter switched to Stabilize with the stick down while it was already failing did not fall through the switch.
+
+    One whose height estimate vibration had upset did fall through it, but names what made the pilot take over.
+    """
     for f in findings:
         t = f.evidence.time_start_s
         if f.title != DROP_TITLE or t is None:
@@ -1662,6 +1677,22 @@ def downgrade_manual_throttle_drop_after_failure(findings: list[Finding]) -> lis
             f.explanation += (
                 f" The copter was in trouble {t - t0:.1f} s before the switch (see '{title}'), so the switch did not start "
                 "the fall."
+            )
+            continue
+        upset = [
+            (m.evidence.time_start_s, m.title)
+            for m in findings
+            if (m.check_id == "vibration" or (m.check_id == "ekf" and "height variance" in m.title))
+            and m.severity == Severity.CRITICAL
+            and m.evidence.time_start_s is not None
+            and m.evidence.time_start_s < t <= (m.evidence.time_end_s or m.evidence.time_start_s) + SLACK_S
+        ]
+        if upset:
+            title = min(upset)[1]
+            f.explained_by.append(title)
+            f.explanation += (
+                f" The height estimate the mode before it flew on was already upset (see '{title}'): fix that first, it is "
+                "what a pilot takes over for."
             )
     return findings
 
@@ -2193,7 +2224,7 @@ def downgrade_critical_battery_flown_out(
     log: FlightLog | None = None,
     hits: Sequence[float] = (),
 ) -> list[Finding]:
-    """A pack that only just reached its critical level, in a flight that lost no thrust, control or supply, is a WARN.
+    """A pack that only just reached its critical level, or the low one that set off the failsafe, in a flight that lost no thrust, control or supply, is a WARN.
 
     The level asks for a landing at once; the pack still held the vehicle up until it was down.
     """
@@ -2219,7 +2250,11 @@ def downgrade_critical_battery_flown_out(
         for g in findings
         if g.check_id == "integrity" and g.severity == Severity.WARN and g.evidence.time_start_s is not None
     ]
-    packs = [f for f in findings if f.check_id == "power" and "critical voltage" in f.title]
+    packs = [
+        f
+        for f in findings
+        if f.check_id == "power" and ("critical voltage" in f.title or f.title == LOW_VOLTAGE_TITLE)
+    ]
     for f in findings:
         t, end = f.evidence.time_start_s, f.evidence.time_end_s
         failsafe = f.check_id == "firmware" and f.title == BATTERY_FAILSAFE_TITLE
@@ -2241,7 +2276,7 @@ def downgrade_critical_battery_flown_out(
                 f"{PER_CELL_CRIT_V:.1f} V per cell for this pack, so check the level and the cell count it was set for."
             )
         else:
-            f.explanation += " with no margin left."
+            f.explanation += "." if f.title == LOW_VOLTAGE_TITLE else " with no margin left."
     return findings
 
 

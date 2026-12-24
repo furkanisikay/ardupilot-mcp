@@ -41,6 +41,7 @@ CELL_EMPTY_V = 2.8
 # The usual cut-off of a LiPo cell; discharging it further damages it (docs/SOURCES.md).
 CELL_CUTOFF_V = 3.0
 CELL_FULL_V = 4.2  # LiPo; docs/SOURCES.md, CELL_CUTOFF_V
+LOW_VOLTAGE_TITLE = "Battery reached low-voltage threshold"
 LEVEL_NEVER_READ_TITLE = "Battery failsafe voltage is above anything the pack ever read"
 LEVEL_TOO_LOW_TITLE = "Battery failsafe voltage is too low for this pack"
 
@@ -833,7 +834,7 @@ class PowerCheck(Check):
                 make_finding(
                     self.id,
                     Severity.INFO if recovered and guessed else Severity.WARN,
-                    "Battery reached low-voltage threshold",
+                    LOW_VOLTAGE_TITLE,
                     f"{what} fell to {vmin:.2f} V, at or below the low-voltage level "
                     f"({low:.2f} V, {source}). "
                     + (
