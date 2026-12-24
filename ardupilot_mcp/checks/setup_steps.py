@@ -143,7 +143,7 @@ def _internal_compass_first(log: FlightLog) -> Finding | None:
         "param_audit",
         Severity.INFO,
         f"Internal compass used before the external one (compass {first[0]} before compass {external[0]})",
-        f"Compass {first[0]} sits inside the autopilot and is the first in use, so every EKF lane takes its heading from it; compass "
+        f"Compass {first[0]} sits inside the autopilot and is the first in use, so the EKF takes its heading from it; compass "
         f"{external[0]} is external and {'only the reserve' if external[2] else 'switched off'}. Inside, next to the wiring and the "
         "power, a compass reads the motor current along with the earth's field.",
         recommendation=f"Put the external compass first ({'COMPASS_PRIO1_ID' if 'COMPASS_PRIO1_ID' in log.params else 'COMPASS_PRIMARY'}), "
