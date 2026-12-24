@@ -73,7 +73,9 @@ def test_the_time_a_craft_lies_after_its_crash_is_not_flight():
     (span,) = lying_after_hits(log)
     assert abs(span[0] - HIT_S) < 0.2 and span[1] == 39.0
     assert airborne_mask(log, np.array([20.0, 35.0])).tolist() == [True, False]
-    assert airborne_mask(_log(throttle=0.3), np.array([20.0, 35.0])).tolist() == [True, True]
+    assert airborne_mask(
+        _log(throttle=0.3, height=np.where(T < 2.0, 0.0, 10.0)), np.array([20.0, 35.0])
+    ).tolist() == [True, True]
 
 
 def test_a_disarm_after_the_impact_is_not_in_flight():
@@ -93,7 +95,8 @@ def test_motor_averages_count_the_flight_and_not_the_wreck():
 
     pinned = np.where(T < HIT_S, 1500.0, 1950.0)
     outputs = [pinned, 1500.0, 1500.0, 1500.0]
-    assert told(_log(throttle=0.3, outputs=[np.where(T < 25.0, 1500.0, 1950.0), *outputs[1:]])) == {
+    up = np.where(T < 2.0, 0.0, 10.0)
+    assert told(_log(throttle=0.3, height=up, outputs=[np.where(T < 25.0, 1500.0, 1950.0), *outputs[1:]])) == {
         "Motor saturation (C1)", "Motor output imbalance"
     }  # fmt: skip
     assert told(_crashed(outputs=outputs)) == set()

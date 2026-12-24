@@ -38,7 +38,7 @@ import re
 import numpy as np
 
 from ..ardupilot_meta import AUX_SWITCH_PWM_HIGH, AUX_SWITCH_PWM_LOW, mode_name
-from ..flight_log import FlightLog
+from ..flight_log import FIX_3D, FLEW_M, NEVER_FLEW_MS, FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .util import Interval, intervals_above, make_finding, safe_max, wrap_180
@@ -242,6 +242,8 @@ RESTING_ACCEL_MSS, RESTING_LEAN_DEG = 1.0, 15.0
 # Design choice: under half the least hover throttle the firmware uses (AP_MOTORS_THST_HOVER_MIN 0.125, AP_MotorsMulticopter.h) the
 # propellers carry no craft, so one that does not fall stands on something.
 RESTING_THROTTLE = 0.0625
+# Design choice: averaged over this long, a craft that stands reads its weight whatever its motors shake; one that hops does not.
+LOST_WEIGHT_S = 0.3
 # Design choice: a craft that tips over with more than this has had its throttle raised, which is a takeoff that went wrong.
 NO_THROTTLE = 0.01
 # A copter that stays on the ground at full throttle: CTUN.ThO at FULL_THROTTLE or more for NO_LIFT_S, roll and pitch within
@@ -3405,6 +3407,53 @@ def no_lift_spans(log: FlightLog) -> list[Interval]:
         ):
             spans.append(iv)
     return spans
+
+
+def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
+    """The armed stretches of an aircraft that never left the ground: no height, no speed, and either no flight in the vehicle's own
+    records or neither its lean nor the load on its accelerometer moved while they had it flying."""
+    if log.meta.vehicle_kind not in ("copter", "heli", "plane"):
+        return []
+    stood = no_lift_spans(log)  # the propellers' wash alone moves the barometer by metres
+    ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    ti, axes = log.series_many("IMU", ["AccX", "AccY", "AccZ"], next(iter(log.instances("IMU")), None))
+    felt = np.sqrt(sum(a**2 for a in axes)) if ti.size else ti
+    tg, (speed, fix) = log.series_many("GPS", ["Spd", "Status"], next(iter(log.instances("GPS")), None))
+    out = []
+    for start, end in log.armed_intervals():
+        if any(start <= iv.start_s <= end for iv in stood):
+            out.append((start, end))
+            continue
+        top = log.climb(start, end)
+        fast = speed[(tg >= start) & (tg <= end) & (fix >= FIX_3D)].max(initial=0.0) >= NEVER_FLEW_MS
+        if fast or (top or 0.0) >= FLEW_M:
+            continue
+        seconds = np.arange(start, end, 0.2)
+        recorded = log.recorded_flight(seconds)
+        if log.flight_state_logged and (recorded is None or not recorded.any()):
+            out.append((start, end))
+            continue
+        during = log.recorded_flight(ta)
+        if during is None or top is None:
+            continue
+        during &= (ta >= start) & (ta <= end)
+        if during.sum() < 5:
+            continue
+        lean = np.hypot(*(a[during] - np.median(a[during]) for a in (roll, pitch)))
+        near = (ti >= start) & (ti <= end)
+        if float(np.percentile(lean, 98)) <= STANDING_MAX_DEG and not _lost_weight(ti[near], felt[near]):
+            out.append((start, end))
+    return out
+
+
+def _lost_weight(t: np.ndarray, felt: np.ndarray) -> bool:
+    """Whether the accelerometer read RESTING_ACCEL_MSS less than usual for LOST_WEIGHT_S: something let go of the craft."""
+    if t.size < 20:
+        return False
+    n = max(1, round(LOST_WEIGHT_S / max(float(np.median(np.diff(t))), 1e-3)))
+    if n >= t.size:
+        return False
+    return bool(np.median(felt) - np.convolve(felt, np.ones(n) / n, "valid").min() >= RESTING_ACCEL_MSS)
 
 
 def standing_mask(log: FlightLog, times: np.ndarray) -> np.ndarray:

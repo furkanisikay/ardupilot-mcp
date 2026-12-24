@@ -138,7 +138,8 @@ class LogSummary(BaseModel):
     message_counts: dict[str, int] = Field(default_factory=dict)
     flight_modes: list[str] = Field(default_factory=list)
     max_altitude_m: float | None = Field(
-        default=None, description="Highest altitude above home/take-off while armed (m) — not AMSL."
+        default=None,
+        description="Highest it rose above where it armed (m), the largest `max_height_m` of `flights` - not AMSL.",
     )
     integrity: LogIntegrity = LogIntegrity.OK
     integrity_detail: str | None = None
@@ -180,7 +181,10 @@ class IncidentTimeline(BaseModel):
         default=None, description="Time of the crash/impact, when the log shows one."
     )
     impact_basis: str | None = None
-    log_ended_armed: bool = False
+    log_ended_armed: bool = Field(
+        default=False,
+        description="The recording stops with no disarm on record; when it records no arming at all, only if it stops 10 m or more up.",
+    )
     first_anomaly_check_id: str | None = Field(
         default=None, description="Check (or 'firmware'/'err'/'mode') of the onset event."
     )
@@ -219,8 +223,13 @@ class Flight(BaseModel):
 
     armed_s: float
     disarmed_s: float = Field(description="The end of the log when it stops armed.")
-    in_the_air_s: float
-    max_height_m: float | None = Field(default=None, description="Above where it armed (barometer).")
+    in_the_air_s: float = Field(
+        description="Off the ground by the vehicle's own records (STAT, land detector); without them all of the armed time."
+    )
+    max_height_m: float | None = Field(
+        default=None,
+        description="Above where it armed: the middle one of the autopilot's estimate, the barometer and the GPS. None when they do not tell.",
+    )
     ended: str = Field(description="How it ended, as far as the log shows.")
     ended_badly: bool = Field(description="It hit the ground, or was disarmed or cut off in the air.")
 

@@ -64,9 +64,10 @@ def _hover_throttle(log: FlightLog) -> tuple[float | None, bool]:
         return float(h), False
     # Fallback: median throttle-out while clearly flying (rough).
     if log.has("CTUN"):
-        _, tho = log.series("CTUN", "ThO")
+        t, tho = log.series("CTUN", "ThO")
         if tho.size:
-            flying = tho[(tho > 0.1) & (tho < 0.95)]
+            aloft = log.flying_mask(t)
+            flying = tho[(tho > 0.1) & (tho < 0.95) & (aloft if aloft is not None else True)]
             if flying.size > 20:
                 return float(np.median(flying)), True
     return None, False
@@ -82,11 +83,16 @@ def build_profile(log: FlightLog) -> VehicleProfile:
     max_v = _max_voltage(log)
     cells = meta.estimate_cells(max_v, params)
     capacity = params.get("BATT_CAPACITY")
+    from .checks.attitude import no_lift_spans
     from .checks.motors import hover_thrust, measured_hover
 
     outputs = hover_thrust(log)
     measured = outputs or measured_hover(log)
     hover, hover_estimated = (measured[0], True) if measured else _hover_throttle(log)
+    # It did not even lift off at full throttle, so a hover throttle learned or typed in before says nothing about it now.
+    stuck = measured is None and bool(no_lift_spans(log))
+    if stuck:
+        hover = None
     power_margin = (1.0 - hover) * 100.0 if hover is not None else None
     t2w = (1.0 / hover) if (hover and hover > 0) else None
     if (
@@ -145,7 +151,9 @@ def build_profile(log: FlightLog) -> VehicleProfile:
             )
     elif hover is None and kind == "copter":
         notes.append(
-            "Hover throttle unknown (MOT_THST_HOVER missing or still the firmware's default, and no usable CTUN.ThO)."
+            "No power margin: the copter did not lift off at full throttle in this log."
+            if stuck
+            else "Hover throttle unknown (MOT_THST_HOVER missing or still the firmware's default, and no usable CTUN.ThO)."
         )
 
     if max_v is None and _battery_source(log) is None:

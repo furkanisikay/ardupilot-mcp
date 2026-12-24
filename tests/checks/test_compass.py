@@ -339,7 +339,7 @@ def _leaning_flight(error_deg=0.0, wind=0.0, seconds=60, kind="copter", turn=0.0
             GCrs=list(np.degrees(np.angle(late)) % 360),
         ),
         "MAG": build_series(0.0, 10.0, MagX=[200.0] * 50, MagY=[0.0] * 50, MagZ=[400.0] * 50),
-        "BARO": build_series(0.0, 10.0, Alt=[0.0] + [20.0] * (seconds * 10 - 1)),
+        "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [20.0] * (seconds * 10 - 10)),
         "EV": [{"TimeUS": 0, "Id": 10}],
     }
     log = make_flight_log(msgs, vehicle_kind=kind)

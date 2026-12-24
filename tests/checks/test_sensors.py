@@ -310,7 +310,7 @@ def test_an_accelerometer_that_does_not_average_one_g_in_flight():
         log = make_flight_log(
             {
                 "IMU": imus,
-                "ATT": build_series(0.0, 10.0, Roll=[roll] * n, Pitch=[0.0] * n),
+                "ATT": build_series(0.0, 10.0, Roll=[roll] * n, Pitch=[0.0, 8.0] * (n // 2)),
                 "BARO": build_series(0.0, 10.0, Alt=[0.0] * 110 + [height] * (n - 110)),
                 "EV": [{"TimeUS": 10_000_000, "Id": 10}],
             },

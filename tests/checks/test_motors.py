@@ -733,7 +733,7 @@ def _little_lift(hover=1780.0, peaks=2, alt=5.0, **changed):
         "EV": [{"TimeUS": 0, "Id": 10}],
         "RCOU": build_series(0.0, 10.0, C6=[1950.0 if i % 20 < peaks else hover for i in range(n)], **out),
         "QTUN": build_series(0.0, 10.0, ThO=[0.5] * n, CRt=[0.0] * n),
-        "BARO": build_series(0.0, 10.0, Alt=[alt] * n),
+        "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [alt] * (n - 10)),
         "ATT": build_series(0.0, 10.0, Roll=[1.0] * n, Pitch=[1.0] * n),
         "GPS": build_series(0.0, 10.0, Spd=[1.0] * n),
         "STAT": build_series(0.0, 10.0, isFlying=[1] * n),

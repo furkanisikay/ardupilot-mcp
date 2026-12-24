@@ -938,6 +938,18 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- **Whether a craft flew, how high and how it ended is decided once and told the same by every tool.**
+  - An armed stretch in which the craft stood still is no flight for any check: a copter's land detector says "not landed" from the first throttle
+    on, so findings read "in flight" for one that never left the ground (forum logs 23307, 123689, 134598).
+  - A craft that only hopped, or whose barometer sinks in the propeller wash, is no longer said to have never left the ground, and
+    `in_the_air_s` is no longer 0 for it (forum logs 121404, 27180, 121399) or for a log without a barometer (22675).
+  - `max_height_m` and `max_altitude_m` are the same number: the middle one of the autopilot's estimate, the barometer and the GPS, above where the
+    craft armed (forum logs 129378, 38764, 123961). `max_altitude_m` used to count from home.
+  - `vehicle_profile` gives no hover throttle for a copter that did not lift off at full throttle, and reads an estimate from the time in the air only.
+  - `log_ended_armed` is true whenever the recording stops without a disarm, also after a landing, and for a log without arming records that stops
+    10 m or more up (forum log 76576).
+  - A flight that the firmware's crash check ended no longer reads "landed and disarmed" when the report's impact lies in another flight
+    (forum log 103707).
 - `thrust_loss`: **a thrust loss that names three motors or two opposite ones in an oscillating copter is a warning**. Its text already said that no
   motor failed, but it stood as critical (forum logs 53734, 81810).
 - **Ground time that counted as flight.** Copter's land detector reports no landing for a craft that tips over at idle or lies armed where it crashed.

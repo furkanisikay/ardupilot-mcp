@@ -2381,7 +2381,10 @@ def _copter_on_the_ground(*, roll=1.0, throttle=0.0, acc_z=-9.8, since=20.0, roc
         Yaw=level,
     )
     ctun = build_series(
-        0.0, 10.0, ThO=np.where(down, throttle, 0.25).tolist(), Alt=np.where(down, 0.1, 9.0).tolist()
+        0.0,
+        10.0,
+        ThO=np.where(down, throttle, 0.25).tolist(),
+        Alt=np.where(down | (time < 1.0), 0.1, 9.0).tolist(),
     )
     imu = build_series(0.0, 10.0, AccX=level, AccY=level, AccZ=np.where(down, acc_z, -9.8).tolist())
     baro = build_series(0.0, 10.0, Alt=(200 - sink * np.maximum(time - since, 0.0)).tolist())
@@ -2483,7 +2486,7 @@ def test_a_height_that_swings_with_its_target_and_the_rangefinder():
                 "CTUN": build_series(
                     0.0,
                     10.0,
-                    Alt=list(5 + height * swing),
+                    Alt=list(np.where(t < 1.0, 0.0, 5 + height * swing)),
                     DAlt=list(5 + target * np.sin(2 * np.pi * rate * (t - 0.5))),
                 ),
                 "RFND": build_series(

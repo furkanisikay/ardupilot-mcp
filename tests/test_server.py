@@ -144,9 +144,9 @@ def test_a_parameter_search_that_finds_nothing_says_how_to_search(sample_log):
 
 
 def test_the_highest_altitude_is_that_of_the_armed_time():
-    # 83360_0: the EKF height drifted to 30 m on the ground; the flight reached 15 m.
+    # 83360_0: the EKF height drifted to 30 m on the ground; the flight reached 15 m above where it armed.
     arm = [{"TimeUS": 5_000_000, "ArmState": 1}, {"TimeUS": 8_000_000, "ArmState": 0}]
-    pos = build_series(0.0, 10.0, RelHomeAlt=[30.0] * 40 + [15.0] * 60)
+    pos = build_series(0.0, 10.0, RelHomeAlt=[30.0] * 40 + [0.0] * 20 + [15.0] * 40)
     assert _extract_max_alt(make_flight_log({"POS": pos, "ARM": arm})) == 15.0
     assert _extract_max_alt(make_flight_log({"POS": pos})) == 30.0  # nothing says when it was armed
 

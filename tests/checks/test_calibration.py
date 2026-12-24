@@ -1108,7 +1108,11 @@ def _airspeed_log(factor, *, baro=None, second=None, **params):
     msgs = {
         "ARSP": arsp,
         "GPS": build_series(
-            0.0, 5.0, Spd=np.hypot(north, east), GCrs=np.degrees(np.arctan2(east, north)) % 360
+            0.0,
+            5.0,
+            Spd=np.hypot(north, east),
+            GCrs=np.degrees(np.arctan2(east, north)) % 360,
+            Status=zero + 3,
         ),
         "ATT": build_series(0.0, 5.0, Roll=zero, DesRoll=zero, Pitch=zero, Yaw=np.degrees(yaw) % 360),
         "EV": [{"TimeUS": 0, "Id": 10}],

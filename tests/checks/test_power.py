@@ -6,6 +6,7 @@ from ardupilot_mcp.checks.integrity import IntegrityCheck
 from ardupilot_mcp.checks.power import SERVO_RAIL_TITLE, PowerCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
+from ardupilot_mcp.profile import build_profile
 from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
@@ -1101,6 +1102,9 @@ def test_a_copter_that_stays_on_the_ground_at_full_throttle():
 
     assert found() == [("power", "No lift-off at full throttle: the battery gives way")]
     assert found(low_v=12.0) == [("motors", "No lift-off at full throttle")]
+    log = _full_throttle_on_the_ground(low_v=12.0)
+    log.params["MOT_THST_HOVER"] = 0.2  # 123689_0: a hover throttle typed in before is no power margin now
+    assert build_profile(log).hover_throttle is None
     assert found(height=20.0) == []
     assert found(wobble=6.0) == []
 

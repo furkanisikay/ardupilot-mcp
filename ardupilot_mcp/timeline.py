@@ -55,6 +55,9 @@ from .checks.util import flown_after, wrap_180
 from .flight_log import FlightLog
 from .model import Finding, IncidentTimeline, Severity, TimelineEvent
 
+# Design choice: of the 17 forum planes whose log records no arming and stops 1.5 m or more above the take-off, those at 2-8 m
+# include normal landings on other ground (142805_0, 73403_0); the eight at 17 m and above stopped in the air or in a crash.
+CUT_ALOFT_M = 10.0
 ERR_CRASH_CHECK = 12  # LogErrorSubsystem::CRASH_CHECK
 # LogErrorCode::CRASH_CHECK_CRASH. ECode 2 (CRASH_CHECK_LOSS_OF_CONTROL) is written by
 # Copter's parachute_check() while still airborne, so it is an anomaly, not the impact.
@@ -308,6 +311,30 @@ def log_ended_armed(log: FlightLog, armed: list[tuple[float, float]] | None = No
     if arms >= 2 and not disarms:
         return False
     return not any(t is not None and t >= start for t in disarms)
+
+
+def recording_cut(log: FlightLog, end: float) -> bool:
+    """The armed stretch that ended at ``end`` ended with the recording: no record says that it was disarmed there."""
+    if log.meta.duration_s is None or end < log.meta.duration_s - 0.5:
+        return False
+    late = [
+        r
+        for m in ("EV", "ARM", "MSG")
+        for r in log.get(m)
+        if "timestamp" in r and float(r["timestamp"]) >= end - 0.5
+    ]
+    return not any(
+        r.get("Id") == 11 or r.get("ArmState") == 0 or r.get("Message") == "Throttle disarmed" for r in late
+    )
+
+
+def stopped_armed(log: FlightLog) -> bool:
+    """The recording stops with no disarm on record. A log made only while armed that records no arming either (LOG_DISARMED 0)
+    ends like that on every flight, so there the craft has to be CUT_ALOFT_M or more above where it armed."""
+    armed = log.armed_intervals()
+    if not armed or not recording_cut(log, armed[-1][1]):
+        return False
+    return log.has("EV") or log.has("ARM") or (log.height_at_end(*armed[-1]) or 0.0) >= CUT_ALOFT_M
 
 
 def _touchdown_before_end(log: FlightLog) -> tuple[float, float, bool] | None:
@@ -698,7 +725,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         onset_basis=onset[2] if onset else None,
         impact_s=impact_s,
         impact_basis=impact[1] if impact else None,
-        log_ended_armed=ended_armed,
+        log_ended_armed=ended_armed or stopped_armed(log),
         first_anomaly_check_id=onset[1] if onset else None,
         events=events,
         caveats=caveats,

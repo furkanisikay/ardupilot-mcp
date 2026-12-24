@@ -563,7 +563,7 @@ def test_a_forced_disarm_by_a_mavlink_command_names_the_command():
     assert "21196" in f.explanation and "MAVC" in f.evidence.message_types
     (f,) = found(p2=0)
     assert (f.title, f.severity) == ("Disarmed in flight (MAVLink command)", Severity.INFO)
-    assert found(height=3.0)[0].severity == Severity.INFO
+    assert found(height=4.5)[0].severity == Severity.INFO
     assert found(res=4)[0].title == "Disarmed in flight (MAVLink command)"
     (f,) = found(arm=False)  # before ARM.Method existed the command alone says who
     assert f.title == "Disarmed in flight (MAVLink command, forced)"
