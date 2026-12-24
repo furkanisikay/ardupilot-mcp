@@ -34,6 +34,7 @@ from ..ardupilot_meta import MODE_REASONS, least_cell_voltage, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .gps import gps_glitch_note
 from .known_bugs import known_bug_findings
 from .rcin import NO_ACTION_MSG, RECOVERED_TXT, radio_failsafe_on_ground, radio_failsafe_recovered
 from .util import intervals_above, make_finding, wrap_180
@@ -95,6 +96,7 @@ FORCED_ON_BATTERY_TXT = (
     " Afterwards the arming checks refused to arm because of the battery, and the craft was armed by force all the same (last at t={:.1f}s, "
     "{} time(s) in all)."
 )
+GPS_GLITCH_TITLE = "Firmware reported a GPS glitch or compass error"
 YAW_IMBALANCE_TITLE = "Firmware reported a yaw imbalance"
 # On a helicopter that integrator holds the tail against the main rotor's torque, so the message is about the tail's
 # neutral pitch and no motor. RTL waits over home until the heading is within 2 deg of the one it armed with (ArduCopter/
@@ -248,7 +250,7 @@ VERDICTS: tuple[Verdict, ...] = (
     Verdict(
         re.compile(r"GPS Glitch or Compass error"),
         Severity.WARN,
-        "Firmware reported a GPS glitch or compass error",
+        GPS_GLITCH_TITLE,
         "the position estimate jumped against GPS/compass",
         armed_only=True,
     ),
@@ -482,6 +484,8 @@ class FirmwareVerdictsCheck(Check):
                 ]
                 if over:
                     note = FORCED_ON_BATTERY_TXT.format(max(over), len(over))
+            if v.title == GPS_GLITCH_TITLE:
+                note = gps_glitch_note(log, min(times) if times else None)
             level = level_at_the_crash_check(log, times) if v.title == CRASH_TITLE else None
             if level is not None:
                 sev = Severity.WARN

@@ -256,6 +256,7 @@ UNANSWERED_ERR_DEG, UNANSWERED_S, UNANSWERED_DPS = 20.0, 2.0, 5.0
 UNANSWERED_OVER_DEG, UNANSWERED_OVER_S, UNANSWERED_OUT = 90.0, 1.0, 0.4
 _STICKS = (("roll", "RCMAP_ROLL", 1), ("pitch", "RCMAP_PITCH", 2), ("yaw", "RCMAP_YAW", 4))
 
+BACKWARDS_TITLE = "reads the field backwards"
 # The three compass instances and the param suffix that distinguishes them.
 # (instance number, OFS prefix, USE param, DEV_ID param)
 _COMPASS_INSTANCES = (
@@ -319,6 +320,25 @@ class CalibrationCheck(Check):
             # when it is switched off: the EKF never reads an unused compass.
             if all(c is None for c in comps) or self._is_disabled(log, use_key):
                 continue
+            dia_prefix = ofs_prefix.replace("OFS", "DIA")
+            scale = [params.get(dia_prefix + a, 1.0) for a in ("X", "Y", "Z")]
+            if max(scale) < 0:
+                # AP_Compass_Backend::correct_field multiplies the reading by these. 27480_0 (31 N) and 26675_0 (49 N) log a field that points up.
+                x, y, z = (f"{s:.2f}" for s in scale)
+                out.append(
+                    make_finding(
+                        self.id,
+                        Severity.WARN,
+                        f"Compass {n} {BACKWARDS_TITLE}: {dia_prefix}X/Y/Z are negative",
+                        f"The firmware multiplies the reading of compass {n} by {dia_prefix}X/Y/Z, which are {x}/{y}/{z}. A good calibration "
+                        "gives values near 1. Three negative ones turn the measured field round, so north reads as south and the "
+                        "heading is about 180 deg wrong. In Loiter, PosHold, Auto and RTL the craft then corrects away from its target.",
+                        recommendation=f"Set {dia_prefix}X, Y and Z to 1, calibrate the compass again outdoors, and check that the three values "
+                        "are positive afterwards. Compare the heading with the real direction before flying a GPS mode.",
+                        message_types=["PARM"],
+                        samples={f"compass{n}_dia_x": round(scale[0], 2)},
+                    )
+                )
             # Treat missing axes as 0.0 so a partial set still yields a magnitude.
             ox, oy, oz = (float(c) if c is not None else 0.0 for c in comps)
             mag = math.sqrt(ox * ox + oy * oy + oz * oz)

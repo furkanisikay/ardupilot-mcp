@@ -76,7 +76,7 @@ from .firmware import (
     low_battery_failsafe,
     vtol_climbed,
 )
-from .gps import _seconds, gps_switched_off, why_no_position
+from .gps import _seconds, gps_glitch_note, gps_switched_off, why_no_position
 from .position_setup import no_position_setup
 from .rcin import (
     arm_switch_glitch,
@@ -94,6 +94,7 @@ from .vibration import trigger_note
 # LogErrorSubsystem::FAILSAFE_VIBE (AP_Logger.h): the vibration compensation switching on.
 ERR_FAILSAFE_VIBE = 29
 ERR_FAILSAFE_RADIO = 5
+ERR_GPS_GLITCH = (11, 2)  # (Subsys, ECode), AP_Logger.h
 ERR_EKF = (16, 17)  # EKFCHECK, FAILSAFE_EKFINAV
 ERR_CPU = 19
 # Design choice: a refusal this shortly before an arming by force is what the force option overrode. In the six forum logs that have one
@@ -730,6 +731,7 @@ class EventsCheck(Check):
                     + (f" ({said})" if (said := err_code_name(subsys, ecode)) else "")
                     + (f" at {ts:.1f}s." if ts is not None else ".")
                     + (trigger_note(log, ts) if subsys == ERR_FAILSAFE_VIBE else "")
+                    + (glitch := gps_glitch_note(log, ts) if (subsys, ecode) == ERR_GPS_GLITCH else "")
                     + (
                         " The vehicle was disarmed at the time, so it acted on nothing in flight."
                         + (radio_kept_disarmed(log, ts) if subsys == ERR_FAILSAFE_RADIO else "")
@@ -753,6 +755,8 @@ class EventsCheck(Check):
                         else "Investigate the root cause before flying again; a critical failsafe "
                         "indicates the vehicle hit a hard safety limit."
                         if critical
+                        else "Look at the heading, compass and vibration findings first, then at the GPS receiver."
+                        if glitch
                         else "Check the relevant subsystem (sensor/radio) for the cause of this error."
                     ),
                     time_start_s=ts,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
+from ardupilot_mcp.checks.events import EventsCheck
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, make_flight_log
@@ -359,6 +361,29 @@ def test_a_glitch_message_on_the_bench_is_not_a_verdict_on_the_flight():
 
     assert titles(5_000_000) == ["Firmware reported a GPS glitch or compass error"]
     assert titles(12_000_000) == []  # forum log 135798_1: 2.8 s after the disarm
+
+
+@pytest.mark.parametrize("source", ["MSG", "ERR"])
+def test_a_gps_glitch_with_a_receiver_that_rates_itself_good_is_the_ekf_disagreeing(source):
+    # Forum log 27480_0: SAcc under 0.7 m/s; calcGpsGoodForFlight takes the receiver's word at 1.5 m/s or the EKF's test ratios.
+    def text(accuracy):
+        records = {
+            "MSG": {"TimeUS": 40_000_000, "Message": "GPS Glitch or Compass error"},
+            "ERR": {"TimeUS": 40_000_000, "Subsys": 11, "ECode": 2},
+        }
+        msgs = {
+            source: [records[source]],
+            "EV": [{"TimeUS": 1_000_000, "Id": 10}],
+            "GPA": build_series(0.0, 5.0, SAcc=accuracy),
+        }
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        check = FirmwareVerdictsCheck() if source == "MSG" else EventsCheck()
+        (f,) = [f for f in check.run(log) if "GPS" in f.title]
+        return f.explanation
+
+    assert "it was the EKF that disagreed" in text([0.7] * 200)
+    assert "disagreed" not in text([0.7] * 150 + [3.0] * 50)  # the receiver doubted itself
+    assert "disagreed" not in text([0.0] * 200)  # it gives no accuracy
 
 
 def test_a_transition_that_starts_over_again_and_again_has_a_jumping_airspeed():

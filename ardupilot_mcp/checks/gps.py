@@ -471,6 +471,28 @@ ORIGIN_TITLE = "GPS altitude moved away from the EKF origin before takeoff"
 EK2_ALT_GPS = 2  # EK2_ALT_SOURCE: 0 Baro, 1 rangefinder, 2 GPS
 
 
+# The "GPS Glitch" of Copter (ERR GPS ECode 2 and its message) is the EKF's gpsAccuracyGood going false (calcGpsGoodForFlight): the
+# receiver's own speed accuracy, held with a time constant of 10 s, passes 1.5 m/s, or the velocity or position test ratio stays over 1
+# for 1 s. Three time constants back a hold of 10 m/s, the most it takes, is under 1 m/s.
+GLITCH_SACC, GLITCH_HOLD_S = 1.5, 30.0
+
+
+def gps_glitch_note(log: FlightLog, ts: float | None) -> str:
+    """Which of the two raised a GPS glitch at ``ts``, when the receivers' own speed accuracy settles it."""
+    if ts is None:
+        return ""
+    receivers: list[int | None] = [*log.instances("GPA")]
+    rated = [log.series("GPA", "SAcc", i) for i in receivers or [None]]
+    near = np.concatenate([a[(t >= ts - GLITCH_HOLD_S) & (t <= ts) & (a > 0)] for t, a in rated])
+    if not near.size or float(near.max()) >= GLITCH_SACC:
+        return ""
+    return (
+        " The firmware raises this when the receiver rates its own speed accuracy worse than 1.5 m/s, or when the EKF rejects the GPS "
+        f"velocity or position for more than 1 s. The receiver rated it at {float(near.max()):.1f} m/s at worst in the {GLITCH_HOLD_S:.0f} s before "
+        "(GPA.SAcc), so it was the EKF that disagreed. A wrong heading or vibration does that as well as a jump in the GPS position."
+    )
+
+
 def _held_low(times: np.ndarray, nsats: np.ndarray) -> tuple[float, float] | None:
     """The longest row of records with too few satellites for a fix, when it lasted LOSS_MIN_DURATION_S although records are missing."""
     low = np.flatnonzero(nsats < SATS_CRIT)

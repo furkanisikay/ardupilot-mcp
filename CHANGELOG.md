@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `calibration`: **negative COMPASS_DIA_X/Y/Z**, which turn the measured field round and the heading by about 180 degrees (forum logs 27480, 26675).
 - `attitude`: a copter that **sinks at full throttle in a hard lean** is told, with its lean, speed and height loss; a warning from 10 m on (forum logs
   60077, 115598).
 - `attitude`: a copter whose **rate controller output oscillates only in parts of the flight**, for example at speed, is a warning; the median over the
@@ -1001,6 +1002,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `events`, `firmware`: a **GPS glitch** report says when it was the EKF that disagreed with a receiver that rated itself good, and names a wrong heading
+  flown at that time, instead of reading like a GPS failure (forum log 27480).
 - `attitude`: "there was control left to ask for" looked at the first second only: an aileron or elevator that reaches its end within 5 s, toward the
   target, now says so, and the advice names the airspeed and the linkage (forum log 92798).
 - `gps`: a receiver that **went silent** is no longer told as a 0.2 s dip of its satellite count (forum log 18553).
