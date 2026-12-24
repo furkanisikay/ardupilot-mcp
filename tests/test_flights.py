@@ -729,6 +729,27 @@ def test_a_drifting_height_is_no_flight_when_nothing_moved():
     assert told(6.0).max_height_m > 1.5
 
 
+def test_a_copter_without_the_thrust_to_fly_did_not_leave_the_ground():
+    # 74340_0: "not landed" by its events and 2.1 m by the EKF, but the throttle never passed 0.1% and the barometer stayed down.
+    def told(throttle, baro):
+        n = 140
+        rising = [min(i / 40, 1.0) for i in range(n)]
+        zero = [0.0] * n
+        msgs = {
+            "EV": [
+                {"TimeUS": at * 1_000_000, "Id": what} for at, what in ((0, 10), (5, 28), (10, 18), (13, 11))
+            ],
+            "ATT": build_series(0.0, 10.0, Roll=zero, Pitch=zero, Yaw=zero),
+            "CTUN": build_series(0.0, 10.0, ThO=[throttle] * n, Alt=[2.1 * r for r in rising]),
+            "BARO": build_series(0.0, 10.0, Alt=[baro * r for r in rising]),
+            "GPS": build_series(0.0, 10.0, Alt=[5.0 * r for r in rising], Spd=zero, Status=[3] * n),
+        }
+        return flights(make_flight_log(msgs, vehicle_kind="copter"), None, None)[0].ended
+
+    assert told(0.001, 0.5) == "never left the ground"
+    assert told(0.3, 0.5) != "never left the ground" != told(0.001, 2.0)
+
+
 @pytest.mark.parametrize(
     ("felt", "throttle", "flew"),
     [(1.0, 0.02, False), (0.2, 0.02, True), (1.0, 0.3, True)],

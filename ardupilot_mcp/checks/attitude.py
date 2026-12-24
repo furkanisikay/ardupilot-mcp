@@ -4245,17 +4245,20 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
             continue
         top = log.climb(start, end)
         fast = speed[(tg >= start) & (tg <= end) & (fix >= FIX_3D)].max(initial=0.0) >= NEVER_FLEW_MS
+        driven = throttle[(tc >= start) & (tc <= end)]
         if fast:
             # A GPS that wanders under a roof reads 6 m/s from a copter that stands with its motors idling (77069_0).
-            idle = throttle[(tc >= start) & (tc <= end)]
-            if idle.size and idle.max() <= 0 and _moved(ta, roll, pitch, start, end) is False:
+            if driven.size and driven.max() <= 0 and _moved(ta, roll, pitch, start, end) is False:
                 out.append((start, end))
             continue
         recorded = log.recorded_flight(np.arange(start, end, 0.2))
         never = log.flight_state_logged and (recorded is None or not recorded.any())
         if (top or 0.0) >= FLEW_M:
-            # The heights drift on the ground too (108398_1: 1.9 m in 28 s, no flight on record and the lean within 1 deg).
-            if never and _moved(ta, roll, pitch, start, end) is False:
+            # The heights drift on the ground too (108398_1: 1.9 m in 28 s, no flight on record and the lean within 1 deg). A copter
+            # without the thrust to fly whose barometer stays down did not leave it either, whatever its events say (74340_0).
+            baro = [h for _, h in log.heights(start, end)[1:2]]
+            weak = driven.size and driven.max() < HELD_THROTTLE and baro and baro[0].max() < FLEW_M
+            if (never or weak) and _moved(ta, roll, pitch, start, end) is False:
                 out.append((start, end))
             continue
         if never:
