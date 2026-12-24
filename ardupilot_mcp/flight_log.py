@@ -83,8 +83,7 @@ DEFAULT_INSTANCE_FIELDS: dict[str, str] = {
 #: sees them as it does on 4.1+ logs. Source: Copter-3.5.7 / 3.6.12 / 4.0.7
 #: LogStructure.h (IMU2/3, GPS2, GPA2, MAG2/3, BAR2/3, BAT2-9, CUR2). The EKF loggers write
 #: core 0 as NKF1-4 / XKF1-4, core 1 as NKF6-9 / XKF6-9 and, from 4.0, core 2 as NK11-14 /
-#: XK11-14 (NKF5 / XKF5 is written for one core only). ESC telemetry was ESC1 to ESC8, with no ESC beside them;
-#: only 4.0's are folded, because 3.6 logged RPM as the ESC sends it, before the motor's pole count.
+#: XK11-14 (NKF5 / XKF5 is written for one core only).
 LEGACY_INSTANCES: dict[str, tuple[str, tuple[str, ...]]] = {
     "IMU": ("I", ("IMU", "IMU2", "IMU3")),
     "GPS": ("I", ("GPS", "GPS2")),
@@ -93,7 +92,6 @@ LEGACY_INSTANCES: dict[str, tuple[str, tuple[str, ...]]] = {
     "BARO": ("I", ("BARO", "BAR2", "BAR3")),
     "BAT": ("Inst", ("BAT",) + tuple(f"BAT{k}" for k in range(2, 10))),
     "CURR": ("Inst", ("CURR", "CUR2")),
-    "ESC": ("Instance", tuple(f"ESC{k}" for k in range(1, 9))),
     **{
         f"{ekf}F{k}": ("C", (f"{ekf}F{k}", f"{ekf}F{k + 5}", f"{ekf}1{k}"))
         for ekf in ("NK", "XK")
@@ -307,7 +305,7 @@ class FlightLog:
     # -- construction helpers ------------------------------------------------
 
     def _merge_legacy_instances(self) -> dict[str, list[str]]:
-        """Fold pre-4.1 per-instance messages (IMU2, NKF6, ESC1, ...) into their base name.
+        """Fold pre-4.1 per-instance messages (IMU2, NKF6, ...) into their base name.
 
         Only when the base has no instance field of its own and every member has exactly
         the base's fields, so a modern log, or an unrelated message that happens to share a
@@ -320,15 +318,9 @@ class FlightLog:
                 # Only the second receiver sent data (forum log 73128_1): it is the GPS the vehicle flew on.
                 self._tables["GPS"] = self._tables[present[0][1]]
                 merged["GPS"] = [present[0][1]]
-            old_esc = (
-                base == "ESC"
-                and present
-                and base not in self._tables
-                and "V4." in (self.meta.firmware_version or "")
-            )
-            if not old_esc and (len(present) < 2 or present[0][1] != base):
+            if len(present) < 2 or present[0][1] != base:
                 continue
-            names = set(self._tables[present[0][1]].cols)
+            names = set(self._tables[base].cols)
             declared = self._instance_fields.get(base)
             if field_name in names or (declared is not None and declared in names):
                 continue
@@ -341,7 +333,7 @@ class FlightLog:
             # Interleave by time, as 4.1+ logs them (stable: equal stamps keep member order).
             # Reordered column by column so only one concatenated temporary is alive at a time.
             order = np.argsort(np.concatenate([t.t for t in tables]), kind="stable")
-            cols = {k: np.concatenate([t.cols[k] for t in tables])[order] for k in tables[0].cols}
+            cols = {k: np.concatenate([t.cols[k] for t in tables])[order] for k in self._tables[base].cols}
             cols[field_name] = inst[order]
             # A field is integer only if it is integer in every member (else int() truncates).
             int_cols = set.intersection(*(t.int_cols for t in tables)) | {field_name}

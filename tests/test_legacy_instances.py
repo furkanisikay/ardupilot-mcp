@@ -58,16 +58,6 @@ def test_a_member_with_other_fields_is_not_merged():
     assert log.instances("IMU") == [0]
 
 
-def test_esc_telemetry_of_4_0_folds_and_that_of_3_6_does_not():
-    def log(firmware):
-        esc = {"RPM": [100.0] * 3, "Temp": [40.0] * 3}
-        tables = {f"ESC{k}": build_series(0.0, 10.0, **esc) for k in (1, 2)}
-        return make_flight_log(tables, vehicle_kind="copter", firmware_version=firmware)
-
-    assert log("ArduCopter V4.0.7 (0bb18a15)").instances("ESC") == [0, 1]
-    assert not log("ArduCopter V3.6.8 (2f409678)").has("ESC")  # its RPM is still the raw telemetry value
-
-
 def test_a_missing_middle_member_keeps_the_instance_numbers():
     # IMU3 without IMU2: the third IMU is still instance 2.
     log = make_flight_log({"IMU": _imu(0.0, 1.0), "IMU3": _imu(0.0, 3.0)})
