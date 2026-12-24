@@ -1719,7 +1719,18 @@ def test_a_small_steady_throttle_oscillation_is_a_warning():
 
 
 def _tone_log(
-    *, kind="heli", hz=4.0, size=20.0, asked=0.0, out=0.05, seconds=40, on=(0.0, 1e9), p=0.2, d=1.0, **more
+    *,
+    kind="heli",
+    hz=4.0,
+    size=20.0,
+    asked=0.0,
+    out=0.05,
+    seconds=40,
+    on=(0.0, 1e9),
+    p=0.2,
+    d=1.0,
+    params=None,
+    **more,
 ):
     """A flight at 10 Hz of logging whose roll rate swings at ``hz`` between the times ``on``, with a still target."""
     n = seconds * 10
@@ -1741,7 +1752,7 @@ def _tone_log(
         "EV": [{"TimeUS": 0, "Id": 10}],
         **more,
     }
-    log = make_flight_log(msgs, vehicle_kind=kind, params={"ATC_RAT_RLL_D": 0.001})
+    log = make_flight_log(msgs, vehicle_kind=kind, params=params or {"ATC_RAT_RLL_D": 0.001})
     return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Uncommanded")]
 
 
@@ -1795,12 +1806,12 @@ def test_a_short_swing_of_roll_and_pitch_at_one_frequency():
     assert found(on=(20.0, 20.5)) == []  # one bump
 
 
-def _heli_jumps(axis, jump, *, asked=0.0, kind="heli", seconds=60):
+def _heli_jumps(axis, jump, *, asked=0.0, kind="heli", seconds=60, **params):
     """A helicopter whose ``axis`` rate is noise of ``jump`` deg/s rms at 10 Hz, with ``asked`` of it in the target."""
     n = seconds * 10
     rate = {a: [0.0] * n for a in "RPY"} | {axis: list(np.random.default_rng(1).normal(0.0, jump, n))}
     rate |= {f"{a}Des": [asked * v for v in rate[a]] for a in "RPY"} | {f"{a}Out": [0.0] * n for a in "RPY"}
-    return _tone_log(kind=kind, seconds=seconds, RATE=build_series(0.0, 10.0, **rate), PIDR=[])
+    return _tone_log(kind=kind, seconds=seconds, params=params, RATE=build_series(0.0, 10.0, **rate), PIDR=[])
 
 
 def test_a_helicopters_rate_that_jumps_through_the_flight():
@@ -1810,6 +1821,9 @@ def test_a_helicopters_rate_that_jumps_through_the_flight():
     assert "tail servo" in f.recommendation and f.evidence.samples["yaw_rate_jump_dps"] > 45
     (f,) = _heli_jumps("R", 55.0)
     assert f.title == "Uncommanded roll oscillation" and "blade tracking" in f.recommendation
+    old = {f"RATE_YAW_{g}": 0.5 for g in "PID"}  # their names up to Copter 3.3
+    (f,) = _heli_jumps("Y", 55.0, **old)
+    assert "RATE_YAW_P 0.5" in f.explanation and f.recommendation.startswith("Halve RATE_YAW_P, RATE_YAW_I")
     assert _heli_jumps("Y", 25.0) == []
     assert _heli_jumps("Y", 55.0, asked=0.5) == []  # the pilot or the heading loop asked for it
     assert _heli_jumps("Y", 55.0, kind="copter") == []  # NOISE_* judges a copter by its output
@@ -2103,7 +2117,7 @@ def _yaw_log(size=17.0, out=1.0, turn=0.0, mode=5, seconds=30, kind="copter", qt
     zero = [0.0] * n
     msgs = {
         "RATE": build_series(
-            0.0, 10.0, ROut=zero, POut=zero, YDes=zero, Y=zero, YOut=[-out * w for w in wave]
+            0.0, 10.0, ROut=zero, POut=zero, YDes=zero, Y=zero, YOut=[-(out or 0.0) * w for w in wave]
         ),
         "ATT": build_series(
             0.0,
@@ -2118,6 +2132,8 @@ def _yaw_log(size=17.0, out=1.0, turn=0.0, mode=5, seconds=30, kind="copter", qt
         "MODE": [{"TimeUS": 0, "ModeNum": mode}],
         "EV": [{"TimeUS": 0, "Id": 10}],
     }
+    if out is None:
+        del msgs["RATE"]
     if qtun is not None:
         msgs |= {"QTUN": qtun, "STAT": build_series(0.0, 10.0, isFlying=[1] * n)}
     log = make_flight_log(msgs, vehicle_kind=kind, params={"Q_ENABLE": 1.0} | params)
@@ -2134,6 +2150,10 @@ def test_a_heading_that_swings_around_a_still_target_is_an_oscillation():
     assert _yaw_log(mode=15) == []  # AutoTune twitches the yaw on purpose
     old = _yaw_log(ATC_ACCEL_Y_MAX=27000.0)[0].recommendation
     assert "Lower ATC_ACCEL_Y_MAX (27000)" in old  # its name before Copter 4.7
+    old = _yaw_log(out=0.3, STB_YAW_P=4.5, RATE_YAW_P=0.2)[0].recommendation
+    assert "Lower STB_YAW_P (4.5)" in old and "tune RATE_YAW_P (0.2)" in old  # and up to Copter 3.3
+    (f,) = _yaw_log(out=None)
+    assert "never ran to full" not in f.explanation and "not logged" in f.explanation
     lift = build_series(0.0, 10.0, ThO=[0.4] * 300)
     assert len(_yaw_log(kind="plane", mode=20, qtun=lift)) == 1
     assert _yaw_log(kind="plane", mode=22, qtun=lift) == []  # QAUTOTUNE

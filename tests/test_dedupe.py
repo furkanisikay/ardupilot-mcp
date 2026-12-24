@@ -247,13 +247,31 @@ def test_a_startup_message_with_another_number_is_the_same_message():
     assert "inconsistent by 30 deg at t=300.0s" in said[0].related[-1]
 
 
+def test_the_last_of_many_repeats_is_the_last_one_named():
+    # Cut to ten lines first, the folded line said "(10 times, last at t=110.0s)" of thirty until t=300 s.
+    (f,) = join_repeats(
+        [_f("events", Severity.WARN, "Error: RADIO (ECode 1)", 10.0 * k) for k in range(1, 31)]
+    )
+    line = "events: Error: RADIO (ECode 1) at t=20.0s (29 times, last at t=300.0s)"
+    assert fold_related(f.related, capped=True) == [line]
+    # Lines of another core or IMU are added behind, whatever their time; one without a time is no last one.
+    assert fold_related(["gps: Loss at t=30.0s", "gps: Loss at t=9.0s"]) == [
+        "gps: Loss at t=9.0s (2 times, last at t=30.0s)"
+    ]
+    assert fold_related(["gps: Loss", "gps: Loss"]) == ["gps: Loss (2 times)"]
+    gaps = [f"integrity: Gap at t={k}.0s (Gap {k})" for k in range(12)]
+    other = [f"events: Error {k} at t={k}.0s" for k in range(12)]
+    assert fold_related([*gaps, *other], capped=True)[-1] == "and 3 more"
+    assert len(fold_related(other)) == 12
+
+
 def test_many_repeats_are_not_all_listed_but_stay_in_the_timeline():
     from ardupilot_mcp.timeline import build_timeline
 
     (f,) = join_repeats(
         [_f("events", Severity.WARN, "Error: RADIO (ECode 1)", 10.0 * k) for k in range(1, 31)]
     )
-    assert len(f.related) == 11 and f.related[-1] == "and 19 more"
+    assert len(f.related) == 29
     log = make_flight_log({"EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": int(400e6), "Id": 11}]})
     assert [e.time_s for e in build_timeline(log, [f]).events if e.source == "finding:events"] == [
         10.0 * k for k in range(1, 31)

@@ -26,7 +26,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .util import fraction_above, intervals_above, longest_run_above, make_finding
+from .util import fraction_above, intervals_above, longest_run_above, make_finding, runs_above
 
 WARN_MS2 = 30.0
 # "normal levels which are below 15m/s/s but occasionally peak to 30m/s/s" (same page). A median above it raises no
@@ -511,9 +511,11 @@ class VibrationCheck(Check):
             "imu": imu,
         }
         if sev == Severity.CRITICAL and frac_warn < SUSTAINED_FRACTION:
-            # Nothing but this stretch is above the normal level: the orchestrator asks whether it came before the impact.
-            longest = max(intervals_above(times, vals, CRIT_MS2), key=lambda v: v.end_s - v.start_s)
-            samples["critical_from_s"] = round(longest.start_s, 2)
+            # Little else is above the normal level: the orchestrator asks whether the first stretch that alone makes it
+            # critical came before the impact. A longer one after it, of the wreck, does not take that back.
+            samples["critical_from_s"] = round(
+                next(at for at, s in runs_above(times, vals, CRIT_MS2) if s >= CRIT_MIN_DURATION_S), 2
+            )
         return make_finding(
             self.id,
             sev,

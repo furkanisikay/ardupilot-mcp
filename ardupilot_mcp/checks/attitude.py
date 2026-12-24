@@ -38,7 +38,7 @@ import re
 import numpy as np
 
 from ..ardupilot_meta import AUX_SWITCH_PWM_HIGH, AUX_SWITCH_PWM_LOW, mode_name
-from ..flight_log import FlightLog
+from ..flight_log import FlightLog, kept
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .util import Interval, intervals_above, make_finding, safe_max, wrap_180
@@ -1464,8 +1464,8 @@ def _yaw_swing_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
         f"{n} ({log.params[n]:g})" if n in log.params else n
         for n in (
             log.param_name(f"{pre}ACC_Y_MAX", f"{pre}ACCEL_Y_MAX"),
-            f"{pre}RAT_YAW_P",
-            f"{pre}ANG_YAW_P",
+            log.param_name(f"{pre}RAT_YAW_P"),
+            log.param_name(f"{pre}ANG_YAW_P"),
         )
     ]
     return make_finding(
@@ -1478,8 +1478,13 @@ def _yaw_swing_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
             "Its output ran to full in both directions (RATE.YOut), so it asks for more turning than the vehicle's yaw "
             "control can give: the yaw gains and the yaw acceleration limit are too high for it."
             if full
-            else "Its output never ran to full on both sides (RATE.YOut), so there was yaw control left: the angle gain is too high for how "
-            "slowly the rate loop answers."
+            else (
+                "Its output never ran to full on both sides (RATE.YOut), so there was yaw control left: the angle gain is too high for how "
+                "slowly the rate loop answers."
+            )
+            if output.size
+            else "The yaw output was not logged (RATE.YOut), so whether the vehicle had yaw control left is not known; the angle gain is "
+            "the first to lower."
         ),
         recommendation=(
             f"Lower {shown[0]} and {shown[1]} until the heading settles after a turn without swinging back."
@@ -1916,6 +1921,7 @@ def _heli_jump_finding(log: FlightLog, check_id: str, axis: str, lost: float | N
     if jump is None or asked is None or jump < max(HELI_JUMP_DPS, HELI_JUMP_TARGET * asked):
         return None
     prefix = {"roll": "ATC_RAT_RLL_", "pitch": "ATC_RAT_PIT_", "yaw": "ATC_RAT_YAW_"}[axis]
+    prefix = log.param_name(f"{prefix}P").removesuffix("P")  # RATE_ up to Copter 3.3
     gains = [f"{prefix}{g}" for g in "PID" if f"{prefix}{g}" in log.params]
     part = (
         "the tail blades, their bearings and pitch slider, and the tail servo and its linkage"
@@ -3306,6 +3312,7 @@ def height_over_takeoff(log: FlightLog, t: np.ndarray) -> np.ndarray | None:
     return None
 
 
+@kept
 def no_lift_spans(log: FlightLog) -> list[Interval]:
     """Where a copter that never left the ground stood there at full throttle (see NO_LIFT_S)."""
     tc, throttle = log.series("CTUN", "ThO")
@@ -3335,14 +3342,21 @@ def no_lift_spans(log: FlightLog) -> list[Interval]:
 def standing_mask(log: FlightLog, times: np.ndarray) -> np.ndarray:
     """Copter: which of ``times`` it stood on the ground with idle motors or without lifting off, whatever the land detector says."""
     standing = np.zeros(times.shape, dtype=bool)
+    for start, end in _standing_spans(log):
+        standing |= (times >= start) & (times <= end)
+    return standing
+
+
+@kept
+def _standing_spans(log: FlightLog) -> list[tuple[float, float]]:
     tc, throttle = log.series("CTUN", "ThO")
     t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
     if log.meta.vehicle_kind != "copter" or not t.size or not tc.size:
-        return standing
+        return []
     over = height_over_takeoff(log, t)
     flew = over is not None and bool((over > NO_LIFT_FLOWN_M).any())
     if flew and not (throttle > RESTING_THROTTLE).any():
-        return standing  # the throttle is not recorded (10077_0 has 0 through three flights)
+        return []  # the throttle is not recorded (10077_0 has 0 through three flights)
     idle = np.interp(t, tc, throttle) <= RESTING_THROTTLE
     upright = np.cos(np.radians(roll)) * np.cos(np.radians(pitch)) >= math.cos(math.radians(RESTING_LEAN_DEG))
     upright |= unmoved_since_arming(log, t, roll, pitch)  # it lies as it was armed
@@ -3373,9 +3387,7 @@ def standing_mask(log: FlightLog, times: np.ndarray) -> np.ndarray:
         moved = max(np.ptp(roll[gap]), np.ptp(pitch[gap])) > NO_LIFT_DEG if gap.any() else True
         if not moved and over is not None and np.ptp(over[gap]) <= NO_LIFT_M:
             spans.append((down, up))  # it never left the ground in between
-    for start, end in spans:
-        standing |= (times >= start) & (times <= end)
-    return standing
+    return spans
 
 
 def _still_starts(t: np.ndarray, roll: np.ndarray, pitch: np.ndarray, upright: np.ndarray) -> np.ndarray:

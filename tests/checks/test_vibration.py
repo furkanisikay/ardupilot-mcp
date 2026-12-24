@@ -485,3 +485,9 @@ def test_the_stretch_that_makes_vibration_critical_is_dated():
     vz = [12.0] * 1000 + [80.0] * 40 + [12.0] * 200
     (f,) = [x for x in VibrationCheck().run(_log(_modern({"VibeZ": vz}, {}, n=1240))) if "VibeZ" in x.title]
     assert f.severity == Severity.CRITICAL and f.evidence.samples["critical_from_s"] == 100.0
+    # The first stretch that is critical by itself counts, not a longer one of the wreck, nor a spike before both.
+    vz = [12.0] * 1000 + [80.0] * 5 + [12.0] * 95 + [80.0] * 25 + [12.0] * 775 + [80.0] * 60 + [12.0] * 1000
+    (f,) = [
+        x for x in VibrationCheck().run(_log(_modern({"VibeZ": vz}, {}, n=len(vz)))) if "VibeZ" in x.title
+    ]
+    assert f.severity == Severity.CRITICAL and f.evidence.samples["critical_from_s"] == 110.0

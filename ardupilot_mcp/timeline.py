@@ -52,7 +52,7 @@ from .checks.gps import FIX_3D
 from .checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
 from .checks.thrust_loss import ERR_THRUST_LOSS_CHECK, THRUST_LOSS_MSG, held_motors
 from .checks.util import flown_after, wrap_180
-from .flight_log import FlightLog
+from .flight_log import FlightLog, kept
 from .model import Finding, IncidentTimeline, Severity, TimelineEvent
 
 ERR_CRASH_CHECK = 12  # LogErrorSubsystem::CRASH_CHECK
@@ -738,6 +738,7 @@ def _jolts(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return t, np.abs(np.sqrt(x**2 + y**2 + z**2) - GRAVITY), x
 
 
+@kept
 def hard_hits(log: FlightLog) -> list[float]:
     """When the armed vehicle was hit hard: a jolt of STOP_JOLT_MS2 out of a calm HIT_CALM_S."""
     t, jolt, x = _jolts(log)
@@ -890,6 +891,7 @@ def _left_ground(log: FlightLog, start_s: float) -> bool:
     return not alt.size and not spd.size
 
 
+@kept
 def _flight_ending_hits(log: FlightLog) -> list[float]:
     """Every hard hit or fall that ended a flight, in order, whatever came later."""
     return sorted([h for h in hard_hits(log) if _ended_the_flight(log, h)] + _falls_to_rest(log))

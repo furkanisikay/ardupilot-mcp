@@ -1682,7 +1682,7 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
         "and may climb away until its integrator has caught up. With so much thrust per output step the default rate and "
         "vertical gains are also too high, and MOT_SPIN_MIN may leave too little room to descend." + vertical,
         recommendation="Add weight or fit smaller props or a battery with fewer cells. Otherwise lower MOT_SPIN_MIN as "
-        "far as the motors still turn reliably, and lower ATC_RAT_RLL_P and ATC_RAT_PIT_P with their I and D, "
+        f"far as the motors still turn reliably, and lower {log.param_name('ATC_RAT_RLL_P')} and {log.param_name('ATC_RAT_PIT_P')} with their I and D, "
         f"and {p_name} to about {start_p:.2g} and {i_name} to about {start_i:.2g} (once and twice MOT_THST_HOVER), before the "
         "first AltHold.",
         time_start_s=start,
