@@ -171,9 +171,7 @@ def _collective_swing_finding(log: FlightLog) -> Finding | None:
         "something in the rotor head or the collective linkage has come loose or broken.",
         recommendation="Do not fly it again before the rotor head is taken apart: check the bearings (main shaft, feathering "
         "spindle, thrust bearings), dampers, blade grips, swashplate, links and servos for play or damage, and the blade "
-        "tracking. If all of it is sound, lower "
-        " and ".join(vertical_gains(log)[:2])
-        + ".",
+        "tracking. If all of it is sound, lower " + " and ".join(vertical_gains(log)[:2]) + ".",
         time_start_s=a,
         time_end_s=b,
         message_types=["CTUN", "VIBE"],
