@@ -460,3 +460,21 @@ def test_a_quadplane_that_leaves_out_arming_never_switches_its_lift_motors_on():
     assert _tailsitter(mode=5) == []  # FBWA: the forward motor needs no arming
     assert _tailsitter(ARM=[{"TimeUS": 5_000_000, "ArmState": 1}]) == []  # armed all the same
     assert _tailsitter(QTUN=build_series(0.0, 10.0, ThO=[0.3] * 10)) == []  # the lift motors ran
+
+
+def test_the_mode_channel_advice_does_not_promise_a_check_the_log_disproves():
+    # Forum log 143560_1: 4.6.3 armed with the conflict and with every arming check on.
+    def advice(fw="ArduCopter V4.6.3", **arm):
+        record = {"TimeUS": 0, "ArmState": 1, "ArmChecks": 1, "Forced": 0} | arm
+        log = make_flight_log(
+            {"ARM": [record]}, params={"FLTMODE_CH": 5, "RC5_OPTION": 153}, firmware_version=fw
+        )
+        return next(
+            f for f in ConfigSafetyCheck().run(log) if "Flight mode channel" in f.title
+        ).recommendation
+
+    assert "do not count on that check" in advice()
+    assert all(
+        "from 4.1 the firmware refuses" in a
+        for a in (advice(ArmChecks=0), advice(Forced=1), advice("ArduCopter V4.0.7"))
+    )

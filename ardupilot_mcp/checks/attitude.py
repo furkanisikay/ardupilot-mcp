@@ -78,6 +78,14 @@ FIRST_AXIS_OVER, FIRST_AXIS_CLEAR = (
     1.1,
     1.5,
 )  # design choice: under the first a tie, from the second on one axis alone
+# Design choice: a QuadPlane that yaws with servos (tilting motors, a tricopter's tail), was asked for a turn of VTOL_YAW_DPS or more and
+# turned the other way by as much has a yaw output that works against it (143955_0: +66 asked, -43 turned, 340 deg round). The next of
+# these turned back at 26 deg/s, in a flight a developer called uneventful (145690_12). A frame that yaws by motor torque has the motors
+# check's yaw spin. A heading behind for VTOL_YAW_NOTE_S is a note.
+VTOL_YAW_NOTE_S = 5.0
+VTOL_YAW_DPS = 30.0
+VTOL_YAW_AWAY_TITLE = "Heading not held: the craft turned against the asked yaw"
+GUST_TXT = "A short excursion like this is usually a gust or aggressive input rather than a failure, but it is worth a glance."
 FIRST_AXIS_S = 0.3  # design choice: a multirotor that lost a motor turns through the other axis as well within half a second
 # Design choice: excursions past the lean limit SWING_GAP_S or less apart are one swinging loss of control, dated from the
 # first. In AutoTune (Copter mode 15) the AUTOTUNE_LOOK_S after it are searched for a swing to both sides of the target
@@ -609,10 +617,11 @@ class AttitudeTrackingCheck(Check):
             stall = _stall_finding(log, findings)
             swing = _vtol_swing_finding(log, self.id)
             blips = _circle_entry_finding(log, self.id)
+            heading = self._vtol_heading_finding(log)
             for f in findings if stall is None else []:
                 if f.severity == Severity.CRITICAL:
                     _slow_note(log, f)
-            findings.extend(f for f in (stall, swing, blips, _dive_finding(log)) if f is not None)
+            findings.extend(f for f in (stall, swing, blips, heading, _dive_finding(log)) if f is not None)
             findings.extend(_oscillation_findings(log, self.id, findings))
             if all(f.severity != Severity.CRITICAL for f in findings):
                 rolled = _rolled_over_finding(log)
@@ -708,6 +717,71 @@ class AttitudeTrackingCheck(Check):
         ]
         found = [f for f in findings if f is not None]
         return found + _oscillation_findings(log, self.id, found)
+
+    def _vtol_heading_finding(self, log: FlightLog) -> Finding | None:
+        """QuadPlane: the controller asked for a turn and the heading stayed behind, or went the other way.
+
+        Only a VTOL mode logs a heading target (ATT.DesYaw is a placeholder on the wing, ArduPlane/Log.cpp).
+        """
+        from .motors import yaws_by_torque  # late: motors imports from here
+
+        errors = self._lean_heading_error(log) if log.params.get("Q_ENABLE") else None
+        if errors is None:
+            return None
+        times, heading_err = errors[0], errors[2]
+        by_servo = not yaws_by_torque(log)
+        heading_err = np.where(log.mode_mask(times, PLANE_Q_MODES), heading_err, 0.0)
+        tr, (want, got) = log.series_many("RATE", ["YDes", "Y"])
+        found = []
+        for iv in intervals_above(times, heading_err, WARN_DEG, min_duration_s=SUSTAINED_S):
+            during = (tr >= iv.start_s) & (tr <= iv.end_s) & np.isfinite(want) & np.isfinite(got)
+            # An error past the cap is no target of the controller, and a small asked rate no turn it failed to make.
+            if not CRIT_DEG < iv.peak <= yaw_error_cap(log) + 5.0 or not during.any():
+                continue
+            asked, turned = float(np.mean(want[during])), float(np.mean(got[during]))
+            against = -turned * float(np.sign(asked))
+            away = by_servo and against >= VTOL_YAW_DPS
+            if abs(asked) >= VTOL_YAW_DPS and (
+                away or (against > -VTOL_YAW_DPS and iv.duration_s >= VTOL_YAW_NOTE_S)
+            ):
+                found.append((away, iv, asked, turned, against))
+        if not found:
+            return None
+        away, iv, asked, turned, against = max(found, key=lambda x: (x[0], x[1].duration_s))
+        side = "right" if asked > 0 else "left"
+        did = (
+            f"turned {abs(turned):.0f} deg/s the other way"
+            if against >= 5.0
+            else f"turned {abs(turned):.0f} deg/s that way"
+            if against <= -5.0
+            else "hardly turned"
+        )
+        return make_finding(
+            self.id,
+            Severity.WARN if away else Severity.INFO,
+            VTOL_YAW_AWAY_TITLE if away else "Heading not held on the lift motors (yaw)",
+            f"In a VTOL mode the heading was up to {iv.peak:.0f} deg off its target for {iv.duration_s:.1f} s from t={iv.start_s:.1f}s. "
+            f"The controller asked for {abs(asked):.0f} deg/s to the {side} on average and the craft {did} (RATE.YDes, RATE.Y): "
+            + (
+                "the yaw output pushes the wrong way, or something turned the craft harder than that output could hold."
+                if away
+                else "the yaw output was too weak for it, against the wind or the craft's own torque."
+            ),
+            recommendation=(
+                "With the propellers off, check that the tilt or tail servos move the way that turns the craft where it is asked to go "
+                "(SERVOn_REVERSED), over their whole range. Then look for lift motors mounted at a slant."
+                if away
+                else "Look at the lift motors over that time: one spin direction at its maximum means slanted motors or too little thrust."
+            ),
+            time_start_s=iv.start_s,
+            time_end_s=iv.end_s,
+            message_types=["ATT", "RATE"],
+            samples={
+                "peak_error_deg": round(iv.peak, 1),
+                "asked_dps": round(asked, 1),
+                "turned_dps": round(turned, 1),
+            },
+        )
 
     def _axis_finding(
         self,
@@ -1069,10 +1143,7 @@ class AttitudeTrackingCheck(Check):
                 )
                 rec = "Look at what happened just before this moment; the spike itself is not the cause."
             else:
-                msg += (
-                    "A short excursion like this is usually a gust or aggressive input rather than a failure, "
-                    "but it is worth a glance."
-                )
+                msg += GUST_TXT
                 rec = "Likely a transient (gust/aggressive input); review if it recurs across flights."
         else:
             # Peak is 25-30 deg but only briefly, and nothing sustained: not

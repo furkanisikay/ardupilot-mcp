@@ -183,6 +183,15 @@ def _rally_altitude(log: FlightLog, t: float) -> float | None:
     return float(near["Alt"])
 
 
+def _armed_with_checks(log: FlightLog) -> bool:
+    """An arming from 4.1 on with every arming check on, not forced (ARM.ArmChecks, bit 0 is all of them)."""
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    return bool(m and (int(m[1]), int(m[2])) >= (4, 1)) and any(
+        r.get("ArmState") == 1 and r.get("Forced") == 0 and int(r.get("ArmChecks") or 0) & 1
+        for r in log.get("ARM")
+    )
+
+
 @register_check
 class ConfigSafetyCheck(Check):
     id = "config"
@@ -457,7 +466,13 @@ class ConfigSafetyCheck(Check):
                 )
                 + (f" The same function is also set on {', '.join(twins)}." if twins else ""),
                 recommendation=f"Set RC{ch}_OPTION to 0, or move {name} to a channel of its own, and give every function one "
-                "switch. Keep the arming checks on: from 4.1 the firmware refuses to arm with this conflict.",
+                "switch. "
+                + (
+                    "The source of 4.1 and later refuses to arm with this conflict, but this log shows an arming with it in place and the "
+                    "arming checks on, so do not count on that check."
+                    if _armed_with_checks(log)
+                    else "Keep the arming checks on: from 4.1 the firmware refuses to arm with this conflict."
+                ),
                 message_types=["PARM"] + (["RCIN", "MODE"] if stuck else []),
                 samples={"channel": ch, "option": option, "mode_switch_moves": moves},
             )

@@ -27,6 +27,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from .checks.attitude import (
+    GUST_TXT,
     LEAN_CRIT_DEG,
     LEVEL_AGAIN_S,
     NO_LIFT_FLOWN_M,
@@ -114,6 +115,7 @@ from .checks.util import flown_after, wrap_180
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .flight_log import FlightLog
 from .model import Finding, Severity
+from .timeline import HIT_CALM_S
 
 # Design choice: the EKF answers a barometer jump within this long.
 BARO_JUMP_ACTS_S = 1.0
@@ -2343,6 +2345,23 @@ def downgrade_rc_loss_before_return_disarm(findings: list[Finding]) -> list[Find
                 f" The vehicle was still flying when the radio failsafe cleared at t={clear:.1f}s, so the loss "
                 "itself did not bring it down; the arm/disarm switch did as the link returned (see that finding)."
             )
+    return findings
+
+
+def spikes_of_the_crash(findings: list[Finding], impact_s: float | None) -> list[Finding]:
+    """A brief attitude error in the last moments before the impact, or after it, is no passing gust."""
+    for f in findings:
+        t = f.evidence.time_start_s
+        if impact_s is None or t is None or GUST_TXT not in f.explanation:
+            continue
+        if f.after_impact:
+            when = f"It came {t - impact_s:.1f} s after the impact at t={impact_s:.1f}s: the wreck moving, not the flight."
+        elif 0.0 < impact_s - t <= HIT_CALM_S:
+            when = f"It came {impact_s - t:.1f} s before the impact at t={impact_s:.1f}s: read it as part of the crash, not as a gust."
+        else:
+            continue
+        f.explanation = f.explanation.replace(GUST_TXT, when)
+        f.recommendation = "Look at what happened in the seconds before the impact."
     return findings
 
 

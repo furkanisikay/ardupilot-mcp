@@ -31,6 +31,9 @@ HOVER_OVERPOWERED = 0.30  # <= this: very overpowered
 THST_HOVER_DEFAULT = 0.35
 # BATT_CAPACITY as the firmware ships it (AP_BATT_MONITOR_BATTERY_CAPACITY, AP_BattMonitor_Params.cpp).
 BATT_CAPACITY_DEFAULT = 3300.0
+# Design choice: a motor at its maximum for this share of the flight has no headroom left, whatever the average of them all says. Of the
+# 198 forum copters that hover at 30-62% 25 reach it; 14 are labelled with thrust, power or a twisted frame, none as healthy.
+NO_HEADROOM_SHARE = 0.1
 
 
 def _battery_source(log: FlightLog) -> str | None:
@@ -50,6 +53,18 @@ def _max_voltage(log: FlightLog) -> float | None:
         return None
     mx = float(np.max(v))
     return mx if PLAUSIBLE_MIN_V <= mx <= PLAUSIBLE_MAX_V else None
+
+
+def _lowest_in_flight(log: FlightLog) -> float | None:
+    source = _battery_source(log)
+    if source is None:
+        return None
+    t, volts = log.series(source, "Volt", min(log.instances(source), default=None))
+    flying = log.flying_mask(t) if t.size else None
+    if flying is None:
+        return None
+    volts = volts[flying & (volts > PLAUSIBLE_MIN_V) & (volts < PLAUSIBLE_MAX_V)]
+    return float(volts.min()) if volts.size else None
 
 
 def _hover_throttle(log: FlightLog) -> tuple[float | None, bool]:
@@ -85,6 +100,8 @@ def build_profile(log: FlightLog) -> VehicleProfile:
     capacity = params.get("BATT_CAPACITY")
     from .checks.attitude import no_lift_spans
     from .checks.motors import hover_thrust, measured_hover
+    from .checks.power import PER_CELL_CRIT_V
+    from .setup_lines import motor_at_maximum
 
     outputs = hover_thrust(log)
     measured = outputs or measured_hover(log)
@@ -105,6 +122,8 @@ def build_profile(log: FlightLog) -> VehicleProfile:
         ftn = meta.frame_type_name(ft) if motor_count and motor_count > 3 else None
     nominal_v = cells * 3.7 if cells else None
     places = motor_places(log)
+    lowest = _lowest_in_flight(log)
+    empty = bool(cells and lowest is not None and lowest / cells < PER_CELL_CRIT_V)
 
     assessment: list[str] = []
     notes: list[str] = []
@@ -145,9 +164,31 @@ def build_profile(log: FlightLog) -> VehicleProfile:
                 f"~{t2w:.1f}); plenty of authority but watch for twitchy/over-tuned response."
             )
         else:
+            most = motor_at_maximum(log)
+            pinned = most is not None and most[0] >= NO_HEADROOM_SHARE
+            head = (
+                "Power margin on average only"
+                if pinned
+                else "Power margin by throttle only"
+                if empty
+                else "Healthy power margin"
+                if measured
+                else "Power margin not measured"
+            )
             assessment.append(
-                f"Healthy power margin: hovers at {pct:.0f}% throttle{src} (~{power_margin:.0f}% "
-                f"headroom, rough thrust-to-weight ~{t2w:.1f})."
+                f"{head}: hovers at {pct:.0f}% throttle{src} (~{power_margin:.0f}% "
+                f"headroom, rough thrust-to-weight ~{t2w:.1f})"
+                + (
+                    f", but a motor stood at its maximum for {most[0]:.0%} of the flight, the longest {most[2]:.0f} s from "
+                    f"{most[1]:.0f} s: that motor had nothing left to give."
+                    if most is not None and pinned
+                    else "."
+                )
+            )
+        if cells and lowest is not None and empty and hover < HOVER_UNDERPOWERED:
+            assessment.append(
+                f"The throttle says nothing about the battery: it was down to {lowest:.1f} V ({lowest / cells:.1f} V a cell) in "
+                "flight, and the motors lose thrust with the voltage."
             )
     elif hover is None and kind == "copter":
         notes.append(

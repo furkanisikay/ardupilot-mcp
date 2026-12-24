@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from ardupilot_mcp.checks.attitude import GUST_TXT
 from ardupilot_mcp.checks.ekf import LANE_JUMP_TITLE
 from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
 from ardupilot_mcp.checks.sensors import AIRSPEED_DEAD_TITLE
@@ -30,6 +31,7 @@ from ardupilot_mcp.consequences import (
     link_velocity_rejections_to_late_vz,
     link_vibration_to_oscillation,
     note_oscillation_on_power_loss,
+    spikes_of_the_crash,
 )
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.timeline import hard_hits, is_symptom
@@ -2354,3 +2356,19 @@ def test_an_attitude_loss_on_an_axis_without_integrator_names_the_lean_error_bef
     assert not run(lambda t: np.full(t.size, 1.0))
     assert not run(lambda t: 5.0 + 15.0 * np.sin(6 * t))  # an oscillation around it
     assert not run(lambda t: np.full(t.size, 5.0), "ATC_RAT_YAW_IMAX")
+
+
+@pytest.mark.parametrize(
+    ("start", "after", "says"),
+    [(20.4, True, "after the impact"), (18.7, False, "before the impact"), (10.0, False, "gust")],
+)
+def test_a_spike_of_the_crash_is_no_gust(start, after, says):
+    # Forum log 71140_1: "usually a gust" about the wreck.
+    f = make_finding(
+        "attitude", Severity.INFO, "Brief attitude tracking spike (roll)", GUST_TXT, time_start_s=start
+    )
+    f.after_impact = after
+    spikes_of_the_crash([f], 20.0)
+    assert says in f.explanation and ("gust" in f.explanation.replace("not as a gust", "")) == (
+        says == "gust"
+    )

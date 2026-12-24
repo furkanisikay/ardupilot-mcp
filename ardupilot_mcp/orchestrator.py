@@ -83,6 +83,7 @@ from .consequences import (
     note_oscillation_on_power_loss,
     note_steady_error_without_integrator,
     recovered_loss_first,
+    spikes_of_the_crash,
     survived_faults_last,
 )
 from .dedupe import fold_related, join_repeats, join_twins, merge_duplicates
@@ -274,6 +275,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # Flags after-impact findings (it must run before sorting).
     timeline = build_timeline(log, findings)
     findings = downgrade_after_impact(findings, log.armed_intervals(), timeline.impact_s)
+    findings = spikes_of_the_crash(findings, timeline.impact_s)
     # What came and went long before a flight ended without a loss did not end it.
     findings = downgrade_flown_out(findings, log, timeline.impact_s, hits)
     # A pack that reached its critical level and still carried the vehicle to the end of the flight.

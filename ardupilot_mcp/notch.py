@@ -194,6 +194,13 @@ def _is_vtol(log: FlightLog) -> bool:
     return log.meta.vehicle_kind == "plane" and float(log.params.get("Q_ENABLE", 0)) > 0
 
 
+def raw_gyro_flight(log: FlightLog) -> str:
+    """How this vehicle has its motors at their working speed for a raw gyro log: a fixed wing cannot hover."""
+    if log.meta.vehicle_kind == "rover":
+        return "Drive"
+    return "Fly level" if log.meta.vehicle_kind == "plane" and not log.params.get("Q_ENABLE") else "Hover"
+
+
 def _hover_ref(log: FlightLog) -> tuple[float | None, str]:
     """(the throttle the motors ran at while the noise was measured, where it comes from): INS_HNTCH_REF of a throttle notch."""
     from .checks.motors import measured_hover
@@ -556,7 +563,10 @@ def analyze_notch(log: FlightLog) -> TuningRecommendation | None:
         if doubt := _imu_doubt(log, peak, agrees):
             title = f"Noise peak at {freq:.0f} Hz, not confirmed as the motors'"
             withheld = True
-            doubt += " No values are suggested: log the raw gyro with the batch sampler (INS_LOG_BAT_MASK 1) in a hover first."
+            doubt += (
+                " No values are suggested: log the raw gyro with the batch sampler (INS_LOG_BAT_MASK 1) in "
+            )
+            doubt += "level flight first." if raw_gyro_flight(log) == "Fly level" else "a hover first."
         parts = [
             f"{'The logged gyro' if doubt else 'Motor noise'} peaks at {peak.hz:.0f} Hz ({peak.source}{ratio_txt}). {peak.detail}",
             doubt or "A harmonic notch centred there removes it before the rate controllers and the EKF.",

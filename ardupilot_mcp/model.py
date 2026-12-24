@@ -162,7 +162,9 @@ class TimelineEvent(BaseModel):
     source: str = Field(description="firmware (MSG verdict), err, mode, event, or finding:<check_id>.")
     label: str
     severity: Severity | None = None
-    phase: str = Field(description="before_onset | onset | after_onset | impact | after_impact")
+    phase: str = Field(
+        description="before_onset | onset | after_onset | impact | after_impact; no_onset: this log has none to be before or after"
+    )
     more: int = Field(
         default=0, description="How many later ones of the same phase say the same and were left out."
     )

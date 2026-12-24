@@ -78,6 +78,13 @@ def _compasses(p: dict[str, float]) -> list[str]:
     return said
 
 
+def _compass_or_off(p: dict[str, float]) -> str:
+    compasses = _compasses(p)
+    if compasses and all("switched off" in c for c in compasses):
+        return "set to come from the compass, but none is in use"
+    return "from compass"
+
+
 def _estimator(p: dict[str, float]) -> str | None:
     """What the flying EKF takes its height and its heading from, by the parameters."""
     ekf = p.get("AHRS_EKF_TYPE")
@@ -93,9 +100,10 @@ def _estimator(p: dict[str, float]) -> str | None:
         )
     if ekf == 3 and yaw is not None:
         name = YAW_SOURCE_NAMES.get(int(yaw), "source")
-        said.append(f"heading from {'compass' if yaw == 1 else name} (EK3_SRC1_YAW {yaw:g})")
+        said.append(f"heading {_compass_or_off(p) if yaw == 1 else f'from {name}'} (EK3_SRC1_YAW {yaw:g})")
     elif ekf == 3 and "EK3_MAG_CAL" in p:
-        said.append(f"heading from {OLD_YAW_SOURCES.get(int(mag_cal), 'compass')} (EK3_MAG_CAL {mag_cal:g})")
+        other = OLD_YAW_SOURCES.get(int(mag_cal))
+        said.append(f"heading {f'from {other}' if other else _compass_or_off(p)} (EK3_MAG_CAL {mag_cal:g})")
     return f"EKF{ekf:.0f}: " + ", ".join(said) if said else None
 
 
@@ -129,6 +137,32 @@ def _runs(on: np.ndarray, t: np.ndarray) -> tuple[float, float]:
     return max(spans, key=lambda s: s[1])
 
 
+def _in_the_air(
+    log: FlightLog, until_s: float | None, mtype: str, *fields: str
+) -> tuple[np.ndarray, list[np.ndarray]]:
+    t, columns = log.series_many(mtype, list(fields), next(iter(log.instances(mtype)), None))
+    flying = log.flying_mask(t) if t.size else None
+    if flying is None or not flying.any():
+        return np.empty(0), []
+    flying &= t < (until_s if until_s is not None else np.inf)
+    return t[flying], [c[flying] for c in columns]
+
+
+def motor_at_maximum(log: FlightLog, until_s: float | None = None) -> tuple[float, float, float] | None:
+    """(share of the flight with a motor at its maximum, start and length of the longest time), None for a passing touch."""
+    motors = [c for what, c in output_channels(log).items() if what.startswith("motor")]
+    t, got = _in_the_air(log, until_s, "RCOU", *motors) if motors else (np.empty(0), [])
+    top = log.params.get("MOT_SPIN_MAX", SPIN_MAX_DEFAULT) - SATURATED_MARGIN
+    full = np.zeros(t.size, bool)
+    for channel, pwm in zip(motors, got, strict=False):
+        low, high = pwm_range(log, channel)
+        full |= (pwm - low) / (high - low) >= top
+    if not full.any():
+        return None
+    start, length = _runs(full, t)
+    return (float(full.mean()), start, length) if length >= AT_MAXIMUM_S else None
+
+
 def extremes(log: FlightLog, until_s: float | None = None) -> str | None:
     """The largest speed, lean, current... in the air before the impact, each with its time and its median.
 
@@ -136,12 +170,7 @@ def extremes(log: FlightLog, until_s: float | None = None) -> str | None:
     """
 
     def in_the_air(mtype: str, *fields: str) -> tuple[np.ndarray, list[np.ndarray]]:
-        t, columns = log.series_many(mtype, list(fields), next(iter(log.instances(mtype)), None))
-        flying = log.flying_mask(t) if t.size else None
-        if flying is None or not flying.any():
-            return np.empty(0), []
-        flying &= t < (until_s if until_s is not None else np.inf)
-        return t[flying], [c[flying] for c in columns]
+        return _in_the_air(log, until_s, mtype, *fields)
 
     said = []
 
@@ -165,20 +194,11 @@ def extremes(log: FlightLog, until_s: float | None = None) -> str | None:
     if got and np.median(got[0]) > PLAUSIBLE_MIN_V:
         add("lowest voltage", "V", t, got[0], lowest=True)
     if log.meta.vehicle_kind == "copter":
-        motors = [c for what, c in output_channels(log).items() if what.startswith("motor")]
-        t, got = in_the_air("RCOU", *motors) if motors else (np.empty(0), [])
-        top = log.params.get("MOT_SPIN_MAX", SPIN_MAX_DEFAULT) - SATURATED_MARGIN
-        full = np.zeros(t.size, bool)
-        for channel, pwm in zip(motors, got, strict=False):
-            low, high = pwm_range(log, channel)
-            full |= (pwm - low) / (high - low) >= top
-        if full.any():
-            start, length = _runs(full, t)
-            if length >= AT_MAXIMUM_S:
-                share = _short(100 * full.mean())
-                said.append(
-                    f"a motor at its maximum {share}% of the time, longest {length:.1f} s from {start:.1f} s"
-                )
+        if (most := motor_at_maximum(log, until_s)) is not None:
+            share, start, length = most
+            said.append(
+                f"a motor at its maximum {_short(100 * share)}% of the time, longest {length:.1f} s from {start:.1f} s"
+            )
     if log.meta.vehicle_kind == "plane":
         # A surface that sits far from its trim for half of the flight is what a badly trimmed plane shows.
         for what, channel in output_channels(log).items():

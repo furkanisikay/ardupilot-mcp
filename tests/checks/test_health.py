@@ -206,3 +206,20 @@ def test_the_internal_error_mask_of_copter_4_3_has_no_0x():
     (f,) = HealthCheck().run(log)
     assert f.evidence.samples["internal_error_mask"] == 0x800
     assert HealthCheck().run(make_flight_log({"MSG": _msg((15.0, "Internal error detected"))})) == []
+
+
+def test_a_nan_is_a_calculation_and_not_a_bus():
+    # Forum log 115598_0: NaN 8 ms after a mode command from a companion computer.
+    msgs = {
+        "PM": build_series(0.0, 1.0, InE=[0] * 5 + [0x400] * 5, ErrL=[0] * 5 + [856] * 5),
+        "ERR": [{"TimeUS": 3_500_000, "Subsys": 30, "ECode": 1}],
+        "MAVC": [{"TimeUS": 3_492_000, "Cmd": 176, "P1": 1.0, "P2": 4.0, "Res": 0}],
+    }
+    (f,) = HealthCheck().run(make_flight_log(msgs))
+    assert f.evidence.time_start_s == 3.5 and "8 ms after the MAVLink command" in f.explanation
+    assert "not a bus" in f.explanation and "source line 856" in f.recommendation
+    msgs["MAVC"][0]["TimeUS"] = 1_000_000
+    (f,) = HealthCheck().run(make_flight_log(msgs))
+    assert "MAVLink command" not in f.explanation
+    (f,) = HealthCheck().run(make_flight_log({"PM": build_series(0.0, 1.0, InE=[0x4400] * 5)}))
+    assert "a bus, a driver" in f.explanation  # a second fault beside it

@@ -34,6 +34,9 @@ ERROR_FLOOR_M = 0.5
 MIN_TURNS = 1.6
 # ...when at least this share of all the turning went that way.
 MIN_CONSISTENCY = 0.75
+# Design choice: an orbit keeps the vehicle off its target. Swings out and back that happen to go the same way, minutes apart, are
+# not one: 144548_0 (4.9 turns in 1420 s) was past the floor for 3% of its hold, the four other forum logs with an orbit for 24-100%.
+MIN_OUT_SHARE = 0.1
 # A hold stretch shorter than this (after the mode change settles) is not judged.
 MIN_HOLD_S = 10.0
 SETTLE_S = 2.0
@@ -101,7 +104,8 @@ class CirclingCheck(Check):
             net = float(np.sum(d)) / (2 * np.pi)
             total = float(np.sum(np.abs(d))) / (2 * np.pi)
             consistency = abs(net) / total if total > 0 else 0.0
-            if abs(net) >= MIN_TURNS and consistency >= MIN_CONSISTENCY:
+            out = float(np.mean(r > ERROR_FLOOR_M))
+            if abs(net) >= MIN_TURNS and consistency >= MIN_CONSISTENCY and out >= MIN_OUT_SHARE:
                 radius = float(np.median(r[1:][big]))
                 if best is None or abs(net) > abs(best[0]):
                     best = (net, consistency, float(ts[0]), float(ts[-1]), radius)

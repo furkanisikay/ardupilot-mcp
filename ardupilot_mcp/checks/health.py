@@ -27,6 +27,7 @@ import re
 
 import numpy as np
 
+from ..ardupilot_meta import FLIGHT_MAV_COMMANDS, mav_command_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
@@ -75,6 +76,34 @@ INTERNAL_ERRORS: dict[int, str] = {
     29: "invalid_arg_or_result",
 }
 WATCHDOG_BIT = 11
+# constrain_value() and its kin return the middle of the range for a NaN and raise it (AP_Math.cpp, Copter-4.6.3).
+NAN_BIT = 10
+ERR_INTERNAL = 30  # LogErrorSubsystem::INTERNAL_ERROR
+# Design choice: a command this shortly before the first NaN is named beside it (115598_0: 8 ms).
+NAN_AFTER_COMMAND_S = 1.0
+
+
+def _command_before(log: FlightLog, first: float | None) -> str:
+    """The last MAVLink command that changed the flight, when it came just before the NaN."""
+    near = [
+        r
+        for r in log.get("MAVC")
+        if r.get("Cmd") in FLIGHT_MAV_COMMANDS
+        and first is not None
+        and 0.0 <= first - float(r["timestamp"]) <= NAN_AFTER_COMMAND_S
+    ]
+    if not near or first is None:
+        return ""
+    ms = 1000 * (first - float(near[-1]["timestamp"]))
+    return f' It came {ms:.0f} ms after the MAVLink command "{mav_command_name(near[-1], log.meta.vehicle_kind)}".'
+
+
+def _nan_line(log: FlightLog) -> str:
+    lines = [int(r["ErrL"]) for r in log.get("PM") if r.get("ErrL")]
+    return (
+        f" (source line {lines[0]} raised it: give the developers that number with the log)" if lines else ""
+    )
+
 
 # FaultType (hwdef/common/stm32_util.h); 0 = no fault recorded (a plain hang).
 FAULT_TYPES: dict[int, str] = {
@@ -301,6 +330,14 @@ class HealthCheck(Check):
                 if ok.any():
                     first = float(t[ok][0])
                 break
+        # PM is written every 10 s, the ERR record at once.
+        raised = [
+            float(r["timestamp"])
+            for r in log.get("ERR")
+            if r.get("Subsys") == ERR_INTERNAL and r.get("ECode")
+        ]
+        if mask and raised and (first is None or raised[0] < first):
+            first = raised[0]
         source = "PM.InE"
         if mask == 0:
             for m, ts in texts:
@@ -315,16 +352,29 @@ class HealthCheck(Check):
         if mask == 0:
             return None
         names = [INTERNAL_ERRORS.get(b, f"bit {b}") for b in range(32) if mask >> b & 1]
+        nan = mask == 1 << NAN_BIT
         return make_finding(
             self.id,
             Severity.WARN,
             "Autopilot raised internal errors",
             f"The internal-error mask was 0x{mask:x} ({', '.join(names)}), from {source}"
             + (f", first at t={first:.1f}s" if first is not None else "")
-            + ". These are faults the firmware detected in itself (a bus, a driver, the scheduler, the logger), "
-            "and the pre-arm checks refuse to arm while any is set.",
+            + (
+                ". A calculation was handed a value that is not a number (NaN), and the firmware put the middle of the allowed range in its "
+                "place: wrong arithmetic or input in the control code, not a bus or a sensor that failed."
+                + _command_before(log, first)
+                + " The pre-arm checks refuse to arm until a reboot."
+                if nan
+                else ". These are faults the firmware detected in itself (a bus, a driver, the scheduler, the logger), "
+                "and the pre-arm checks refuse to arm while any is set."
+            ),
             recommendation=(
-                "Look up each name in AP_InternalError.h; a reboot clears the mask, so find what raised it (a "
+                "Look at what the vehicle did right after it. Then find what fed it the NaN: a target sent by a companion computer or a "
+                "script, a setting, or a bug in this firmware version"
+                + _nan_line(log)
+                + ". A reboot clears the error, not its cause."
+                if nan
+                else "Look up each name in AP_InternalError.h; a reboot clears the mask, so find what raised it (a "
                 "sensor on a failing bus, a recent firmware or peripheral change) before flying."
             ),
             time_start_s=first,
