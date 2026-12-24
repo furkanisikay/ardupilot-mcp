@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 - **Settings are found under the names older firmware gave them**, in today's unit; the texts keep the log's own name and number. A rate gain of zero is
-  now reported on Copter 3.3 as well (RATE_RLL_P; forum log 11018, which crashed on it), and so are its low and high rate gains, a switched-off
+  now reported on Copter 3.3 as well (RATE_RLL_P; forum log 11018, which crashed on it) and listed in front of the loss of attitude, and so are its low and high rate gains, a switched-off
   integrator, FS_BATT_MAH and MAG_ENABLE. The note that the rate gains are still the defaults knows those of Copter 3.3 to 3.6.
 - `sensors`: a rangefinder that calls zero a good distance is also found in the records of 3.6 to 4.0, which hold two sensors.
 - **Settings that contradict each other**, checked against the ArduPilot source:

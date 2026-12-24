@@ -1545,7 +1545,13 @@ def link_attitude_loss_to_missing_tune(findings: list[Finding]) -> list[Finding]
                 + ("" if axis is None or axis in f.title else ", on the other axis than the one it lost")
                 + ": its roll and pitch tune may not hold this airframe"
             )
-        elif lost and f.severity == Severity.WARN and f.title.startswith(f"Unusually low {lost} rate gain"):
+        elif (
+            lost
+            and f.severity == Severity.WARN
+            and f.title.startswith(
+                (f"Unusually low {lost} rate gain", f"{lost.capitalize()} rate gain is zero")
+            )
+        ):
             text = f"with a {lost} rate gain far under the default (see the parameter finding), too weak to follow its target"
         elif lost and f.title == SLUGGISH_TITLE:
             text = "with roll and pitch that already followed their targets late (see that finding)"
