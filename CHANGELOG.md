@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `gps`: **a note on how often the autopilot changed between two receivers in flight**, with how far apart they were at that moment (forum log 84593).
+- `consequences`: an attitude finding on an axis without a rate integrator says how far that axis already hung off its target (forum log 98276).
 - `thrust_loss`: **a fall toward the hardest-driven motor close to the ground, or with the opposite motor cut but not to idle**, is a warning: the
   rule for a weakening motor started at 2 m and wanted that motor at idle (forum logs 50593, 55598).
 - `motors`: **a QuadPlane that hovers on more than half of its lift and touches a motor's maximum** gets the warning a copter gets, with the same
@@ -940,6 +942,16 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `gps`: **several receivers and the compass that stop in the same second are one finding**, which points to the supply, hub or bus they share; the
+  separate warnings name it as their cause (forum log 79582). It also counts a short joint stop beside a longer outage, and the compass of Copter 4.0.
+- `esc`: a forward motor that loses its power is found when the throttle dips on the way or the lift motors catch the plane, if they are not on that
+  current sensor. It is a warning when the motor worked again later in the air (forum log 141495).
+- `rcin`, `firmware`: **radio failsafes under 2 s before a normal landing are a warning** (forum logs 121991, 118136), and the firmware's record of any of
+  the counted losses joins the finding instead of standing beside it (79582, 135872, 137629).
+- `param_audit`: a transition that the lift motors carried and that reached the speed is no longer "under-powered or too heavy" (forum logs 72976, 79479).
+- `prearm`: EKF notes that differ only in the core or the angle are one line, "EKF yaw reset, 36 times, up to 7.1 deg" (forum log 32941); an angle
+  far over the logged heading movement says so (79479). "DCM Roll/Pitch inconsistent" that comes again after the flight is no longer said to tell nothing about it (116067).
+- `ekf`: "navigation carried on from GPS" is only said when a receiver had a fix in flight (forum log 143505).
 - `thrust_loss`: **a thrust loss that names three motors or two opposite ones in an oscillating copter is a warning**. Its text already said that no
   motor failed, but it stood as critical (forum logs 53734, 81810).
 - **Ground time that counted as flight.** Copter's land detector reports no landing for a craft that tips over at idle or lies armed where it crashed.

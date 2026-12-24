@@ -60,6 +60,7 @@ from .checks.gps import (
     LATE_EKF_FOLLOW_S,
     MODE_REASON_EKF_FAILSAFE,
     NOT_BACK_NOTE,
+    SILENT_FROM_TXT,
     STOPPED_TITLE,
     VZ_LAG_TITLE,
 )
@@ -98,6 +99,7 @@ from .checks.rcin import (
     PROTOCOL_TITLE,
     THROTTLE_CUT_TITLE,
     ZERO_TITLE,
+    short_radio_loss_landed,
 )
 from .checks.sensors import (
     AIRSPEED_DEAD_TITLE,
@@ -976,7 +978,14 @@ def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
             continue
         for f in findings:
             t = f.evidence.time_start_s
-            if f is cause or t is None or not a <= t <= b + SLACK_S:
+            if f is cause or t is None:
+                continue
+            start = next((x for x in (a, *cause._repeats_s) if x <= t <= x + b - a + SLACK_S), None)
+            if start is None:
+                # Shorter dropouts came before, but the outage this finding is about is that one.
+                if f.check_id == "gps" and SILENT_FROM_TXT.format(a) in f.explanation:
+                    f.explained_by.append(cause.title)
+                    f.explanation += " That silence is the one it shared with the compass (see that finding)."
                 continue
             if (
                 f.check_id == "ekf"
@@ -986,7 +995,7 @@ def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
             ):
                 f.explained_by.append(cause.title)
                 f.explanation += (
-                    f" The GPS and a compass had stopped together at t={a:.1f}s; this followed from it."
+                    f" The GPS and a compass had stopped together at t={start:.1f}s; this followed from it."
                 )
                 if f.check_id == "gps":
                     f.explanation += (
@@ -1742,6 +1751,45 @@ def link_attitude_loss_to_control_setup(
     return findings
 
 
+# Design choice: over STEADY_S until STEADY_LEAD_S before the attitude finding begins (its own run-up), the axis stood STEADY_LAG_DEG or
+# more off its target on average, with half of that or less as its spread: a lasting error, which an integrator is there to remove.
+STEADY_S, STEADY_LEAD_S, STEADY_LAG_DEG = 5.0, 1.0, 3.0
+_AXIS_FIELDS = {
+    "roll": ("RLL", "DesRoll", "Roll"),
+    "pitch": ("PIT", "DesPitch", "Pitch"),
+    "yaw": ("YAW", "DesYaw", "Yaw"),
+}
+
+
+def note_steady_error_without_integrator(findings: list[Finding], log: FlightLog) -> list[Finding]:
+    """An attitude finding on an axis whose integrator is off says how far the axis already hung off its target before."""
+    dead = next((f for f in findings if f.title.startswith(DEAD_INTEGRATOR_TITLE)), None)
+    if dead is None:
+        return findings
+    for f in findings:
+        t0 = f.evidence.time_start_s
+        named = re.match(
+            r"(?:Attitude tracking failure|Sustained attitude tracking error) \((.*?)\)", f.title
+        )
+        if named is None or t0 is None or dead.title in f.explained_by:
+            continue
+        for axis, (key, want, got) in _AXIS_FIELDS.items():
+            if axis not in named[1] or f"_{key}_IMAX" not in dead.title:
+                continue
+            t, (des, act) = log.series_many("ATT", [want, got])
+            before = (t >= t0 - STEADY_LEAD_S - STEADY_S) & (t < t0 - STEADY_LEAD_S)
+            flying = log.flying_mask(t)
+            if flying is None or not before.any() or not flying[before].all():
+                continue
+            off = (act[before] - des[before] + 180.0) % 360.0 - 180.0
+            if abs(off.mean()) >= STEADY_LAG_DEG and off.std() <= abs(off.mean()) / 2:
+                f.explanation += (
+                    f" For {STEADY_S:.0f} s before that the {axis} already hung {abs(off.mean()):.0f} deg off its target: this axis flies "
+                    "without a rate integrator (see that finding), so nothing takes out a lasting error there."
+                )
+    return findings
+
+
 # Design choice: a failure at most this long before the switch had the copter falling already.
 DROP_AFTER_FAILURE_S = 10.0
 
@@ -2476,18 +2524,20 @@ def downgrade_flown_out(
         t0 = f.evidence.time_start_s
         if f.severity != Severity.CRITICAL or t0 is None:
             continue
-        if not any(f.check_id == check and part in f.title for check, part in _PASSING):
+        # A radio failsafe that was over in a moment, in a flight that still ended with a landing and a disarm.
+        back = short_radio_loss_landed(log, t0) if f.title in RC_LOSS_TITLES else None
+        if back is None and not any(f.check_id == check and part in f.title for check, part in _PASSING):
             continue
         if f.check_id == "power" and (stopped or not _battery_held(f)):
             lasting.add(f.title)
             continue
-        end = f.evidence.time_end_s or t0
+        end = max(f.evidence.time_end_s or t0, back or 0.0)
         on = flown_after(log, end)
         over = next((b for a, b in log.armed_intervals() if a <= end <= b), end) + SLACK_S
         after = [g.evidence.time_start_s for g in lost if g is not f and g.evidence.time_start_s is not None]
         after += crashes + ([impact_s] if impact_s is not None and not stopped else [])
         if (
-            on < FLEW_ON_S
+            (on < FLEW_ON_S and back is None)
             or any(t0 - SLACK_S <= x <= over for x in after)
             # A jolt it flew on from for as long was no crash either.
             or any(t0 - SLACK_S <= h <= end + FLEW_ON_S and flown_after(log, h) < FLEW_ON_S for h in hits)

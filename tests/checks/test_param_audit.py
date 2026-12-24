@@ -396,16 +396,17 @@ def test_a_later_yaw_reset_that_upset_the_copter_is_the_one_reported():
     assert [(x.severity, x.evidence.time_start_s) for x in f] == [(Severity.CRITICAL, 8.0)]
 
 
-def _slow_plane(slow_s, params):
+def _slow_plane(slow_s, params, lift=None, then=24.0):
     # Forum log 143696: airspeed sensor at ~16 m/s, AIRSPEED_MIN 22, throttle at 100% for 46 s.
     n = 400
     slow = int(slow_s * 10)
-    aspd = [24.0] * 50 + [15.0] * slow + [24.0] * (n - 50 - slow)
+    aspd = [24.0] * 50 + [15.0] * slow + [then] * (n - 50 - slow)
     thr = [60.0] * 50 + [100.0] * slow + [60.0] * (n - 50 - slow)
     log = make_flight_log(
         {
             "CTUN": build_series(0.0, 10.0, As=aspd, ThO=thr),
             "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+            **({"QTUN": build_series(0.0, 10.0, ThO=[lift] * n)} if lift else {}),
             "EV": [{"TimeUS": 0, "Id": 10}],
         },
         params=params,
@@ -423,6 +424,9 @@ def test_a_plane_below_airspeed_min_at_full_throttle():
     assert f.evidence.samples["median_airspeed_mps"] == 15.0
     assert _slow_plane(5.0, params) == []  # a launch at full power is short
     assert _slow_plane(20.0, {**params, "ARSPD_TYPE": 0}) == []  # no sensor: synthetic airspeed
+    # Forum log 79479_0: a transition carried by the lift motors that did reach the speed; 140907_0 never got there.
+    assert _slow_plane(20.0, params, lift=0.3) == []
+    assert len(_slow_plane(20.0, params, lift=0.3, then=18.0)) == 1
 
 
 def _parm_log(changed=(), other_accel_names="ATC_ACC_"):

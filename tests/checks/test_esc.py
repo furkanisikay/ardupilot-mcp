@@ -445,3 +445,38 @@ def test_a_full_telemetry_byte_is_no_temperature():
     stray[150] = 255.0
     (f,) = [x for x in EscCheck().run(_temp_log({0: stray})) if x.title == "Hot ESCs"]
     assert f.evidence.samples["hottest_held_temp_c"] == 150.0
+
+
+def test_a_forward_motor_that_stops_while_the_throttle_dips_and_the_lift_motors_catch_the_plane():
+    # Forum log 141495_1: 0.2 A for 13 s, the throttle once at 45%; the sensor reads 0.3 A in the hover, so the lift motors are not on it.
+    def run(hover_a, dip_a=20.0, after_ms=18.0):
+        n = 1200
+        thr = (
+            [70.0] * 300 + [45.0] * 300 + [70.0] * 20 + [45.0] * 20 + [70.0] * 60 + [0.0] * 100 + [70.0] * 400
+        )
+        curr = [40.0] * 300 + [dip_a] * 300 + [0.2] * 100 + [hover_a] * 100 + [40.0] * 400
+        lift = [0.0] * 640 + [0.4] * 560
+        alt = [100.0] * 600 + [100.0 - 0.4 * k for k in range(100)] + [60.0] * 500
+        log = make_flight_log(
+            {
+                "MODE": [{"TimeUS": 0, "ModeNum": 10}],
+                "BAT": build_series(0.0, 10.0, Volt=[23.0] * n, Curr=curr),
+                "CTUN": build_series(0.0, 10.0, ThO=thr),
+                "QTUN": build_series(0.0, 10.0, ThO=lift),
+                "BARO": build_series(0.0, 10.0, Alt=alt),
+                "GPS": build_series(0.0, 10.0, Spd=[18.0] * 800 + [after_ms] * 400),
+                "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            vehicle_type="ArduPlane",
+            vehicle_kind="plane",
+        )
+        return [f for f in EscCheck().run(log) if f.title == "Forward motor lost power while still commanded"]
+
+    (f,) = run(0.3)
+    assert f.evidence.time_start_s == 60.0 and f.severity == Severity.WARN  # it drew its current again later
+    assert "reads the forward motor alone" in f.explanation
+    (down,) = run(0.3, after_ms=0.0)  # 140979_1: its current came back only on the ground
+    assert down.severity == Severity.CRITICAL
+    assert not run(60.0)  # the lift motors are on this sensor: 4 s on the wing are too short
+    assert not run(60.0, dip_a=0.5)

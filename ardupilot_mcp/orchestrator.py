@@ -76,6 +76,7 @@ from .consequences import (
     link_velocity_rejections_to_late_vz,
     link_vibration_to_oscillation,
     note_oscillation_on_power_loss,
+    note_steady_error_without_integrator,
     recovered_loss_first,
     survived_faults_last,
 )
@@ -225,6 +226,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_airspeed_jumps(findings, log)
     # An attitude loss on a vehicle with a dead rate integrator or a reversed rudder names that.
     findings = link_attitude_loss_to_control_setup(findings, log)
+    findings = note_steady_error_without_integrator(findings, log)
     # One on a craft whose controller was oscillating until then names the oscillation.
     findings = link_attitude_loss_to_oscillation(findings)
     # An attitude loss after a launch too steep to fly is the stall that launch caused.

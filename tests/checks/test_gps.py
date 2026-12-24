@@ -912,3 +912,66 @@ def test_one_of_two_receivers_far_less_accurate_than_the_other():
     assert not found(good=0.0)  # reports no accuracy
     assert not found(fix=1)  # told by the fix finding
     assert not found(both=False)
+
+
+def test_two_receivers_and_a_compass_that_stop_together_share_more_than_one_unit():
+    # Forum log 79582_0 (Copter 4.0: no MAG record while the compass is unhealthy, only the ERR record): a faulty supply wire.
+    def run(second_stops=20.0, err_at=20.7):
+        def receiver(stop):
+            t = [i / 5 for i in range(200) if i / 5 <= stop or i / 5 >= 28]
+            rows = [{"TimeUS": int(x * 1e6), "Status": 3, "NSats": 14, "HDop": 0.8} for x in t]
+            rows.append({"TimeUS": int((stop + 4) * 1e6), "Status": 0, "NSats": 0, "HDop": 0.8})
+            return sorted(rows, key=lambda r: r["TimeUS"])
+
+        mag = [{"TimeUS": i * 100_000, "Health": 1} for i in range(400) if not 20.7 < i / 10 < 25.7]
+        msgs = {
+            "GPS": interleave_instances("I", {0: receiver(20.0), 1: receiver(second_stops)}),
+            "MAG": interleave_instances("I", {0: mag}),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "ERR": [{"TimeUS": int(err_at * 1e6), "Subsys": 3, "ECode": 4}],
+        }
+        params = {"COMPASS_DEV_ID": 97283.0, "COMPASS_EXTERNAL": 1.0}
+        return diagnose(make_flight_log(msgs, params=params, vehicle_kind="copter")).findings
+
+    findings = run()
+    (unit,) = [f for f in findings if "stopped together" in f.title]
+    assert unit.title == "GPS1, GPS2 and compass stopped together" and unit.severity == Severity.CRITICAL
+    assert "supply, the hub or the bus" in unit.explanation
+    for title in (
+        "GPS1 lost 3D fix during the flight",
+        "GPS2 lost 3D fix during the flight",
+        "Error: COMPASS (ECode 4)",
+    ):
+        assert next(f for f in findings if f.title == title).explained_by == [unit.title]
+    (one,) = [f for f in run(second_stops=10.0) if "stopped together" in f.title]
+    assert one.title == "GPS1 and compass stopped together"
+    assert not [f for f in run(err_at=30.0) if "stopped together" in f.title]
+
+
+def test_a_gps_in_use_that_changes_to_and_fro_is_counted():
+    # Forum log 84593_0: 12 changes in flight between two receivers with a fix.
+    def run(every):
+        t = range(300)
+        rows = [
+            {
+                i: [
+                    {
+                        "TimeUS": k * 200_000,
+                        "Status": 3,
+                        "Lat": 40.0 + i * 1e-5,
+                        "Lng": 29.0,
+                        "U": int((k // every) % 2 == i),
+                    }
+                    for k in t
+                ]
+            }
+            for i in (0, 1)
+        ]
+        gps = interleave_instances("I", rows[0] | rows[1])
+        log = make_flight_log({"GPS": gps, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind="copter")
+        return [f for f in GpsCheck().run(log) if f.title.startswith("The GPS in use changed")]
+
+    (f,) = run(40)
+    assert f.title == "The GPS in use changed 7 times in flight" and f.severity == Severity.INFO
+    assert f.evidence.samples["largest_step_m"] == 1.1
+    assert not run(100)  # twice: a fix lost and found again

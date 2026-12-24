@@ -176,10 +176,14 @@ def _near(echo: Finding, host: Finding, lag: float = 0.0) -> float | None:
     ``lag`` is how long after the measured condition the firmware acts on it (an echo may
     trail the host's window by that much more).
     """
-    ew, hw = _window(echo), _window(host)
-    if ew is None or hw is None:
+    ew, own = _window(echo), _window(host)
+    if ew is None or own is None:
         return None
-    t = ew[0]
+    near = [d for hw in (own, *host._windows) if (d := _distance(ew[0], hw, lag)) is not None]
+    return min(near, default=None)
+
+
+def _distance(t: float, hw: tuple[float, float], lag: float) -> float | None:
     if hw[0] <= t <= hw[1]:
         return 0.0
     if t < hw[0]:
@@ -242,7 +246,10 @@ def _absorb(host: Finding, echo: Finding) -> None:
     # aggregated echo (a mode change repeated through the flight) would stretch it to the
     # last repeat, and later echoes would chain onto the stretched window.
     t_echo, t_host = echo.evidence.time_start_s, host.evidence.time_start_s
-    if t_echo is not None and t_host is not None and t_echo < t_host:
+    # For a loss counted through the flight, the firmware's own count covers the short ones between its windows (135872_0).
+    if host._windows and (counted := _window(echo)) is not None:
+        host._windows.append(counted)
+    if t_echo is not None and t_host is not None and t_host - MERGE_SLACK_S <= t_echo < t_host:
         host.evidence.time_start_s = t_echo
 
 
