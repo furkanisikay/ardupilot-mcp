@@ -359,3 +359,30 @@ def test_a_fence_breach_that_was_answered_or_only_reported():
     assert _breached(1.0, mode=5, change=6, kind="ArduCopter", version="V4.6.3") == []
     assert _breached(1.0, mode=0, disarm=True, kind="ArduCopter", version="V4.6.3") == []
     assert len(_breached(1.0, mode=0, kind="ArduCopter", version="V4.6.3")) == 1
+
+
+def _landing_mission(after_ms, items=((21, 10.0), (22, 15.0), (16, 20.0)), version="V4.0.3", **params):
+    speed = [8.0] * 100 + [0.0] * 100 + [after_ms] * 200  # a landing from 10 s on, the next leg from 20 s
+    messages = {
+        "MODE": [{"TimeUS": 0, "Mode": 3, "ModeNum": 3}],
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * 400, Armed=[1] * 400),
+        "PSC": build_series(0.0, 10.0, TVX=speed, TVY=[0.0] * 400),
+        "CMD": [{"TimeUS": int(at * 1e6), "CId": item, "CNum": k} for k, (item, at) in enumerate(items)],
+    }
+    log = _log(messages, {"WPNAV_SPEED": 800.0, **params}, kind="ArduCopter", version=version)
+    return _titles(log, "after the landing in the mission")
+
+
+def test_a_mission_slowed_down_by_its_landing():
+    [f] = _landing_mission(2.0)  # 57227_0
+    assert f.severity == Severity.WARN and f.evidence.samples["speed_before_ms"] == 8.0
+    assert "4.0.4" in f.recommendation
+
+
+def test_a_mission_that_keeps_its_speed_or_was_told_to_slow_down():
+    assert _landing_mission(8.0) == []
+    assert _landing_mission(1.0) == []  # slower for another reason
+    assert _landing_mission(2.0, version="V4.0.4") == []
+    assert _landing_mission(2.0, WPNAV_SPEED=200.0) == []
+    assert _landing_mission(2.0, items=((22, 15.0), (16, 20.0))) == []  # no landing
+    assert _landing_mission(2.0, items=((21, 10.0), (178, 18.0), (16, 20.0))) == []  # told to

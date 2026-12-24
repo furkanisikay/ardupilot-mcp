@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format is based on
   - **a throttle that closed on the switch to an automatic mode**, because the plane flew much faster than its cruise airspeed (forum log 64456).
   - **a pilot descent speed under 1 m/s that ArduPlane 4.7 cuts to 0**, so the throttle stick cannot bring a QuadPlane down
     (Q_PILOT_SPD_DN; forum log gh35736).
+- `param_audit` (Copter up to 4.0.3): **a mission that flies on at 2 m/s after a landing item**, because the landing's speed limit stays (forum log 57227).
 - `landing`: **a flare that balloons and then drops the plane**, with the sink and the jolt at the real touchdown. The end of the sink in the air passed
   for the touchdown before (forum logs 99973, 82633).
 - `ekf`: **the attitude estimate jumped at an EKF lane switch** (critical): the new core held another attitude, so the craft was steered against a turn

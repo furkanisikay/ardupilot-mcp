@@ -84,6 +84,14 @@ EV_LAND_REPO_ACTIVE = 73
 # PLND_OPTIONS (AC_PrecLand, Copter-4.3.8 and 4.6.3): with this bit precision landing comes back when the stick is let go.
 PLND_AFTER_REPOSITION = 2
 
+# --- Mission speed after a landing in the mission: the landing goes through AC_Loiter::init_target, which sets the position
+# controller's top speed to LOITER_VEL_CORRECTION_MAX (2 m/s), and up to 4.0.3 the next leg did not set it back; 4.0.4 added
+# AC_WPNav::wp_speed_update. Design choice: after the landing the commanded speed (PSC.TVX, TVY) peaks within LANDED_SPEED_TOL of
+# that for LANDED_SPEED_S, with WPNAV_SPEED at LANDED_SPEED_CLEAR times that or more and no speed command in between.
+LAND_ITEM, SPEED_ITEM, WAYPOINT_ITEMS = 21, 178, {16, 18, 82}
+LANDED_SPEED_MS, LANDED_SPEED_TOL, LANDED_SPEED_S, LANDED_SPEED_CLEAR = 2.0, 0.3, 5.0, 1.5
+LANDED_SPEED_FIXED = (4, 0, 4)
+
 # --- Attitude lost at zero throttle: in STABILIZE the mixer may spend about hover x ATC_THR_MIX_MAN on roll and pitch with
 # the stick down (AC_AttitudeControl_Multi::get_throttle_avg_max), and at the stick's bottom the motors only idle unless
 # air mode is on (ModeStabilize::run, Copter-4.6.3). Design choice: from within LEVEL_DEG of the target to LOST_DEG off in
@@ -562,6 +570,60 @@ def precision_landing_given_up(log: FlightLog) -> list[Finding]:
             time_start_s=at[0],
             message_types=["EV", "PARM"],
             samples={"times": float(len(at)), "land_reposition": float(log.params.get("LAND_REPOSITION", 1))},
+        )
+    ]
+
+
+def slow_after_mission_landing(log: FlightLog) -> list[Finding]:
+    """Copter up to 4.0.3: the mission goes on after a landing item and never gets faster than the landing's 2 m/s."""
+    version = re.search(r"(\d+)\.(\d+)\.(\d+)", log.meta.firmware_version or "")
+    set_to = log.params.get("WPNAV_SPEED", 0.0) / 100.0
+    if version is None or tuple(map(int, version.groups())) >= LANDED_SPEED_FIXED:
+        return []
+    if set_to < LANDED_SPEED_CLEAR * LANDED_SPEED_MS or not {"TVX", "TVY"} <= set(log.fields("PSC")):
+        return []
+    items = [
+        (float(r["timestamp"]), int(r["CId"])) for r in log.get("CMD") if "timestamp" in r and "CId" in r
+    ]
+    flown = _in_flight(log, np.array([at for at, _ in items]), AUTO)
+    items = [
+        item for item, on in zip(items, flown, strict=True) if on
+    ]  # the others list the mission as it is loaded
+    t, (vx, vy) = log.series_many("PSC", ["TVX", "TVY"])
+    speed, auto = np.hypot(vx, vy), _in_flight(log, t, AUTO)
+    landed = next((at for at, item in items if item == LAND_ITEM), None)
+    legs = [at for at, item in items if landed is not None and at > landed and item in WAYPOINT_ITEMS]
+    if landed is None or not legs:
+        return []
+    ends = [float(r["timestamp"]) for r in log.get("MODE") if float(r.get("timestamp", 0.0)) > legs[0]]
+    ends += [at for at, item in items if at > legs[0] and item in (LAND_ITEM, SPEED_ITEM)]
+    after = auto & (t >= legs[0]) & (t < min(ends, default=np.inf))
+    before = auto & (t < landed)
+    if any(item == SPEED_ITEM and landed < at <= legs[0] for at, item in items) or not after.any():
+        return []
+    at_limit = after & (speed >= LANDED_SPEED_MS - LANDED_SPEED_TOL)
+    top = float(speed[after].max())
+    if top > LANDED_SPEED_MS + LANDED_SPEED_TOL or float(at_limit.sum()) * _step(t) < LANDED_SPEED_S:
+        return []
+    earlier = float(speed[before].max()) if before.any() else 0.0
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.WARN,
+            f"Mission speed stayed at {top:.0f} m/s after the landing in the mission",
+            f"The mission landed at t={landed:.1f}s and flew on at t={legs[0]:.1f}s, and from there the commanded speed never passed {top:.1f} m/s "
+            f"(PSC.TVX, TVY), although WPNAV_SPEED is {set_to:.1f} m/s"
+            + (f" and it had reached {earlier:.1f} m/s before the landing" if earlier > top else "")
+            + ". Up to Copter 4.0.3 a landing lowers the speed limit of the position controller to 2 m/s, and the next leg does not raise it again.",
+            recommendation="Update to Copter 4.0.4 or later. Until then, put a DO_CHANGE_SPEED command after the takeoff that follows the landing.",
+            time_start_s=legs[0],
+            time_end_s=float(t[after][-1]),
+            message_types=["CMD", "PSC", "PARM"],
+            samples={
+                "top_speed_ms": round(top, 1),
+                "wpnav_speed_ms": round(set_to, 1),
+                "speed_before_ms": round(earlier, 1),
+            },
         )
     ]
 

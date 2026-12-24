@@ -30,6 +30,7 @@ from .limits import (
     fence_ignored,
     half_a_servo_pair,
     precision_landing_given_up,
+    slow_after_mission_landing,
     slow_input_shaping,
     wide_mission_corners,
 )
@@ -1024,6 +1025,7 @@ class ParamAuditCheck(Check):
             out.extend(precision_landing_given_up(log))
         if log.meta.vehicle_kind == "copter":
             out.extend(attitude_lost_at_zero_throttle(log))
+            out.extend(slow_after_mission_landing(log))
         if log.meta.vehicle_kind == "plane":
             out.extend(half_a_servo_pair(log))
         out.extend(fence_ignored(log))
