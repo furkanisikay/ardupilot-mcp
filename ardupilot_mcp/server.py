@@ -75,6 +75,7 @@ _MAX_VALUES = 5_000
 # Design choice: list_events shows this many records that say the same and counts the rest. AutoTune, a flapping failsafe or a
 # script logs hundreds, up to 277 KB of JSON in one forum log (56883_0).
 _SAME_EVENTS = 3
+_EVENT_KINDS = {"ERR", "MODE", "EV", "MSG", "ARM", "MAVC", "AUXF"}
 
 _INSTRUCTIONS = """\
 Diagnoses ArduPilot flight logs (.bin DataFlash logs and .tlog telemetry logs) from local files.
@@ -317,6 +318,8 @@ def list_events(
     """
     log = _load(path)
     wanted = {k.upper() for k in kinds} if kinds else None
+    if wanted and (unknown := wanted - _EVENT_KINDS):
+        raise ToolError(f"unknown kinds {sorted(unknown)}; the families are {sorted(_EVENT_KINDS)}")
     events: list[EventRecord] = []
 
     if wanted is None or "ERR" in wanted:
@@ -328,6 +331,8 @@ def list_events(
             name = meta.err_subsystem_name(subsys)
             if subsys == meta.ERR_FLIGHT_MODE:
                 label = f"{name}: could not switch to {meta.mode_name(ecode, log.meta.vehicle_kind)}"
+            elif subsys == meta.ERR_EKF_PRIMARY:
+                label = f"{name}: primary EKF core changed to {ecode}"
             elif ecode == 0:
                 label = f"{name} cleared"
             else:
@@ -496,8 +501,10 @@ def query_timeseries(
     battery, XKF* per EKF core) are returned one instance at a time: pass ``instance``
     (default: the first one; see ``available_instances``). Values are aligned with
     ``times_s`` by index, in the units of current firmware whatever the log's own scale (m, m/s, deg, deg/s, V, A,
-    CTUN.ThO 0 to 1 on a copter and percent on a plane). Downsamples (decimates) to at most ``max_points`` points; one answer never
-    holds more than 5000 numbers, so narrow ``start_s``/``end_s`` to see every sample.
+    CTUN.ThO 0 to 1 on a copter and percent on a plane). A window with more than ``max_points`` records is thinned to
+    the ones that hold each field's lowest and highest value, stretch by stretch: every peak stays, but the times are
+    uneven and an average of the answer is not the average of the flight. One answer never holds more than 5000 numbers,
+    so narrow ``start_s``/``end_s`` to see every sample.
     """
     log = _load(path)
     if not log.has(message_type):
@@ -505,7 +512,7 @@ def query_timeseries(
             path=path,
             message_type=message_type,
             fields=fields,
-            note=f"message type {message_type!r} not present in this log.",
+            note=f"message type {message_type!r} not present in this log; log_summary counts the types it has.",
         )
     insts = log.instances(message_type)
     multi = log.instance_field(message_type) is not None
@@ -547,12 +554,14 @@ def query_timeseries(
     # max_points <= 0 means "no decimation", as far as one answer can hold.
     most = max(1, _MAX_VALUES // (len(fields) + 1))
     cap = min(max_points, most) if max_points > 0 else most
-    stride = math.ceil(n / cap) if n > cap else 1
-    sel_t = times[win][::stride]
-    series = {f: _json_numbers(cols[f][win][::stride]) for f in fields}
-    if stride > 1:
+    inside = {f: cols[f][win] for f in fields}
+    keep = _envelope(list(inside.values()), n, cap) if n > cap else np.arange(n)
+    sel_t = times[win][keep]
+    series = {f: _json_numbers(inside[f][keep]) for f in fields}
+    if n > cap:
         notes.append(
-            f"decimated by {stride}x ({n} -> {sel_t.size} points); narrow start_s/end_s for every sample"
+            f"thinned from {n} to {sel_t.size} records, those with each field's lowest and highest value in every stretch: "
+            "do not average them; narrow start_s/end_s for every sample"
         )
     if not n:
         notes.append(f"no record in that window; the log runs from 0 to {log.meta.duration_s or 0:.1f} s")
@@ -567,9 +576,21 @@ def query_timeseries(
         times_s=sel_t.round(6).tolist(),  # the log's clock counts microseconds
         series=series,
         sample_count=n,
-        downsampled=stride > 1,
+        downsampled=n > cap,
         note="; ".join(notes) or None,
     )
+
+
+def _envelope(columns: list[np.ndarray], n: int, cap: int) -> np.ndarray:
+    """Which of ``n`` records to show, ``cap`` at most: the lowest and highest value of every column in each stretch of them."""
+    # Fewer points than extremes: the window is one stretch, and the first extremes fill the answer.
+    stretches = max(1, cap // max(1, 2 * len(columns)))
+    keep: list[int] = []
+    for part in np.array_split(np.arange(n), stretches):
+        for v in columns:
+            if (idx := part[np.isfinite(v[part])]).size:
+                keep += [int(idx[np.argmin(v[idx])]), int(idx[np.argmax(v[idx])])]
+    return np.array(sorted(dict.fromkeys(keep[:cap])) or [0])
 
 
 def _json_numbers(values: np.ndarray) -> list[float | None]:
@@ -620,6 +641,11 @@ def get_params(path: str, name_glob: str | None = None, changed_only: bool = Fal
             f"only {total} parameters were logged (a full ArduPilot config is ~800-1400); the PARM "
             "dump may be incomplete — consider load_param_file for the full config."
         )
+    if name_glob and not params:
+        nothing = (
+            f"no parameter matches {name_glob!r}; put * around a word to find it anywhere, e.g. '*HOVER*'"
+        )
+        note = f"{nothing}; {note}" if note else nothing
     result = ParamResult(
         path=path,
         params=dict(sorted(params.items())),

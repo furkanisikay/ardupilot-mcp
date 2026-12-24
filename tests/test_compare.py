@@ -30,6 +30,31 @@ def test_added_removed_firmware_and_metrics():
     assert not c.changed
 
 
+def test_only_the_flight_is_compared():
+    vibe = build_series(0.0, 10.0, VibeX=[5.0] * 50, VibeY=[5.0] * 50, VibeZ=[90.0] * 10 + [12.0] * 40)
+    arm = [{"TimeUS": 2_000_000, "ArmState": 1}, {"TimeUS": 4_500_000, "ArmState": 0}]
+    c = compare_logs(make_flight_log({"VIBE": vibe, "ARM": arm}), _log({"MOT_THST_HOVER": 0.35}))
+    assert c.metrics["max_VibeZ"].a == 12.0  # 90 before arming
+    assert c.metrics["hover_throttle"].b is None  # 0.35 is the firmware's default
+
+
+def test_stream_rates_are_the_ground_stations_and_an_unknown_firmware_is_no_change():
+    c = compare_logs(
+        _log({"SR1_EXTRA2": 5.0, "MAV1_EXTRA1": 10.0, "MAV1_OPTIONS": 0.0}, fw=None),
+        _log({"SR1_EXTRA2": 10.0, "MAV1_EXTRA1": 1.0, "MAV1_OPTIONS": 1.0}),
+    )
+    assert [x.name for x in c.changed] == ["MAV1_OPTIONS"]
+    assert {x.name for x in c.learned_changed} == {"SR1_EXTRA2", "MAV1_EXTRA1"}
+    assert not c.firmware_changed and any("unknown" in n for n in c.notes)
+
+
 def test_float32_noise_is_not_a_change():
     c = compare_logs(_log({"P": 0.135}), _log({"P": 0.13500000536441803}))
     assert c.changed == []
+
+
+def test_a_log_that_was_never_armed_flew_zero_seconds():
+    unknown = compare_logs(_log({}), _log({}))
+    assert unknown.metrics["armed_time_s"].a is None  # this log does not tell
+    c = compare_logs(_log({"LOG_DISARMED": 1.0}), _log({}))
+    assert c.metrics["armed_time_s"].a == 0.0

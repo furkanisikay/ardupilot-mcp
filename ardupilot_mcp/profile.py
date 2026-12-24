@@ -9,6 +9,8 @@ there is above hover, which is what underpowered/overweight crashes come down to
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from . import ardupilot_docs as docs
@@ -23,6 +25,12 @@ PLAUSIBLE_MAX_V = 70.0
 # Multirotor hover-throttle interpretation (fraction 0..1).
 HOVER_UNDERPOWERED = 0.62  # >= this: little headroom for climb/wind/maneuver
 HOVER_OVERPOWERED = 0.30  # <= this: very overpowered
+
+
+# MOT_THST_HOVER as the firmware ships it (AP_MOTORS_THST_HOVER_DEFAULT, AP_MotorsMulticopter.h): exactly this was never learned.
+THST_HOVER_DEFAULT = 0.35
+# BATT_CAPACITY as the firmware ships it (AP_BATT_MONITOR_BATTERY_CAPACITY, AP_BattMonitor_Params.cpp).
+BATT_CAPACITY_DEFAULT = 3300.0
 
 
 def _battery_source(log: FlightLog) -> str | None:
@@ -46,16 +54,15 @@ def _max_voltage(log: FlightLog) -> float | None:
 
 def _hover_throttle(log: FlightLog) -> tuple[float | None, bool]:
     """(hover throttle 0..1, estimated?). Prefers the learned MOT_THST_HOVER."""
-    if log.meta.vehicle_kind == "heli":
-        return None, False  # its throttle output is collective pitch, no share of the available thrust
-    h = log.params.get("MOT_THST_HOVER")
-    # AP_MOTORS_THST_HOVER_MIN (AP_MotorsMulticopter.h): the firmware uses no less, a lower value was typed in.
-    if h is not None and 0.125 <= float(h) <= 1.0:
-        return float(h), False
-    # Fallback: median throttle-out while clearly flying (rough). Only a multirotor hovers:
-    # a plane's cruise throttle is no hover throttle, and its CTUN.ThO is a percentage.
+    # Only a multirotor hovers on its throttle: a helicopter's output is collective pitch, a submarine's 0.5 is standing
+    # still, and a plane's cruise throttle is no hover throttle.
     if log.meta.vehicle_kind not in ("copter", None):
         return None, False
+    h = log.params.get("MOT_THST_HOVER")
+    # AP_MOTORS_THST_HOVER_MIN (AP_MotorsMulticopter.h): the firmware uses no less, a lower value was typed in.
+    if h is not None and 0.125 <= float(h) <= 1.0 and not math.isclose(h, THST_HOVER_DEFAULT, rel_tol=1e-6):
+        return float(h), False
+    # Fallback: median throttle-out while clearly flying (rough).
     if log.has("CTUN"):
         _, tho = log.series("CTUN", "ThO")
         if tho.size:
@@ -82,9 +89,14 @@ def build_profile(log: FlightLog) -> VehicleProfile:
     hover, hover_estimated = (measured[0], True) if measured else _hover_throttle(log)
     power_margin = (1.0 - hover) * 100.0 if hover is not None else None
     t2w = (1.0 / hover) if (hover and hover > 0) else None
-    motor_count = meta.motor_count_for_frame(fc)
-    fcn = meta.frame_class_name(fc)
-    ftn = meta.frame_type_name(ft)
+    if (
+        kind == "rover"
+    ):  # its FRAME_CLASS counts vehicles, not motors, and its FRAME_TYPE the wheels of an omni rover
+        motor_count, fcn, ftn = None, meta.ROVER_FRAME_CLASSES.get(int(fc or 0)), None
+    else:
+        motor_count, fcn = meta.motor_count_for_frame(fc), meta.frame_class_name(fc)
+        # A helicopter and a tricopter have no X or plus layout.
+        ftn = meta.frame_type_name(ft) if motor_count and motor_count > 3 else None
     nominal_v = cells * 3.7 if cells else None
     places = motor_places(log)
 
@@ -102,6 +114,8 @@ def build_profile(log: FlightLog) -> VehicleProfile:
         bat = f"{which}{cells}S battery (~{nominal_v:.1f} V nominal, peak {max_v:.1f} V)"
         if capacity:
             bat += f", {float(capacity):.0f} mAh"
+            if float(capacity) == BATT_CAPACITY_DEFAULT:
+                bat += " in BATT_CAPACITY, the firmware's default: the pack's real capacity may never have been entered"
         assessment.append(bat + ".")
 
     if hover is not None and kind == "copter":
@@ -130,7 +144,9 @@ def build_profile(log: FlightLog) -> VehicleProfile:
                 f"headroom, rough thrust-to-weight ~{t2w:.1f})."
             )
     elif hover is None and kind == "copter":
-        notes.append("Hover throttle unknown (no MOT_THST_HOVER and no usable CTUN.ThO).")
+        notes.append(
+            "Hover throttle unknown (MOT_THST_HOVER missing or still the firmware's default, and no usable CTUN.ThO)."
+        )
 
     if max_v is None and _battery_source(log) is None:
         notes.append("No battery monitor in this log; voltage/cell/power figures unavailable.")

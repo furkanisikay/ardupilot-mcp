@@ -197,6 +197,17 @@ def _vehicle_line(log: FlightLog) -> str:
     return " · ".join(parts)
 
 
+def _also(related: list[str]) -> str:
+    """The records a finding explains, one that repeats once with its count: 37984_0 has 240 radio failsafes."""
+    times: dict[str, list[str]] = {}
+    for text in related:
+        what, at, when = text.partition(" at t=")
+        times.setdefault(what, []).append(at + when)
+    return "; ".join(
+        what + at[0] + (f" ({len(at)} times, last{at[-1]})" if at[1:] else "") for what, at in times.items()
+    )
+
+
 def _when(f: Finding) -> str:
     t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
     if t0 is None:
@@ -268,7 +279,7 @@ def build_forum_report(
         out.append(f"{i}. **{f.severity.value.upper()}: {f.title}**{_when(f)}")
         out.append(f"   {f.explanation}")
         if f.related:
-            out.append(f"   _Also in the log:_ {'; '.join(f.related)}")
+            out.append(f"   _Also in the log:_ {_also(f.related)}")
         out.extend("   " + line for line in _plot(log, f))
     if len(ranked) > MAX_FINDINGS:
         rest = ", ".join(f.title for f in ranked[MAX_FINDINGS:])

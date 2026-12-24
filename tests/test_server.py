@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -16,7 +17,7 @@ from ardupilot_mcp.model import (
     TimeseriesResult,
 )
 from ardupilot_mcp.orchestrator import diagnose
-from ardupilot_mcp.parser import parse_bin
+from ardupilot_mcp.parser import _extract_max_alt, parse_bin
 from ardupilot_mcp.server import (
     analyze_log,
     get_params,
@@ -26,6 +27,7 @@ from ardupilot_mcp.server import (
     log_summary,
     query_timeseries,
 )
+from tests.helpers import build_series, make_flight_log
 from tests.synth_bin import build_bin
 
 
@@ -105,6 +107,50 @@ def test_query_timeseries_downsamples(sample_log):
     assert len(ts.series["VibeZ"]) == len(ts.times_s)
 
 
+def test_a_thinned_series_keeps_its_peaks(tmp_path):
+    from ardupilot_mcp.server import _envelope
+
+    n = 4000
+    volt, amp = [16.0] * n, [10.0] * n
+    volt[1237], amp[2741] = 11.8, 90.0  # 142574_0: one sample at 11.8 V read as 22.5 V
+    msgs = [
+        ("BAT", {"TimeUS": i * 100_000, "Volt": v, "Curr": a})
+        for i, (v, a) in enumerate(zip(volt, amp, strict=True))
+    ]
+    build_bin(str(tmp_path / "b.bin"), msgs)
+    ts = query_timeseries(str(tmp_path / "b.bin"), "BAT", ["Volt", "Curr"], max_points=50)
+    assert len(ts.times_s) <= 50 and ts.times_s == sorted(ts.times_s)
+    assert min(ts.series["Volt"]) == pytest.approx(11.8) and max(ts.series["Curr"]) == 90.0
+    assert ts.times_s[ts.series["Curr"].index(90.0)] == 274.1  # each row is one real record
+    assert "do not average" in (ts.note or "")
+    # Fewer points than extremes, and a column without a number.
+    assert _envelope([np.arange(9.0), -np.arange(9.0)], 9, 1).tolist() == [0]
+    assert _envelope([np.full(9, np.nan)], 9, 4).tolist() == [0]
+
+
+def test_events_name_the_new_ekf_core_and_unknown_kinds_are_refused(tmp_path):
+    msgs = [
+        ("ERR", {"TimeUS": 1_000_000 * (i + 1), "Subsys": 24, "ECode": core}) for i, core in enumerate((1, 0))
+    ]
+    build_bin(str(tmp_path / "e.bin"), msgs)
+    names = [e.name for e in list_events(str(tmp_path / "e.bin"), kinds=["err"]).events]
+    assert names == [f"EKF_PRIMARY: primary EKF core changed to {core}" for core in (1, 0)]
+    with pytest.raises(ToolError, match="unknown kinds .*ERROR.*ERR"):
+        list_events(str(tmp_path / "e.bin"), kinds=["ERROR"])
+
+
+def test_a_parameter_search_that_finds_nothing_says_how_to_search(sample_log):
+    assert "'*HOVER*'" in (get_params(sample_log, "HOVER").note or "")
+
+
+def test_the_highest_altitude_is_that_of_the_armed_time():
+    # 83360_0: the EKF height drifted to 30 m on the ground; the flight reached 15 m.
+    arm = [{"TimeUS": 5_000_000, "ArmState": 1}, {"TimeUS": 8_000_000, "ArmState": 0}]
+    pos = build_series(0.0, 10.0, RelHomeAlt=[30.0] * 40 + [15.0] * 60)
+    assert _extract_max_alt(make_flight_log({"POS": pos, "ARM": arm})) == 15.0
+    assert _extract_max_alt(make_flight_log({"POS": pos})) == 30.0  # nothing says when it was armed
+
+
 def test_query_timeseries_max_points_zero_means_full_resolution(sample_log):
     ts = query_timeseries(sample_log, "VIBE", ["VibeZ"], max_points=0)
     assert ts.downsampled is False
@@ -170,7 +216,7 @@ def test_query_timeseries_never_answers_with_more_than_a_client_can_take(sample_
     monkeypatch.setattr(server, "_MAX_VALUES", 20)
     for asked in (0, 1000):
         ts = query_timeseries(sample_log, "VIBE", ["VibeZ"], max_points=asked)
-        assert len(ts.times_s) == 10 and ts.downsampled and ts.sample_count == 40
+        assert 0 < len(ts.times_s) <= 10 and ts.downsampled and ts.sample_count == 40
         assert "narrow start_s/end_s" in (ts.note or "")
 
 

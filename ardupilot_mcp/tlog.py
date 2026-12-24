@@ -23,12 +23,13 @@ names and units the checks already read, from the firmware code that fills them:
   (accel mG -> m/s/s, gyro mrad/s -> rad/s, field in mGauss as MAG logs it).
 * ``RC_CHANNELS`` -> ``RCIN`` C1-C18, or ``RC_CHANNELS_RAW`` -> C1-C8 from firmware that sends only that one; ``SERVO_OUTPUT_RAW`` -> ``RCOU`` C1-C32 (port 1 holds
   outputs 17-32).
-* ``VFR_HUD`` throttle (%) -> ``CTUN`` ThO (0-1); ``GLOBAL_POSITION_INT`` relative_alt ->
+* ``VFR_HUD`` throttle (%) -> ``CTUN`` ThO (0-1; % on a plane, as its onboard log has it); ``GLOBAL_POSITION_INT`` relative_alt ->
   ``POS`` RelHomeAlt (positions are not kept).
 * ``HEARTBEAT`` -> ``MODE`` on each flight-mode change, ``ARM`` on each arm/disarm and, for what flies,
   ``STAT`` isFlying: its system_status is Plane's is_flying() and Copter's land detector (see _FLYING). Its type
   names the vehicle and the frame when the parameters or the firmware banner were never received.
-* ``STATUSTEXT`` -> ``MSG``; ``PARAM_VALUE`` -> the parameters.
+* ``STATUSTEXT`` -> ``MSG``; ``PARAM_VALUE`` -> the parameters; ``AUTOPILOT_VERSION`` -> the firmware version when the
+  banner was never received.
 
 Only the vehicle's autopilot is read: the system/component that sends the most ArduPilot
 heartbeats of a vehicle, so a ground station, companion computer or antenna tracker on
@@ -63,6 +64,10 @@ DEMAND_MAX_GAP_S = 1.0
 # (ANGLE_MAX is 80 deg at most), and a link that drops messages in a tumble otherwise hides when it began (142533_0).
 UPSET_GAP_S, UPSET_DEG = 3.0, 90.0
 
+# Design choice: a reception time this far from the log's median is a corrupt prefix, not a longer recording (12242_1 has one
+# 12 000 years ahead).
+OFF_CLOCK_S = 86400.0
+
 # Axes of NAV_CONTROLLER_OUTPUT that are an attitude demand, by vehicle kind (see above).
 _DEMANDED_AXES = {
     "copter": ("DesRoll", "DesPitch", "DesYaw"),
@@ -95,7 +100,7 @@ _GPS_SOURCES = {"GPS_RAW_INT": 0, "GPS2_RAW": 1}
 _MAPPED_TYPES = [
     "HEARTBEAT", "NAV_CONTROLLER_OUTPUT", "ATTITUDE", "VIBRATION", "EKF_STATUS_REPORT",
     "SYS_STATUS", "RC_CHANNELS", "RC_CHANNELS_RAW", "SERVO_OUTPUT_RAW", "VFR_HUD", "GLOBAL_POSITION_INT",
-    "STATUSTEXT", "PARAM_VALUE", *_IMU_SOURCES, *_GPS_SOURCES,
+    "STATUSTEXT", "PARAM_VALUE", "AUTOPILOT_VERSION", *_IMU_SOURCES, *_GPS_SOURCES,
 ]  # fmt: skip
 
 
@@ -208,13 +213,16 @@ def parse_tlog(path: str) -> FlightLog:
         conn.close()
     source, vehicle_type = _vehicle_source(raw, path)
     own = [m for m in raw if (m.get_srcSystem(), m.get_srcComponent()) == source]
+    middle = float(np.median([m._timestamp for m in own]))
+    own = [m for m in own if abs(m._timestamp - middle) <= OFF_CLOCK_S]
     flies = _HEARTBEAT_KIND.get(vehicle_type) in _FLYING_KINDS
     raw_rc_only = not any(m.get_type() == "RC_CHANNELS" for m in own)
-    t0 = own[0]._timestamp if own else 0.0
+    t0 = own[0]._timestamp
 
     out: dict[str, list[dict]] = {}
     params: dict[str, float] = {}
     demands: list[tuple[float, float, float, float]] = []
+    version = 0
     mode: int | None = None
     armed: bool | None = None
     flying = 1  # until a heartbeat tells, armed counts as flying
@@ -318,6 +326,8 @@ def parse_tlog(path: str) -> FlightLog:
             add("POS", t, RelHomeAlt=m.relative_alt / 1000.0)
         elif kind == "STATUSTEXT":
             add("MSG", t, Message=str(m.text))
+        elif kind == "AUTOPILOT_VERSION":
+            version = int(m.flight_sw_version) or version
         elif kind == "PARAM_VALUE":
             name = str(m.param_id).rstrip("\x00")
             if name and math.isfinite(float(m.param_value)):
@@ -328,8 +338,15 @@ def parse_tlog(path: str) -> FlightLog:
     # The firmware banner names the vehicle (as in an onboard log); else the heartbeat type.
     fw, vehicle = _extract_firmware(FlightLog(messages={"MSG": out.get("MSG", [])}))
     vehicle = vehicle or _KIND_VEHICLE.get(_HEARTBEAT_KIND.get(vehicle_type, ""))
+    if fw is None and version >> 24 and vehicle:
+        # flight_sw_version: major, minor, patch, release type (255 official), a byte each (GCS_Common.cpp).
+        fw = f"{vehicle} V{version >> 24}.{version >> 16 & 255}.{version >> 8 & 255}"
+        fw += "" if version & 255 == 255 else "-dev"
     frame_class = _frame_class(out.get("MSG", []), vehicle_type)
     kind = meta.vehicle_kind(vehicle, meta.frame_class(params) or frame_class)
+    if kind == "plane":  # its onboard CTUN.ThO is a percentage
+        for rec in out.get("CTUN", []):
+            rec["ThO"] = float(rec["ThO"]) * 100.0
     _add_demand(out.get("ATT", []), demands, t0, _DEMANDED_AXES.get(kind, ()))
 
     log = FlightLog(
