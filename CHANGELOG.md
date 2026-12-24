@@ -9,6 +9,8 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 - `launch`: **an automatic take-off that noticed the throw and never started the motor** is reported with the condition that failed, TKOFF_THR_MINSPD or a
   "Bad launch AUTO" (forum logs 91664, 80437 and 123764). "Throw harder" was the wrong advice there.
+- `gps`: a **position that drifts while the speed of the same receiver stands still**, in a mode that holds the position, so the craft follows it (forum
+  log 58282); a warning when the receiver's own accuracy doubles meanwhile or the drift reaches 15 m.
 - `esc`: **motors that send no speed over bidirectional DShot** although it is asked of their outputs, while others do; a warning when the notch follows
   these speeds (forum log 137549, an octocopter on a board that reads back four outputs only).
 - `events`: a **motor interlock or emergency stop switch that kept the motors off** while the throttle was raised is a warning, with the channel that sets

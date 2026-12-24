@@ -204,6 +204,13 @@ ERR_COMPASS_UNHEALTHY = (3, 4)  # Subsys COMPASS, ECode UNHEALTHY (AP_Logger.h)
 # the four such pairs are 0.0-0.5 s apart.
 STOPPED_TOGETHER_S = 1.0
 STOPPED_TITLE = "stopped together"
+# A receiver measures its velocity (Doppler shift) and its position (range) separately, and reflections spoil the position first. Design
+# choice: within DRIFT_WINDOW_S the position moves DRIFT_M more than the velocity adds up to, while that velocity says less than DRIFT_M,
+# in a mode that holds a position with this receiver. A WARN when the receiver's own accuracy doubles meanwhile or the drift reaches
+# DRIFT_WARN_M. Of 776 forum copters 15 have it. Seven warn: four labels name the GPS or a glitch of it (58282_0, 141345_0, 9711_0,
+# 33955_0), and 145617_0, 103854_0 and 56316_2 something else or nothing.
+DRIFT_WINDOW_S, DRIFT_M, DRIFT_WARN_M, DRIFT_BEFORE_S, DRIFT_WORSE = 6.0, 5.0, 15.0, 60.0, 2.0
+DRIFT_TITLE = "position drifted while its own speed stood still"
 SILENT_FROM_TXT = "The receiver sent nothing at all from t={:.1f}s"
 NOT_BACK_NOTE = "they did not both come back"
 # "GPS 1: specified as DroneCAN1-125": the CAN node (UAVCAN before 4.3).
@@ -562,6 +569,7 @@ class GpsCheck(Check):
             for extra in (
                 self._rate_finding(log, inst, label),
                 self._accuracy_finding(log, inst, label),
+                None if other else self._drift_finding(log, inst, label),
                 self._rtk_float_finding(log, inst, label),
                 self._vz_lag_finding(log, inst, label),
                 self._altitude_runaway_finding(log, inst, label, receivers),
@@ -1062,6 +1070,70 @@ class GpsCheck(Check):
             time_end_s=float(t[bad][-1]) if bad.any() else None,
             message_types=["GPA"],
             samples={"longest_s": round(run, 1), "peak_hacc_m": round(worst, 1), "limit_m": round(limit, 2)},
+        )
+
+    def _drift_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
+        """The position wandered off while the same receiver's velocity stood still, in a mode that follows the position."""
+        if log.meta.vehicle_kind == "plane":
+            return None
+        t, (status, lat, lng, speed, course) = log.series_many(
+            "GPS", ["Status", "Lat", "Lng", "Spd", "GCrs"], inst
+        )
+        flying = log.flying_mask(t)
+        if t.size < 20 or flying is None:
+            return None
+        fixed = (status >= FIX_3D) & (lat != 0)
+        if not fixed.any():
+            return None
+        dt = np.r_[0.0, np.diff(t)]
+        first = int(np.argmax(fixed))
+        track = (
+            np.array([lat - lat[first], (lng - lng[first]) * np.cos(np.radians(lat[first]))]) * METERS_PER_DEG
+        )
+        velocity = speed * np.array([np.cos(np.radians(course)), np.sin(np.radians(course))])
+        flown = np.cumsum((velocity + np.c_[velocity[:, :1], velocity[:, :-1]]) / 2 * dt, axis=1)
+        back = np.searchsorted(t, t - DRIFT_WINDOW_S)
+        broken = np.r_[0, np.cumsum(~fixed | (dt > 1.0))]
+        own = track - flown
+        drift = np.hypot(*(own - own[:, back]))
+        judged = flying & (t - t[0] > DRIFT_WINDOW_S) & (broken[1:] == broken[back])
+        judged &= np.hypot(*(flown - flown[:, back])) < DRIFT_M
+        judged &= log.mode_mask(t, {n for n, name in COPTER_MODES.items() if name in GPS_MODES})
+        if "U" in log.fields("GPS"):
+            judged &= log.series("GPS", "U", inst)[1] > 0
+        hit = judged & (drift >= DRIFT_M)
+        if not hit.any():
+            return None
+        worst = int(np.argmax(np.where(judged, drift, 0.0)))
+        at = float(t[worst])
+        ta, hacc = log.series("GPA", "HAcc", inst if log.instances("GPA") else None)
+        since = at - DRIFT_WINDOW_S
+        before, during = hacc[(ta >= since - DRIFT_BEFORE_S) & (ta < since)], hacc[(ta >= since) & (ta <= at)]
+        rated = [float(np.median(before)), float(np.max(during))] if before.size and during.size else []
+        worse = bool(rated) and rated[0] > 0 and DRIFT_WORSE * rated[0] <= rated[1] < HACC_NOT_REPORTED_M
+        return make_finding(
+            self.id,
+            Severity.WARN if worse or drift[worst] >= DRIFT_WARN_M else Severity.INFO,
+            f"{label} {DRIFT_TITLE}",
+            f"Up to t={at:.1f}s the {label} position moved {drift[worst]:.0f} m further within {DRIFT_WINDOW_S:.0f} s than the velocity of the same receiver "
+            f"(GPS.Spd, GPS.GCrs) accounts for, which is {np.hypot(*(flown[:, worst] - flown[:, back[worst]])):.1f} m. The velocity comes from "
+            "the Doppler shift and is hard to disturb; reflected or weak signals shift the position. The autopilot was holding a position, so the "
+            "craft follows such a drift, and to the pilot it flies off by itself."
+            + (
+                f" The receiver noticed: its accuracy went from {rated[0]:.1f} to {rated[1]:.1f} m (GPA.HAcc)."
+                if worse
+                else ""
+            ),
+            recommendation="Keep away from buildings, trees and metal at take-off and in low flight, and give the antenna a clear view of the sky "
+            "away from the radio, video and USB 3 parts. Fly in AltHold or Stabilize when it wanders.",
+            time_start_s=float(t[hit][0]) - DRIFT_WINDOW_S,
+            time_end_s=float(t[hit][-1]),
+            message_types=["GPS", "GPA"],
+            samples={
+                "drift_m": round(float(drift[worst]), 1),
+                "window_s": DRIFT_WINDOW_S,
+                **({"hacc_before_m": round(rated[0], 2), "hacc_peak_m": round(rated[1], 2)} if rated else {}),
+            },
         )
 
     def _altitude_runaway_finding(

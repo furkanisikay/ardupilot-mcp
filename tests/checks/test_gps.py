@@ -1024,3 +1024,44 @@ def test_a_gps_in_use_that_changes_to_and_fro_is_counted():
         f.recommendation or ""
     )  # the log does not hold the setting
     assert not run(100)  # twice: a fix lost and found again
+
+
+def test_a_position_that_drifts_while_the_speed_stands_still():
+    # Forum log 58282_0: in Loiter the position moved 6 m in 8 s at a GPS speed of zero, its accuracy went from 1.0 to 2.6 m,
+    # and the craft followed.
+    def run(speed=0.0, mode=5, worse=2.6):
+        t = np.arange(0.0, 60.0, 0.2)
+        east = np.interp(t, [30.0, 35.0], [0.0, 7.0])
+        gps = [
+            {
+                "TimeUS": int(x * 1e6),
+                "Status": 4,
+                "Lat": 0.001,
+                "Lng": e / 111_320.0,
+                "U": 1,
+                "I": 0,
+                "NSats": 18,
+                "HDop": 0.7,
+            }
+            | {"Spd": speed if 30 <= x < 35 else 0.0, "GCrs": 90.0}
+            for x, e in zip(t, east, strict=True)
+        ]
+        gpa = [{"TimeUS": int(x * 1e6), "I": 0, "HAcc": worse if 30 <= x < 36 else 1.0} for x in t]
+        rows = {
+            "GPS": gps,
+            "GPA": gpa,
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}],
+        }
+        return [
+            f
+            for f in GpsCheck().run(make_flight_log(rows, vehicle_kind="copter"))
+            if "drifted while" in f.title
+        ]
+
+    (f,) = run()
+    assert f.severity == Severity.WARN and f.evidence.samples["drift_m"] == 7.0
+    (f,) = run(worse=1.1)
+    assert f.severity == Severity.INFO
+    assert not run(speed=1.4)  # it really flew there
+    assert not run(mode=2)  # AltHold follows no position
