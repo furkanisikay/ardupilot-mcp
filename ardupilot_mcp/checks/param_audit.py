@@ -573,7 +573,10 @@ def _lost_on_the_floor(
 
 
 def _angle_gains(p: dict[str, float]) -> list[Finding]:
-    """Roll or pitch angle gain below the range ArduPilot documents for it."""
+    """Roll or pitch angle gain below the range ArduPilot documents for it.
+
+    Not Copter 3.3's STB_xxx_P, the same gain: the one forum log with a low one (25518_0) crashed on a weak motor.
+    """
     low = {
         k: v
         for k in ("ATC_ANG_RLL_P", "ATC_ANG_PIT_P")
@@ -1051,7 +1054,7 @@ class ParamAuditCheck(Check):
             out.extend(self._accel_limits(log))
             if log.meta.vehicle_kind != "heli":
                 out.extend(self._rate_gains(log))
-        out.extend(self._contradictions(p, multirotor))
+        out.extend(self._contradictions(log, multirotor))
         out.extend(_throttle_notch_reference(log) if multirotor else [])
         if log.meta.vehicle_kind in ("copter", "plane"):
             out.extend(_wide_motor_notches(log))
@@ -1340,10 +1343,10 @@ class ParamAuditCheck(Check):
         if log.meta.vehicle_kind == "plane" and p.get("Q_ENABLE"):
             prefixes = ("Q_A_RAT_",)
         dead = [
-            f"{pre}{axis}_IMAX"
+            log.param_name(f"{pre}{axis}_IMAX")
             for pre in prefixes
             for axis in ("RLL", "PIT", "YAW")
-            if p.get(f"{pre}{axis}_IMAX") == 0 and p.get(f"{pre}{axis}_I", 0) > 0
+            if log.param(f"{pre}{axis}_IMAX") == 0 and (log.param(f"{pre}{axis}_I") or 0) > 0
         ]
         if not dead:
             return []
@@ -1357,8 +1360,13 @@ class ParamAuditCheck(Check):
                 "(the firmware limits the integrator to +/- IMAX). Without it the controller cannot hold a steady "
                 "disturbance: an off-centre weight, the thrust of a tilted motor or wind leaves a lasting error "
                 "that grows with the disturbance.",
-                recommendation="Set it back to the firmware's default for this vehicle (0.5 on multicopters and "
-                "QuadPlanes) and check how it came to be 0 (a parameter file, a slip while editing) before flying.",
+                recommendation="Set it back to the firmware's default for this vehicle ("
+                + (
+                    "2000 for roll and pitch, 1000 for yaw"  # ArduCopter/config.h, Copter 3.3
+                    if dead[0].startswith("RATE_")
+                    else "0.5 on multicopters and QuadPlanes"
+                )
+                + ") and check how it came to be 0 (a parameter file, a slip while editing) before flying.",
                 samples={"integrators_off": float(len(dead))},
             )
         ]
@@ -1589,15 +1597,18 @@ class ParamAuditCheck(Check):
         return out
 
     def _rate_gains(self, log: FlightLog) -> list[Finding]:
-        from .attitude import _hover_output
+        from .attitude import RATE_DEFAULTS_3_3, _hover_output
 
-        p, hover = log.params, _hover_output(log)
+        hover = _hover_output(log)
         weak = hover is not None and hover >= RATE_P_LOW_HOVER
         out: list[Finding] = []
-        for param, axis in (("ATC_RAT_RLL_P", "roll"), ("ATC_RAT_PIT_P", "pitch")):
-            v = _p(p, param)
-            if v is None:
+        for today, axis in (("ATC_RAT_RLL_P", "roll"), ("ATC_RAT_PIT_P", "pitch")):
+            v, param = log.param(today), log.param_name(today)
+            if v is None or not np.isfinite(v):
                 continue
+            # The texts give the value and the default as this firmware counts them.
+            shown = log.params[param]
+            default = RATE_DEFAULTS_3_3["P"] if param.startswith("RATE_") else RATE_P_DEFAULT
             if v == 0.0:
                 out.append(
                     make_finding(
@@ -1606,7 +1617,7 @@ class ParamAuditCheck(Check):
                         f"{axis.capitalize()} rate gain is zero",
                         f"{param}=0 means there is no {axis} rate-loop P term — the autopilot has no "
                         "control authority on this axis, which makes stable flight impossible.",
-                        recommendation="Restore a sane rate P gain (copter default ~0.135) and re-tune.",
+                        recommendation=f"Restore a sane rate P gain (copter default ~{default}) and re-tune.",
                         samples={param: 0.0},
                     )
                 )
@@ -1616,7 +1627,7 @@ class ParamAuditCheck(Check):
                         self.id,
                         Severity.WARN if weak or v <= RATE_P_NEXT_TO_NOTHING else Severity.INFO,
                         f"Unusually low {axis} rate gain",
-                        f"{param}={v:.4f} is well below the ~{RATE_P_DEFAULT} default; very low rate gains give "
+                        f"{param}={shown:.4f} is well below the ~{default} default; very low rate gains give "
                         "sluggish, mushy control and can let the craft oscillate or fail to hold attitude."
                         + (
                             f" Only a copter with far more thrust than it needs flies well on so little, and this one hovers on {hover:.0%} throttle."
@@ -1625,7 +1636,7 @@ class ParamAuditCheck(Check):
                         ),
                         recommendation="Verify tuning (AutoTune or methodic tuning); confirm this low gain was intended. "
                         "If an AutoTune left it, go back to the gains from before and tune by hand first.",
-                        samples={param: round(v, 4), "default": RATE_P_DEFAULT},
+                        samples={param: round(shown, 4), "default": default},
                     )
                 )
             elif v > RATE_P_HIGH:
@@ -1634,29 +1645,32 @@ class ParamAuditCheck(Check):
                         self.id,
                         Severity.INFO,
                         f"Unusually high {axis} rate gain",
-                        f"{param}={v:.4f} is above the usual range (default ~{RATE_P_DEFAULT}); excessive rate gain "
+                        f"{param}={shown:.4f} is above the usual range (default ~{default}); excessive rate gain "
                         "is prone to high-frequency oscillation.",
                         recommendation="Re-check tuning; an overly high rate P often shows up as oscillation/hot motors.",
-                        samples={param: round(v, 4), "default": RATE_P_DEFAULT},
+                        samples={param: round(shown, 4), "default": default},
                     )
                 )
         return out
 
-    def _contradictions(self, p: dict[str, float], multirotor: bool) -> list[Finding]:
+    def _contradictions(self, log: FlightLog, multirotor: bool) -> list[Finding]:
+        p = log.params
         out: list[Finding] = []
-        pack, left = _p(p, "BATT_CAPACITY"), _p(p, "BATT_LOW_MAH")
-        if pack and left and left >= LOW_MAH_SHARE * pack:
+        low_mah = log.param_name("BATT_LOW_MAH")
+        pack, left = _p(p, "BATT_CAPACITY"), _p(p, low_mah)
+        # Up to Copter 3.5 FS_BATT_ENABLE 0 switched the whole failsafe off.
+        if pack and left and left >= LOW_MAH_SHARE * pack and p.get("FS_BATT_ENABLE") != 0:
             out.append(
                 make_finding(
                     self.id,
                     Severity.WARN,
                     LOW_MAH_TITLE,
-                    f"BATT_LOW_MAH={left:.0f} is the charge still in the pack when the low-battery failsafe fires, not the "
+                    f"{low_mah}={left:.0f} is the charge still in the pack when the low-battery failsafe fires, not the "
                     f"charge used. With BATT_CAPACITY={pack:.0f} mAh it fires after {max(pack - left, 0):.0f} mAh, early in "
                     "the flight, and can take the vehicle away from the pilot with a nearly full battery.",
-                    recommendation="Set BATT_LOW_MAH to the reserve to land with, about 20% of BATT_CAPACITY.",
+                    recommendation=f"Set {low_mah} to the reserve to land with, about 20% of BATT_CAPACITY.",
                     message_types=["PARM"],
-                    samples={"BATT_LOW_MAH": left, "BATT_CAPACITY": pack},
+                    samples={low_mah: left, "BATT_CAPACITY": pack},
                 )
             )
         crt, low = _p(p, "BATT_CRT_VOLT"), _p(p, "BATT_LOW_VOLT")
@@ -1795,17 +1809,14 @@ def _flown_below_airspeed_min(log: FlightLog) -> list[Finding]:
 def _rangefinder_far_too_low(log: FlightLog) -> tuple[float, float, float] | None:
     """(seconds high enough, median barometric height, median distance) when no rangefinder that looks down sees the ground."""
     from .attitude import height_over_takeoff
-    from .sensors import RFND_DOWN, RFND_GOOD
+    from .sensors import RFND_GOOD, _rangefinder_readings
 
     found = None
     tg, (level, fix) = log.series_many("GPS", ["Alt", "Status"], min(log.instances("GPS"), default=None))
     tg, level = tg[fix >= 3], level[fix >= 3]
     if tg.size < 2:
         return None  # indoors the barometer alone can be the one that is wrong (119838_0)
-    for inst in log.instances("RFND"):
-        t, (dist, status) = log.series_many("RFND", ["Dist", "Stat"], inst)
-        if "Orient" in log.fields("RFND") and not (log.series("RFND", "Orient", inst)[1] == RFND_DOWN).any():
-            continue
+    for k, t, dist, status in _rangefinder_readings(log):
         flying, up = log.flying_mask(t), height_over_takeoff(log, t) if t.size else None
         if flying is None or up is None:
             return None
@@ -1819,10 +1830,8 @@ def _rangefinder_far_too_low(log: FlightLog) -> tuple[float, float, float] | Non
         # Over a hill or a roof a sensor reads the ground below it, not the height above the takeoff: only one that stays put
         # while the craft climbs and sinks, or that sits at its lower limit, is wrong.
         climbs, moves = (float(np.ptp(np.percentile(x[high], (5, 95)))) for x in (up, dist))
-        k = inst + 1
-        nearest = log.params.get(
-            f"RNGFND{k}_MIN", log.params.get(f"RNGFND{k}_MIN_CM", 100 * RANGE_MIN_M) / 100
-        )
+        nearest = log.param(f"RNGFND{k}_MIN")
+        nearest = RANGE_MIN_M if nearest is None else nearest
         if np.median(dist[high]) > nearest and (climbs < RANGE_CLIMB_M or moves > RANGE_LOW * climbs):
             return None
         found = seconds, float(np.median(up[high])), float(np.median(dist[high]))

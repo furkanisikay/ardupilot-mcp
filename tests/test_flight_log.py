@@ -447,3 +447,21 @@ def test_an_arm_after_a_pause_in_the_record_starts_a_new_flight():
     assert armed(10.0, (0.0, 0.0)) == whole  # a ground station that arms an armed vehicle
     assert armed(10.0, (10.0, 12.1)) == whole  # a short hole in flight (37003_0)
     assert armed(1.2, (1.3, 8.0)) == whole  # the same arming logged twice (103274_1)
+
+
+def test_a_renamed_parameter_is_found_under_its_old_name_and_unit():
+    def log(kind="copter", **params):
+        return make_flight_log(params=params, vehicle_kind=kind)
+
+    old = {"RATE_RLL_P": 0.15, "STB_RLL_P": 4.0, "RNGFND_MIN_CM": 20.0}
+    x = log(**old, FRAME=1.0)
+    assert x.param("ATC_RAT_RLL_P") == pytest.approx(0.135) and x.param_name("ATC_RAT_RLL_P") == "RATE_RLL_P"
+    assert x.param("ATC_ANG_RLL_P") == 4.0 and x.param("RNGFND1_MIN") == pytest.approx(0.2)
+    assert x.params == old | {"FRAME": 1.0}  # the log's own names and numbers stay
+    assert log(**old, FRAME=0.0).param("ATC_RAT_RLL_P") == pytest.approx(0.1905)
+    assert log("heli", **old, FRAME=1.0).param("ATC_RAT_RLL_P") == pytest.approx(0.1905)
+    # Today's name wins, several names given by hand are returned as they are, and what cannot be converted is not guessed.
+    assert log(ATC_RAT_RLL_P=0.1, RATE_RLL_P=0.15, FRAME=1.0).param("ATC_RAT_RLL_P") == 0.1
+    assert log(RNGFND1_MIN_CM=20.0).param("RNGFND1_MIN", "RNGFND1_MIN_CM") == 20.0
+    assert log(MOT_SPIN_ARMED=70.0).param("MOT_SPIN_ARM") is None
+    assert log(MOT_SPIN_ARMED=70.0).param_name("MOT_SPIN_ARM") == "MOT_SPIN_ARM"

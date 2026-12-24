@@ -59,6 +59,27 @@ def test_rate_gain_zero_warn():
     assert f[0].severity == Severity.WARN
 
 
+def test_rate_gains_are_read_under_their_copter_3_3_names():
+    # Forum log 11018_0 (Copter 3.3.3) flew with RATE_RLL_P and RATE_PIT_P 0.
+    f = _run({"RATE_RLL_P": 0.0, "RATE_PIT_P": 0.0, "FRAME": 2.0})
+    assert _titles(f) == ["Roll rate gain is zero", "Pitch rate gain is zero"]
+    assert "RATE_RLL_P=0" in f[0].explanation and "~0.15)" in f[0].recommendation
+    assert _run({"RATE_RLL_P": 0.15, "RATE_PIT_P": 0.15, "FRAME": 1.0}) == []
+    # 0.044 is 0.0396 on an X frame and 0.056 on a plus frame, in today's unit.
+    (low,) = _run({"RATE_RLL_P": 0.044, "FRAME": 1.0})
+    assert "RATE_RLL_P=0.0440 is well below the ~0.15 default" in low.explanation
+    assert _run({"RATE_RLL_P": 0.044, "FRAME": 0.0}) == []
+
+
+def test_the_old_name_of_an_integrator_limit_and_of_the_charge_left():
+    (f,) = _run({"RATE_RLL_IMAX": 0.0, "RATE_RLL_I": 0.1, "RATE_PIT_IMAX": 2000.0, "RATE_PIT_I": 0.1})
+    assert "RATE_RLL_IMAX is 0" in f.title and "2000" in f.recommendation
+    pack = {"BATT_CAPACITY": 5000.0, "FS_BATT_MAH": 4000.0}
+    (f,) = _run(pack | {"FS_BATT_ENABLE": 1.0})
+    assert "FS_BATT_MAH=4000" in f.explanation
+    assert _run(pack | {"FS_BATT_ENABLE": 0.0}) == []  # the failsafe is off
+
+
 def test_rate_gain_low_info():
     f = _run({"ATC_RAT_RLL_P": 0.027})
     assert f and f[0].severity == Severity.INFO and "low" in f[0].title.lower()

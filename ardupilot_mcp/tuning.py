@@ -112,7 +112,7 @@ def _analyze_pid(log: FlightLog, findings: list[Finding]) -> list[TuningRecommen
     out: list[TuningRecommendation] = []
     from .checks.attitude import GUST_MAX_DEG, AttitudeTrackingCheck
 
-    roll_fam, pitch_fam = _PID_FAMILIES[kind]
+    roll_fam, pitch_fam = (log.param_name(f"{fam}_P").removesuffix("_P") for fam in _PID_FAMILIES[kind])
     losses = _losses(findings)
     too_much = next((f.title for f in findings if any(k in f.title.lower() for k in _TOO_MUCH_GAIN)), None)
     # (actual field, desired field, axis label, rate-PID param family)
@@ -205,7 +205,7 @@ def _analyze_autotune(log: FlightLog) -> TuningRecommendation | None:
 
     explanation = (
         f"This log contains autotune data ({present}). Autotune derives rate-PID "
-        f"gains in flight; inspect the resulting {_autotune_gains(log.meta.vehicle_kind)} "
+        f"gains in flight; inspect the resulting {_autotune_gains(log)} "
         "values for plausibility, confirm the run completed without an aborting "
         "twitch, and verify the new gains were saved. No action is recommended "
         "here — this is an informational pointer to data worth reviewing."
@@ -225,8 +225,8 @@ def _analyze_autotune(log: FlightLog) -> TuningRecommendation | None:
     )
 
 
-def _autotune_gains(kind: str | None) -> str:
+def _autotune_gains(log: FlightLog) -> str:
     """The rate gains autotune sets, named as the vehicle's firmware names them."""
-    if kind == "plane":
+    if log.meta.vehicle_kind == "plane":
         return "RLL_RATE_* and PTCH_RATE_* (Q_A_RAT_* for a QuadPlane's VTOL autotune)"
-    return "ATC_RAT_RLL/PIT/YAW_P, _I and _D"
+    return f"{log.param_name('ATC_RAT_RLL_P').removesuffix('_P')}/PIT/YAW_P, _I and _D"

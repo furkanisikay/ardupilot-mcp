@@ -212,6 +212,9 @@ def test_pid_advice_names_the_vehicles_own_parameters():
         make_flight_log({"ATT": recs}, vehicle_type="ArduPlane", vehicle_kind="plane"), area="pid"
     )
     assert "ATC_RAT_RLL_P" in copter[0].explanation
+    old = make_flight_log({"ATT": recs}, vehicle_kind="copter", params={"RATE_RLL_P": 0.15})  # Copter 3.3
+    explanation = analyze_tuning(old, area="pid")[0].explanation
+    assert "RATE_RLL_P" in explanation and "ATC_RAT" not in explanation
     assert "RLL_RATE_P" in plane[0].explanation and "ATC_RAT" not in plane[0].explanation
 
 

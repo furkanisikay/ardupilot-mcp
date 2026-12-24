@@ -316,7 +316,7 @@ class CalibrationCheck(Check):
             comps = [params.get(ofs_prefix + a) for a in ("X", "Y", "Z")]
             # Only consider this compass if at least one OFS param is present, and not
             # when it is switched off: the EKF never reads an unused compass.
-            if all(c is None for c in comps) or self._is_disabled(params, use_key):
+            if all(c is None for c in comps) or self._is_disabled(log, use_key):
                 continue
             # Treat missing axes as 0.0 so a partial set still yields a magnitude.
             ox, oy, oz = (float(c) if c is not None else 0.0 for c in comps)
@@ -369,7 +369,7 @@ class CalibrationCheck(Check):
                 and ox == 0.0
                 and oy == 0.0
                 and oz == 0.0
-                and self._is_enabled(params, use_key)
+                and self._is_enabled(log, use_key)
                 and self._device_present(params, devid_key)
             ):
                 out.append(
@@ -390,21 +390,21 @@ class CalibrationCheck(Check):
         return out
 
     @staticmethod
-    def _is_disabled(params: dict, use_key: str) -> bool:
+    def _is_disabled(log: FlightLog, use_key: str) -> bool:
         """The log says this compass is off (COMPASS_USE{n} = 0 or COMPASS_ENABLE = 0)."""
         for key in (use_key, "COMPASS_ENABLE"):
-            value = params.get(key)
+            value = log.param(key)
             if value is not None and int(round(float(value))) == 0:
                 return True
         return False
 
     @staticmethod
-    def _is_enabled(params: dict, use_key: str) -> bool:
+    def _is_enabled(log: FlightLog, use_key: str) -> bool:
         """A compass is enabled when USE==1 and (if present) COMPASS_ENABLE != 0."""
-        use = params.get(use_key)
+        use = log.params.get(use_key)
         if use is None or int(round(float(use))) != 1:
             return False
-        enable = params.get("COMPASS_ENABLE")
+        enable = log.param("COMPASS_ENABLE")
         if enable is not None and int(round(float(enable))) == 0:
             return False
         return True

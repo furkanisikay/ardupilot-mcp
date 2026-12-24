@@ -2313,6 +2313,14 @@ def test_an_oscillation_with_the_firmware_gains_asks_for_a_mechanical_cause():
     assert told().recommendation.startswith("Inspect the motor mounts")
     raised = told(ATC_RAT_RLL_P=0.2)
     assert "firmware's defaults" not in raised.explanation and raised.recommendation.startswith("Retune")
+    # Copter 3.4 to 3.6 had I 0.09, and 3.3 counted the same gains in another unit under other names.
+    assert "(P 0.135, I 0.09, D 0.0036)" in told(ATC_RAT_RLL_I=0.09, ATC_RAT_PIT_I=0.09).explanation
+    assert "firmware's defaults" not in told(ATC_RAT_RLL_I=0.09).explanation
+    log = _oscillating_copter()
+    log.params.update(
+        {f"RATE_{a}_{k}": v for a in ("RLL", "PIT") for k, v in (("P", 0.15), ("I", 0.1), ("D", 0.004))}
+    )
+    assert "(P 0.15, I 0.1, D 0.004)" in AttitudeTrackingCheck().run(log)[0].explanation
 
 
 def test_the_twitches_of_autotune_are_no_output_oscillation():

@@ -578,12 +578,27 @@ class FlightLog:
         return meta.mode_reason(rec.get("Rsn"), self.meta.vehicle_kind, self.meta.firmware_version)
 
     def param_name(self, *names: str) -> str:
-        """Which of a renamed parameter's ``names`` (newest first) this log's firmware has; the newest if none."""
+        """Which of a renamed parameter's ``names`` (newest first) this log's firmware has; the newest if none.
+
+        One name alone brings its earlier ones along (``meta.RENAMED_PARAMS``).
+        """
+        names = names if len(names) > 1 else (*names, *meta.RENAMED_PARAMS.get(names[0], ()))
         return next((n for n in names if n in self.params), names[0])
 
     def param(self, *names: str) -> float | None:
-        """Value of a renamed parameter, under whichever of its ``names`` (newest first) this log has."""
-        return self.params.get(self.param_name(*names))
+        """Value of a renamed parameter, under whichever of its ``names`` (newest first) this log has.
+
+        With one name the value is in that name's unit, whatever the older firmware counted in; ``params`` keeps the log's own.
+        """
+        name = self.param_name(*names)
+        value = self.params.get(name)
+        if value is None or len(names) > 1 or name == names[0]:
+            return value
+        if re.fullmatch(r"RATE_\w+_[PID]", name) and (
+            self.meta.vehicle_kind == "heli" or self.params.get("FRAME") not in (1, 2, 3)
+        ):
+            return value * meta.OLD_RATE_GAIN_OTHER_FRAME
+        return value * meta.RENAMED_PARAMS[names[0]][name]
 
     def param_defaults(self, prefix: str = "") -> dict[str, float]:
         """Firmware default of each parameter as this board logs it (PARM.Default, 4.3 and later)."""

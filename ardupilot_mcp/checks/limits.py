@@ -354,8 +354,7 @@ def _ceiling(
             "did what they were told.",
             {"fence_alt_max": top, "fence_margin": margin},
         )
-    name = log.param_name("RNGFND1_MAX", "RNGFND1_MAX_CM", "RNGFND_MAX_CM")
-    reach = float(p.get(name, 0.0)) / (100.0 if name.endswith("_CM") else 1.0)
+    name, reach = log.param_name("RNGFND1_MAX"), log.param("RNGFND1_MAX") or 0.0
     field = next((f for f in ("Dist", "Dist1") if f in log.fields("RFND")), None)
     if not reach or field is None or not _on_optical_flow(log, start):
         return None

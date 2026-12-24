@@ -725,6 +725,7 @@ def test_an_unexplained_attitude_loss_names_a_missing_tune():
     "title",
     [
         "Unusually low roll rate gain",  # forum logs 69913_0, 90253_0
+        "Roll rate gain is zero",  # 11018_0
         "Sluggish roll and pitch: the helicopter follows its targets late",  # 135104_0
         "Constant roll offset in flight (6 deg off the target)",  # 81252_0
     ],
