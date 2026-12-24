@@ -180,6 +180,26 @@ def test_a_loss_the_mission_flew_through_is_a_warning():
     assert "Continuing Auto" in f[0].explanation
 
 
+def test_the_wording_of_copter_4_0_and_the_pulse_width_of_plane_3_are_read():
+    # Forum logs 77581_0 ("Continuing Auto Mode") and 28155_0 ("Throttle failsafe on 982").
+    log = _flag_loss([(10.0, "Radio Failsafe - Continuing Auto Mode")])
+    assert continued_auto(log, 10.0, 13.0) and not continued_auto(log, 15.0, 16.0)
+    msg = [
+        {"TimeUS": 10_000_000, "Message": "Throttle failsafe on 982"},
+        {"TimeUS": 25_000_000, "Message": "Throttle failsafe off 1500"},
+    ]
+    log = make_flight_log(
+        {
+            "MSG": msg,
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "MODE": [{"TimeUS": 0, "Mode": 5, "Rsn": 1}, {"TimeUS": 11_000_000, "Mode": 11, "Rsn": 3}],
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * 600),
+        },
+        vehicle_kind="plane",
+    )
+    assert [f.title for f in RCInputCheck().run(log)] == ["Radio failsafe in flight"]
+
+
 def test_copter_3_6_flies_the_mission_on_without_saying_so():
     def continued(mode, params):
         log = make_flight_log({"MODE": [{"TimeUS": 0, "Mode": mode}]}, params=params, vehicle_kind="copter")

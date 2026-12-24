@@ -17,6 +17,12 @@ All notable changes to this project are documented here. The format is based on
   storm, bidirectional DShot after 71.6 minutes, MS5525 airspeed driver, ground steering in the landing, height after DO_VTOL_TRANSITION, GPS yaw
   without a wind estimate). A warning when the log holds the bug's trace, a note when only the setup fits, nothing for the release alone
   (forum logs 47335, 47439, 86431, gh7188, 71030, 103142, 125871).
+- `prearm`: **what the firmware says about its own faults and was passed over**. In flight a flight termination, Plane's "Crash detected", a parachute
+  release, a governor fault, an engine that stopped, a landing gear that stayed in and a battery that switches off are warnings (they were notes or
+  nothing). "AHRS: DCM active", "stopped aiding" and missing terrain data are notes. Whenever it comes, a part that failed is a warning: no memory for
+  the EKF, a corrupt fence, logging that stopped, a script stopped for its run time, a fuel cell, an external AHRS sensor.
+- Names for ERR, EV, MODE and ARM codes that had none: fixed-wing autoland (reason 54, mode 26), glide (mode 27), 31 events, the baro and
+  compass error codes.
 - `param_audit`: AutoTune started without the setup for propeller and battery (gyro filter, acceleration limits and battery range at
   their defaults) is a warning, also in logs before 4.3, which hold no defaults (forum logs 60455, 50541, 49140).
 - EKF compass, velocity and position rejections during a stretch flown on a wrong heading name that finding, so it comes first (forum log 88482).
@@ -853,6 +859,12 @@ All notable changes to this project are documented here. The format is based on
 - `power`: a corrupt Vcc record (655 V) is no board voltage (forum log 11283).
 - An attitude loss on a plane whose airspeed reading was jumping names the sensor (forum log gh7188).
 - A repeated finding that is folded into the first one names the largest of them (forum log 110673).
+- **A radio failsafe that took no action** ("Continuing Landing", "Continuing Guided Mode") is a warning, as "Continuing Auto" was; the ERR record
+  too (forum log 70970). Copter 4.0's wording "Continuing Auto Mode" and Plane 3's "Throttle failsafe on 982" are read too (seen in forum logs 77581 and 28155, whose findings stay the same).
+- `events`: a main loop that stood still in flight (ERR CPU) is critical: Copter idles and disarms the motors.
+- A fence breach or a terrain failsafe is one finding, no longer an ERR record and a mode change side by side; the one that names the fence leads.
+- `health`: the mask of Copter 4.3's "Internal Errors 800" (no 0x) is read; the message was dropped. "Failed to initialise ..." no longer passes for
+  a routine boot line.
 - A second flight recorded after a long break counts into the length of the log, so `event_snapshot` and the flight list reach it (forum log 77440).
 - `firmware`: a mode change by a failsafe while the vehicle stood disarmed is a note, and the mode a log opens in is no change (forum logs 146414, 71030).
 - `sensors`: a craft whose EKF uses optical flow or an external position is not told that its GPS sends nothing (forum log 115549).

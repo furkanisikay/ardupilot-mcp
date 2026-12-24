@@ -50,6 +50,8 @@ FLAG_IN_RC_FAILSAFE = 2
 # Copter's radio failsafe in AUTO with FS_OPTIONS bit 0 (RC_CONTINUE_IF_AUTO) takes no action and
 # announces "Radio Failsafe - Continuing Auto" (announce_failsafe, ArduCopter/events.cpp, Copter-4.6.3).
 CONTINUE_AUTO_MSG = "Radio Failsafe - Continuing Auto"
+# Copter 4.0 and later: also "Continuing Landing", "Continuing Guided Mode", "Continuing Follow Mode"; 4.0 wrote "Continuing Auto Mode".
+NO_ACTION_MSG = re.compile(r"Radio(?: \+ Battery)? Failsafe - Continuing ")
 # Design choice: the announcement belongs to a loss window when it is logged this close to it
 # (RC_FS_TIMEOUT defaults to 1 s; benchmark 145382_0 logs it 0.0 s after the loss began).
 CONTINUE_AUTO_SLACK_S = 1.5
@@ -382,7 +384,8 @@ def _plane_failsafe_findings(log: FlightLog) -> list[Finding]:
     said = [
         (float(r["timestamp"]), PLANE_FAILSAFE_MSG[text])
         for r in log.get("MSG")
-        if (text := str(r.get("Message", "")).strip()) in PLANE_FAILSAFE_MSG
+        # Plane 3.x appends the pulse width: "Throttle failsafe on 1494".
+        if (text := str(r.get("Message", "")).strip().rstrip("0123456789 ")) in PLANE_FAILSAFE_MSG
         and r.get("timestamp") is not None
     ]
     from .attitude import height_over_takeoff
@@ -502,7 +505,7 @@ def continued_auto(log: FlightLog, start_s: float, end_s: float) -> str:
         return ""
     for rec in log.get("MSG"):
         text, ts = rec.get("Message"), rec.get("timestamp")
-        if isinstance(text, str) and ts is not None and text.strip() == CONTINUE_AUTO_MSG:
+        if isinstance(text, str) and ts is not None and text.strip().startswith(CONTINUE_AUTO_MSG):
             if start_s - CONTINUE_AUTO_SLACK_S <= float(ts) <= end_s + CONTINUE_AUTO_SLACK_S:
                 return f'The firmware announced "{CONTINUE_AUTO_MSG}": FS_OPTIONS told it'
     # Before 4.0, which brought FS_OPTIONS, FS_THR_ENABLE 2 did the same without a message.
@@ -512,6 +515,16 @@ def continued_auto(log: FlightLog, start_s: float, end_s: float) -> str:
     if not modes or modes[-1] != COPTER_AUTO:
         return ""
     return "The copter was in AUTO and FS_THR_ENABLE 2 told the firmware"
+
+
+def failsafe_took_no_action(log: FlightLog, ts: float) -> bool:
+    """Whether Copter let the landing, the mission or the guided flight go on at the radio failsafe of ``ts`` (events.cpp)."""
+    return any(
+        NO_ACTION_MSG.match(str(r.get("Message", "")).strip())
+        and abs(float(r["timestamp"]) - ts) <= CONTINUE_AUTO_SLACK_S
+        for r in log.get("MSG")
+        if r.get("timestamp") is not None
+    )
 
 
 def _failsafe_params(log: FlightLog) -> tuple[str, str]:

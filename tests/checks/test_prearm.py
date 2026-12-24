@@ -277,10 +277,51 @@ def test_what_the_firmware_gives_up_in_flight_is_told():
     assert _in_flight_titles((30, "No Crash Detected!")) == []
 
 
+def test_what_ends_the_flight_is_a_warning_and_a_change_of_estimator_a_note():
+    # Forum log 28155_0: Plane calls it a crash once it is armed and does not fly any more.
+    down = build_series(0.0, 10.0, isFlying=[1] * 250 + [0] * 350)
+    assert _in_flight_titles((30, "Crash detected"), STAT=down) == ["In-flight warning: Crash detected"]
+    for text in (
+        "Terminating due to fence breach",
+        "Uncommanded engine stop",
+        "Governor Fault: Rotor Overspeed",
+        "Landing gear was not deployed",
+    ):
+        assert _in_flight_titles((30, text)) == [f"In-flight warning: {text}"]
+        assert _in_flight_titles((3, text)) == []
+    for text in ("AHRS: DCM active", "EKF3 IMU0 stopped aiding"):
+        assert _in_flight_titles((30, text)) == [f"In-flight note: {text}"]
+        assert _in_flight_titles((3, text)) == []  # normal while the EKF starts
+    assert _in_flight_titles((30, "AHRS: EKF3 active")) == []
+    # Copter logs the parachute as an event too, and the events check tells of the disarm.
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 30_000_000, "Id": 51}]
+    assert _in_flight_titles((30, "Parachute: Released"), EV=ev) == ["In-flight note: Parachute: Released"]
+
+
+def test_a_part_of_the_firmware_that_failed_is_told_whenever_it_says_so():
+    for text in (
+        "EKF3 not enough memory",
+        "Fence corrupt",
+        "Chip full, logging stopped",
+        "AP_Logger: stuck thread (write)",
+        "Generator: Not healthy",
+        "Failed to initialise RC function (4)",
+        "ILAB: Gyros failure",
+        "Internal pressure critical!",
+    ):
+        assert _in_flight_titles((3, text)) == [f"Startup warning: {text}"]
+    # Arming clears a refusal to arm, not a part that failed at boot.
+    (f,) = StartupMessagesCheck().run(_armed_after([(1_000_000, "EKF3 not enough memory")], 5_000_000))
+    assert f.severity == Severity.WARN
+    assert _in_flight_titles((3, "EKF3 IMU0 initialised"), (4, "Mission storage OK")) == []
+    # Forum log gh20710_0: another MAVLink system's line.
+    assert _in_flight_titles((3, "SRC=254/190:2128 MM Failed to initialize Arduino")) == []
+
+
 def test_a_long_list_of_startup_lines_does_not_hide_one_in_flight():
     ground = [(1 + i / 10, f"PreArm: problem number {i}") for i in range(8)]
     titles = _in_flight_titles(*ground, (30, "Parachute: Released"))
-    assert titles[-1] == "In-flight note: Parachute: Released" and len(titles) == 7
+    assert titles[-1] == "In-flight warning: Parachute: Released" and len(titles) == 7
     routine = [
         (20 + i, f"IMU0 fast fifo reset {i}") for i in range(4)
     ]  # says nothing about the flight's course

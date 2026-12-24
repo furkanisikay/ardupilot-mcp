@@ -25,7 +25,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .attitude import height_over_takeoff
 from .base import Check, register_check
-from .events import refused_mode_at
+from .events import EV_PARACHUTE_RELEASED, refused_mode_at
 from .firmware import verdict_for
 from .health import health_owns
 from .util import make_finding
@@ -46,12 +46,48 @@ NOTABLE_TOKENS: tuple[str, ...] = (
     "glitch",
     "denied",
     "takeoff blocked",
+    # The firmware lost a part of itself, whenever it says so: AP_NavEKF2/3, AC_PolyFence_loader, AP_MotorsUGV, AP_Logger, AP_Scripting,
+    # AP_Generator_IE_FuelCell, AP_ExternalAHRS_InertialLabs, ArduSub/failsafe.cpp (Copter-4.0, 4.3, 4.5 and master).
+    "not enough memory",
+    "insufficent memory",  # spelled so in lua_scripts.cpp
+    "fence corrupt",
+    "unable to setup motor",
+    "unable to setup yaw",
+    "stuck thread",
+    "io thread died",
+    "no io thread heartbeat",
+    "logging stopped",
+    "exceeded time limit",
+    "not healthy",
+    "s failure",  # "ILAB: Gyros failure"
+    "r failure",  # "ILAB: GNSS receiver failure", not "Airspeed sensor 1 failure", which the sensors check counts
+    " critical!",  # "Internal pressure critical!"
 )
 
 # What the firmware says at MAV_SEVERITY_WARNING or above when it gives up, ends or takes over something in the air (Copter-4.6.3
 # sources: ArduCopter/events.cpp, mode_auto.cpp, mode_rtl.cpp; ArduPlane/parachute.cpp, is_flying.cpp, takeoff.cpp, tailsitter.cpp;
 # AP_SmartRTL, AC_PrecLand, AP_AdvancedFailsafe, AP_Mission, AP_ICEngine, AP_MotorsHeli_RSC, AP_Quicktune). Read only in flight.
+# Those of them that end the flight or take its thrust or its landing gear away are a warning.
+IN_FLIGHT_WARN_TOKENS: tuple[str, ...] = (
+    "terminating due to",
+    "crash detected",
+    "parachute: released",
+    "governor fault",
+    "engine stop",
+    "max crank attempts",
+    "gear was not deployed",
+    "deepstall: invalid data",
+    "is powering off",
+)
 IN_FLIGHT_TOKENS: tuple[str, ...] = (
+    *IN_FLIGHT_WARN_TOKENS,
+    # The attitude or the position estimate changed its source: AP_AHRS.cpp, AP_NavEKF2/3_Control.cpp. A note only: of the labelled
+    # logs with DCM in the air as many have another cause as have one in the GPS or the EKF, and those carry its own finding.
+    "ahrs: dcm active",
+    "stopped aiding",
+    "no terrain data",
+    "target not received",
+    "failing to level",
     "smartrtl deactivated",
     "smartrtl unavailable",
     "trying rtl mode",
@@ -61,12 +97,7 @@ IN_FLIGHT_TOKENS: tuple[str, ...] = (
     "not allowed in this mode",
     "not available in",
     "quicktune aborted",
-    "terminating due to",
-    "crash detected",
     "hard landing detected",
-    "governor fault",
-    "engine stop",
-    "max crank attempts",
     "unable to start",
     "unable to restart landing",
     "missing takeoff cmd",
@@ -78,6 +109,9 @@ IN_FLIGHT_TOKENS: tuple[str, ...] = (
     "mission changed, restarted",
 )
 
+# A line of the firmware's own failure, whenever it comes (the end of NOTABLE_TOKENS).
+FAILURE_TOKENS = NOTABLE_TOKENS[NOTABLE_TOKENS.index("not enough memory") :]
+
 # Of the notable lines, these signals make it a WARN (a real config/health
 # problem the firmware refused to ignore). Everything else notable is INFO
 # (anomaly auto-corrected, re-alignment, reset, informational failsafe).
@@ -88,6 +122,7 @@ WARN_TOKENS: tuple[str, ...] = (
     "denied",
     "not calibrated",
     "takeoff blocked",
+    *FAILURE_TOKENS,
 )
 
 # Substrings (case-insensitive) that mark a line as ROUTINE boot chatter to be
@@ -135,6 +170,10 @@ def _is_routine(low: str) -> bool:
         # "PreArm: Compass calibrated requires reboot", "Arm: GPS not ready": the
         # routine tokens below would otherwise swallow a refusal to arm.
         return False
+    # "RCInput: Failed to initialise RC function", "Failed to initialize DSP engine": not the "initialised" of a normal boot.
+    # A line that starts with SRC= was relayed from another MAVLink system (gh20710_0).
+    if "failed to initiali" in low and not low.startswith("src="):
+        return False
     for tok in ROUTINE_TOKENS:
         if tok in low:
             return True
@@ -153,6 +192,9 @@ def _is_routine(low: str) -> bool:
 
 
 def _in_flight(log: FlightLog, text: str, ts: float | None) -> bool:
+    # Plane::crash_detection_update asks for "armed and no longer flying" itself, so at that line the flying state is always off.
+    if ts is not None and text.strip().lower().startswith(("crash detected", "hard landing detected")):
+        return log.was_armed_at(ts)
     # Without a take-off record every armed moment would count as flight (forum log 65562_0 never took off).
     airborne = log.flying_mask(np.array([ts])) if ts is not None and log.flight_state_logged else None
     return airborne is not None and bool(airborne[0]) and not _is_arming_failure(text.strip().lower())
@@ -180,8 +222,8 @@ def _is_arming_failure(low: str) -> bool:
     return low.lstrip().startswith(ARMING_FAILURE_PREFIXES)
 
 
-def _severity(low: str) -> Severity:
-    if _is_arming_failure(low):
+def _severity(low: str, in_flight: bool) -> Severity:
+    if _is_arming_failure(low) or (in_flight and any(tok in low for tok in IN_FLIGHT_WARN_TOKENS)):
         return Severity.WARN
     return Severity.WARN if any(tok in low for tok in WARN_TOKENS) else Severity.INFO
 
@@ -204,7 +246,8 @@ class StartupMessagesCheck(Check):
         # A long list of startup lines must not push out what the firmware gave up in the air.
         up = [_in_flight(log, text, ts) for text, ts, _ in notable]
         gave_up = [i for i, (text, _, _) in enumerate(notable) if up[i] and _gives_up(text.lower())]
-        kept = {*range(total)[:MAX_FINDINGS], *gave_up[:MAX_FINDINGS]}
+        others = [i for i in range(total) if i not in gave_up]
+        kept = {*others[:MAX_FINDINGS], *gave_up[:MAX_FINDINGS]}
         capped = [(*notable[i], up[i]) for i in sorted(kept)]
         findings: list[Finding] = []
         arms = _arm_times(log)
@@ -269,6 +312,7 @@ class StartupMessagesCheck(Check):
         # Map normalised text -> (original text, earliest timestamp, severity).
         seen: dict[str, list] = {}
         order: list[str] = []
+        ev_parachute = any(r.get("Id") == EV_PARACHUTE_RELEASED for r in log.get("EV"))
         for text, ts in self._iter_text(log):
             stripped = text.strip()
             if not stripped:
@@ -288,7 +332,11 @@ class StartupMessagesCheck(Check):
                 continue
             key = stripped
             if key not in seen:
-                seen[key] = [stripped, ts, _severity(low)]
+                in_flight = _gives_up(low) and _in_flight(log, stripped, ts)
+                sev = _severity(low, in_flight)
+                if low == "parachute: released" and ev_parachute:
+                    sev = Severity.INFO  # Copter disarms with it, and the events check says so
+                seen[key] = [stripped, ts, sev]
                 order.append(key)
             else:
                 # Keep the earliest timestamp for a repeated line.

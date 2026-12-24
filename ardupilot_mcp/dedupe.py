@@ -74,14 +74,17 @@ _ERR_TOPICS: dict[int, str] = {
     6: "battery",  # FAILSAFE_BATT
     7: "gps",  # FAILSAFE_GPS
     8: "gcs",  # FAILSAFE_GCS
+    9: "fence",  # FAILSAFE_FENCE
     11: "gps",  # GPS
     12: "crash",  # CRASH_CHECK
     16: "ekf",  # EKFCHECK
     17: "ekf",  # FAILSAFE_EKFINAV
+    23: "terrain",  # FAILSAFE_TERRAIN
     24: _LANE,  # EKF_PRIMARY
     25: "thrust_loss",  # THRUST_LOSS_CHECK
     29: "vibration",  # FAILSAFE_VIBE
     30: "internal_error",  # INTERNAL_ERROR
+    31: "ekf",  # DEADRECKON_FAILSAFE
 }
 # ModeReason -> topic (checks/firmware.FAILSAFE_REASONS, AP_Vehicle/ModeReason.h).
 _MODE_REASON_TOPICS: dict[int, str] = {
@@ -90,6 +93,8 @@ _MODE_REASON_TOPICS: dict[int, str] = {
     5: "gcs",
     6: "ekf",
     7: "gps",
+    10: "fence",
+    11: "terrain",
     19: "crash",
     50: "ekf",
 }
@@ -104,6 +109,7 @@ VERDICT_TOPICS: dict[str, str] = {
     "Firmware fell back to dead reckoning": "ekf",
     "Firmware triggered a radio failsafe": "radio",
     "Radio failsafe: the mission continued": "radio",
+    "Radio failsafe: no action taken": "radio",
     "Firmware triggered a battery failsafe": "battery",
     "Firmware triggered a GCS failsafe": "gcs",
     "Firmware detected VTOL thrust loss": "thrust_loss",
@@ -117,6 +123,9 @@ _STATUS_TEXT_TOPICS: tuple[tuple[str, str], ...] = (
     ("gps glitch", "gps"),
     ("ekf failsafe", "ekf"),
     ("ekf variance", "ekf"),
+    ("terrain data missing", "terrain"),
+    ("stopped aiding", "ekf"),
+    ("dcm active", "ekf"),
     ("vibration compensation", "vibration"),
 )
 _ECHO_CHECKS = ("events", "firmware", "prearm")
@@ -182,6 +191,8 @@ _ECHO_RANK = {"firmware": 2, "events": 1, "prearm": 0}
 
 
 def _rank(f: Finding) -> int:
+    if topic(f) == "fence":  # the ERR record tells which fence, the mode change does not
+        return int(f.check_id == "events")
     return _ECHO_RANK.get(f.check_id, 0)
 
 

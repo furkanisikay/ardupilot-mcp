@@ -94,6 +94,7 @@ CRITICAL_ERR_SUBSYSTEMS: set[int] = {
     12,  # CRASH_CHECK
     16,  # EKFCHECK
     17,  # FAILSAFE_EKFINAV
+    19,  # CPU (Copter: the main loop stood still for 2 s, the motors go to minimum and are disarmed; ArduCopter/failsafe.cpp)
     25,  # THRUST_LOSS_CHECK
     26,  # FAILSAFE_SENSORS (Sub: depth sensor failed, mode forced to MANUAL)
     27,  # FAILSAFE_LEAK (Sub: water in the hull; ArduSub/failsafe.cpp)
@@ -127,12 +128,26 @@ EV_IDS: dict[int, str] = {
     29: "SET_SUPERSIMPLE_ON",
     30: "AUTOTUNE_INITIALISED",
     31: "AUTOTUNE_OFF",
+    32: "AUTOTUNE_RESTART",
     33: "AUTOTUNE_SUCCESS",
     34: "AUTOTUNE_FAILED",
+    35: "AUTOTUNE_REACHED_LIMIT",
+    36: "AUTOTUNE_PILOT_TESTING",
+    37: "AUTOTUNE_SAVEDGAINS",
+    38: "SAVE_TRIM",
+    39: "SAVEWP_ADD_WP",
     41: "FENCE_ENABLE",
     42: "FENCE_DISABLE",
+    43: "ACRO_TRAINER_OFF",
+    44: "ACRO_TRAINER_LEVELING",
+    45: "ACRO_TRAINER_LIMITED",
+    46: "GRIPPER_GRAB",
+    47: "GRIPPER_RELEASE",
     49: "PARACHUTE_DISABLED",
+    50: "PARACHUTE_ENABLED",
     51: "PARACHUTE_RELEASED",
+    52: "LANDING_GEAR_DEPLOYED",
+    53: "LANDING_GEAR_RETRACTED",
     54: "MOTORS_EMERGENCY_STOPPED",
     55: "MOTORS_EMERGENCY_STOP_CLEARED",
     56: "MOTORS_INTERLOCK_DISABLED",
@@ -142,8 +157,16 @@ EV_IDS: dict[int, str] = {
     60: "EKF_ALT_RESET",
     61: "LAND_CANCELLED_BY_PILOT",
     62: "EKF_YAW_RESET",
+    63: "AVOIDANCE_ADSB_ENABLE",
+    64: "AVOIDANCE_ADSB_DISABLE",
+    65: "AVOIDANCE_PROXIMITY_ENABLE",
+    66: "AVOIDANCE_PROXIMITY_DISABLE",
     67: "GPS_PRIMARY_CHANGED",
     71: "ZIGZAG_STORE_A",
+    72: "ZIGZAG_STORE_B",
+    73: "LAND_REPO_ACTIVE",
+    74: "STANDBY_ENABLE",
+    75: "STANDBY_DISABLE",
     76: "FENCE_ALT_MAX_ENABLE",  # 76-79, 82, 83 and the names of 80 and 81: Copter-4.6.3 AP_Logger.h
     77: "FENCE_ALT_MAX_DISABLE",
     78: "FENCE_CIRCLE_ENABLE",
@@ -152,6 +175,15 @@ EV_IDS: dict[int, str] = {
     81: "FENCE_ALT_MIN_DISABLE",
     82: "FENCE_POLYGON_ENABLE",
     83: "FENCE_POLYGON_DISABLE",
+    85: "EK3_SOURCES_SET_TO_PRIMARY",
+    86: "EK3_SOURCES_SET_TO_SECONDARY",
+    87: "EK3_SOURCES_SET_TO_TERTIARY",
+    90: "AIRSPEED_PRIMARY_CHANGED",
+    163: "SURFACED",
+    164: "NOT_SURFACED",
+    165: "BOTTOMED",
+    166: "NOT_BOTTOMED",
+    167: "EKF_MAG_OFFSETS_SAVED",
 }
 
 # Firmware-string prefix -> canonical vehicle name. Covers the modern form
@@ -204,6 +236,8 @@ PLANE_MODES: dict[int, str] = {
     23: "QACRO",
     24: "THERMAL",
     25: "LOITER_ALT_QLAND",
+    26: "AUTOLAND",  # 26 and 27: ArduPlane/mode.h, master
+    27: "GLIDE",
 }
 
 # https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/Rover/mode.h
@@ -287,6 +321,9 @@ ARM_METHODS: dict[int, str] = {
     33: "dead-reckoning failsafe",
     34: "black box",
     35: "DDS",
+    36: "automatic arming at boot",
+    37: "turtle mode",
+    38: "toy mode",
     100: "unknown",
 }
 # Disarms a person or a script commanded (their own choice, often an emergency stop).
@@ -564,6 +601,7 @@ MODE_REASONS: dict[int, str] = {
     51: "takeoff failsafe",
     52: "DDS command",
     53: "auxiliary switch",
+    54: "fixed-wing autoland",
     55: "fence enabled again",
 }
 MODE_REASON_PILOT, MODE_REASON_GCS, MODE_REASON_AUX = 1, 2, 53
@@ -599,8 +637,10 @@ def err_subsystem_name(subsys: int) -> str:
 
 # What a non-zero ERR ECode means, by subsystem. LogErrorCode, AP_Logger.h (Copter-4.6.3).
 _ERR_CODES: dict[tuple[int, int], str] = {
+    (1, 1): "INS delay",  # MAIN: INS_DELAY, Copter-3.6 ArduCopter/defines.h
     (2, 2): "late frame from the receiver",
     (3, 1): "failed to initialise",
+    (3, 2): "no reading",  # FAILED_TO_READ, until Copter 3.6
     (3, 4): "unhealthy",
     (11, 2): "glitch",
     (12, 1): "crash",
@@ -611,6 +651,7 @@ _ERR_CODES: dict[tuple[int, int], str] = {
     (16, 2): "bad variance",
     (18, 2): "glitch",
     (18, 3): "bad depth",
+    (18, 4): "unhealthy",
     (19, 1): "main loop stopped",
     (21, 2): "terrain data missing",
     (22, 2): "destination refused",

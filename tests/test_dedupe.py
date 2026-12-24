@@ -49,6 +49,19 @@ def test_gcs_failsafe_echoes_collapse_into_one_finding():
     assert out == [verdict] and verdict.severity == Severity.CRITICAL
 
 
+def test_a_fence_breach_is_one_finding_that_names_the_fence():
+    err = _f("events", Severity.CRITICAL, "Error: FAILSAFE_FENCE (ECode 1)", 71.1)
+    mode = _f("firmware", Severity.WARN, "Mode changed by fence breach", 71.1)
+    assert merge_duplicates([mode, err]) == [err]
+    terrain = _f("events", Severity.WARN, "Error: FAILSAFE_TERRAIN (ECode 1)", 71.2)
+    assert merge_duplicates([terrain, err]) == [terrain, err]
+    back = _f("firmware", Severity.WARN, "Mode changed by terrain failsafe", 71.2)
+    assert merge_duplicates([terrain, back]) == [back]
+    dead = _f("events", Severity.WARN, "Error: FAILSAFE_DEADRECKON (ECode 1)", 80.0)
+    mode = _f("firmware", Severity.WARN, "Mode changed by dead-reckoning failsafe", 80.1)
+    assert merge_duplicates([dead, mode]) == [mode]
+
+
 def test_echo_far_from_the_event_stays_separate():
     rc = _f("rcin", Severity.WARN, "RC signal loss", 10.0, 14.0)
     late = _f("events", Severity.CRITICAL, "Error: FAILSAFE_RADIO (ECode 1)", 14.0 + MERGE_SLACK_S + 1)
