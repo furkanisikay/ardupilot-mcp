@@ -601,6 +601,14 @@ def slow_after_mission_landing(log: FlightLog) -> list[Finding]:
     before = auto & (t < landed)
     if any(item == SPEED_ITEM and landed < at <= legs[0] for at, item in items) or not after.any():
         return []
+    # A mission that had asked for this speed itself got what it asked for.
+    asked = [
+        float(r.get("Prm2", 0.0))
+        for r in log.get("CMD")
+        if r.get("CId") == SPEED_ITEM and legs[0] > float(r.get("timestamp", np.inf)) > items[0][0]
+    ]
+    if asked and 0 < asked[-1] <= LANDED_SPEED_MS + LANDED_SPEED_TOL:
+        return []
     at_limit = after & (speed >= LANDED_SPEED_MS - LANDED_SPEED_TOL)
     top = float(speed[after].max())
     if top > LANDED_SPEED_MS + LANDED_SPEED_TOL or float(at_limit.sum()) * _step(t) < LANDED_SPEED_S:

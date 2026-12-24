@@ -224,7 +224,8 @@ def build_forum_report(
     first = leading_finding(report.findings, timeline) if timeline is not None else None
     if timeline is not None and (first or timeline.onset_s is not None or timeline.impact_s is not None):
         if first:
-            out.append(f"- **Leading finding:** {first}")
+            t = first.evidence.time_start_s
+            out.append(f"- **Leading finding**{f' at t={t:.1f}s' if t is not None else ''}: {first.title}")
         if timeline.onset_s is not None:
             out.append(f"- **Leading event** at t={timeline.onset_s:.1f}s: {timeline.onset_basis}")
         if timeline.impact_s is not None:

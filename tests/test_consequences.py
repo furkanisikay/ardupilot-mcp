@@ -1077,15 +1077,21 @@ def test_rejections_while_flying_on_a_wrong_heading_name_it():
     title = "Heading is about 104 deg wrong in flight"
     off = {"heading_error_deg": -104.0, "off_from_s": 25.0, "off_to_s": 40.0}
 
-    def explained(ekf, start, end, known=(), others=()):
+    def explained(ekf, start, end, known=(), others=(), rejected=(17.0, 60.0)):
+        ratio = [1.5 if rejected[0] <= s / 10 <= rejected[1] else 0.8 for s in range(700)]
+        log = make_flight_log({"XKF4": build_series(0.0, 10.0, SM=ratio, SV=ratio, SP=ratio, SH=ratio)})
         heading = make_finding("compass", Severity.WARN, title, "x.", samples=off)
-        f = make_finding("ekf", Severity.CRITICAL, ekf, "x.", time_start_s=start, time_end_s=end)
+        f = make_finding(
+            "ekf", Severity.CRITICAL, ekf, "x.", time_start_s=start, time_end_s=end, message_types=["XKF4"]
+        )
         f.explained_by.extend(known)
-        link_rejections_to_wrong_heading([f, heading, *others])
+        link_rejections_to_wrong_heading([f, heading, *others], log)
         return f.explained_by
 
     assert explained("EKF magnetometer variance (SM)", 17.0, 60.0) == [title]
     assert explained("EKF position variance (SP)", 30.0, 35.0) == [title]
+    # 130747_0: every rejection came after that stretch.
+    assert not explained("EKF magnetometer variance (SM)", 17.0, 60.0, rejected=(41.0, 60.0))
     # Another stretch, the height, a cause already found, or a craft that was tumbling.
     assert not explained("EKF position variance (SP)", 41.0, 60.0)
     assert not explained("EKF height variance (SH)", 17.0, 60.0)

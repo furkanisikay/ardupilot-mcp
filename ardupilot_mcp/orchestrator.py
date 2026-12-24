@@ -181,7 +181,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # A velocity/position rejection inside an earlier compass rejection on the same core names it.
     findings = link_rejections_to_earlier_compass(findings)
     # One without either, in a stretch flown on a wrong heading, names that.
-    findings = link_rejections_to_wrong_heading(findings)
+    findings = link_rejections_to_wrong_heading(findings, log)
     # One that still has no explanation, while the receiver's own data are wrong, names the GPS finding.
     findings = link_rejections_to_wrong_gps(findings)
     # An attitude loss during a yaw imbalance that was already running names it.
@@ -272,7 +272,12 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = join_twins(findings)
     timeline = build_timeline(log, findings)  # its onset follows the ranking
     incident = None
-    if timeline.onset_s is not None or timeline.impact_s is not None or timeline.conditions:
+    if (
+        timeline.onset_s is not None
+        or timeline.impact_s is not None
+        or timeline.conditions
+        or leading_finding(findings, timeline)
+    ):
         incident = timeline.model_copy(update={"events": []})
 
     # Attach authoritative ArduPilot doc references to each finding (vehicle-aware).
@@ -366,8 +371,10 @@ def _build_summary(
         first = leading_finding(findings, incident)
         event = f"{incident.onset_basis} @ {incident.onset_s:.0f}s." if incident.onset_s is not None else ""
         if first:
-            behind = f"; the leading event ranks behind it: {event}" if event else " (no single moment)."
-            lines.append(f"Leading finding: {first}{behind}")
+            t = first.evidence.time_start_s
+            when = " (no single moment)" if t is None else f" @ {t:.0f}s"
+            behind = f"; the leading event ranks behind it: {event}" if event else "."
+            lines.append(f"Leading finding: {first.title}{when}{behind}")
         elif event:
             lines.append(f"Leading event while armed: {event}")
         if incident.conditions:

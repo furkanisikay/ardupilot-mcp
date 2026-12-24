@@ -399,7 +399,7 @@ def test_the_report_leads_with_the_best_ranked_finding_and_no_symptom():
 
     # 57160_1: a setting has no moment, so the line fell to an event that ranks behind it.
     timeline = build_timeline(log, [setting, late])
-    assert timeline.onset_s == 50.0 and leading_finding([setting, late], timeline) == setting.title
+    assert timeline.onset_s == 50.0 and leading_finding([setting, late], timeline) is setting
     assert leading_finding([late, setting], timeline) is None  # the onset is the leading finding
     after = warn("After-flight warning: PreArm: GPS glitching", "prearm")
     assert leading_finding([after, late], timeline) is None

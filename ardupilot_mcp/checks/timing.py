@@ -53,11 +53,12 @@ MAX_GAP_FINDINGS = 3
 PM_LONG_LOOP_FIELD = "NLon"
 PM_LOOP_FIELDS = ("NL", "NLoop")
 PM_SLOW_PCT = 6.0
-# AP_Scheduler::load_average returns 1.0 (PM.Load 1000) once the filtered loop rate is 5 % below SCHED_LOOP_RATE. Design choice:
-# one window alone can be the arming itself.
-# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Scheduler/AP_Scheduler.cpp
-PM_LOAD_FULL = 1000
-OVERLOAD_TITLE = "Flight controller overloaded: the main loop ran too slowly"
+# The rate the main loop really ran at: the loops of a PM window over the time since the one before. Design choice: SLOW_LOOP_SHARE
+# of SCHED_LOOP_RATE. Of 933 forum logs 28 run up to 8 % slower than set, nine of them labelled as healthy, and only the label of 121991_0
+# (4.5 %) blames the processor; 122250_0 alone runs far slower, at 40 %. One window alone can be the arming itself.
+SLOW_LOOP_SHARE = 0.9
+USUAL_LOOP_SHARE = 0.96
+SLOW_LOOP_TITLE = "Main loop far slower than SCHED_LOOP_RATE"
 
 
 @register_check
@@ -194,10 +195,17 @@ class TimingCheck(Check):
         pct[valid] = 100.0 * nlon[valid] / nloop[valid]
         max_pct = float(np.max(pct))
         slow_records = int(np.count_nonzero(pct > PM_SLOW_PCT))
-        if max_pct <= PM_SLOW_PCT:
+        set_hz = log.params.get("SCHED_LOOP_RATE", 0.0)
+        at, rate = self._loop_rate(log, times, nloop)
+        slow = at[rate < SLOW_LOOP_SHARE * set_hz]
+        overloaded = slow.size > 1
+        if max_pct <= PM_SLOW_PCT and not overloaded:
             return []  # a few long loops per reporting window are normal
-        overloaded = self._overloaded(log)
         first_slow = int(np.argmax(pct > PM_SLOW_PCT))
+        median_hz = float(np.median(rate)) if rate.size else 0.0
+        rate_txt = ""
+        if set_hz and rate.size and median_hz < USUAL_LOOP_SHARE * set_hz:
+            rate_txt = f" The main loop ran at {median_hz:.0f} Hz while armed (median), SCHED_LOOP_RATE asks for {set_hz:.0f}."
         _, extra = log.series("PM", "Ex")
         max_ex = float(np.max(extra)) if extra.size else 0.0
         ex_txt = (
@@ -214,44 +222,48 @@ class TimingCheck(Check):
         if extra.size:
             samples["max_extra_loop_us"] = max_ex
         if overloaded:
-            samples["overloaded_records"] = len(overloaded)
+            samples["slow_loop_records"] = int(slow.size)
+        if rate_txt:
+            samples["loop_rate_hz"] = round(median_hz)
         return [
             make_finding(
                 self.id,
                 Severity.WARN if overloaded else Severity.INFO,
-                OVERLOAD_TITLE if overloaded else "Scheduler recorded long loops",
+                SLOW_LOOP_TITLE if overloaded else "Scheduler recorded long loops",
                 (
                     f"Up to {max_pct:.1f}% of main loops ran over their time budget in one PM window "
                     f"(PM.NLon/PM.{loops_field}); {slow_records} of {n} windows exceeded {PM_SLOW_PCT:.0f}%. "
                     + (
-                        f"In {len(overloaded)} of the windows while armed the main loop ran more than 5% slower than SCHED_LOOP_RATE "
-                        "asks (PM.Load at 1000): the processor could not keep up, which delays the control outputs."
+                        "A loop that much slower than set delays the control outputs, and the filters are tuned for the rate set."
                         if overloaded
                         else "A share of this size is common in flights without a problem."
                     )
+                    + rate_txt
                     + ex_txt
                 ),
                 recommendation=(
                     "Reduce CPU load: lower logging/notch/EKF rates or disable unused features; "
                     "check for a fast loop rate set too high for the board."
                 ),
-                time_start_s=overloaded[0] if overloaded else float(times[first_slow]),
-                time_end_s=overloaded[-1] if overloaded else float(times[-1]),
+                time_start_s=float(slow[0]) if overloaded else float(times[first_slow]),
+                time_end_s=float(slow[-1]) if overloaded else float(times[-1]),
                 message_types=["PM"],
                 samples=samples,
             )
         ]
 
     @staticmethod
-    def _overloaded(log: FlightLog) -> list[float]:
-        """Times of the PM windows inside the flights whose loop rate stayed under the configured one; empty for a single one."""
-        times, load = log.series("PM", "Load")
-        full = [
-            float(t)
-            for t, x in zip(times, load, strict=True)
-            if x >= PM_LOAD_FULL and any(a < t < b for a, b in log.armed_intervals())
-        ]
-        return full if len(full) > 1 else []
+    def _loop_rate(log: FlightLog, times: np.ndarray, loops: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(end, main loops a second) of each PM window inside an armed stretch; a lost record does not make one longer."""
+        if times.size < 3:
+            return times[:0], loops[:0]
+        spans = np.diff(times)
+        spans = np.minimum(spans, 1.2 * float(np.median(spans)))
+        flown = np.zeros(spans.size, dtype=bool)
+        for a, b in log.armed_intervals():
+            flown |= (times[:-1] > a) & (times[1:] < b)
+        flown &= spans > 0
+        return times[1:][flown], loops[1:][flown] / spans[flown]
 
     @staticmethod
     def _pm_has_field(log: FlightLog, name: str) -> bool:

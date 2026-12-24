@@ -1887,7 +1887,7 @@ def link_rejections_to_wrong_gps(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
-def link_rejections_to_wrong_heading(findings: list[Finding]) -> list[Finding]:
+def link_rejections_to_wrong_heading(findings: list[Finding], log: FlightLog) -> list[Finding]:
     """EKF velocity, position and compass rejections nothing else explains, during stretches flown on a wrong heading, name it."""
     heading = next((f for f in findings if f.title.startswith(HEADING_TITLE)), None)
     if heading is None:
@@ -1906,13 +1906,24 @@ def link_rejections_to_wrong_heading(findings: list[Finding]) -> list[Finding]:
             or any(a <= t <= b for a, b in upsets)
         ):
             continue
-        if t <= seen["off_to_s"] and end >= seen["off_from_s"]:
+        if _rejected_in(log, f, max(t, seen["off_from_s"]), min(end, seen["off_to_s"])):
             f.explained_by.append(heading.title)
             f.explanation += (
                 f" In this stretch the craft flew on a heading about {abs(seen['heading_error_deg']):.0f} deg wrong (see that finding): "
                 "it moves another way than the EKF predicts, so look at the source of the heading first."
             )
     return findings
+
+
+def _rejected_in(log: FlightLog, f: Finding, start: float, end: float) -> bool:
+    """Whether the test ratio an EKF finding is about passed 1 between two times."""
+    message = next((m for m in f.evidence.message_types if m in ("XKF4", "NKF4")), None)
+    ratio = re.search(r"\((S[MVP])\)", f.title)
+    if message is None or ratio is None:
+        return False
+    core = f.evidence.samples.get("ekf_core")
+    t, v = log.series(message, ratio[1], int(core) if core is not None else None)
+    return bool((v[(t >= start) & (t <= end)] > 1.0).any())
 
 
 def link_height_rejections_to_barometer(findings: list[Finding]) -> list[Finding]:

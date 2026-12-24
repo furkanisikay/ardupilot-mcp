@@ -238,14 +238,23 @@ def is_symptom(f: Finding, kinds: tuple[tuple[str, str], ...] = SYMPTOMS) -> boo
     return any(f.check_id == check and f.title.startswith(title) for check, title in kinds)
 
 
-def leading_finding(findings: list[Finding], timeline: IncidentTimeline) -> str | None:
-    """The best-ranked finding when the onset is not its event: a setting or a statistic has no moment to lead with."""
-    shown = (
-        f.title for f in findings if f.severity != Severity.INFO and not f.after_impact and not is_symptom(f)
-    )
-    # What stops the next arming did not start this flight's trouble: it led ten forum logs, five labelled, none with that cause.
-    first = next((title for title in shown if not title.startswith("After-flight warning")), None)
-    return None if first == timeline.onset_basis else first
+def leading_finding(findings: list[Finding], timeline: IncidentTimeline) -> Finding | None:
+    """The best-ranked finding when the onset is not its event: a setting or a statistic has no moment to lead with.
+
+    With an impact it is one of the flight that ended there. What the arming checks said before or after a flight did not start
+    its trouble: an after-flight one led ten forum logs, five of them labelled, none with that cause.
+    """
+    for f in findings:
+        if f.severity == Severity.INFO or f.after_impact or f.check_id == "prearm" or is_symptom(f):
+            continue
+        t, flight, impact_s = f.evidence.time_start_s, timeline._impact_flight, timeline.impact_s
+        if t is not None and flight is not None and impact_s is not None:
+            end = f.evidence.time_end_s if f.evidence.time_end_s is not None else t
+            # A recording that stopped after the impact is what the wreck left.
+            if end < flight[0] or t > (impact_s if f.check_id == "integrity" else flight[1]):
+                continue
+        return None if f.title == timeline.onset_basis else f
+    return None
 
 
 def _is_condition(f: Finding, armed: list[tuple[float, float]], total: float) -> bool:
@@ -556,6 +565,9 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         (a for a in began if a in pre or a[:2] in told),
         min((a for a in pre if a[0] not in symptom_at and a[2] not in symptom_err), default=None),
     )
+    if onset is None:  # the firmware's own critical report is all there is (11562_0: its battery failsafe)
+        reported = {f.evidence.time_start_s for f in symptoms if f.severity == Severity.CRITICAL}
+        onset = min((a for a in pre if a[0] in reported), default=None)
     onset_s = onset[0] if onset else None
 
     impact_label = impact[1] if impact else None
@@ -653,7 +665,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             "station stopping, so it is not taken as the impact. The onboard .bin log shows what happened next."
         )
 
-    return IncidentTimeline(
+    timeline = IncidentTimeline(
         path=log.path,
         conditions=list(dict.fromkeys(conditions)),
         onset_s=onset_s,
@@ -665,6 +677,10 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         events=events,
         caveats=caveats,
     )
+    if impact_s is not None and crash_flight is not None:
+        end = next((b for a, b in armed if a == crash_flight), impact_s)
+        timeline._impact_flight = (crash_flight, end if again is None else min(end, again))
+    return timeline
 
 
 def _ended_in_dive(log: FlightLog, armed: list[tuple[float, float]], never_armed: bool) -> float | None:

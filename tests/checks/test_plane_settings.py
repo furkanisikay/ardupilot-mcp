@@ -346,7 +346,10 @@ def _handover(aspd=22.0, before=74.0, after=0.0, stays_s=10, old=FBWA, **params)
         "CTUN": build_series(0.0, 10.0, As=[aspd] * 300, ThO=[before] * 150 + [after] * 150),
     }
     return _found(
-        messages, {"TRIM_ARSPD_CM": 1800.0, **params}, FBWA, "Throttle closed on the switch to AUTO"
+        messages,
+        {"TRIM_ARSPD_CM": 1800.0, "ARSPD_USE": 1.0, **params},
+        FBWA,
+        "Throttle closed on the switch to AUTO",
     )
 
 
@@ -357,6 +360,8 @@ def test_the_throttle_closes_on_a_plane_faster_than_its_cruise_airspeed():
     assert _handover(aspd=18.5) == []  # no faster than asked: not this setting
     assert _handover(after=30.0) == []
     assert _handover(before=10.0) == []  # it was gliding already
+    assert _handover(ARSPD_USE=0.0) == []  # TECS has no airspeed to slow down for
+    assert _handover(ARSPD_USE=0.0, TECS_SYNAIRSPEED=1.0)
     assert _handover(old=RTL) == []  # the autopilot had the throttle before too
 
 

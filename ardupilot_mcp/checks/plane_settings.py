@@ -82,8 +82,8 @@ POWER_NEAR, POWER_CUT_PCT, POWER_HELD_S = 0.9, 10.0, 10.0
 # CIRCLE, FBWB, CRUISE, RTL, LOITER, TAKEOFF, AVOID_ADSB, THERMAL: the autopilot sets the throttle for an airspeed (does_auto_throttle, mode.h),
 # so below the minimum it asks for more. A QuadPlane can hover in AUTO and GUIDED too, where a low throttle is meant.
 HOLDS_AIRSPEED, MAY_HOVER = {1, 6, 7, 11, 12, 13, 14, 24}, {10, 15}
-AUTO = 10
-# THR_SLEWRATE (in AUTO also TKOFF_THR_SLEW and LAND_THR_SLEW) is the most the throttle may change in percent a second; 0 switches it off and
+AUTO, TAKEOFF = 10, 13
+# THR_SLEWRATE (in AUTO and TAKEOFF also TKOFF_THR_SLEW and LAND_THR_SLEW) is the most the throttle may change in percent a second; 0 switches it off and
 # -1 makes it 255% a second (Plane::throttle_slew_limit, servos.cpp). Before 3.9.6 it reached function 70 alone, not the two motors of
 # 73 and 74 (servos.cpp 3.9.0 and 3.9.7; release notes: "fixed throttle slew on dual-motor planes"). Design choice: over at least
 # SLEW_SPAN_S a motor output rose SLEW_OVER_PCT points more than the highest of these limits allows. Of 933 forum logs 37840_0 (labelled
@@ -93,8 +93,10 @@ SLEW_SPAN_S, SLEW_GAP_S, SLEW_OVER_PCT = 0.3, 0.6, 25.0
 NO_SLEW_LIMIT = 1e6
 # Modes in which the stick is the throttle: MANUAL, TRAINING, STABILIZE, ACRO, FBWA, AUTOTUNE. Design choice: ENTRY_THROTTLE_PCT or more in
 # the second before the switch, closed from ENTRY_FROM_S to ENTRY_TO_S after it, and the airspeed ENTRY_FAST times the cruise airspeed or
-# more. Of 933 forum logs 64456_0 (labelled so) and 91619_0 do it. A pilot who takes the plane back within ENTRY_LEFT_S makes it a warning.
+# more. Of 933 forum logs 64456_0 (labelled so) does it. A pilot who takes the plane back within ENTRY_LEFT_S makes it a warning.
 STICK_THROTTLE = {0, 2, 3, 4, 5, 8}
+# FBWB and CRUISE take the airspeed from the throttle stick, between the airspeed limits (Plane::calc_airspeed_errors, navigation.cpp).
+STICK_AIRSPEED = {6, 7}
 ENTRY_THROTTLE_PCT, ENTRY_FROM_S, ENTRY_TO_S, ENTRY_FAST, ENTRY_LEFT_S = 30.0, 0.3, 2.5, 1.15, 10.0
 # QHOVER and QLOITER: the throttle stick below its middle asks for a descent at up to Q_PILOT_SPD_DN. In 4.7
 # QuadPlane::get_pilot_velocity_z_max_dn_m returns that speed (now in m/s) as a whole number, so 0.7 m/s becomes 0
@@ -688,7 +690,9 @@ def _slew_limit_passed(log: FlightLog) -> list[Finding]:
         armed = log.armed_mask(t)
         on = log.mode_mask(t, HOLDS_AIRSPEED | MAY_HOVER) & (True if armed is None else armed)
         limit = np.full(t.size, _slew_limit(p, ("THR_SLEWRATE",)))
-        limit[log.mode_mask(t, {AUTO})] = _slew_limit(p, ("THR_SLEWRATE", "TKOFF_THR_SLEW", "LAND_THR_SLEW"))
+        limit[log.mode_mask(t, {AUTO, TAKEOFF})] = _slew_limit(
+            p, ("THR_SLEWRATE", "TKOFF_THR_SLEW", "LAND_THR_SLEW")
+        )
         # 1 ms of grace: at 10 Hz three records are 0.29999 s apart.
         back = np.maximum(np.searchsorted(t, t - SLEW_SPAN_S + 1e-3, side="right") - 1, 0)
         span = t - t[back]
@@ -719,7 +723,7 @@ def _slew_limit_passed(log: FlightLog) -> list[Finding]:
             Severity.WARN,
             f"Throttle rose from {max(before, 0.0):.0f} to {after:.0f}% in {t1 - t0:.1f} s, past its slew limit",
             f"At t={t1:.1f}s motor output {n} (RCOU.C{n}) went from {max(before, 0.0):.0f} to {after:.0f}% in {t1 - t0:.1f} s in a mode that sets the "
-            f"throttle itself. The slew limits (THR_SLEWRATE, and in AUTO TKOFF_THR_SLEW) allow {limit_pct:.0f}% a second at most here, so "
+            f"throttle itself. The slew limits (THR_SLEWRATE, and in AUTO and TAKEOFF TKOFF_THR_SLEW) allow {limit_pct:.0f}% a second at most here, so "
             "the firmware did not apply them to this output. Full power at once on a light or slow plane twists it with the motor torque "
             "and pulls the current up in one step."
             + (
@@ -763,7 +767,11 @@ def _throttle_closed_on_entry(log: FlightLog) -> list[Finding]:
     throttle = log.series("CTUN", "ThO" if "ThO" in log.fields("CTUN") else "ThrOut")[1]
     speed, flying = _airspeed(log, t), _flying(log, t)
     floor = max(log.params.get("THR_MIN", 0.0), 0.0) + 1.0
-    takes_over = HOLDS_AIRSPEED | (set() if log.params.get("Q_ENABLE") else MAY_HOVER)
+    takes_over = (HOLDS_AIRSPEED - STICK_AIRSPEED) | (set() if log.params.get("Q_ENABLE") else MAY_HOVER)
+    # Without an airspeed TECS sets the throttle by the pitch alone.
+    if log.params.get("ARSPD_USE") != 1 and not log.params.get("TECS_SYNAIRSPEED"):
+        return []
+    armed = log.armed_mask(t)
     modes = [
         (float(r["timestamp"]), r.get("ModeNum", r.get("Mode"))) for r in log.get("MODE") if "timestamp" in r
     ]
@@ -774,6 +782,8 @@ def _throttle_closed_on_entry(log: FlightLog) -> list[Finding]:
             continue
         if not before.any() or not after.any() or end < at + ENTRY_TO_S:
             continue
+        if armed is not None and not armed[before | after].all():
+            continue  # a disarmed motor stands still whatever TECS asks (91619_0)
         held, flown = float(np.median(throttle[before])), float(np.median(speed[before]))
         if held < ENTRY_THROTTLE_PCT or throttle[after].max() > floor or not flown >= ENTRY_FAST * cruise:
             continue

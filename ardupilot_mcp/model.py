@@ -191,6 +191,8 @@ class IncidentTimeline(BaseModel):
         "parameters, boot messages, flight-long windows): context, never the onset.",
     )
     caveats: list[str] = Field(default_factory=list)
+    # The armed stretch that ended in the impact (or in the next takeoff after it).
+    _impact_flight: tuple[float, float] | None = PrivateAttr(default=None)
 
 
 class ForumReport(BaseModel):

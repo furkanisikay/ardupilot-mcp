@@ -714,7 +714,13 @@ def _firmware_check(log: FlightLog, times: np.ndarray, cols: dict, primary: np.n
 
 def _velocity_away_on_ground(log: FlightLog) -> list[Finding]:
     """An EKF core that flies off at speed while the vehicle stands still, waiting to be armed."""
-    mtype = "XKF1" if log.has("XKF1") else "NKF1"
+    if log.meta.vehicle_kind == "rover":
+        return []
+    mtype = (
+        "NKF1"
+        if log.has("NKF1") and (log.params.get("AHRS_EKF_TYPE") == 2 or not log.has("XKF1"))
+        else "XKF1"
+    )
     gps = min(log.instances("GPS"), default=None)
     tg, (speed, fix) = log.series_many("GPS", ["Spd", "Status"], gps)
     found: list[Finding] = []

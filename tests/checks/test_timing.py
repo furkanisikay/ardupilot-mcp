@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.timing import OVERLOAD_TITLE, TimingCheck
+import numpy as np
+
+from ardupilot_mcp.checks.timing import SLOW_LOOP_TITLE, TimingCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -125,22 +127,20 @@ def test_pm_long_loops_are_a_note():
     assert f.evidence.samples["max_long_loop_pct"] == 15.0
 
 
-def test_a_main_loop_slower_than_configured_is_an_overloaded_processor():
-    # Forum log 121991_0: PM.Load reaches 1000 while armed, once the loop rate is 5 % under SCHED_LOOP_RATE.
-    def found(load, armed=(5.0, 75.0)):
-        pm = [{"timestamp": 9.0 + 10 * i, "NLon": 254, "NL": 4000, "Load": x} for i, x in enumerate(load)]
+def test_a_main_loop_far_slower_than_configured_is_a_warning():
+    def found(every_s, armed=(5.0, 195.0), slow=8):
+        at = 9.0 + np.cumsum([every_s] * slow + [10.0] * (8 - slow))
+        pm = [{"timestamp": float(t), "NLon": 254, "NL": 4000} for t in at]
         arm = [{"timestamp": t, "ArmState": s} for t, s in zip(armed, (1, 0), strict=True)]
-        return [
-            (f.title, f.severity, f.evidence.time_start_s)
-            for f in TimingCheck().run(make_flight_log({"PM": pm, "ARM": arm}))
-        ]
+        log = make_flight_log({"PM": pm, "ARM": arm}, params={"SCHED_LOOP_RATE": 400.0})
+        return next((f.title, f.severity, f.explanation) for f in TimingCheck().run(log))
 
-    assert found([660, 747, 730, 1000, 686, 1000, 678, 548]) == [(OVERLOAD_TITLE, Severity.WARN, 34.0)]
-    # One window alone, a busy board that keeps its rate, or a slow one on the ground.
-    note = [("Scheduler recorded long loops", Severity.INFO)]
-    assert [x[:2] for x in found([660, 747, 730, 1000, 686, 747])] == note
-    assert [x[:2] for x in found([790] * 6)] == note
-    assert [x[:2] for x in found([1000] * 6, armed=(80.0, 90.0))] == note
+    title, severity, told = found(20.0)  # 122250_0 ran at 163 Hz
+    assert title == SLOW_LOOP_TITLE and severity == Severity.WARN and "ran at 200 Hz while armed" in told
+    title, severity, told = found(10.7)  # 7 % slower, as in healthy flights of every version
+    assert title == "Scheduler recorded long loops" and severity == Severity.INFO and "ran at 374 Hz" in told
+    assert "ran at" not in found(10.0)[2]
+    assert found(20.0, armed=(180.0, 195.0))[1] == Severity.INFO  # on the ground
 
 
 def test_pm_a_few_long_loops_are_normal():

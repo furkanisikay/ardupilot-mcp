@@ -117,7 +117,7 @@ def test_the_timeline_tool_folds_what_repeats_within_a_phase(monkeypatch):
     for _ in range(2):  # the stored timeline keeps every event
         radio = [e for e in server.incident_timeline("x").events if "RADIO" in e.label and e.source == "err"]
         assert [(e.time_s, e.more, e.last_s) for e in radio] == [
-            (1.0, 0, None), (2.0, 0, None), (3.0, 7, 10.0)]  # fmt: skip
+            (1.0, 0, None), (2.0, 0, None), (3.0, 0, None), (4.0, 6, 10.0)]  # fmt: skip
 
 
 @pytest.mark.parametrize(("mode", "found"), [(0, False), (5, True)])  # MANUAL, FBWA
