@@ -155,7 +155,7 @@ FLOOR_LEAD_S, FLOOR_PEAK_S, FLOOR_BACK_S, FLOOR_LOST_TIMES = 1.5, 0.6, 3.0, 3
 # be standing.
 FLOOR_ALOFT_M = 2.0
 # EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
-HEIGHT_SRC_RANGEFINDER = 2
+HEIGHT_SRC_BARO, HEIGHT_SRC_RANGEFINDER = 1, 2
 HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
 # EK3_SRC1_YAW values (SourceYaw, libraries/AP_NavEKF/AP_NavEKF_Source.h): 0 None, 1 Compass, 2 GPS, 3 GPS with compass fallback,
 # 6 ExternalNav, 8 GSF. Those that work without a compass:
@@ -1150,17 +1150,28 @@ class ParamAuditCheck(Check):
         ]
 
     def _height_source(self, log: FlightLog) -> list[Finding]:
-        """EKF3 primary height source other than the barometer, as the EKF sources wiki weighs it."""
+        """Primary height source of the EKF other than the barometer, as the EKF sources wiki weighs it."""
         p = log.params
         blind = None
-        if p.get("AHRS_EKF_TYPE", 3) != 3:
+        ekf = int(p.get("AHRS_EKF_TYPE", 3))
+        if ekf not in (2, 3):
             return []
-        src = p.get("EK3_SRC1_POSZ")
+        name, src = "EK3_SRC1_POSZ", p.get("EK3_SRC1_POSZ") if ekf == 3 else None
+        if src is None and (older := p.get(f"EK{ekf}_ALT_SOURCE")) is not None:
+            # EKF2, and EKF3 before 4.1: 0 barometer, 1 rangefinder, 2 GPS (AP_NavEKF2.cpp, Copter-4.0.7).
+            name, src = f"EK{ekf}_ALT_SOURCE", older + 1
+        if src is None:
+            return []
+        value = f"{name}={p[name]:g}"
         if src == HEIGHT_SRC_RANGEFINDER:
-            msg = (
-                "EK3_SRC1_POSZ=2 makes the rangefinder the EKF's primary height source. The EKF sources page "
+            msg = f"{value} makes the rangefinder the EKF's primary height source. " + (
+                "The EKF sources page "
                 "says this should almost never be used: it is only appropriate indoors over a flat floor with no "
                 "clutter, and surface tracking and terrain following do not need it."
+                if name == "EK3_SRC1_POSZ"
+                else "The description of this parameter allows it only with optical flow navigation "
+                f"(EK{ekf}_GPS_TYPE 3, here {p.get(f'EK{ekf}_GPS_TYPE', 0):g}) and warns not to use it for terrain following: over "
+                "uneven ground, grass or an obstacle the height estimate follows the ground, and the copter climbs and sinks with it."
             )
             blind = _rangefinder_far_too_low(log)
             if blind is not None:
@@ -1172,7 +1183,7 @@ class ParamAuditCheck(Check):
                 )
         elif src == HEIGHT_SRC_GPS:
             msg = (
-                "EK3_SRC1_POSZ=3 makes GPS the EKF's primary height source. The EKF sources page recommends it "
+                f"{value} makes GPS the EKF's primary height source. The EKF sources page recommends it "
                 "only for long flights where air pressure may change, with a high-quality GPS (e.g. a dual-band "
                 "UBlox F9P); a GPS glitch then corrupts the height estimate directly. Read any GPS finding in "
                 "this log with that in mind."
@@ -1185,14 +1196,14 @@ class ParamAuditCheck(Check):
                 Severity.WARN if blind else Severity.INFO,
                 HEIGHT_SOURCE_BLIND_TITLE if blind else HEIGHT_SOURCE_TITLE,
                 msg,
-                recommendation="Unless the vehicle needs it, use the barometer (EK3_SRC1_POSZ=1), the default."
+                recommendation=f"Unless the vehicle needs it, use the barometer ({name}={HEIGHT_SRC_BARO - (name != 'EK3_SRC1_POSZ')}), the default."
                 + (
                     " Then find what the rangefinder sees: a leg, a cable or the frame in its view, or a wrong type or scale."
                     if blind
                     else ""
                 ),
                 message_types=["RFND", "BARO", "GPS"] if blind else None,
-                samples={"ek3_src1_posz": float(src)}
+                samples={name.lower(): float(p[name])}
                 | (
                     {"baro_height_m": round(blind[1], 1), "rangefinder_m": round(blind[2], 2)}
                     if blind

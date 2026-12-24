@@ -116,6 +116,14 @@ RFND_CLIMB_M, RFND_TARGET_MODES = 10.0, {3, 6, 9}  # AUTO, RTL, LAND
 RFND_TOO_LOW, SRC_OPTFLOW, RFND_LOW_S = 2, 5, 5.0
 SRC_GPS = 3  # AP_NavEKF_Source::SourceXY
 RFND_DOWN = 25  # ROTATION_PITCH_270
+# A rangefinder that looks down has to gain what the craft climbs. Design choice: over RFND_FOLLOW_S, almost standing over one spot
+# (GPS speed under RFND_FOLLOW_MS, so terrain does not matter) and no higher than RNGFNDn_MAX, the barometer moves RFND_FOLLOW_M or
+# more, the GPS altitude confirms it, and the distance changes by less than half or more than twice that. It has to be so in
+# RFND_FOLLOW_SHARE of RFND_FOLLOW_MIN such stretches (one starts every RFND_FOLLOW_STEP_S). Of the 204 forum logs with RFND 56 have
+# that many: 137641_0 (1.0), 120288_0 (0.82) and 47984_0 (0.67) pass, the next one is at 0.23.
+RFND_FOLLOW_S, RFND_FOLLOW_STEP_S, RFND_FOLLOW_M, RFND_FOLLOW_MS = 4.0, 0.5, 2.0, 2.0
+RFND_FOLLOW_SHARE, RFND_FOLLOW_MIN = 0.6, 10
+RFND_FOLLOW_TITLE = "Rangefinder distance does not follow the height"
 # Airspeed: 40 m/s^2 along the flight path. Of the forum planes 32941_0 does it 92 times on the wing and 143068_0 39 times, every
 # other one fewer than five times.
 ARSPD_JUMP_MS, ARSPD_GROUND_MS, ARSPD_JUMPS = 10.0, 5.0, 5
@@ -157,6 +165,7 @@ class SensorsCheck(Check):
                 _barometer_jump_finding(log),
                 _rangefinder_zero_finding(log),
                 _rangefinder_too_low_finding(log),
+                _rangefinder_unfollowing_finding(log),
                 _airspeed_jump_finding(log),
                 _airspeed_dead_finding(log),
             )
@@ -876,6 +885,103 @@ def _rangefinder_too_low_finding(log: FlightLog) -> Finding | None:
         message_types=["RFND"],
         samples={"highest_reading_m": round(most, 2), "minimum_m": round(least, 2)},
     )
+
+
+def _rangefinder_readings(log: FlightLog) -> list[tuple[int, np.ndarray, np.ndarray, np.ndarray]]:
+    """(number, times, distance, status) of each rangefinder that looks down; up to 4.0 one record held two of them."""
+    fields, out = log.fields("RFND"), []
+    if "Dist" in fields:
+        instances: list[int | None] = [*log.instances("RFND")] or [None]
+        for inst in instances:
+            t, (dist, status) = log.series_many("RFND", ["Dist", "Stat"], inst)
+            if "Orient" not in fields or (log.series("RFND", "Orient", inst)[1] == RFND_DOWN).any():
+                out.append(((inst or 0) + 1, t, dist, status))
+        return out
+    for n in (1, 2):
+        if f"Stat{n}" in fields and (log.series("RFND", f"Orient{n}")[1] == RFND_DOWN).any():
+            t, (dist, status) = log.series_many("RFND", [f"Dist{n}", f"Stat{n}"])
+            out.append((n, t, dist, status))
+    return out
+
+
+def _rangefinder_unfollowing_finding(log: FlightLog) -> Finding | None:
+    """The distance to the ground does not change as the height does while the craft climbs or sinks over one spot."""
+    from .attitude import height_over_takeoff
+    from .param_audit import HEIGHT_SRC_RANGEFINDER, _rangefinder_far_too_low
+
+    if log.params.get("EK3_SRC1_POSZ") == HEIGHT_SRC_RANGEFINDER and _rangefinder_far_too_low(log):
+        return None  # the finding on that setting says it
+    tg, (level, speed, fix) = log.series_many(
+        "GPS", ["Alt", "Spd", "Status"], min(log.instances("GPS"), default=None)
+    )
+    tg, level, speed = tg[fix >= 3], level[fix >= 3], speed[fix >= 3]
+    if tg.size < 2:
+        return None
+    for number, t, dist, status in _rangefinder_readings(log):
+        flying, up = log.flying_mask(t), height_over_takeoff(log, t) if t.size else None
+        if flying is None or up is None:
+            continue
+        prefix = f"RNGFND{number}" if f"RNGFND{number}_TYPE" in log.params or number > 1 else "RNGFND"
+        name = log.param_name(f"{prefix}_MAX", f"{prefix}_MAX_CM")
+        most = log.params.get(name, np.inf) / (100.0 if name.endswith("_CM") else 1.0)
+        steady = (
+            flying
+            & (status == RFND_GOOD)
+            & (dist > 0)
+            & (up <= most)
+            & (np.interp(t, tg, speed) < RFND_FOLLOW_MS)
+        )
+        lost = np.concatenate([[0], np.cumsum(~steady)])
+        starts = np.arange(t[0], t[-1] - RFND_FOLLOW_S, RFND_FOLLOW_STEP_S)
+        a, b = np.searchsorted(t, starts), np.searchsorted(t, starts + RFND_FOLLOW_S) - 1
+        whole = (b > a) & (lost[b + 1] == lost[a])
+        a, b = a[whole], b[whole]
+        rose, gps = up[b] - up[a], np.interp(t[b], tg, level) - np.interp(t[a], tg, level)
+        moved = (np.abs(rose) >= RFND_FOLLOW_M) & (gps * np.sign(rose) > np.abs(rose) / 2)
+        a, b, rose = a[moved], b[moved], rose[moved]
+        if rose.size < RFND_FOLLOW_MIN:
+            continue
+        ratio = (dist[b] - dist[a]) / rose
+        off = (ratio < 0.5) | (ratio > 2.0)
+        if float(off.mean()) < RFND_FOLLOW_SHARE:
+            continue
+        i = int(np.argmax(np.where(off, np.abs(dist[b] - dist[a] - rose), 0.0)))
+        copter = log.meta.vehicle_kind == "copter"
+        use = log.param_name("WP_RFND_USE", "WPNAV_RFND_USE")
+        return make_finding(
+            SensorsCheck.id,
+            Severity.WARN if copter else Severity.INFO,
+            RFND_FOLLOW_TITLE,
+            f"In {off.mean():.0%} of the {rose.size} stretches of {RFND_FOLLOW_S:.0f} s in which the craft climbed or sank by "
+            f"{RFND_FOLLOW_M:.0f} m or more over one spot, by the barometer and the GPS, rangefinder {number} changed by less than half or "
+            f"more than twice as much, with status 4 (good) all the time. At t={t[a[i]]:.1f}s, for example, the height changed by "
+            f"{rose[i]:+.1f} m and the distance by {dist[b[i]] - dist[a[i]]:+.1f} m (from {dist[a[i]]:.1f} m to {dist[b[i]]:.1f} m). So it does not "
+            "measure the distance to the ground."
+            + (
+                " Copter trusts a good reading: Land and RTL slow down for the ground by it (below LAND_ALT_LOW), so a distance that is too "
+                "long means a hard landing, and AltHold, Loiter, PosHold and missions above terrain move their height target with it, so "
+                "the copter climbs and sinks by itself."
+                if copter
+                else ""
+            ),
+            recommendation=f"Check {prefix}_TYPE and {prefix}_SCALING against the sensor, its cable, and what stands in its view (a leg, the "
+            "frame, dirt or light on the lens). On the bench, lift the craft and compare the reading with a tape measure. "
+            + (
+                f"Until it is right, set {prefix}_TYPE to 0 ({use} 0 alone does not keep Land from using it)."
+                if copter
+                else f"Until it is right, set {prefix}_TYPE to 0."
+            ),
+            # A fault of the installation: it holds in every flight, so it carries no time.
+            message_types=["RFND", "BARO", "GPS"],
+            samples={
+                "rangefinder": number,
+                "stretches": int(rose.size),
+                "stretches_off_pct": round(100 * float(off.mean())),
+                "height_changed_m": round(float(rose[i]), 1),
+                "distance_changed_m": round(float(dist[b[i]] - dist[a[i]]), 1),
+            },
+        )
+    return None
 
 
 def _airspeed_jump_finding(log: FlightLog) -> Finding | None:

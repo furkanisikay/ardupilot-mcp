@@ -365,6 +365,18 @@ THROTTLE_TONE_HZ, THROTTLE_TONE_G = 2.0, 0.05
 # Design choice: a median below this is a craft that stands or falls, not one that hovers.
 THROTTLE_CARRYING = 0.02
 THROTTLE_NOISE_TITLE = "Throttle output oscillates while holding altitude"
+# Above terrain the height target is the height less what the rangefinder reads, plus the distance to hold
+# (Copter::SurfaceTracking::update_surface_offset, Copter-4.5.4; ModeGuided::do_user_takeoff_start, Copter-4.2.3). Over one spot
+# the distance moves with the craft and the target stays, unless the reading comes late: then the target runs after the craft, and
+# both swing. Design choice: over HEIGHT_SWING_S with the throttle stick still (or none in the loop) and the GPS speed under
+# HEIGHT_SWING_MS, height, target and GPS altitude move by HEIGHT_SWING_M (standard deviation, the GPS half of it), the target goes
+# from side to side at least HEIGHT_SWINGS times, and the distance follows the height (correlation HEIGHT_SWING_CORR). Of the 204
+# forum logs with a rangefinder two pass, 93876_0 and 100101_0, both labelled with a height that swings; at three times five more
+# would, none of them labelled with its height.
+HEIGHT_SWING_S, HEIGHT_SWING_STEP_S, HEIGHT_SWING_MS, HEIGHT_SWING_M = 15.0, 2.5, 1.5, 0.2
+HEIGHT_SWINGS, HEIGHT_SWING_CORR, HEIGHT_STICK_US = 4, 0.8, 25.0
+HEIGHT_NO_STICK_MODES = {3, 4, 6}  # AUTO, GUIDED, RTL
+HEIGHT_SWING_TITLE = "Height swings slowly in the hover together with its target and the rangefinder"
 # The same loop on a helicopter drives the collective, and it swings for seconds and not all flight long. Design choice: in
 # BOUNCE_WINDOWS windows of BURST_WIN_S in a row (sliding by TONE_STEP_S) CTUN.ThO swings at THROTTLE_TONE_HZ or more and jumps by
 # BOUNCE_G of the hover collective (rms), in a mode that holds the height. Of 25 forum helicopters flown in such a mode four
@@ -588,6 +600,7 @@ class AttitudeTrackingCheck(Check):
             self._judge(log, "lean", times, lean_err, rule="lean", axis_errs=axis_errs),
             self._judge(log, "yaw", times, heading_err, rule="heading"),
             _velocity_loop_finding(log, self.id),
+            _height_swing_finding(log, self.id),
         ]
         found = [f for f in findings if f is not None]
         return found + _oscillation_findings(log, self.id, found)
@@ -1994,6 +2007,83 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
             **({"throttle_osc_hz": round(tone, 2)} if tone is not None else {}),
         },
     )
+
+
+def _height_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
+    """Copter: height, height target and rangefinder distance swing together over one spot (HEIGHT_SWING_*)."""
+    from .sensors import RFND_GOOD, _rangefinder_readings  # late: that check reads this module
+
+    if log.meta.vehicle_kind != "copter" or not log.has("RFND"):
+        return None
+    t, (height, target) = log.series_many("CTUN", ["Alt", "DAlt"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 2:
+        return None
+    held = flying & log.mode_mask(t, ALTITUDE_MODES) & np.isfinite(height) & np.isfinite(target)
+    alone = log.mode_mask(t, HEIGHT_NO_STICK_MODES)
+    ts, stick = log.series("RCIN", f"C{int(log.params.get('RCMAP_THROTTLE', 3))}")
+    tg, (speed, level, fix) = log.series_many(
+        "GPS", ["Spd", "Alt", "Status"], min(log.instances("GPS"), default=None)
+    )
+    tg, speed, level = tg[fix >= 3], speed[fix >= 3], level[fix >= 3]
+
+    def swing(x: np.ndarray, v: np.ndarray) -> np.ndarray:
+        return np.asarray(v - np.polyval(np.polyfit(x - x[0], v, 1), x - x[0]))
+
+    for _, tr, dist, status in _rangefinder_readings(log):
+        hits = []
+        for start in np.arange(t[0], t[-1] - HEIGHT_SWING_S, HEIGHT_SWING_STEP_S):
+            win = slice(*np.searchsorted(t, [start, start + HEIGHT_SWING_S]))
+            seen = (tr >= start) & (tr <= start + HEIGHT_SWING_S)
+            x = t[win]
+            if x.size < TONE_MIN_SAMPLES or not held[win].all() or np.count_nonzero(seen) < 2:
+                continue
+            if (status[seen] != RFND_GOOD).any():
+                continue
+            moved = stick[(ts >= start) & (ts <= start + HEIGHT_SWING_S)]
+            if not alone[win].all() and (not moved.size or np.ptp(moved) > HEIGHT_STICK_US):
+                continue
+            if tg.size > 1 and np.interp(x, tg, speed).max() > HEIGHT_SWING_MS:
+                continue
+            up, aim, read = swing(x, height[win]), swing(x, target[win]), swing(x, np.interp(x, tr, dist))
+            if min(up.std(), aim.std()) < HEIGHT_SWING_M or read.std() < HEIGHT_SWING_M / 2:
+                continue
+            if tg.size > 1 and swing(x, np.interp(x, tg, level)).std() < HEIGHT_SWING_M / 2:
+                continue
+            wide = np.abs(aim) > aim.std() / 2
+            turns = np.flatnonzero(np.diff(np.sign(aim[wide])))
+            if turns.size < HEIGHT_SWINGS or np.corrcoef(up, read)[0, 1] < HEIGHT_SWING_CORR:
+                continue
+            when = x[wide][turns]
+            period = 2 * float(when[-1] - when[0]) / (turns.size - 1)
+            hits.append((float(start), float(np.ptp(up)), float(np.ptp(aim)), period))
+        if not hits:
+            continue
+        _, up_m, aim_m, period = max(hits, key=lambda h: h[1])
+        return make_finding(
+            check_id,
+            Severity.WARN,
+            HEIGHT_SWING_TITLE,
+            f"Over one spot, with nobody asking for it, the copter went up and down by up to {up_m:.1f} m about every {period:.0f} s "
+            f"(CTUN.Alt), and its height target swung with it by {aim_m:.1f} m (CTUN.DAlt). The rangefinder read the same swing, so the "
+            "ground below did not move. Where the firmware holds a distance to the ground, it makes the target from the height and "
+            "the rangefinder's distance: a reading that arrives late makes the target run after the copter and keeps the swing going. "
+            "Vertical gains that are too high swing the copter too.",
+            recommendation="Fly the same hover without the rangefinder in the loop: "
+            f"{log.param_name('WP_RFND_USE', 'WPNAV_RFND_USE')} 0 for Auto and Guided, SURFTRAK_MODE 0 for AltHold, Loiter and "
+            "PosHold (4.2 or later). If the swing is gone, look for the delay (the sensor's own averaging, its update rate, "
+            f"RNGFND_FILT) before you use it again. If it stays, lower {log.param_name('PSC_D_POS_P', 'PSC_POSZ_P')}, the gain from "
+            "height error to climb rate.",
+            time_start_s=hits[0][0],
+            time_end_s=hits[-1][0] + HEIGHT_SWING_S,
+            message_types=["CTUN", "RFND"],
+            samples={
+                "height_swing_m": round(up_m, 2),
+                "target_swing_m": round(aim_m, 2),
+                "period_s": round(period, 1),
+            },
+        )
+    return None
 
 
 def _collective_bounce_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:

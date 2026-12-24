@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `sensors`: **a rangefinder whose distance does not follow the height** while the craft climbs and sinks over one spot. Copter slows its landing by that
+  distance, so it can land hard (forum logs 120288, 47984).
+- `attitude`: **a height that swings slowly in the hover together with its target and the rangefinder**, with the test that tells a late rangefinder from
+  too much vertical gain (forum logs 93876, 100101).
+- `vibration`: logs without VIBE (before Copter 3.3) are judged by the range the wiki gives for the accelerometers (forum logs 17266, 36836).
+- `param_audit`: the note on an EKF height source other than the barometer reads EK2_ALT_SOURCE and EK3_ALT_SOURCE of older firmware too (forum log 38145).
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
 - The findings of several EKF cores, IMUs or vibration axes that say the same at the same time are one line; the others stand in its
@@ -835,6 +841,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `events`: a disarm counts as a drop from the air only when the GPS, where it has a fix, shows that height too; a failing barometer alone no longer makes
+  a landed copter fall.
 - `attitude`: **a slow yaw oscillation (0.5 to 1.4 Hz) is found**: the angle loop turns such a swing into a rate target of its own, which counted as
   a demand and hid it (QuadPlane forum logs 144005, 145143).
 - **How a flight ended is told as measured** (`flights`): a touchdown with a hard jolt and 2 m/s or more of sink is "came down hard at ..., still sinking at ...", not

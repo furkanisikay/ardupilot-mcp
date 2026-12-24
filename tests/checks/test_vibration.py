@@ -367,3 +367,25 @@ def test_a_level_above_normal_is_not_called_mostly_fine():
     (f,) = found([10.0] * 98 + [40.0] * 2)
     assert "mostly fine" in f.explanation and f.recommendation is None
     assert found([18.0] * 100) == []
+
+
+def test_without_vibe_the_accelerometers_are_judged():
+    # Forum logs 17266_0 and 36836_0, Copter 3.2.1: no VIBE yet, and the copter fell out of ALT_HOLD.
+    def found(x=0.0, z=-9.8, kind="copter", **more):
+        swing = [(-1) ** i for i in range(400)]
+        imu = build_series(
+            0.0, 20.0, AccX=[x * s for s in swing], AccY=[0.5] * 400, AccZ=[z + s for s in swing]
+        )
+        ev = [{"timestamp": 0.0, "Id": 10}, {"timestamp": 0.1, "Id": 28}]
+        log = make_flight_log({"IMU": imu, "EV": ev, **more}, vehicle_kind=kind)
+        result = VibrationCheck().execute(log)
+        return result.status.value, [(f.title, f.severity) for f in result.findings]
+
+    assert found(x=5.0) == (
+        "ran",
+        [("High vibration in the accelerometer readings (AccX)", Severity.WARN)],
+    )
+    assert found(x=2.0) == ("ran", [])
+    assert found(x=5.0, kind="plane")[0] == "skipped"  # it leans into its turns and climbs
+    quiet = build_series(0.0, 10.0, VibeX=[5.0] * 200, VibeY=[5.0] * 200, VibeZ=[5.0] * 200)
+    assert found(x=5.0, VIBE=quiet) == ("ran", [])  # VIBE decides where it is logged

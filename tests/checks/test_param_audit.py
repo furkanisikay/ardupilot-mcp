@@ -252,6 +252,21 @@ def test_gps_and_rangefinder_height_sources_are_noted():
     assert not [x for x in ParamAuditCheck().run(baro) if "height source" in x.title]
 
 
+def test_the_height_source_of_older_firmware_is_noted():
+    # Forum log 38145_0, Copter 3.6.4: EK2_ALT_SOURCE 1 with EK2_GPS_TYPE 0.
+    def found(**params):
+        log = make_flight_log(params=params, vehicle_kind="copter")
+        return [f for f in ParamAuditCheck().run(log) if "height source" in f.title]
+
+    (f,) = found(AHRS_EKF_TYPE=2, EK2_ALT_SOURCE=1, EK2_GPS_TYPE=0)
+    assert f.severity == Severity.INFO and "EK2_ALT_SOURCE=1 makes the rangefinder" in f.explanation
+    assert "(EK2_GPS_TYPE 3, here 0)" in f.explanation and "(EK2_ALT_SOURCE=0)" in f.recommendation
+    (f,) = found(AHRS_EKF_TYPE=3, EK3_ALT_SOURCE=2)
+    assert "EK3_ALT_SOURCE=2 makes GPS" in f.explanation
+    assert not found(AHRS_EKF_TYPE=2, EK2_ALT_SOURCE=0)
+    assert not found(AHRS_EKF_TYPE=3, EK2_ALT_SOURCE=1)  # the EKF that does not fly
+
+
 def test_pinned_compensation_gain_follows_the_firmware_formula():
     # 4S pack with 6S settings: r = 19.8 / 25.2, expo 0.65 -> gain 1 / (r*0.35 + 0.65*r^2) = 1.48.
     volts = [16.4 - i * 0.005 for i in range(400)]
