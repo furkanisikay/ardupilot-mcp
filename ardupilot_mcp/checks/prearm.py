@@ -516,7 +516,7 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
     title += f" (+{more} more)" if more > 0 else ""
     text = (
         (f"After its last flight in this log the firmware refused to arm at t={last:.1f}s" if arms else "")
-        or f"This log shows no arming. The firmware refused it, the last time at t={last:.1f}s"
+        or f"This log records no arming. The firmware refused it, the last time at t={last:.1f}s"
     ) + (
         f" ({len(attempts)} attempt(s) to arm were refused). "
         if attempts

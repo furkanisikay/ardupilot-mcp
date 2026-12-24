@@ -352,7 +352,9 @@ def test_why_an_armed_copter_stayed_on_the_ground():
     on = [(2.0, 57)]
     low = "never left the ground; the throttle stick never went past "
     assert _on_the_ground(1410, ev=on).startswith(low + "60%")  # forum log 34703_0, AltHold
-    assert _on_the_ground(1410, mode=0, ev=on).startswith(low + "its middle")
+    assert (
+        _on_the_ground(1410, mode=0, ev=on) == "never left the ground"
+    )  # by hand it may leave the ground below the middle
     assert _on_the_ground(1700, ev=on) == "never left the ground"  # it asked for a climb: other findings tell
     assert _on_the_ground(1410, mode=3, ev=on) == "never left the ground"  # a mission does not read the stick
     held = [(1.0, 18)]  # the event log works, but no INTERLOCK_ENABLED came

@@ -38,9 +38,9 @@ STANDING_THROTTLE = (
 # LogEvent (AP_Logger.h), RC_Channel::AUX_FUNC::MOTOR_INTERLOCK; ArduCopter/motors.cpp (motors_output), Copter-3.6.12 to 4.6.3.
 EV_STOPPED, EV_STOP_CLEARED, EV_MOTORS_ON, MOTOR_INTERLOCK_AUX = 54, 55, 57, 32
 ARMING_SETTLE_S = 4.0  # design choice: twice the arming delay of 2 s (ARMING_DELAY_SEC, ArduCopter/config.h)
-# Modes where the middle of the throttle stick is the hover throttle (Stabilize, Acro: get_pilot_desired_throttle) and modes where a
-# climb begins THR_DZ above it (AltHold, Loiter, PosHold: get_pilot_desired_climb_rate). ArduCopter/mode.cpp, Attitude.cpp.
-STICK_THROTTLE, STICK_CLIMB = {0, 1}, {2, 5, 16}
+# Modes where a climb begins THR_DZ above the middle of the throttle stick (AltHold, Loiter, PosHold: get_pilot_desired_climb_rate,
+# ArduCopter/Attitude.cpp).
+STICK_CLIMB = {2, 5, 16}
 # A barometer that read this much more than twice the GPS climb jumped (forum log 126100_0: 5150 m on a flight of 51 m).
 BARO_BEYOND_GPS_M = 100.0
 
@@ -135,21 +135,20 @@ def _kept_down(log: FlightLog, start: float, end: float) -> str:
     if log.meta.vehicle_kind == "heli":
         return ""
     if any(
-        str(r.get("Message") or "").startswith("Takeoff blocked") and start <= float(r["timestamp"]) <= end
+        str(r.get("Message") or "").startswith("Takeoff blocked")
+        and start <= float(r.get("timestamp") or -1.0) <= end
         for r in log.get("MSG")
     ):
         return ""  # the firmware gave its own reason, and the prearm check tells it
     t = log.times("RCIN")
     at = t[(t >= start) & (t <= end)]
     stick = _stick(log, at, "RCMAP_THROTTLE", 3) if at.size > 1 else None
-    manual = log.mode_mask(at, STICK_THROTTLE)
-    if stick is None or not (manual | log.mode_mask(at, STICK_CLIMB)).all():
+    if stick is None or not log.mode_mask(at, STICK_CLIMB).all():
+        return ""  # by hand (Stabilize, Acro) no one stick position is the takeoff: a light craft tips over below the middle
+    share, climbs = stick[0], 0.5 + float(log.params.get("THR_DZ", 100.0)) / 1000.0
+    if share.max() > climbs:
         return ""
-    share, dz = stick[0], float(log.params.get("THR_DZ", 100.0)) / 1000.0
-    if (share > np.where(manual, 0.5, 0.5 + dz)).any():
-        return ""
-    needs = "past its middle" if manual.any() else f"past {0.5 + dz:.0%}, where a climb begins in this mode"
-    return f"; the throttle stick never went {needs} (at most {share.max():.0%})"
+    return f"; the throttle stick never went past {climbs:.0%}, where a climb begins in this mode (at most {share.max():.0%})"
 
 
 def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) -> list[Flight]:

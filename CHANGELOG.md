@@ -12,8 +12,8 @@ All notable changes to this project are documented here. The format is based on
   (forum logs 81954, 89788, 110673, 138125, 89664).
 - "Need Position Estimate", a refused Loiter and the like name what the EKF lacked: no GPS data, no 3D fix, its own GPS checks (which ones), the start
   on the GPS (forum log 71545) or a heading (forum log 138132: heading source GSF on a copter that stands still).
-- The flight list tells why an armed copter stayed on the ground when the log shows it: motor interlock off, emergency stop on, or a throttle
-  stick that never asked for a climb (forum log 34703).
+- The flight list tells why an armed copter stayed on the ground when the log shows it: motor interlock off, emergency stop on, or, in
+  AltHold, Loiter and PosHold, a throttle stick that never asked for a climb (forum log 34703).
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
 - `thrust_loss`: a hexacopter or octocopter that spins without the torque of one motor names that motor, also right after takeoff, where it

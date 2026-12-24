@@ -451,7 +451,7 @@ def test_a_log_that_never_armed_opens_its_summary_with_the_reason():
     report = diagnose(log)
     assert report.findings[0].title == "Would not arm: Battery 1 low voltage failsafe"
     assert (
-        "No arming in this log. Would not arm: Battery 1 low voltage failsafe. Charge the pack"
+        "Never armed in this log. Would not arm: Battery 1 low voltage failsafe. Charge the pack"
         in report.summary_text
     )
     assert "named no reason" in diagnose(_bench((1, "Frame: QUAD"))).summary_text

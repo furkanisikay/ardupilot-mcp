@@ -127,7 +127,10 @@ def _finding_sort_key(
         (
             f.check_id == "prearm"
             and "Takeoff blocked" not in f.title
-            and (not f.title.startswith(BLOCKED_TITLE) or f.title.endswith(f"({NO_FIX})"))
+            and (
+                not f.title.startswith(BLOCKED_TITLE)
+                or (f.title.endswith(f"({NO_FIX})") and "; " not in f.title)
+            )
         )
         or is_symptom(f)
         or not critical.isdisjoint(f.explained_by)
@@ -368,7 +371,9 @@ def _build_summary(
 
     if not stretches and (kept := next((f for f in findings if f.title.startswith(BLOCKED_TITLES)), None)):
         # The question such a log comes with; its finding may rank behind the measured fault.
-        lines.append(f"No arming in this log. {kept.title}. {kept.recommendation}")
+        lines.append(
+            f"{'Never armed' if log.never_armed else 'No arming is recorded'} in this log. {kept.title}. {kept.recommendation}"
+        )
     elif log.never_armed and not any(
         is_arming_failure(str(r.get("Message") or "").lower()) for r in log.get("MSG")
     ):
