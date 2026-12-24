@@ -2,10 +2,10 @@
  "summary": {
   "logs": 937,
   "scored": 781,
-  "top1_hits": 497,
+  "top1_hits": 498,
   "top3_hits": 601,
   "logs_with_false_critical": 211,
-  "false_criticals_total": 275,
+  "false_criticals_total": 274,
   "false_criticals_by_check": {
    "attitude": 130,
    "ekf": 54,
@@ -17,17 +17,17 @@
    "firmware": 7,
    "gps": 7,
    "integrity": 5,
-   "rcin": 4,
+   "rcin": 3,
    "compass": 1
   },
-  "false_criticals_before_impact": 275,
+  "false_criticals_before_impact": 274,
   "false_criticals_explained": 164,
   "cause_scored": 826,
-  "cause_top1": 508,
+  "cause_top1": 509,
   "cause_top3": 600,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "f41a14e"
+   "revision": "125fc5f"
   },
   "unavailable": [
    "144203_1",
@@ -16341,19 +16341,18 @@
    "expected": [
     "vibration"
    ],
-   "top_check": "rcin",
-   "hit": false,
+   "top_check": "vibration",
+   "hit": true,
    "top3": true,
    "onset_check": "ekf",
    "false_criticals": [
-    "rcin",
     "firmware",
     "power",
     "thrust_loss"
    ],
-   "false_criticals_before_impact": 4,
+   "false_criticals_before_impact": 3,
    "false_criticals_explained": 1,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
