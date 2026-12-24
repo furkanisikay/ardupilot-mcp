@@ -155,9 +155,10 @@ TIP_OVER_TITLE = "Tipped over at takeoff against the controller"
 TIP_TOWARD_COS, TIP_TOWARD_LEAD = 0.92, 0.25
 TIP_NO_PROP = 1.2  # design choice
 
-# Fraction of the flight a motor may spend saturated before it is a concern.
+# Fraction of the flight a motor may spend saturated before it is a concern. Design choice: critical over everything the 1036 forum logs
+# hold (0.52, 0.65 and 0.67, one motor each, which the thrust-loss check names better).
 SATURATION_WARN_FRACTION = 0.20
-SATURATION_CRIT_FRACTION = 0.50
+SATURATION_CRIT_FRACTION = 0.70
 
 
 @register_check

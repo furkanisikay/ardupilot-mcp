@@ -9,6 +9,7 @@ from ardupilot_mcp.checks.attitude import AttitudeTrackingCheck, airborne_mask, 
 from ardupilot_mcp.checks.events import EventsCheck
 from ardupilot_mcp.checks.firmware import CRASH_TITLE, FirmwareVerdictsCheck
 from ardupilot_mcp.checks.motors import MotorsCheck
+from ardupilot_mcp.checks.rcin import THROTTLE_CUT_TITLE, RCInputCheck
 from ardupilot_mcp.checks.thrust_loss import ThrustLossCheck
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.timeline import _climbed_away, lying_after_hits
@@ -144,13 +145,13 @@ def test_a_copter_that_climbs_away_from_a_bounce_was_not_ended_by_it():
 
 def test_a_loss_that_the_crash_cut_short_is_dated_from_before_the_hit():
     # Forum log 55598_0: 30 deg off for half a second, the hit, and only the wreck was off its target for longer.
-    def start(hit):
-        lean = np.where((T >= 28.8) & (T < 29.5), 45.0, np.where(T < HIT_S + 0.2, 0.0, 170.0))
-        found = AttitudeTrackingCheck().run(_crashed(lean=lean, hit=hit))
+    def start(first):
+        lean = np.where((T >= first) & (T < first + 0.7), 45.0, np.where(T < HIT_S + 0.2, 0.0, 170.0))
+        found = AttitudeTrackingCheck().run(_crashed(lean=lean))
         return next(f.evidence.time_start_s for f in found if f.severity == Severity.CRITICAL)
 
-    assert abs(start(True) - 28.8) < 0.05
-    assert abs(start(False) - 30.2) < 0.05  # nothing hit the ground: two swings of one flight
+    assert abs(start(28.8) - 28.8) < 0.05
+    assert abs(start(25.0) - 30.2) < 0.05  # it had recovered for four seconds: another matter
 
 
 def test_a_motor_at_its_maximum_under_a_wreck_lost_no_thrust():
@@ -163,3 +164,23 @@ def test_a_motor_at_its_maximum_under_a_wreck_lost_no_thrust():
 
     assert episodes(False) == [1]
     assert episodes(True) == []
+
+
+def test_a_throttle_dropped_on_the_ground_is_no_cut_in_the_air():
+    # Forum log 66455_0: the copter stood on higher ground with idle motors when the throttle switch went down.
+    def told(thrust):
+        zero = np.zeros(T.size)
+        rcin = build_series(
+            0.0, 10.0, C1=zero + 1500, C2=zero + 1500, C3=np.where(T < 33.0, 1450.0, 1000.0), C4=zero + 1500
+        )
+        height = np.where(T < 2.0, 0.0, 10.0)
+        log = _log(
+            throttle=np.where(T < 20.0, 0.3, thrust),
+            height=height,
+            RCIN=rcin,
+            MODE=[{"TimeUS": 0, "ModeNum": 0}],
+        )
+        return THROTTLE_CUT_TITLE in [f.title for f in RCInputCheck().run(log)]
+
+    assert told(0.3)
+    assert not told(0.0)

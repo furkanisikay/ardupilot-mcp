@@ -901,10 +901,11 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 - **Ground time that counted as flight.** Copter's land detector reports no landing for a craft that tips over at idle or lies armed where it crashed.
   `attitude`, `motors`, `thrust_loss`, `events` and `rcin` now leave that time out (forum logs 66455, 65966, 20928, 67240, 55598): no loss of attitude, no
-  "disarmed in flight" and no lost motor from a wreck. Motor averages count the time in the air alone, from 6 s of it on, and are critical past 400 PWM (was 300).
+  "disarmed in flight" and no lost motor from a wreck. Motor averages count the time in the air alone, from 6 s of it on, and are critical past 400 PWM (was 300); a motor at its maximum is critical for 70% of that time (was 50% of the armed time).
 - `timeline`: a copter that climbs away from a bounce was not ended by it (forum log 69639).
 - `thrust_loss`: a motor that reaches its maximum while the copter already tumbles is no longer named as the one that failed (forum log 15871).
-- `attitude`: a loss of attitude that the crash cut short is dated from before the hit (forum log 55598).
+- `attitude`: a loss of attitude is dated from its first swing past the limit, not from the one that lasts a second, which was often the tumble or the
+  wreck (forum logs 55598, 19550, 109349).
 - `firmware`: "Crash: Disarming" on a craft that stood level is a warning that says so (forum log 20928).
 - `motors`, `power`: **no lift-off because the motors cut out together** is told from a weak battery (forum log 22273).
 - `param_audit`: BATT_CRT_MAH set as the charge used is named as BATT_LOW_MAH was (forum log 141786).

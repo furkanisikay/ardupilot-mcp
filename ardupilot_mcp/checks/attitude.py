@@ -79,9 +79,9 @@ FIRST_AXIS_OVER, FIRST_AXIS_CLEAR = (
     1.5,
 )  # design choice: under the first a tie, from the second on one axis alone
 FIRST_AXIS_S = 0.3  # design choice: a multirotor that lost a motor turns through the other axis as well within half a second
-# Design choice: in AutoTune (Copter mode 15) excursions past the lean limit SWING_GAP_S or less apart are one swinging
-# loss of control, dated from the first, and the AUTOTUNE_LOOK_S after it are searched for a swing to both sides of
-# the target (145446_0: 129 and 72 deg of roll 5 s into AutoTune).
+# Design choice: excursions past the lean limit SWING_GAP_S or less apart are one swinging loss of control, dated from the
+# first. In AutoTune (Copter mode 15) the AUTOTUNE_LOOK_S after it are searched for a swing to both sides of the target
+# (145446_0: 129 and 72 deg of roll 5 s into AutoTune).
 SWING_GAP_S, AUTOTUNE_LOOK_S, COPTER_AUTOTUNE = 1.0, 3.0, 15
 # Above this lean error the attitude controller scales its yaw correction down, and above twice
 # it stops correcting heading (AC_ATTITUDE_THRUST_ERROR_ANGLE, AC_AttitudeControl.h/.cpp).
@@ -810,8 +810,6 @@ class AttitudeTrackingCheck(Check):
         rule "lean": Copter's own loss-of-control rule, LEAN_CRIT_DEG held for LEAN_CRIT_S.
         rule "heading": a multirotor's heading, at most a warning.
         """
-        from ..timeline import lying_after_hits  # late: the timeline reads the checks
-
         peak_err = safe_max(abs_err) or 0.0
         if peak_err <= WARN_DEG:
             return None
@@ -965,17 +963,14 @@ class AttitudeTrackingCheck(Check):
                     break
                 t0 = iv.start_s
             if rule == "lean":
-                # A craft that swings through its target restarts the 1 s clock at every pass, so an AutoTune loss
-                # is dated from its first swing: the pilot has often switched away by the time one holds.
+                # A craft that swings through its target restarts the 1 s clock at every pass, and a crash may cut the first
+                # swing short, so that only the wreck holds it: the loss is dated from its first swing (55598_0, 19550_0).
                 first = t0
                 for iv in reversed([iv for iv in intervals_above(times, abs_err, crit_deg) if iv.end_s < t0]):
                     if first - iv.end_s > SWING_GAP_S:
                         break
                     first = iv.start_s
-                # So is one that a crash cut short: what the wreck did after the hit says nothing of the loss (55598_0).
-                crashed = first < t0 and any(first < hit <= t0 for hit, _ in lying_after_hits(log))
-                if crashed or log.mode_mask(np.array([first]), {COPTER_AUTOTUNE})[0]:
-                    t0 = first
+                t0 = first
             if axis_errs is not None:
                 begun = (times >= t0) & (times <= t0 + FIRST_AXIS_S)
                 first_axis = _dominant_axis(times, axis_errs, Interval(t0, t0 + FIRST_AXIS_S, 0.0))
