@@ -174,4 +174,4 @@ def test_no_wind_estimate_with_gps_yaw():
     [(severity, title)] = _gps_yaw()
     assert severity is Severity.WARN and "No dead reckoning" in title
     assert _gps_yaw(off=False)[0][0] is Severity.INFO
-    assert _gps_yaw(wind=1.5) == _gps_yaw(yaw_source=1.0) == _gps_yaw(version="ArduCopter V4.6.0 (abc)") == []
+    assert _gps_yaw(wind=1.5) == _gps_yaw(yaw_source=1.0) == _gps_yaw(version="ArduCopter V4.7.2 (abc)") == []

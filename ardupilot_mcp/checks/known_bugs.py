@@ -132,7 +132,7 @@ KNOWN_BUGS: tuple[KnownBug, ...] = (
         source=AP + "e342ce0da4",
     ),
     KnownBug(
-        releases={"plane": ((3, 8, 0), (4, 4, 0))},
+        releases={"plane": ((3, 5, 0), (4, 4, 0))},
         settings=((("Q_ENABLE",), 1.0, np.inf),),
         text="",
         sign="stale_height",
@@ -145,17 +145,17 @@ KNOWN_BUGS: tuple[KnownBug, ...] = (
         source=AP + "8395e38974",
     ),
     KnownBug(
-        releases={"copter": ((4, 1, 0), (4, 6, 0)), "heli": ((4, 1, 0), (4, 6, 0))},
+        releases={"copter": ((4, 1, 0), (4, 7, 2)), "heli": ((4, 1, 0), (4, 7, 2))},
         settings=((("EK3_SRC1_YAW",), 2.0, 2.0), (("EK3_DRAG_BCOEF_X",), 0.01, np.inf)),
         text="",
         sign="no_wind",
         bug="with GPS yaw the EKF never estimates the wind, so it cannot fly on without GPS",
         seen="No dead reckoning when the GPS went: with GPS yaw {fw} never estimates the wind",
-        explanation="With the heading from the GPS (EK3_SRC1_YAW 2) this release never marks the heading as aligned in flight, and "
+        explanation="With the heading from the GPS (EK3_SRC1_YAW 2) this release marks the heading as aligned on the ground only, and "
         "without that the EKF does not estimate the wind, although the drag settings (EK3_DRAG_BCOEF_X/Y) ask for it. When the GPS "
         "goes, the copter loses its position at once and the dead reckoning failsafe (FS_DR_ENABLE) does not act.",
         until_updated="Until then do not count on dead reckoning with this heading source.",
-        source=AP + "6baeb1cd9d",
+        source=AP + "e2783a5e11",
     ),
 )
 
@@ -399,7 +399,7 @@ def known_bug_findings(log: FlightLog) -> list[Finding]:
                 + (
                     f"{measured} That fits the bug but does not prove it: another fault can leave the same trace."
                     if measured
-                    else "This craft is set up so that the bug can act; the log shows no effect of it."
+                    else "This craft is set up so that the bug can act; the log does not hold its trace."
                 )
                 + f" Fixed in {fixed} ({bug.source}).",
                 recommendation=f"Update to {fixed} or later. {bug.until_updated}",
