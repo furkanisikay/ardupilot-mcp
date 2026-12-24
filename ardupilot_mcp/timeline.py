@@ -298,6 +298,78 @@ def leading_finding(findings: list[Finding], timeline: IncidentTimeline) -> Find
     return None
 
 
+def closest_to_impact(findings: list[Finding], timeline: IncidentTimeline) -> Finding | None:
+    """The best-ranked event that began in the last FLOWN_ON_S before the impact, when the onset is further back than that.
+
+    Not a symptom, nor what the onset's own finding explains: those tell nothing the onset does not.
+    """
+    impact, onset = timeline.impact_s, timeline.onset_s
+    if impact is None or onset is None or impact - onset < FLOWN_ON_S:
+        return None
+    for f in findings:
+        t = f.evidence.time_start_s
+        if (
+            t is None
+            or not impact - FLOWN_ON_S <= t < impact
+            or f.after_impact
+            or f.severity == Severity.INFO
+        ):
+            continue
+        if f.check_id in ("integrity", "prearm") or is_symptom(f) or timeline.onset_basis in f.explained_by:
+            continue
+        return f
+    return None
+
+
+def seen_again_until(f: Finding, timeline: IncidentTimeline) -> float | None:
+    """When a finding that began in an earlier flight was last seen in the one that crashed, else None."""
+    t0, flight = f.evidence.time_start_s, timeline._impact_flight
+    if t0 is None or flight is None or t0 >= flight[0]:
+        return None
+    seen = [t for t in (*f._repeats_s, f.evidence.time_end_s) if t is not None and t >= flight[0]]
+    return min(max(seen), flight[1]) if seen else None
+
+
+def split_conditions(
+    findings: list[Finding], timeline: IncidentTimeline, armed: list[tuple[float, float]]
+) -> tuple[list[str], list[str], list[str]]:
+    """The conditions but the leading finding and the onset, as (settings and statistics, what lasted from the start, moments).
+
+    A moment is what a check of settings and sensors measured after the start of the flight; it comes with its time.
+    """
+    first = leading_finding(findings, timeline)
+    told = {first.title} if first else set()
+    if timeline.onset_basis and (v := verdict_for(timeline.onset_basis)):
+        told.add(v.title)
+    settings, lasting, moments = [], [], []
+    total = sum(b - a for a, b in armed)
+    begun = armed[0][0] + CONDITION_START_SHARE * total if armed else float("inf")
+    by_title = {f.title: f for f in reversed(findings)}
+    for title in timeline.conditions:
+        f = by_title.get(title)
+        if title in told or (f and f.after_impact):  # what came after the impact is counted with it
+            continue
+        t, end = (f.evidence.time_start_s, f.evidence.time_end_s) if f else (None, None)
+        if f is None or t is None or f.check_id == "prearm":
+            settings.append(title)
+        elif t > begun:
+            moments.append(f"{title} @ {t:.0f}s")
+        elif f.check_id not in _CONDITION_CHECKS and end is not None and end - t >= CONDITION_SHARE * total:
+            lasting.append(title)
+        else:
+            settings.append(title)
+    return settings, lasting, moments
+
+
+def is_setting(f: Finding, armed: list[tuple[float, float]]) -> bool:
+    """Whether ``f`` tells of a setting, a statistic or the start of the flight, and of no moment in it."""
+    t, start = f.evidence.time_start_s, armed[0][0] if armed else 0.0
+    return t is None or (
+        t <= start + CONDITION_START_SHARE * sum(b - a for a, b in armed)
+        and _is_condition(f, armed, sum(b - a for a, b in armed))
+    )
+
+
 def _is_condition(f: Finding, armed: list[tuple[float, float]], total: float) -> bool:
     if f.check_id in _CONDITION_CHECKS or f.title.startswith(_CONDITION_TITLES):
         return True

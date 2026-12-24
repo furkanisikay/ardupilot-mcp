@@ -98,7 +98,7 @@ def test_motor_averages_count_the_flight_and_not_the_wreck():
     outputs = [pinned, 1500.0, 1500.0, 1500.0]
     up = np.where(T < 2.0, 0.0, 10.0)
     assert told(_log(throttle=0.3, height=up, outputs=[np.where(T < 25.0, 1500.0, 1950.0), *outputs[1:]])) == {
-        "Motor saturation (C1)", "Motor output imbalance"
+        "Motor saturation (motor 1)", "Motor output imbalance"
     }  # fmt: skip
     assert told(_crashed(outputs=outputs)) == set()
     # Idle on the ground at the start hides nothing: 200 us apart in the air.
@@ -131,7 +131,9 @@ def test_a_crash_check_on_a_craft_that_stands_level_is_no_crash():
 
     assert told(throttle=0.0) == (Severity.WARN, True)
     assert told(throttle=0.0, lean=np.where(T < 30.0, 0.0, 50.0)) == (Severity.CRITICAL, False)
-    assert told(throttle=0.3) == (Severity.CRITICAL, False)
+    # 25518_0: tied down with the motors running. With the height of a flight it had been in the air.
+    assert told(throttle=0.3) == (Severity.WARN, True)
+    assert told(throttle=0.3, height=np.minimum(T, 5.0)) == (Severity.CRITICAL, False)
 
     # The firmware writes the ERR record with the message: neither makes it a crash again.
     def report(**kw):
@@ -145,6 +147,7 @@ def test_a_crash_check_on_a_craft_that_stands_level_is_no_crash():
     assert not any(flight.ended_badly for flight in calm.flights)
     only_err = report(MSG=[])  # the message was not logged
     assert only_err.critical_count == 0 and "had not tipped over" in only_err.findings[0].explanation
+    assert only_err.flights[0].ended == "never left the ground; the crash check disarmed it at 38.0 s"
     assert report(lean=np.where(T < 30.0, 0.0, 50.0)).incident.impact_s is not None
 
 

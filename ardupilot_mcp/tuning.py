@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .ardupilot_meta import names_in_log
 from .checks.util import wrap_180
 from .flight_log import FlightLog
 from .model import Evidence, Finding, Severity, TuningArea, TuningRecommendation
@@ -84,6 +85,8 @@ def analyze_tuning(
             out.append(rec)
         else:
             why.append("autotune: none was flown in this log.")
+    for rec in out:
+        rec.explanation = names_in_log(rec.explanation, log.params)
     return out
 
 
@@ -260,5 +263,5 @@ def _analyze_autotune(log: FlightLog) -> TuningRecommendation | None:
 def _autotune_gains(log: FlightLog) -> str:
     """The rate gains autotune sets, named as the vehicle's firmware names them."""
     if log.meta.vehicle_kind == "plane":
-        return "RLL_RATE_* and PTCH_RATE_* (Q_A_RAT_* for a QuadPlane's VTOL autotune)"
+        return "RLL_RATE_P/PTCH_RATE_P, _I and _D (Q_A_RAT_* for a QuadPlane's VTOL autotune)"
     return f"{log.param_name('ATC_RAT_RLL_P').removesuffix('_P')}/PIT/YAW_P, _I and _D"

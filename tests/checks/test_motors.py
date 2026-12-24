@@ -178,7 +178,7 @@ def test_a_motor_held_exactly_at_the_saturation_pwm_counts():
     findings = MotorsCheck().run(
         _log(build_series(0.0, 10.0, C1=[1950.0] * n, C2=[1500.0] * n, C3=[1500.0] * n, C4=[1500.0] * n))
     )
-    assert [f.severity for f in findings if f.title == "Motor saturation (C1)"] == [Severity.WARN]
+    assert [f.severity for f in findings if f.title == "Motor saturation (output C1)"] == [Severity.WARN]
 
 
 def test_tri_tail_servo_is_not_a_motor():
@@ -203,7 +203,7 @@ def test_saturation_follows_mot_pwm_max():
     params = {"FRAME_CLASS": 1, "MOT_PWM_MIN": 1000, "MOT_PWM_MAX": 1900}
     log = make_flight_log({"RCOU": rcou}, params=params, vehicle_kind="copter")
     sat = [f for f in MotorsCheck().run(log) if f.title.startswith("Motor saturation")]
-    assert [f.title for f in sat] == ["Motor saturation (C1)"]
+    assert [f.title for f in sat] == ["Motor saturation (motor 1)"]
     assert sat[0].evidence.samples["saturation_pwm"] == 1855.0
 
 
@@ -1054,3 +1054,16 @@ def test_the_vanes_of_a_single_copter_are_no_motors():
         vehicle_kind="copter",
     )
     assert MotorsCheck().execute(log).status == CheckStatus.RAN
+
+
+def test_a_motor_is_called_by_its_number_and_not_by_its_output():
+    # Forum log 56706_0: a hexa with motor 6 on output 4 and motor 4 on output 5.
+    n = 50
+    motors = {1: 5, 2: 3, 3: 2, 4: 6, 5: 4, 6: 1}  # output: motor
+    rcou = build_series(0.0, 10.0, **{f"C{c}": [1950.0 if c == 4 else 1400.0] * n for c in motors})
+    params = {"FRAME_CLASS": 2, "FRAME_TYPE": 1} | {f"SERVO{c}_FUNCTION": 32 + m for c, m in motors.items()}
+    found = MotorsCheck().run(make_flight_log({"RCOU": rcou}, params=params, vehicle_kind="copter"))
+    by_title = {f.title: f for f in found}
+    assert "motor 6 (output C4) averages" in by_title["Motor output imbalance"].explanation
+    assert "motor 6 (output C4)" in by_title["Motor output imbalance"].recommendation
+    assert "Motor saturation (motor 6)" in by_title

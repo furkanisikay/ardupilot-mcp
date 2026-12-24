@@ -19,6 +19,7 @@ magnitude, dt) so a human can verify them against the log.
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
@@ -175,6 +176,7 @@ CURR_PARAMS = ("CURR_PIN", "AMP_PERVLT", "AMP_PERVOLT", "AMP_OFFSET", "CURR_MULT
 # Design choice: an electric multirotor cannot fly on this little current; on the 48
 # benchmark logs every copter whose monitor works peaked at 6.9 A or more in flight.
 DEAD_CURRENT_A = 1.0
+FLIGHT_CURRENT_A = 6.9  # the least peak of those working monitors
 # Design choice: the motors of a flying multirotor add more than this to the current it drew on the ground. Of the 415 battery
 # monitors of the forum copters, 69 add 0.49 A or less (dead, stuck or reversed sensors) and the next adds 0.99 A.
 CURRENT_RISE_A = 0.5
@@ -188,6 +190,20 @@ VCC_LOW_TITLE = f"Flight-controller board voltage (Vcc) below {VCC_MIN_V:.1f} V"
 VCC_UNSTABLE_TITLE = "Flight-controller board voltage (Vcc) unstable"
 NO_VOLTAGE_TITLE = "Battery monitor reads no pack voltage in flight"
 USED_MIN_MAH = 100.0  # design choice: a count under this is a current sensor that is not there
+
+
+def _flight_current_elsewhere(log: FlightLog, src: str, inst: int) -> tuple[int, float] | None:
+    """(instance, its highest current in flight) of another battery monitor that measured what a flying multirotor draws."""
+    best = None
+    for other in log.instances(src):
+        t, curr = log.series(src, "Curr", other)
+        flying = log.flying_mask(t)
+        if other == inst or flying is None or not flying.any():
+            continue
+        most = float(np.nanmax(curr[flying], initial=0.0))
+        if most >= FLIGHT_CURRENT_A and (best is None or most > best[1]):
+            best = other, most
+    return best
 
 
 def _and_params(log: FlightLog, prefix: str, *names: str) -> str:
@@ -283,6 +299,10 @@ class PowerCheck(Check):
                         + self._sag_findings(log, src, inst)
                     )
                 for f in found:
+                    if inst:  # the texts name the first monitor's settings
+                        own = f"BATT{inst + 1}_"
+                        f.explanation = re.sub(r"\bBATT_", own, f.explanation)
+                        f.recommendation = f.recommendation and re.sub(r"\bBATT_", own, f.recommendation)
                     if len(insts) > 1:
                         f.title += f" (battery {inst + 1})"
                         f.evidence.samples["battery_instance"] = inst
@@ -348,6 +368,25 @@ class PowerCheck(Check):
             and float(np.nanmax(np.abs(c))) < DEAD_CURRENT_A
         ):
             cmax = float(np.nanmax(c))
+            measured = _flight_current_elsewhere(log, src, inst)
+            if measured is not None:
+                other, amps = measured
+                return [
+                    make_finding(
+                        self.id,
+                        Severity.INFO,
+                        "Battery monitor reads no current in flight",
+                        f"While the vehicle flew ({flying.sum() * dt:.0f} s) this monitor ({label}) never showed more than "
+                        f"{cmax:.2f} A. Battery {other + 1} measured the flight current, up to {amps:.0f} A, so the current is on "
+                        f"record; only what counts on this monitor alone ({prefix}LOW_MAH, {prefix}CRT_MAH) has nothing to work with.",
+                        recommendation="Nothing to do if no motor draws its current through this monitor; otherwise check its current "
+                        f"wiring{_and_params(log, prefix, *CURR_PARAMS)}.",
+                        time_start_s=span[0],
+                        time_end_s=span[1],
+                        message_types=[src],
+                        samples={"max_curr": round(cmax, 3), "other_max_curr": round(amps, 1)},
+                    )
+                ]
             return [
                 make_finding(
                     self.id,
@@ -800,8 +839,14 @@ class PowerCheck(Check):
                         f"came back above {low:.2f} V and stayed there for {recovered:.0f} s. The pack was "
                         "not empty: it cannot hold its voltage at that current.",
                         recommendation="Use a pack with a higher discharge rating or more capacity, warm it before the flight, and "
-                        "check the resistance of its cells and connectors. Set BATT_LOW_VOLT and BATT_CRT_VOLT for this pack; "
-                        "BATT_FS_VOLTSRC 1 makes the failsafe judge the sag-compensated voltage.",
+                        "check the resistance of its cells and connectors."
+                        + (
+                            " Set BATT_LOW_VOLT and BATT_CRT_VOLT for this pack; "
+                            "BATT_FS_VOLTSRC 1 makes the failsafe judge the sag-compensated voltage."
+                            if "FS_BATT_VOLTAGE"
+                            not in log.params  # the only level of firmware before BATT_LOW_VOLT
+                            else " Set FS_BATT_VOLTAGE for this pack."
+                        ),
                         time_start_s=t_start,
                         time_end_s=_last_under(log, times, volts, float(crt), t_at_min),
                         message_types=[src],

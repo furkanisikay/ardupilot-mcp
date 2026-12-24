@@ -762,8 +762,13 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
         + "A single wrong value comes from the sensor or its bus. One that lasts longer can also be pressure: wind or "
         "propeller wash on the flight controller, or a hatch that opens.",
         recommendation="Check the barometer: its solder joints, cable and bus if it is external, and the foam and cover over it. If the "
-        "jumps come back, use another barometer (BARO_PRIMARY, GND_PRIMARY before 4.1) or replace the board. BARO_FLTR_RNG makes the driver drop "
-        "single readings that are far from the average.",
+        f"jumps come back, use another barometer ({log.param_name('BARO_PRIMARY', 'GND_PRIMARY')}) or replace the board."
+        # Renamed in 4.1; firmware that has neither name has no such filter.
+        + (
+            f" {spread} makes the driver drop single readings that are far from the average."
+            if (spread := log.param_name("BARO_FLTR_RNG", "GND_FLTR_RNG")) in log.params or not log.params
+            else ""
+        ),
         time_start_s=min(f[2] for f in found),
         time_end_s=max(f[2] for f in found) + JUMP_WITHIN_S,
         message_types=["BARO", "CTUN", lane_type] if said else ["BARO"],

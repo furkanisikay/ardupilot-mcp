@@ -967,6 +967,23 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
+  - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
+    30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).
+  - a finding that began in an earlier flight is dated in the one that crashed (forum log 120347).
+  - a finding is no longer both the leading one and "context, not the onset", and what was measured at a moment or all flight long is no longer listed
+    among the settings (forum logs 87096, 124060, 57348, 69107, 83731).
+  - with nothing but a setting to report it says that no event stands out (forum log 42009), and with no bad ending and no critical finding it says that too.
+- `flights`: a fast dive into level ground is no longer "an obstacle or higher ground" when both height sensors only lag behind the hit (forum log 87096).
+- `events`, `firmware`: a crash check on a copter that never left the ground, tied down with its motors running, is no impact; the finding says what
+  lean was asked for and what the craft had, and every such stretch ends "never left the ground; the crash check disarmed it" (forum log 25518).
+- `motors`: the output imbalance and saturation findings give the motor's number, with its output where the two differ; they called output C5 "motor C5"
+  (forum logs 50593, 56706).
+- `power`: the texts on a second battery name its own settings (BATT2_LOW_VOLT), and a monitor that reads no current while another one measured the
+  flight current is a note (forum log 127472).
+- `recommend_tuning` names the rate gains of Plane before 4.1 as that firmware does (RLL2SRV_P, PTCH2SRV_P), and the advice on a barometer that jumps
+  names only settings the log's firmware has (forum logs 13784, 10077).
+- `ekf`: a compass rejection on a craft that flies on optical flow no longer says that navigation carried on from GPS.
 - `timeline`: **the onset is looked for in the flight that crashed, and not in what the crash itself did.**
   - A flight disarmed in the air ends with its fall, so a warning of the flight before no longer stands as the onset (forum logs 144835, 87611).
   - A loss of attitude the vehicle flew on from for 10 s or more, the lift motors' assist, and a supply or link that a hard hit knocked out are no

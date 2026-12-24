@@ -256,18 +256,19 @@ class MotorsCheck(Check):
             findings.extend([vane] if vane else [])
         elif flown_s >= BALANCE_MIN_S and active and not no_lift_spans(log):
             means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
-            imbalance = self._imbalance_findings(means)
+            names = _motor_names(log)
+            imbalance = self._imbalance_findings(means, names)
             findings.extend(imbalance)
             pair = _harder_diagonal(log, means) if imbalance else None
             if pair:
-                _name_the_yaw_torque(imbalance[0], pair)
+                _name_the_yaw_torque(imbalance[0], [names.get(c, c) for c in pair])
                 if (
                     _yaw_bias_finding(log) is None
                 ):  # then this one measured what the firmware's message reports
                     flown = next(iter(active.values()))[0]
                     imbalance[0].evidence.time_start_s = float(flown[0])
                     imbalance[0].evidence.time_end_s = float(flown[-1])
-            findings.extend(self._saturation_findings(active, self._saturation_pwm(log)))
+            findings.extend(self._saturation_findings(active, self._saturation_pwm(log), names))
         esc_range = _esc_range_finding(log, channels) if configured else None
         for extra in (
             _tip_over_finding(log),
@@ -284,7 +285,7 @@ class MotorsCheck(Check):
                 findings.append(extra)
         return findings
 
-    def _imbalance_findings(self, means: dict[str, float]) -> list[Finding]:
+    def _imbalance_findings(self, means: dict[str, float], names: dict[str, str]) -> list[Finding]:
         # Need at least two active motors to talk about balance.
         if len(means) < 2:
             return []
@@ -297,14 +298,15 @@ class MotorsCheck(Check):
         others = [m for ch, m in means.items() if ch != hot_ch]
         others_mean = float(np.mean(others)) if others else means[cold_ch]
         above_others = means[hot_ch] - others_mean
+        hot, cold = (names.get(ch, f"output {ch}") for ch in (hot_ch, cold_ch))
 
         if spread > IMBALANCE_CRIT_PWM:
             sev = Severity.CRITICAL
         else:
             sev = Severity.WARN
         msg = (
-            f"motor output imbalance: motor {hot_ch} averages {above_others:.0f} PWM higher "
-            f"than the others (spread {spread:.0f} PWM between {hot_ch} and {cold_ch}, "
+            f"motor output imbalance: {hot} averages {above_others:.0f} PWM higher "
+            f"than the others (spread {spread:.0f} PWM between {hot} and {cold}, "
             f"threshold {IMBALANCE_WARN_PWM:.0f}) — possible CG/frame/mechanical issue."
         )
         samples: dict[str, float] = {f"mean_{ch}": round(m, 1) for ch, m in sorted(means.items())}
@@ -317,7 +319,7 @@ class MotorsCheck(Check):
                 msg,
                 recommendation=(
                     "Check CG/level, motor mounts, prop pitch and ESC calibration; a single hot "
-                    f"motor ({hot_ch}) means the autopilot is continuously compensating for an asymmetry."
+                    f"motor, here {hot}, means the autopilot is continuously compensating for an asymmetry."
                 ),
                 message_types=["RCOU"],
                 samples=samples,
@@ -333,7 +335,7 @@ class MotorsCheck(Check):
         return round(pmin + SATURATION_FRACTION_OF_RANGE * (pmax - pmin), 1)
 
     def _saturation_findings(
-        self, active: dict[str, tuple[np.ndarray, np.ndarray]], sat_pwm: float
+        self, active: dict[str, tuple[np.ndarray, np.ndarray]], sat_pwm: float, names: dict[str, str]
     ) -> list[Finding]:
         out: list[Finding] = []
         for ch in sorted(active):
@@ -342,7 +344,7 @@ class MotorsCheck(Check):
             if frac <= SATURATION_WARN_FRACTION:
                 continue
             msg = (
-                f"motor {ch} spent {frac * 100:.0f}% of the flight near maximum "
+                f"{names.get(ch, f'output {ch}')} spent {frac * 100:.0f}% of the flight near maximum "
                 f"(>={sat_pwm:.0f} PWM, 95% of its output range; threshold {SATURATION_WARN_FRACTION * 100:.0f}%) "
                 "— the craft may be underpowered/overweight."
             )
@@ -351,7 +353,7 @@ class MotorsCheck(Check):
                     self.id,
                     # A lost motor, or a climb the EKF ordered, pins one as well (69170_0, 132839_0, 73859_0).
                     Severity.WARN,
-                    f"Motor saturation ({ch})",
+                    f"Motor saturation ({names.get(ch, f'output {ch}').split(' (')[0]})",
                     msg,
                     recommendation=(
                         "Reduce takeoff weight or fit higher-thrust motors/props; a motor pinned near "
@@ -368,6 +370,12 @@ class MotorsCheck(Check):
                 )
             )
         return out
+
+
+def _motor_names(log: FlightLog) -> dict[str, str]:
+    """{RCOU channel: "motor 6 (output C4)"}, without the output where both have one number."""
+    motors = {ch: what[5:] for what, ch in output_channels(log).items() if re.fullmatch(r"motor\d+", what)}
+    return {ch: f"motor {n}" + (f" (output {ch})" if ch != f"C{n}" else "") for ch, n in motors.items()}
 
 
 def _harder_diagonal(log: FlightLog, means: dict[str, float]) -> list[str] | None:
@@ -389,11 +397,11 @@ def _harder_diagonal(log: FlightLog, means: dict[str, float]) -> list[str] | Non
     return None
 
 
-def _name_the_yaw_torque(f: Finding, pair: list[str]) -> None:
+def _name_the_yaw_torque(f: Finding, names: list[str]) -> None:
     f.title = YAW_PAIR_TITLE
     f.explanation = f.explanation.replace(
         "possible CG/frame/mechanical issue.",
-        f"both motors on one diagonal ({' and '.join(pair)}) work harder than both on the other. The diagonals of a quad "
+        f"both motors on one diagonal ({' and '.join(names)}) work harder than both on the other. The diagonals of a quad "
         "turn opposite ways, so this is a constant yaw torque the controller has to cancel, and not a matter of balance: a "
         "centre of gravity off the middle loads one side. Twisted motor mounts, or a motor or propeller that makes more "
         "torque, do this.",

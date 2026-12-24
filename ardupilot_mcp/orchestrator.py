@@ -10,10 +10,8 @@ never invents findings the engine did not produce.
 
 from __future__ import annotations
 
-import re
-
 from . import ardupilot_docs as docs
-from .ardupilot_meta import NAMES_IN_ADVICE
+from .ardupilot_meta import names_in_log
 from .checks.attitude import NOISE_TITLE, AttitudeTrackingCheck, advise_on_named_setting
 from .checks.base import Check, get_checks
 from .checks.events import MOTOR_TEST_TITLE
@@ -100,7 +98,18 @@ from .model import (
     SkippedCheck,
 )
 from .setup_lines import setup_lines
-from .timeline import REPORTS, build_timeline, hard_hits, is_symptom, leading_finding
+from .timeline import (
+    FLOWN_ON_S,
+    REPORTS,
+    build_timeline,
+    closest_to_impact,
+    hard_hits,
+    is_setting,
+    is_symptom,
+    leading_finding,
+    seen_again_until,
+    split_conditions,
+)
 
 _GUIDANCE = (
     "Ground your explanation in the cited references and the firmware version in log_summary "
@@ -320,8 +329,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # Attach authoritative ArduPilot doc references to each finding (vehicle-aware).
     kind = log.meta.vehicle_kind
     for f in findings:
-        f.explanation = _in_the_logs_names(f.explanation, log)
-        f.recommendation = f.recommendation and _in_the_logs_names(f.recommendation, log)
+        f.explanation = names_in_log(f.explanation, log.params)
+        f.recommendation = f.recommendation and names_in_log(f.recommendation, log.params)
         if not f.references:
             f.references = docs.references_for(f.check_id, kind)
         f.related = fold_related(f.related, capped=bool(f._repeats_s))
@@ -361,14 +370,6 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
         incident=incident,
         logging_advice=logging_advice(log),
     )
-
-
-def _in_the_logs_names(text: str, log: FlightLog) -> str:
-    """``text`` with the settings this log's firmware knows under an older name called by that name."""
-    for name, old in NAMES_IN_ADVICE.items():
-        if name not in log.params and old in log.params and old not in text:
-            text = re.sub(rf"\b{name}\b", old, text)
-    return text
 
 
 def _dedupe_refs(refs: list[Reference]) -> list[Reference]:
@@ -439,26 +440,52 @@ def _build_summary(
         )
 
     if incident is not None:
-        first = leading_finding(findings, incident)
+        armed = log.armed_intervals()
+        first, late = leading_finding(findings, incident), closest_to_impact(findings, incident)
         event = ""
         if incident.onset_s is not None:
-            event = f"{incident.onset_basis} @ {incident.onset_s:.0f}s{_which_flight(stretches, incident.onset_s)}."
+            event = f"{incident.onset_basis} @ {incident.onset_s:.0f}s{_which_flight(stretches, incident.onset_s)}"
+            before = (incident.impact_s or 0.0) - incident.onset_s
+            if before >= FLOWN_ON_S:
+                event += f", {before:.0f} s before the impact"
+                if not late:
+                    event += f" (no event that stands on its own began in the last {FLOWN_ON_S:.0f} s)"
+            event += "."
         if first:
-            t = first.evidence.time_start_s
+            t, again = first.evidence.time_start_s, seen_again_until(first, incident)
             when = " (no single moment)" if t is None else f" @ {t:.0f}s{_which_flight(stretches, t)}"
+            if again is not None:
+                when = f", last seen @ {again:.0f}s{_which_flight(stretches, again)}, first{when}"
             behind = f"; the leading event ranks behind it: {event}" if event else "."
-            lines.append(f"Leading finding: {first.title}{when}{behind}")
+            if not event and stretches and is_setting(first, armed):
+                lost = any(x.ended_badly for x in stretches)
+                lines.append(
+                    f"No {'finding shows how the flight went wrong' if lost else 'event while armed stands out'}. The best-ranked finding is a setting, a statistic or a state from the start: {first.title}{when}."
+                )
+            else:
+                lines.append(f"Leading finding: {first.title}{when}{behind}")
         elif event:
-            lines.append(f"Leading event{' while armed' if stretches else ''}: {event}")
-        conditions = [c for c in incident.conditions if stretches or not c.startswith(BLOCKED_TITLES)]
-        if conditions:
-            more = f" (+{len(conditions) - 3} more)" if len(conditions) > 3 else ""
+            calm = incident.impact_s is None and not crit and not any(x.ended_badly for x in stretches)
             lines.append(
-                "Settings, statistics and notes (context, not the onset): "
-                + "; ".join(conditions[:3])
-                + more
-                + "."
+                f"Leading event{' while armed' if stretches else ''}"
+                f"{' (no flight ended badly and no finding is critical)' if calm and stretches else ''}: {event}"
             )
+        # Behind the leading event: on 25 forum logs with both, that one names the labelled cause on 14 and this one on 6.
+        if late:
+            t = late.evidence.time_start_s
+            lines.append(f"Closest to the impact: {late.title} @ {t:.0f}s{_which_flight(stretches, t)}.")
+        settings, lasting, moments = split_conditions(findings, incident, armed)
+        for label, titles in (
+            (
+                "Settings, statistics and notes (context, not the onset)",
+                [c for c in settings if stretches or not c.startswith(BLOCKED_TITLES)],
+            ),
+            ("From the start of the flight and through most of it", lasting),
+            ("Also measured in flight", moments),
+        ):
+            if titles:
+                more = f" (+{len(titles) - 3} more)" if len(titles) > 3 else ""
+                lines.append(f"{label}: {'; '.join(titles[:3])}{more}.")
         if incident.impact_s is not None:
             n_after = sum(1 for f in findings if f.after_impact)
             tail = f"; {n_after} finding(s) start after it and are listed last" if n_after else ""

@@ -60,8 +60,9 @@ CRASH_TITLE = "Firmware detected a crash and disarmed"
 CRASH_CHECK_S, LEVEL_CRASH_DEG = 2.0, 15.0
 LEVEL_CRASH_TXT = (
     " Here the craft had not tipped over: it stood on the ground within {0:.0f} deg of level while the flight controller asked for a "
-    "lean of {1:.0f} deg. A copter that stands there with the motors idle and a mode that goes on steering ends so (a trial on the "
-    "bench, or a landing the firmware did not notice), and that is no crash."
+    "lean of {1:.0f} deg, and an attitude 30 deg off its target for 2 s with hardly any acceleration is what the crash check fires on. "
+    "A copter that stands there while a stick or a mode goes on steering ends so (a trial on the bench or tied down, or a landing the "
+    "firmware did not notice), and that is no crash."
 )
 LEVEL_CRASH_ADVICE = (
     "Do not look for a failed part because of this message. On the bench test in Stabilize, which asks for no lean of its own, and after a "
@@ -614,7 +615,10 @@ def level_at_the_crash_check(log: FlightLog, times: list[float]) -> tuple[float,
         return None  # a wreck that came to rest nearly level (42859_1)
     t, (roll, want_roll, pitch, want_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
     last = (t > times[0] - CRASH_CHECK_S) & (t <= times[0])
-    if not last.any() or not standing_mask(log, t)[last].all():
+    if not last.any():
+        return None
+    stood = any(a <= times[0] <= b + 0.5 for a, b in log.on_the_ground()) or standing_mask(log, t)[last].all()
+    if not stood:
         return None
     lean = float(np.max(np.hypot(roll, pitch)[last]))
     asked = float(np.max(np.hypot(want_roll, want_pitch)[last]))

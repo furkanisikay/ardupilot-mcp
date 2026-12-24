@@ -1272,9 +1272,13 @@ def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, pr
     stayed = (
         f"passed {limit} with it for only {held:.1f} s" if over.any() else f"never passed {limit} with it"
     )
+    from .limits import _on_optical_flow  # late: limits reads the parameter catalogue
+
     fixed = _had_gps_fix(log)
     went_on = (
-        "navigation carried on from GPS and the IMU"
+        "the EKF went on without it (it navigates by optical flow here)"
+        if _on_optical_flow(log, f.evidence.time_start_s or 0.0)
+        else "navigation carried on from GPS and the IMU"
         if fixed
         else "the EKF went on without it" + (" (no GPS fix either)" if fixed is False else "")
     )
