@@ -245,7 +245,10 @@ def test_a_hover_nobody_measured_is_no_healthy_margin():
     p = build_profile(
         make_flight_log(params={"FRAME_CLASS": 1, "MOT_THST_HOVER": 0.31}, vehicle_kind="copter")
     )
-    assert any("Power margin not measured" in a for a in p.assessment)
+    (line,) = [a for a in p.assessment if "headroom" in a]  # a number is there, so no "not measured"
+    assert line.startswith(
+        "Power margin by the stored hover throttle only: hovers at 31% throttle (MOT_THST_HOVER as stored"
+    )
 
 
 def test_the_margin_of_the_average_hides_a_motor_at_its_maximum(monkeypatch):

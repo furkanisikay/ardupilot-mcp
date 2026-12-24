@@ -992,6 +992,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `vehicle_profile`: a power margin that comes from the stored MOT_THST_HOVER says so, instead of "not measured" in front of a number.
 - Telemetry logs without a firmware banner call a beta or a release candidate that, not a development build, so the known firmware bugs are looked up for them too.
 - `ekf`: two cores that lie apart by a constant height no longer look like a height that left the barometer and the GPS after a lane switch.
 - `ekf`: **a height that ran away on the ground** says what lifts it: every reset of the height adds the rangefinder offset once, and without a heading source
