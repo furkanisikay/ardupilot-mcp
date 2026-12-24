@@ -62,6 +62,12 @@ def output_channels(log: FlightLog) -> dict[str, str]:
         what = OUTPUTS.get(int(log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION") or 0))
         if what:
             found[what if what not in found else f"{what}_c{n}"] = f"C{n}"
+    # A quad with outputs 5 to 8 still set to motors 5 to 8 (132001_0) drives nothing there. Tri and vane frames number otherwise.
+    count = motor_count_for_frame(_frame(log)[0]) or 0
+    if count >= 4 and "motor1" in found:
+        found = {
+            w: c for w, c in found.items() if not (m := re.match(r"motor(\d+)", w)) or int(m[1]) <= count
+        }
     if log.meta.vehicle_kind == "heli" and log.frame()[0] in (None, 6):
         # AP_MotorsHeli_Single: k_motor1 to 3 (and 5) tilt the swashplate, k_motor4 is the tail.
         servo = {

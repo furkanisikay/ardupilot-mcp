@@ -177,3 +177,14 @@ def test_the_sources_say_what_a_target_does_not_show(monkeypatch):
     )
     assert "below the ground in a landing flare" in table.sources["asked_alt"]
     assert "kept near yaw" in table.sources["asked_yaw"]
+
+
+def test_an_output_set_to_a_motor_the_frame_does_not_have_drives_nothing():
+    # Forum log 132001_0: a quad with outputs 5 to 8 still set to motors 5 to 8.
+    from ardupilot_mcp.snapshot import output_channels
+
+    params = {f"SERVO{n}_FUNCTION": 32.0 + n for n in range(1, 9)}
+    log = make_flight_log({}, params={"FRAME_CLASS": 1} | params, vehicle_kind="copter")
+    assert list(output_channels(log)) == ["motor1", "motor2", "motor3", "motor4"]
+    log = make_flight_log({}, params={"FRAME_CLASS": 3} | params, vehicle_kind="copter")
+    assert len(output_channels(log)) == 8

@@ -52,7 +52,14 @@ from .checks.calibration import (
 )
 from .checks.compass import HEADING_TITLE, INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
-from .checks.ekf import CRIT_RATIO, EXTNAV_TITLE, LANE_BARO_TITLE, LANE_JUMP_TITLE, RUNAWAY_TITLE
+from .checks.ekf import (
+    CRIT_RATIO,
+    EXTNAV_TITLE,
+    LANE_BARO_TITLE,
+    LANE_JUMP_TITLE,
+    LEFT_BOTH_TITLE,
+    RUNAWAY_TITLE,
+)
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, ERR_CRASH_CHECK, INTERLOCK_TITLE, MOTOR_STOP_TITLE
 from .checks.firmware import BATTERY_FAILSAFE_TITLE
@@ -395,6 +402,13 @@ RUNNING_CAUSES = (
         ("param_audit", "past its slew limit"),
         "after the throttle had jumped to its maximum in one step (see that finding): full thrust and motor torque at hardly any "
         "airspeed, where the surfaces cannot hold the plane.",
+    ),
+    # The EKF carries its height with the accelerometers between the readings of the height sensor.
+    (
+        ("ekf", LEFT_BOTH_TITLE),
+        ("vibration", ""),
+        "into critical vibration (see that finding): accelerometers that are shaken or clip pull the height along. Fix the "
+        "vibration first.",
     ),
     # The lane with the shaken accelerometers had tilted its horizon; the switch to another shows by how much.
     (
@@ -1537,7 +1551,11 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
     for (check, title), (cause_check, cause_title), why in RUNNING_CAUSES:
         for f in findings:
             t = f.evidence.time_start_s
-            effect = f.severity == Severity.CRITICAL or "tumbled_at_s" in f.evidence.samples
+            effect = (
+                f.severity == Severity.CRITICAL
+                or "tumbled_at_s" in f.evidence.samples
+                or f.title == LEFT_BOTH_TITLE
+            )
             if f.check_id != check or title not in f.title or not effect or t is None:
                 continue
             for c in findings:

@@ -1789,16 +1789,20 @@ def test_the_stall_advice_names_the_parameters_this_firmware_has():
 
 
 def test_a_loss_a_setting_explains_advises_on_the_setting():
-    from ardupilot_mcp.checks.attitude import AIRFRAME_ADVICE, advise_on_named_setting
+    from ardupilot_mcp.checks.attitude import (
+        AIRFRAME_ADVICE,
+        AIRFRAME_ADVICE_BY_KIND,
+        advise_on_named_setting,
+    )
     from ardupilot_mcp.checks.util import make_finding
 
-    def loss(*causes, cause_check="param_audit"):
+    def loss(*causes, cause_check="param_audit", advice=AIRFRAME_ADVICE):
         f = make_finding(
             "attitude",
             Severity.CRITICAL,
             "Attitude tracking failure (roll)",
             "",
-            recommendation=AIRFRAME_ADVICE,
+            recommendation=advice,
         )
         f.explained_by = list(causes)
         others = [make_finding(cause_check, Severity.CRITICAL, c, "") for c in causes]
@@ -1806,6 +1810,9 @@ def test_a_loss_a_setting_explains_advises_on_the_setting():
 
     assert "airframe" not in loss("Reversed rudder") and "'Reversed rudder'" in loss("Reversed rudder")
     assert loss("Motor 3 failed", cause_check="thrust_loss") == AIRFRAME_ADVICE
+    # Forum log 114913_0, a QuadPlane: the advice for a plane names no motor.
+    plane = loss("Motor 3 failed", cause_check="thrust_loss", advice=AIRFRAME_ADVICE_BY_KIND["plane"])
+    assert "'Motor 3 failed'" in plane and "control surfaces" not in plane
     assert "'Stalled'" in loss("Stalled", cause_check="limits")
     assert loss("Attitude tracking failure (pitch)", cause_check="attitude") == AIRFRAME_ADVICE
     assert loss() == AIRFRAME_ADVICE
@@ -2755,14 +2762,22 @@ def test_a_loss_of_control_says_whether_the_outputs_had_room_left():
     def plane(elevator):
         n = 80
         (f,) = _plane_pitch(
-            [0.0] * n, [0.0] * 40 + [-40.0] * 40, Ail=[0.0] * n, Elev=[elevator] * n, SS=[1.0] * n
+            [0.0] * n,
+            [0.0] * 40 + [-40.0] * 40,
+            Ail=[0.0] * n,
+            Elev=elevator if isinstance(elevator, list) else [elevator] * n,
+            SS=[1.0] * n,
         )
         return f.explanation
 
     assert "at its end in 100% of the records" in plane(4500.0)
     assert "used at most 30% of its travel" in plane(-1350.0)
 
-    def copter(first, others=1500.0):
+    # Forum log 57348_0: at the end of its travel only as the second ended.
+    late = plane([0.0] * 49 + [4500.0] + [0.0] * 30)
+    assert "at its end in" in late and "no more to give" not in late
+
+    def copter(first, others=1500.0, **more):
         n = 80
         flat = dict.fromkeys(("DesRoll", "Roll", "DesYaw", "Yaw", "DesPitch"), [0.0] * n)
         msgs = {
@@ -2770,7 +2785,7 @@ def test_a_loss_of_control_says_whether_the_outputs_had_room_left():
             "RCOU": build_series(0.0, 10.0, C1=first, C2=[others] * n, C3=[others] * n, C4=[others] * n),
         }
         params = {"MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0, "FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0}
-        params |= {f"SERVO{i + 1}_FUNCTION": 33.0 + i for i in range(4)}
+        params |= {f"SERVO{i + 1}_FUNCTION": 33.0 + i for i in range(4)} | more
         log = make_flight_log(msgs, params=params, vehicle_kind="copter")
         (f,) = [
             x for x in AttitudeTrackingCheck().run(log) if x.title.startswith("Attitude tracking failure")
@@ -2779,6 +2794,10 @@ def test_a_loss_of_control_says_whether_the_outputs_had_room_left():
 
     assert "every motor output stayed between its limits" in copter([1500.0] * 80)
     assert "underpowered" not in copter([1500.0] * 80)
+    assert "stayed between its limits" in copter(
+        [1500.0] * 80, SERVO9_FUNCTION=33.0
+    )  # motor 1 on two outputs
+    assert "had no more to give there" in copter([1500.0] * 40 + [1950.0] * 8 + [1500.0] * 32)
     assert "motor1 was at its maximum" in copter([1500.0] * 45 + [1950.0] * 2 + [1500.0] * 33)
 
 

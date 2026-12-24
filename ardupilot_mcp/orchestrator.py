@@ -258,8 +258,6 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_missing_tune(findings)
     # Advice about the minimum airspeed waits for a sensor that reads too low.
     findings = airspeed_sensor_before_its_limits(findings)
-    # A loss that a setting explains advises on the setting, not on the airframe.
-    findings = advise_on_named_setting(findings)
     # One made by a flight stick names the switch on that stick's channel.
     findings = link_disarm_to_stick_switch(findings)
     findings = link_disarm_to_rc_glitches(findings)
@@ -318,6 +316,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = explanations_first(findings)
     # The same of another EKF core, IMU or axis is one line.
     findings = join_twins(findings)
+    # A loss that a setting explains advises on the setting, not on the airframe; it names the finding by its last title.
+    findings = advise_on_named_setting(findings)
     timeline = build_timeline(log, findings)  # its onset follows the ranking
     incident = None
     if (

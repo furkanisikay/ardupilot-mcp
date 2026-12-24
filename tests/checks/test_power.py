@@ -1130,6 +1130,12 @@ def test_a_copter_that_stays_on_the_ground_at_full_throttle():
         make_flight_log(msgs, params={"FRAME_CLASS": 1, "MOT_PWM_TYPE": 6}, vehicle_kind="copter"), "motors"
     ).explanation
     assert "no sag at all" in said and "too heavy" not in said and "asks for DShot600" in said
+    # A voltage that stands still beside a current that does not is a bad reading, not an unloaded pack.
+    msgs["BAT"] = build_series(0.0, 10.0, Volt=[12.6] * 100, Curr=[60.0] * 100)
+    said = no_lift_finding(
+        make_flight_log(msgs, params={"FRAME_CLASS": 1}, vehicle_kind="copter"), "motors"
+    ).explanation
+    assert "no sag at all" not in said and "too heavy" in said
     log = _full_throttle_on_the_ground(low_v=12.0)
     log.params["MOT_THST_HOVER"] = 0.2  # 123689_0: a hover throttle typed in before is no power margin now
     assert build_profile(log).hover_throttle is None

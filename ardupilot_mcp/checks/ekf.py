@@ -869,13 +869,20 @@ def _velocity_away_on_ground(log: FlightLog) -> list[Finding]:
 
 
 def _ekf_height(log: FlightLog, mtype: str) -> tuple[np.ndarray, np.ndarray]:
-    """Height (m, up) of the core that flew the vehicle most of the time."""
+    """Height (m, up) of the core the vehicle flew on at each moment."""
     states = "XKF1" if mtype == PREFERRED_MSG else "NKF1"
     cores = log.instances(states)
-    _, pi = log.series(mtype, "PI", min(log.instances(mtype), default=None))
-    pi = pi[np.isfinite(pi)]
-    core = int(np.median(pi)) if pi.size else None
-    t, down = log.series(states, "PD", core if core in cores else min(cores, default=None))
+    t, down = log.series(states, "PD", min(cores, default=None))
+    tp, pi = log.series(mtype, "PI", min(log.instances(mtype), default=None))
+    tp, pi = tp[np.isfinite(pi)], pi[np.isfinite(pi)]
+    if len(cores) < 2 or not pi.size or not t.size:
+        return t, -down
+    in_use = pi[np.clip(np.searchsorted(tp, t, side="right") - 1, 0, None)]
+    down = down.copy()
+    for core in cores:
+        tc, other = log.series(states, "PD", core)
+        if tc.size:
+            down = np.where(in_use == core, np.interp(t, tc, other), down)
     return t, -down
 
 
@@ -904,8 +911,8 @@ def _height_away_on_ground(log: FlightLog, mtype: str) -> list[Finding]:
     tr, reads = log.series("RFND", "Dist", min(log.instances("RFND"), default=None))
     if log.params.get("EK3_SRC1_POSZ") == 2 and offset and (tr < arms[0][0]).any():
         read = float(np.median(reads[tr < arms[0][0]]))
-        off = max(read, clear) + offset - clear
-        if abs(off) >= RANGE_OFFSET_M:
+        off = max(read, clear) + offset - clear  # the sum is never taken below the clearance
+        if off >= RANGE_OFFSET_M:
             text += (
                 f" The rangefinder is its height source (EK3_SRC1_POSZ 2). It read {read:.2f} m on the ground, and RNGFND1_POS_Z {offset:g} m is added "
                 f"to that, but on the ground the EKF expects {clear:.2f} m (RNGFND1_GNDCLEAR): it corrects the {off:.2f} m between them with every reading "
@@ -934,6 +941,11 @@ def _height_away_on_ground(log: FlightLog, mtype: str) -> list[Finding]:
 
 def _height_left_both(log: FlightLog, mtype: str) -> list[Finding]:
     """The EKF's height in flight stands apart from the barometer and the GPS altitude, which agree with each other."""
+    ekf3 = mtype == PREFERRED_MSG
+    if (ekf3 and log.params.get("EK3_SRC1_POSZ") == 2) or log.params.get(
+        f"EK{3 if ekf3 else 2}_ALT_SOURCE"
+    ) == 1:
+        return []  # a rangefinder's height follows the terrain
     t, height = _ekf_height(log, mtype)
     tb, baro = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
     tg, (alt, fix) = log.series_many("GPS", ["Alt", "Status"], min(log.instances("GPS"), default=None))
@@ -985,6 +997,8 @@ def _heading_turned(log: FlightLog) -> list[Finding]:
         "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
     ):
         return []  # without a compass this is how the heading is found
+    if p.get("EK3_SRC1_YAW", 1) not in (1, 3) or p.get("EK3_MAG_CAL") == 5:
+        return []  # the heading came from a GPS pair, the GPS track or an external sensor
     t, (yaw, pitch) = log.series_many("ATT", ["Yaw", "Pitch"])
     flying = log.flying_mask(t)
     if flying is None or t.size < 2:

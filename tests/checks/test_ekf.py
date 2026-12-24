@@ -843,6 +843,22 @@ def test_an_ekf_height_that_leaves_barometer_and_gps_is_told():
     assert off(1.0, lean=60.0) == []  # a craft that falls out of control upsets every sensor
     assert off(1.0, gps=1.0) == []  # the GPS sides with the estimate: the barometer is the odd one
     assert off(1.0, gps=15.0) == []  # the two witnesses do not agree
+    # Forum log 83360_0: core 0 runs away while the vehicle flies on core 1.
+    n, up = 200, [0.0] * 30 + [5.0] * 170
+    two = build_series(0.0, 10.0, PD=[-5.0 * h for h in up], C=[0] * n)
+    two += build_series(0.0, 10.0, PD=[-h for h in up], C=[1] * n)
+    for core, found in ((0, 1), (1, 0)):
+        pi = build_series(
+            0.0, 10.0, SV=[0.1] * n, SP=[0.1] * n, SH=[0.1] * n, SM=[0.1] * n, PI=[core] * n, C=[0] * n
+        )
+        fs = _heights(up, up, up, more={"XKF1": two, "XKF4": pi})
+        assert len([f for f in fs if f.title == LEFT_BOTH_TITLE]) == found
+    # A rangefinder's height follows the terrain.
+    assert not [
+        f
+        for f in _heights([0.0] * 30 + [25.0] * 170, up, up, params={"EK3_SRC1_POSZ": 2})
+        if f.title == LEFT_BOTH_TITLE
+    ]
 
 
 def test_an_ekf_height_that_runs_away_before_arming_names_the_rangefinder_offset():
@@ -859,6 +875,8 @@ def test_an_ekf_height_that_runs_away_before_arming_names_the_rangefinder_offset
     (f,) = ran(400.0, EK3_SRC1_POSZ=1, RNGFND1_POS_Z=1.0)
     assert "rangefinder" not in f.explanation
     assert ran(5.0, EK3_SRC1_POSZ=2, RNGFND1_POS_Z=1.0) == []
+    (f,) = ran(400.0, EK3_SRC1_POSZ=2, RNGFND1_POS_Z=-1.0)  # the EKF takes no less than the clearance
+    assert "RNGFND1_POS_Z" not in f.explanation
 
 
 def test_a_heading_the_ekf_turns_to_the_gps_track_in_flight():
@@ -875,6 +893,8 @@ def test_a_heading_the_ekf_turns_to_the_gps_track_in_flight():
 
     (f,) = turned(167.0, COMPASS_USE=1)
     assert f.severity == Severity.INFO and "152 deg" in f.title and "from 319 to 167" in f.explanation
+    assert turned(167.0, COMPASS_USE=1, EK3_SRC1_YAW=8) == []  # the heading was not the compass's
+    assert turned(167.0, COMPASS_USE=1, EK3_MAG_CAL=5) == []
     assert turned(330.0) == [] and turned(167.0, said="EKF3 IMU0 is using GPS") == []
     assert (
         turned(167.0, COMPASS_USE=0, COMPASS_USE2=0, COMPASS_USE3=0) == []

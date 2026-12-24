@@ -891,14 +891,19 @@ def _motors_cut_out(log: FlightLog) -> tuple[float, float, float] | None:
     return None
 
 
-def _hardly_drawn(log: FlightLog) -> float | None:
-    """The peak current of the attempts to lift off, where it is far too small and the sensor follows the motors all the same."""
+def _tried_current(log: FlightLog) -> tuple[np.ndarray, np.ndarray]:
+    """The current of the attempts to lift off, and that of the time disarmed."""
     src = "BAT" if log.has("BAT") else "CURR"
     t, amps = log.series(src, "Curr", 0 if 0 in log.instances(src) else None)
     runs = _run_ups(log)
     tried = np.concatenate([amps[(t >= start) & (t <= iv.end_s)] for start, iv in runs]) if runs else amps[:0]
     armed = log.armed_mask(t)
-    rest = amps[~armed] if armed is not None else amps[:0]
+    return tried, amps[~armed] if armed is not None else amps[:0]
+
+
+def _hardly_drawn(log: FlightLog) -> float | None:
+    """The peak current of the attempts to lift off, where it is far too small and the sensor follows the motors all the same."""
+    tried, rest = _tried_current(log)
     if not tried.size or not rest.size:
         return None
     peak, idle = float(np.max(tried)), float(np.median(rest))
@@ -991,7 +996,12 @@ def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
             "wiring for resistance. Weigh the craft: the motors should give at least twice its weight."
         )
     else:
-        no_sag = pack is not None and pack[0] - pack[1] <= NO_SAG_SHARE * pack[0]
+        # A current sensor that counted the load knows better than a voltage that stands still.
+        no_sag = (
+            pack is not None
+            and pack[0] - pack[1] <= NO_SAG_SHARE * pack[0]
+            and not (_tried_current(log)[0] >= NO_LIFT_DRAWN_A).any()
+        )
         if pack is not None and pack[0] > 0:
             text += (
                 f"The pack held {pack[1]:.1f} V of {pack[0]:.1f} V meanwhile, so it was not what gave way. "

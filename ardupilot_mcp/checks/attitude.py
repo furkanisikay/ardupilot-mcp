@@ -554,6 +554,8 @@ DEMAND_JUMP_DT_S, DEMAND_SWING_S, DEMAND_SWING_DEG, DEMAND_SWINGS = 0.25, 8.0, 2
 DEMAND_LAG_S, DEMAND_LAG_MATCH = 1.5, 0.85
 # Design choice: the outputs of the first second tell what was left to give; later the craft tumbles and they say nothing.
 ROOM_S, ROOM_SLACK = 1.0, 0.02
+# Design choice: only an output at its end for half of that second had nothing left as the loss began (57348_0: 8%, reached at its end).
+ROOM_GONE_SHARE = 0.5
 
 NOT_ACHIEVED = (
     " The aircraft could not achieve the commanded attitude — consistent with "
@@ -1347,7 +1349,7 @@ def _demand_moved_note(demand: tuple[np.ndarray, np.ndarray, np.ndarray], worst:
             return (
                 f" The demand itself jumped from {want[k - 1]:.0f} to {want[k]:.0f} deg from one record to the next at t={t[k]:.1f}s"
                 f" ({jumps.size} such jump{'s' if jumps.size > 1 else ''} in this stretch), and the craft was {before:.0f} deg off it just "
-                "before: this error opened with the jump, not with a movement of the craft."
+                "before: the largest error opened with the jump, not with a movement of the craft."
             )
     near = (t >= worst.end_s - DEMAND_SWING_S) & (t <= worst.end_s)
     t, want, got = t[near], want[near], got[near]
@@ -1364,6 +1366,8 @@ def _demand_moved_note(demand: tuple[np.ndarray, np.ndarray, np.ndarray], worst:
     if len(turns) < DEMAND_SWINGS + 1:
         return None
     grid = np.arange(t[0], t[-1], 0.05)
+    if grid.size < 2 * DEMAND_LAG_S / 0.05:
+        return None  # too short to tell a delay
     a, b = np.interp(grid, t, want), np.interp(grid, t, got)
     if min(np.ptp(a), np.ptp(b)) < DEMAND_SWING_DEG:
         return None
@@ -1390,7 +1394,7 @@ def _motor_room_note(log: FlightLog, t0: float | None) -> str | None:
     high = pmin + (float(log.params.get("MOT_SPIN_MAX", SPIN_MAX_DEFAULT)) - ROOM_SLACK) * (pmax - pmin)
     out = {}
     for name in output_channels(log):
-        if not name.startswith("motor"):
+        if not re.fullmatch(r"motor\d+", name):  # "motor1_c9" is a second output of motor 1
             continue
         ch = motor_channel(log, int(name[5:]))
         t, pwm = log.series("RCOU", ch) if ch in log.fields("RCOU") else (np.empty(0), np.empty(0))
@@ -1404,8 +1408,8 @@ def _motor_room_note(log: FlightLog, t0: float | None) -> str | None:
     top = max(full, key=lambda name: full[name])
     if full[top] > 0:
         return (
-            f" In the first {ROOM_S:.0f} s {top} was at its maximum in {full[top]:.0%} of the records (RCOU): the mixer had no more to give "
-            "there."
+            f" In the first {ROOM_S:.0f} s {top} was at its maximum in {full[top]:.0%} of the records (RCOU)"
+            + (": the mixer had no more to give there." if full[top] >= ROOM_GONE_SHARE else ".")
         )
     if any((v <= low).any() for v in out.values()):
         return f" In the first {ROOM_S:.0f} s no motor reached its maximum, but one was down at its minimum (RCOU)."
@@ -1433,8 +1437,12 @@ def _surface_room_note(log: FlightLog, axis: str, t0: float | None) -> str | Non
     end = float(np.mean(used >= 1.0 - ROOM_SLACK))
     if end > 0:
         return (
-            f" In the first {ROOM_S:.0f} s the {name} output was at its end in {end:.0%} of the records (AETR.{field}): it had no more to give, "
-            "so look at the airspeed and at the surface's travel."
+            f" In the first {ROOM_S:.0f} s the {name} output was at its end in {end:.0%} of the records (AETR.{field})"
+            + (
+                ": it had no more to give, so look at the airspeed and at the surface's travel."
+                if end >= ROOM_GONE_SHARE
+                else "."
+            )
         )
     return (
         f" In the first {ROOM_S:.0f} s the {name} output used at most {float(np.max(used)):.0%} of its travel (AETR.{field}): there was control left to ask for, so "
@@ -4222,14 +4230,16 @@ def advise_on_named_setting(findings: list[Finding]) -> list[Finding]:
     for f in findings:
         # The other axis is the same loss under a title that merging the two changes.
         causes = [t for t in f.explained_by if not t.startswith("Attitude tracking failure")]
-        if f.check_id != "attitude" or not causes or airframe & set(causes):
-            continue  # a motor that failed is what the airframe advice looks for
+        if f.check_id != "attitude" or not causes:
+            continue
         named = [t for t in f.explained_by if t in settings]
         advice = (
             f"Correct the setting first: see the finding '{named[0]}' and its advice."
             if named and not failures & set(f.explained_by)
             else f"Start with what led to it: see the finding '{causes[0]}' and its advice."
         )
-        for general in (AIRFRAME_ADVICE, *AIRFRAME_ADVICE_BY_KIND.values()):
+        # A motor that failed is what the general advice looks for; that of a plane or a helicopter names no motor.
+        kept = () if airframe & set(causes) else (AIRFRAME_ADVICE,)
+        for general in (*kept, *AIRFRAME_ADVICE_BY_KIND.values()):
             f.recommendation = (f.recommendation or "").replace(general, advice)
     return findings
