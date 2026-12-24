@@ -1546,9 +1546,10 @@ class GpsCheck(Check):
         if nmin is None or nmin >= SATS_WARN:
             return None
 
-        # Time window where NSats is at its (low) extreme — windows below SATS_WARN.
+        # Dated from the first record under the level the text names, to the last under SATS_WARN.
         low_intervals = intervals_above(times, -nsats, float(-SATS_WARN))
-        t0 = low_intervals[0].start_s if low_intervals else None
+        named = intervals_above(times, -nsats, float(-(SATS_CRIT if nmin < SATS_CRIT else SATS_WARN)))
+        t0 = named[0].start_s if named else None
         t1 = low_intervals[-1].end_s if low_intervals else None
 
         longest_crit = longest_run_above(times, -nsats, float(-SATS_CRIT))
@@ -1574,6 +1575,7 @@ class GpsCheck(Check):
             rec = "Check the GPS receiver's cable and supply, its antenna and interference sources."
         elif nmin < SATS_CRIT and (silent := _in_flight(log, _silences(log, inst))[0]).size:
             sev = Severity.WARN
+            t0 = float(silent[0])
             msg = (
                 f"{label} satellite count reads {int(nmin)} because the receiver had stopped sending: its last frame came at "
                 f"t={silent[0]:.1f}s, and the firmware writes one record without satellites after {GPS_TIMEOUT_S:.0f} s of silence. The count "

@@ -1006,6 +1006,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- "Low GPS satellite count" carries the time the count first was as low as the text says, and the time of the last frame when the receiver fell silent. It could carry the time of the take-off instead.
 - A copter that tips over at the height it already had for five seconds is now said to have gone over on or close to the ground, not to have hit it.
 - Where two motors work about as hard, the motor imbalance finding now names the side that carries more, and does so on a quad too.
 - A copter whose throttle never came near a hover and whose barometer stayed down is no longer said to have flown because the EKF height drifted.
