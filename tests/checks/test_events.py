@@ -743,3 +743,27 @@ def test_a_disarm_whose_motors_carried_nothing_was_on_the_ground():
     assert not found(gps=False) and found(gps=False, kind="plane")  # a wing carries the plane
     assert not found(drop=3.0, kind="plane")  # Plane sets its height to zero as it disarms
     assert found(hz=5.0)  # too few samples to see a short fall
+
+
+def test_a_radio_failsafe_before_arming_says_what_it_kept():
+    # Forum log 54620_0: "it acted on nothing", though it was why the copter would not arm.
+    def told(message, at=60.0, armed=100):
+        err = [{"TimeUS": 53_000_000, "Subsys": 5, "ECode": 1}]
+        ev = [{"TimeUS": armed * 1_000_000, "Id": 10}, {"TimeUS": (armed + 10) * 1_000_000, "Id": 11}]
+        msg = [{"TimeUS": int(at * 1e6), "Message": message}]
+        found = EventsCheck().run(
+            make_flight_log({"ATT": [{"TimeUS": 0, "Roll": 0.0}], "EV": ev, "ERR": err, "MSG": msg})
+        )
+        (f,) = [x for x in found if x.title.startswith("Error: FAILSAFE_RADIO")]
+        assert "directly affects flight safety" not in f.explanation
+        return f.explanation
+
+    assert 'kept the vehicle from arming: "PreArm: Radio failsafe on" at t=60s' in told(
+        "PreArm: Radio failsafe on"
+    )
+    assert "Throttle below Failsafe" in told("PreArm: Throttle below Failsafe")
+    assert "kept the vehicle" not in told("PreArm: Compass not calibrated")
+    assert "kept the vehicle" not in told("PreArm: Radio failsafe on", at=20.0)  # before it, not of it
+    assert "kept the vehicle" not in told(
+        "PreArm: Radio failsafe on", armed=20
+    )  # switched off after the flight

@@ -125,6 +125,9 @@ TUMBLE_LEAN_DEG, TUMBLE_S = 30.0, 3.0
 # Design choice: a median outside this is not a 5 V rail reading, so skip.
 VCC_PLAUSIBLE_MIN_V = 3.0
 VCC_PLAUSIBLE_MAX_V = 6.0
+VCC_CORRUPT_V = (
+    10.0  # design choice: of 815 forum logs one has a reading past 7 V, 655 V in a single corrupt record
+)
 
 # Plausible pack-voltage range (V). Outside this the log has no real battery
 # monitor or an odd scale (e.g. raw ADC reading thousands), and any "drop" is
@@ -433,6 +436,8 @@ class PowerCheck(Check):
         armed = log.armed_mask(times)
         if armed is not None:
             times, vcc = times[armed], vcc[armed]
+        # No 5 V rail reads that high and the board lives on: a corrupt record (forum log 11283_0: one of 655 V).
+        times, vcc = times[vcc <= VCC_CORRUPT_V], vcc[vcc <= VCC_CORRUPT_V]
         if vcc.size < 2:
             return []
         med = float(np.median(vcc))

@@ -15,7 +15,9 @@ from .timeline import (
     FELL_OVER_DEG,
     FIX_3D,
     STOP_FROM_MS,
+    STOP_JOLT_MS2,
     STOP_SINK_MS,
+    _jolts,
     crashes,
     flew_again,
 )
@@ -25,6 +27,13 @@ from .timeline import (
 FLEW_M, FLEW_MS = 1.5, 5.0
 HIT_ABOVE_M = 5.0  # design choice: both the barometer and the GPS put the hit this high
 DROP_M, DROP_S = 2.0, 5.0
+# A landing was hard when a jolt of STOP_JOLT_MS2 in the TOUCHDOWN_S before the land detector's verdict came out of a GPS sink of
+# HARD_LANDING_MS, the fastest LAND_SPEED that Copter's documentation allows (range 0.3-2 m/s; the default is 0.5).
+# https://ardupilot.org/copter/docs/parameters.html#land-speed
+HARD_LANDING_MS, TOUCHDOWN_S = 2.0, 8.0
+STANDING_THROTTLE = (
+    0.1  # design choice: a throttle output over this is worth naming when a recording stops on the ground
+)
 # A barometer that read this much more than twice the GPS climb jumped (forum log 126100_0: 5150 m on a flight of 51 m).
 BARO_BEYOND_GPS_M = 100.0
 
@@ -74,6 +83,30 @@ def _hit(
     if above < HIT_ABOVE_M:
         return f"hit the ground at {at:.1f} s"
     return f"hit an obstacle or higher ground at {at:.1f} s, about {above:.0f} m above where it armed"
+
+
+def _hard_touchdown(log: FlightLog, landed: float, start: float) -> tuple[float, float] | None:
+    """(time, GPS sink in m/s) of a hard touchdown shortly before the land detector's ``landed``."""
+    t, jolt, _ = _jolts(log)
+    near = (t >= max(landed - TOUCHDOWN_S, start)) & (t <= landed + 0.5)
+    if not near.any() or float(np.max(jolt[near])) < STOP_JOLT_MS2:
+        return None
+    at = float(t[near][int(np.argmax(jolt[near]))])
+    gps = log.instances("GPS")
+    tg, (sink, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
+    before = (tg >= at - 1.0) & (tg <= at) & (fix >= FIX_3D)
+    pace = float(np.max(sink[before])) if before.any() else 0.0
+    return (at, pace) if pace >= HARD_LANDING_MS else None
+
+
+def _throttle_at(log: FlightLog, end: float) -> str:
+    """ ", the throttle at 74%" when the last second before ``end`` logged one that drives the craft."""
+    t, out = log.series("CTUN", "ThO")
+    last = out[(t >= end - 1.0) & (t <= end)]
+    if not last.size:
+        return ""
+    share = float(last[-1]) / (100.0 if float(np.max(out)) > 1.5 else 1.0)  # Plane before 4.0 logs percent
+    return f", the throttle at {share:.0%}" if share >= STANDING_THROTTLE else ""
 
 
 def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) -> list[Flight]:
@@ -165,6 +198,8 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             ended += f" (lean {lay:.0f} deg)"
         elif flew is False:
             ended, bad = "never left the ground", False
+            if cut:
+                ended += "; the recording stops armed" + _throttle_at(log, end)
         elif cut:
             bad = hit or (landed is None and (off or 0.0) >= FLEW_M)
             ended = (
@@ -181,6 +216,13 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             ended, bad = "disarmed; the log does not show whether it flew", False
         else:
             ended, bad = "landed" + (f" at about {landed:.0f} s" if landed else "") + " and disarmed", False
+        if landed and ended.startswith("landed at") and (hard := _hard_touchdown(log, landed, start)):
+            bad = hard[1] >= STOP_SINK_MS
+            ended = (
+                f"hit the ground at {hard[0]:.0f} s, sinking at {hard[1]:.1f} m/s"
+                if bad
+                else f"came down hard at {hard[0]:.0f} s, still sinking at {hard[1]:.1f} m/s, then {ended}"
+            )
         out.append(
             Flight(
                 armed_s=round(start, 1),

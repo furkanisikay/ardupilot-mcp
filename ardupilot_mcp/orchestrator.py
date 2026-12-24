@@ -31,6 +31,7 @@ from .consequences import (
     explanations_first,
     flown_through_warnings,
     is_shifted_accelerometer,
+    link_attitude_loss_to_airspeed_jumps,
     link_attitude_loss_to_control_setup,
     link_attitude_loss_to_missing_tune,
     link_attitude_loss_to_oscillation,
@@ -236,6 +237,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_attitude_loss_to_running_fault(findings, log)
     # A plane lost while its radio failsafe was still on names it.
     findings = link_attitude_loss_to_plane_failsafe(findings)
+    # One on a plane whose airspeed reading was jumping names the sensor.
+    findings = link_attitude_loss_to_airspeed_jumps(findings, log)
     # An attitude loss on a vehicle with a dead rate integrator or a reversed rudder names that.
     findings = link_attitude_loss_to_control_setup(findings)
     # One on a craft whose controller was oscillating until then names the oscillation.
@@ -415,6 +418,16 @@ def _build_summary(
         top = findings[: min(3, len(findings))]
         for f in top:
             when = f" @ {f.evidence.time_start_s:.0f}s" if f.evidence.time_start_s is not None else ""
+            flight = next(
+                (
+                    n
+                    for n, x in enumerate(stretches, 1)
+                    if x.armed_s - 0.1 <= (f.evidence.time_start_s or -1.0) <= x.disarmed_s
+                ),
+                None,
+            )
+            if flight and len(stretches) > 1:
+                when += f" (flight {flight})"
             lines.append(f"- [{f.severity.value}] {f.title}{when}")
 
     ran = sum(1 for r in results if r.status == CheckStatus.RAN)

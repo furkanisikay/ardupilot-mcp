@@ -976,3 +976,67 @@ def test_autotune_on_settings_made_for_no_propeller():
     assert f.severity == Severity.WARN and "AutoTune began on them at t=30.0s" in f.explanation
     assert [f.severity for f in found()] == [Severity.INFO]
     assert not found(mode=15, INS_GYRO_FILTER=42.0)
+
+
+def test_a_rate_gain_next_to_nothing_is_a_warning_whatever_the_hover():
+    # Forum log 48434_0: P 0.01, no hover in the log to weigh it against.
+    def severity(gain):
+        params = {"ATC_RAT_RLL_P": gain, "ATC_RAT_PIT_P": 0.11}
+        log = make_flight_log(params=params, vehicle_kind="copter")
+        return [f.severity for f in ParamAuditCheck().run(log) if f.title == "Unusually low roll rate gain"]
+
+    assert severity(0.01) == [Severity.WARN]
+    assert severity(0.03) == [Severity.INFO]
+
+
+def test_an_airspeed_estimate_far_over_the_gps_speed_is_wrong_not_flown():
+    # Forum log 91518_0: no airspeed sensor, 41 m/s estimated while the GPS shows 14.
+    from tests.helpers import build_series
+
+    def titles(ground, **more):
+        params = {"AIRSPEED_MAX": 22.0, "AIRSPEED_MIN": 9.0, "SCALING_SPEED": 15.0, "ARSPD_TYPE": 0.0, **more}
+        log = _plane_log([40.0] * 300, params)
+        gps = build_series(0.0, 10.0, I=[0] * 300, Spd=[ground] * 300, Status=[3] * 300)
+        log = make_flight_log(
+            {"CTUN": log.get("CTUN"), "STAT": log.get("STAT"), "EV": [{"TimeUS": 0, "Id": 10}], "GPS": gps},
+            params=params,
+            vehicle_type="ArduPlane",
+            vehicle_kind="plane",
+        )
+        found = [f for f in ParamAuditCheck().run(log) if "estimate runs" in f.title or "Flew far" in f.title]
+        return [f.title for f in found]
+
+    wrong = "The airspeed estimate runs far above the speed flown"
+    assert titles(14.0) == [wrong]
+    assert titles(14.0, ARSPD_TYPE=1.0, ARSPD_USE=0.0) == [wrong]
+    assert titles(31.0) == ["Flew far above AIRSPEED_MAX"]  # 9 m/s of wind ahead
+    assert titles(14.0, ARSPD_TYPE=1.0, ARSPD_USE=1.0) == ["Flew far above AIRSPEED_MAX"]  # it was measured
+
+
+def test_a_rangefinder_height_source_that_does_not_see_the_ground():
+    # Forum log 137641_0: 0.05 m, "good", at 4.3 m by the barometer and the GPS.
+    from tests.helpers import build_series
+
+    def source(dist, gps_up=5.0, gps=True, **more):
+        n, up = 300, [0.0] * 50 + [5.0] * 250
+        msgs = {
+            "BARO": build_series(0.0, 10.0, Alt=[x + 0.01 * (i % 2) for i, x in enumerate(up)]),
+            "RFND": build_series(
+                0.0, 10.0, Dist=[dist if x else 0.05 for x in up], Stat=[4] * n, Orient=[25] * n
+            ),
+            "CTUN": build_series(0.0, 10.0, ThO=[0.4] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 5_000_000, "Id": 28}],
+        }
+        if gps:
+            alt = [100.0 + (gps_up if x else 0.0) for x in up]
+            msgs["GPS"] = build_series(0.0, 10.0, Alt=alt, Status=[3] * n, Spd=[0.0] * n)
+        log = make_flight_log(msgs, params={"EK3_SRC1_POSZ": 2, "AHRS_EKF_TYPE": 3}, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in ParamAuditCheck().run(log) if "height source" in f.title]
+
+    noted = [("EKF height source is not the barometer", Severity.INFO)]
+    assert source(0.05) == [
+        ("The rangefinder is the EKF's height source and reads far too low", Severity.WARN)
+    ]
+    assert source(4.9) == noted
+    assert source(0.05, gps=False) == noted  # indoors nothing tells which of the two is wrong (119838_0)
+    assert source(0.05, gps_up=0.5) == noted  # the barometer rose alone

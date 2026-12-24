@@ -213,6 +213,7 @@ OSC_MIN_SWINGS = 4
 OSC_OVERSHOOT, OSC_MIN_SWINGS_MOVING = 1.5, 8
 # Rate P gain of the multirotor roll and pitch loops by default (AC_ATC_MULTI_RATE_RP_P), and the angle P gain.
 RATE_P_DEFAULT, ANGLE_P_DEFAULT = 0.135, 4.5
+RATE_I_DEFAULT, RATE_D_DEFAULT = 0.135, 0.0036  # AC_AttitudeControl_Multi.h, Copter 4.0 to 4.6
 OSC_LOOKBACK_S = 10.0
 # Design choice: a QuadPlane whose attitude stays within STANDING_MAX_DEG for STANDING_MIN_S or more against a demand over
 # WARN_DEG away, and that does not move over the ground, stands on it until it turns: nothing in the air holds that still (140119_0,
@@ -268,6 +269,7 @@ NOISE_HOVER_SHARE, NOISE_FLOOR = 0.3, 0.02
 # noise. The logged output shows less of it (81822_0: 0.05). Design choice: of the forum QuadPlanes the
 # two tailsitters with Q_A_RAT_PIT_D 0.04 (81822_0, 80746_0) have 0.09 and 0.06, 7.5 and 8 times P; the next with 0.06 has 2.2 times P (136161_0).
 NOISE_D_LEAD = 4.0
+TWITCH_GAP_S = 0.3  # design choice: this close to an ATDE record AutoTune is twitching, or the craft still swings from it
 NOISE_TITLE = "Rate controller output oscillates"
 # A rate loop that oscillates by itself: in TONE_WIN_S of flight one frequency carries TONE_SHARE of the body rate's
 # variance (with TONE_BAND of its frequency, at least TONE_BAND_MIN_HZ, either side), the attitude target holds less than
@@ -1595,6 +1597,7 @@ def _tone_finding(log: FlightLog, check_id: str, axis: str, lost: float | None) 
             flying = flying & (~lift & ~log.mode_mask(t, PLANE_NO_TARGET_MODES) if wing else lift)
         else:
             flying = flying & ~log.mode_mask(t, {COPTER_SYSTEMID})
+        flying = flying & ~_twitched(log, t)
         if lost is not None:
             flying = flying & (t < lost)
         slowest, least, effort = (
@@ -2267,11 +2270,26 @@ def _hover_output(log: FlightLog) -> float | None:
     return hover if hover is not None and hover <= 1.0 else None
 
 
+def _twitched(log: FlightLog, t: np.ndarray) -> np.ndarray:
+    """Where AutoTune shook the craft on purpose: it logs ATDE (ATDH on a helicopter) all through a twitch, not while it levels."""
+    out = np.zeros(t.size, dtype=bool)
+    for name in ("ATDE", "ATDH"):
+        twitch = log.times(name)
+        if twitch.size:
+            out |= np.searchsorted(twitch, t - TWITCH_GAP_S) < np.searchsorted(
+                twitch, t + TWITCH_GAP_S, side="right"
+            )
+    return out
+
+
 def _flight_jump(log: FlightLog, message: str, field: str) -> tuple[float, float, float] | None:
     """(_jump_level, start, end) of a rate-controller signal in flight."""
     t, out = log.series(message, field)
     flying = log.flying_mask(t)
-    if flying is not None and log.meta.vehicle_kind == "plane":
+    plane = log.meta.vehicle_kind == "plane"
+    if flying is not None:
+        flying = flying & ~_twitched(log, t)
+    if flying is not None and plane:
         flying = flying & vtol_motors_on(log, t)
     if flying is None or int(flying.sum()) < 2:
         return None
@@ -2328,7 +2346,19 @@ def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
             "gains, filters or acceleration limits too aggressive for this airframe, or a flexible frame feeding back "
             "into the loop."
         )
+        stock = _stock_rate_gains(log)
+        if stock:
+            text += (
+                f" Here the roll and pitch rate gains are the firmware's defaults (P {RATE_P_DEFAULT:g}, I {RATE_I_DEFAULT:g}, D {RATE_D_DEFAULT:g}): "
+                "nobody raised them, so look for a mechanical cause as well (a twisted or loose motor mount, a flexing arm, "
+                "propellers that do not match)."
+            )
         advice = (
+            "Inspect the motor mounts, arms and propellers as well: the gains are the firmware's defaults, which can still be too high "
+            "for a large or light frame. "
+            if stock
+            else ""
+        ) + (
             "Retune before flying again: set the gyro filter and acceleration limits for the propeller size "
             "(ArduPilot's tuning set-up), halve the roll and pitch rate P, I and D until it hovers without "
             "oscillating (initial tuning flight), and check the frame for flex. "
@@ -2341,6 +2371,16 @@ def oscillation_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, f
         "osc_target_moved_deg": round(moved, 1),
     }
     return text, samples, axis, advice
+
+
+def _stock_rate_gains(log: FlightLog) -> bool:
+    """Whether all six roll and pitch rate gains of a copter are the firmware's defaults (a parameter is a float32)."""
+    want = {"P": RATE_P_DEFAULT, "I": RATE_I_DEFAULT, "D": RATE_D_DEFAULT}
+    return all(
+        math.isclose(log.params.get(f"ATC_RAT_{axis}_{term}", -1.0), value, rel_tol=1e-5)
+        for axis in ("RLL", "PIT")
+        for term, value in want.items()
+    )
 
 
 def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:

@@ -88,7 +88,13 @@ from .checks.rcin import (
     PROTOCOL_TITLE,
     THROTTLE_CUT_TITLE,
 )
-from .checks.sensors import AIRSPEED_DEAD_TITLE, BARO_JUMP_TITLE, GYRO_TITLE
+from .checks.sensors import (
+    AIRSPEED_DEAD_TITLE,
+    AIRSPEED_JUMP_TITLE,
+    BARO_JUMP_TITLE,
+    GYRO_TITLE,
+    airspeed_jumps_in,
+)
 from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG, DROPPED_CORNER_TITLE, corner_geometry
 from .checks.util import flown_after, wrap_180
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
@@ -97,6 +103,9 @@ from .model import Finding, Severity
 
 # Design choice: the EKF answers a barometer jump within this long.
 BARO_JUMP_ACTS_S = 1.0
+# Design choice: an airspeed that jumped AIRSPEED_JUMPS_N times in the AIRSPEED_JUMPS_S before a plane lost its attitude was in every
+# surface command of that time (forum log gh7188_0; the other forum log with such a sensor, 32941_0, kept its attitude).
+AIRSPEED_JUMPS_S, AIRSPEED_JUMPS_N = 10.0, 3
 # Design choice: an EKF rejection up to this long after a loss of control ends still
 # belongs to it (the test ratios are filtered and lag the motion).
 SLACK_S = 2.0
@@ -988,6 +997,27 @@ def link_attitude_loss_to_plane_failsafe(findings: list[Finding]) -> list[Findin
             f.explanation += (
                 f" The plane had been in its radio failsafe for {t - m0:.0f} s by then (see that finding): it flew on where the "
                 "failsafe had sent it and no pilot could take over, so start with the lost link."
+            )
+    return findings
+
+
+def link_attitude_loss_to_airspeed_jumps(findings: list[Finding], log: FlightLog) -> list[Finding]:
+    """A plane that lost its attitude while the airspeed it flew on jumped again and again names the sensor."""
+    jumps = next(
+        (f for f in findings if f.title == AIRSPEED_JUMP_TITLE and f.severity == Severity.WARN), None
+    )
+    if jumps is None:
+        return findings
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id != "attitude" or f.severity != Severity.CRITICAL or t is None or f.explained_by:
+            continue
+        n = airspeed_jumps_in(log, t - AIRSPEED_JUMPS_S, t)
+        if n >= AIRSPEED_JUMPS_N:
+            f.explained_by.append(jumps.title)
+            f.explanation += (
+                f" In the {AIRSPEED_JUMPS_S:.0f} s before it the airspeed sensor's reading had jumped {n} times (see that finding). The "
+                "autopilot scales every surface command by that reading and flies its speed by it, so check the sensor first."
             )
     return findings
 

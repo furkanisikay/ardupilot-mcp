@@ -802,6 +802,22 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- **How a flight ended is told as measured** (`flights`): a touchdown with a hard jolt and 2 m/s or more of sink is "came down hard at ..., still sinking at ...", not
+  a plain landing, and one at 4 m/s or more "hit the ground"; a recording that stops on the ground while armed says so, with the throttle at that moment (forum
+  logs 94432, 54786, 45751).
+- The summary names the flight of each leading finding when the log holds several, so a battery finding of the next flight does not read as the crash (forum log 9874).
+- Copter 3.2 logs in which the disarm is missing are split into their flights where the record paused (forum logs 25282, 44767, 143010).
+- `param_audit`: "Flew far above" the airspeed maximum is not said when the plane has no airspeed sensor in use and the GPS shows less than half the estimate:
+  the estimate is what is wrong (forum log 91518).
+- `param_audit`: a rangefinder that is the EKF's height source and reads far too low in flight is a warning (forum log 137641); so is a rate gain of a tenth of the default
+  or less when the log has no hover to weigh it against (forum log 48434).
+- `attitude`: the twitches of AutoTune do not count as an oscillation, its levelling between them still does (forum logs 83297, 103338), and an oscillation with the firmware's default gains asks for a mechanical
+  cause as well (forum log 64484).
+- `thrust_loss`: the finding made from the firmware's message also names the other motors that ran as high as the named one (forum log 77975).
+- `events`: a failsafe while disarmed no longer "directly affects flight safety", and a radio failsafe that kept the vehicle from arming says so (forum log 54620).
+- `power`: a corrupt Vcc record (655 V) is no board voltage (forum log 11283).
+- An attitude loss on a plane whose airspeed reading was jumping names the sensor (forum log gh7188).
+- A repeated finding that is folded into the first one names the largest of them (forum log 110673).
 - A second flight recorded after a long break counts into the length of the log, so `event_snapshot` and the flight list reach it (forum log 77440).
 - `firmware`: a mode change by a failsafe while the vehicle stood disarmed is a note, and the mode a log opens in is no change (forum logs 146414, 71030).
 - `sensors`: a craft whose EKF uses optical flow or an external position is not told that its GPS sends nothing (forum log 115549).

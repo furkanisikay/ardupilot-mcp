@@ -238,3 +238,25 @@ def test_many_repeats_are_not_all_listed_but_stay_in_the_timeline():
     assert [e.time_s for e in build_timeline(log, [f]).events if e.source == "finding:events"] == [
         10.0 * k for k in range(1, 31)
     ]
+
+
+def test_a_folded_repeat_names_the_largest():
+    # Forum log 110673_0: the first gap is 24 s, a later one 38 s.
+    def gap(t: float, size: float) -> Finding:
+        text = f"A {size:.2f} s gap in IMU logging starts at t={t:.2f} s. The rest."
+        return make_finding(
+            "timing", Severity.WARN, "Logging gap", text, time_start_s=t, samples={"gap_s": size}
+        )
+
+    (host,) = join_repeats([gap(50.0, 24.0), gap(157.0, 38.0), gap(200.0, 5.0)])
+    assert (
+        "The largest came at t=157.0s: A 38.00 s gap in IMU logging starts at t=157.00 s." in host.explanation
+    )
+    (host,) = join_repeats([gap(50.0, 38.0), gap(157.0, 24.0)])
+    assert "largest" not in host.explanation
+
+    def prearm(t: float, off: int) -> Finding:
+        return _f("prearm", Severity.WARN, f"Startup warning: PreArm: Compass offsets too high ({off})", t)
+
+    (host,) = join_repeats([prearm(5.0, 610), prearm(9.0, 905)])
+    assert "The largest came at t=9.0s" in host.explanation and "(905)" in host.explanation

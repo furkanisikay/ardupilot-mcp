@@ -416,3 +416,20 @@ def test_a_disarm_lost_in_a_hole_of_the_record_ends_the_armed_time_there():
     assert armed(width=8) == [(1.0, pytest.approx(13.0))]
     assert armed(first=5) == [(1.0, pytest.approx(13.0))]
     assert armed(first=5, moves_after=True) == whole  # the camera on output 1 stands still, the motors do not
+
+
+def test_an_arm_after_a_pause_in_the_record_starts_a_new_flight():
+    # Copter 3.2 (forum logs 25282_0, 44767_0, 143010_0) stops logging at the disarm and logs no disarm.
+    def armed(again_s, hole):
+        att = [
+            r for r in build_series(0.0, 10.0, Roll=[0.0] * 400) if not hole[0] < r["TimeUS"] / 1e6 < hole[1]
+        ]
+        ev = [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": int(again_s * 1e6), "Id": 10}]
+        return make_flight_log({"ATT": att, "EV": ev}).armed_intervals()
+
+    first, second = armed(10.0, (10.0, 20.0))
+    assert first == (1.0, 10.0) and second == (pytest.approx(20.0), pytest.approx(39.9))
+    whole = [(1.0, pytest.approx(39.9))]
+    assert armed(10.0, (0.0, 0.0)) == whole  # a ground station that arms an armed vehicle
+    assert armed(10.0, (10.0, 12.1)) == whole  # a short hole in flight (37003_0)
+    assert armed(1.2, (1.3, 8.0)) == whole  # the same arming logged twice (103274_1)
