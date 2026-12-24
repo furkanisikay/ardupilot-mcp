@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format is based on
   - `config`: **a gimbal that nothing drives**: a firmware without gimbal support, a driver without a serial port, or a gimbal left to a script that
     left no trace (forum logs 102950, 100173); a switch for a script while scripting is off is a note.
   - `firmware`: the table of fixed bugs has the speed command that Copter 4.2 to 4.4 ignores right after the takeoff (forum logs 90119, 97012, 115945).
+- `prearm`: refusals that waiting for a position does not cure (GPS yaw, GPS_PRIMARY, GPS_AUTO_SWITCH, a second receiver without a fix, a receiver that stopped answering, the radio's end points, battery failsafe levels) get their own meaning and advice.
+- `param_audit`: **an acceleration limit so low that every turn is slow** (ATC_ACCEL_R_MAX, P_MAX, Y_MAX; forum logs 28273, 126196).
 - `rcin`: **the receiver lost the link and sent its own preset values**: sticks and switches jump together to the same values again and again and
   stand still there. Critical when the flight ended on them (forum log 13560, which flew away in Stabilize with the throttle at the middle).
 - `rcin`: **armed with the throttle stick up in Stabilize or Acro**; critical when the stick channels never move in the whole log, so that the

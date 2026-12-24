@@ -183,7 +183,7 @@ BLOCKED_TITLES = (BLOCKED_TITLE, BLOCKED_AGAIN_TITLE, BLOCKED_THEN_TITLE)
 _SENSOR, _SETTING, _POSITION, _ESTIMATE, _OPERATOR = range(5)
 _NEEDS_POSITION = "the flight mode or the fence needs a position"
 _MEANING: tuple[tuple[str, int, str, str], ...] = (
-    (r"accel.* calibration needed|accels? not calibrated", _SENSOR, "the accelerometer was never calibrated", "run the accelerometer calibration"),
+    (r"accel.* calibration needed|accels? not calibrated", _SENSOR, "an accelerometer has no calibration, or a calibrated IMU was not found at this start", "run the accelerometer calibration; if it was done before, look first for an IMU that no longer answers"),
     (r"calibrated requires reboot|requires reboot|reboot$", _SENSOR, "a new calibration or setting counts only after a restart", "restart the autopilot"),
     (r"compass.*(calibration running|calibrating)", _OPERATOR, "a compass calibration was running", "finish or cancel the compass calibration"),
     (r"compass.* not calibrated", _SENSOR, "a compass in use has no calibration", "calibrate the compass, or switch off the ones not in use (COMPASS_USEx)"),
@@ -193,6 +193,7 @@ _MEANING: tuple[tuple[str, int, str, str], ...] = (
     (r"(accels?|gyros?) inconsistent", _SENSOR, "the IMUs do not agree; they must for 10 s", "keep the vehicle still for 10 s after power-up; if it stays, calibrate the accelerometers or look for a failing IMU"),
     (r"(accels?|gyros?) not (healthy|calibrated)", _SENSOR, "an IMU failed its start or its data stopped", "restart with the vehicle still; if it stays, the sensor is failing"),
     (r"(roll/pitch|yaw) inconsistent", _ESTIMATE, "the attitude estimates differ by more than 10 deg in roll or pitch, or 20 deg in yaw", "keep the vehicle still and wait; if it stays, calibrate the compass and the accelerometers"),
+    (r"battery.*failsafe critical >=? ?low", _SETTING, "the critical level of the battery failsafe is not below the low one", "set BATTx_CRT_VOLT and BATTx_CRT_MAH below BATTx_LOW_VOLT and BATTx_LOW_MAH"),
     (r"battery.*(below minimum|low voltage|low capacity|failsafe)", _OPERATOR, "the pack is below the level set for arming, or its failsafe is on", "charge the pack; if it is full, correct the voltage calibration or BATTx_ARM_VOLT and BATTx_LOW_VOLT"),
     (r"battery \d+ unhealthy", _SENSOR, "the battery monitor sends no data", "check its wiring and BATTx_MONITOR"),
     (r"^baro.* not healthy", _SENSOR, "a barometer sends no data", "restart; if it stays, the barometer is failing"),
@@ -203,8 +204,13 @@ _MEANING: tuple[tuple[str, int, str, str], ...] = (
     (r"motors: check frame class|invalid multicopter frame", _SETTING, "FRAME_CLASS and FRAME_TYPE name no airframe", "set FRAME_CLASS and FRAME_TYPE, then restart"),
     (r"motors: no servox_function", _SETTING, "a motor of this frame has no output", "give each motor an output (SERVOx_FUNCTION 33 and up)"),
     (r"interlock/e-stop conflict", _SETTING, "a motor interlock and an emergency stop switch are both set up", "keep one of the two (RCx_OPTION)"),
-    (r"outside fence", _POSITION, "the EKF places the vehicle outside its own fence", "check the position and the fence, or switch the fence off (FENCE_ENABLE)"),
+    (r"outside fence|vehicle breaching", _POSITION, "the EKF places the vehicle outside its own fence", "check the position and the fence, or switch the fence off (FENCE_ENABLE)"),
     (r"fence (enabled|requires)", _POSITION, _NEEDS_POSITION, "wait for a GPS position, or switch the fence off (FENCE_ENABLE)"),
+    (r"yaw not available", _POSITION, "the pair of receivers gave no heading for 15 s", "give both antennas a clear sky, then check the second receiver, the link between the two and their GPS_TYPEs"),
+    (r"primary but type 0", _SETTING, "GPS_PRIMARY names a receiver that is switched off", "set GPS_PRIMARY to the receiver that is fitted, or set the GPS_TYPE of the named one"),
+    (r"gps_auto_switch", _SETTING, "GPS_AUTO_SWITCH 2 blends two receivers, which this firmware build cannot do", "set GPS_AUTO_SWITCH to 1"),
+    (r"gps [2-9]: bad fix", _POSITION, "that receiver has no 3D fix, and each one that is set up must have it", "check its wiring and antenna under a clear sky, or set its GPS_TYPE to 0 if it is not fitted"),
+    (r"ahrs: .*gps (speed|horiz|vert|drift|hdop|numsats)", _POSITION, "the EKF's own checks of the GPS still fail", "keep the vehicle still under a clear sky until they pass"),
     (r"high gps hdop", _POSITION, "HDOP is above GPS_HDOP_GOOD", "wait for more satellites under a clear sky"),
     (r"gps.* (still configuring|failing configuration)", _POSITION, "the receiver has not taken the autopilot's settings", "wait a minute; if it stays, check the transmit wire to the GPS"),
     (r"gps and ahrs differ|gps positions differ|gps glitching", _POSITION, "the GPS position jumps or two positions do not agree", "wait under a clear sky; look for something that jams the GPS"),
@@ -213,6 +219,7 @@ _MEANING: tuple[tuple[str, int, str, str], ...] = (
     (r"ekf (compass|position|velocity|height) variance", _ESTIMATE, "the EKF does not agree with that sensor (FS_EKF_THRESH)", "keep still and wait; look at the EKF findings if it stays"),
     (r"(position estimate|requires position|bad (gps )?(fix|position)|(3d|gps) fix|waiting for home|numsats|not healthy: gps|^gps)", _POSITION, _NEEDS_POSITION, "wait for a GPS position, or arm in a mode without GPS (Copter: Stabilize, AltHold)"),
     (r"(throttle|collective) below failsafe|radio failsafe|rc not found|waiting for rc", _OPERATOR, "the autopilot gets no valid signal of the transmitter", "switch the transmitter on and check the receiver"),
+    (r"radio (min too high|max too low)", _SETTING, "the end points of that channel are not those of a calibrated radio", "calibrate the radio (RCx_MIN, RCx_MAX)"),
     (r"too high$|not neutral|non-zero throttle", _OPERATOR, "a stick was not at rest", "let go of the named stick; if it was at rest, calibrate the radio (RCx_TRIM, RCx_MIN)"),
     (r"safety switch", _OPERATOR, "the safety switch was not pressed", "press the safety switch until its light stays on, or set BRD_SAFETY_DEFLT 0 if there is none"),
     (r"emergency stop", _OPERATOR, "the emergency stop switch was on", "switch the emergency stop off"),
@@ -222,6 +229,10 @@ _MEANING: tuple[tuple[str, int, str, str], ...] = (
     (r"gcs failsafe", _OPERATOR, "the link to the ground station was lost", "connect the ground station again, or switch FS_GCS_ENABLE off"),
     (r"in landing sequence", _OPERATOR, "the mission still stands in its landing", "set the mission back to its start"),
     (r"ekf attitude is bad", _ESTIMATE, "the EKF has no valid attitude, mostly because the gyro bias is not learned yet", "keep the vehicle still and wait; restart if it stays"),
+    (r"(ekf\d? still initiali|ahrs not healthy)", _ESTIMATE, "the attitude estimate had not started", "keep the vehicle still and wait; restart if it stays"),
+    (r"dronecan: node .*unhealthy", _SENSOR, "a device on the CAN bus reports a fault of its own", "look the node up in the DroneCAN tool of the ground station: its status text names the fault"),
+    (r"proximity sensor", _SENSOR, "the proximity sensor sends no data", "check its wiring and PRX1_TYPE, or set the type to 0 if there is none"),
+    (r"mode requires mission", _OPERATOR, "this flight mode flies a mission and none is loaded", "load a mission, or arm in another mode"),
     (r"leaning", _OPERATOR, "the vehicle leaned more than ANGLE_MAX", "put the vehicle level"),
     (r"logging (failed|not started)|no sd card", _SENSOR, "the autopilot could not write its log", "check or format the SD card"),
 )  # fmt: skip
@@ -500,6 +511,13 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
     names, parts, todo = [], [], []
     for _, _, body in now:
         _, means, do = _meaning(body)
+        # Copter leaves the GPS out of its checks in a mode that needs none, Plane does not.
+        do = (
+            do
+            if log.meta.vehicle_kind in ("copter", "heli")
+            else do.split(", or arm in a mode without GPS")[0]
+        )
+        do = do.replace("BRD_SAFETY_DEFLT", log.param_name("BRD_SAFETY_DEFLT", "BRD_SAFETYENABLE"))
         if root and means == _NEEDS_POSITION:
             names.append(f"{body} ({root[0]})")
             parts.append(f'"{body}": {root[1]}')

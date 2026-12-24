@@ -1028,6 +1028,10 @@ def _setup_skipped(log: FlightLog) -> list[Finding]:
     ]
 
 
+# Design choice: (deg, s) a turn that an acceleration limit alone stretches to this long is slow for a copter of any size.
+SLOW_TURN = {"roll": (10.0, 1.0), "pitch": (10.0, 1.0), "yaw": (90.0, 4.0)}
+
+
 @register_check
 class ParamAuditCheck(Check):
     id = "param_audit"
@@ -1561,6 +1565,25 @@ class ParamAuditCheck(Check):
                         "oscillation-prone response (a real oscillation crash was traced to exactly this).",
                         recommendation=f"Set {param} to a non-zero limit (the default for roll and pitch is {default}).",
                         samples={param: 0.0},
+                    )
+                )
+                continue
+            limit = (v or 0.0) / (1.0 if param == new else 100.0)
+            turn, usual_s = SLOW_TURN[axis]
+            # Half the turn is spent speeding up and half slowing down: angle = limit * (time / 2)^2.
+            if limit > 0 and (takes := 2 * float(np.sqrt(turn / limit))) >= usual_s:
+                out.append(
+                    make_finding(
+                        self.id,
+                        Severity.WARN,
+                        f"{axis.capitalize()} acceleration limit so low that the craft turns sluggishly",
+                        f"{param}={v:g} lets the {axis} rate change by only {limit:.0f} deg/s in a second, so a "
+                        f"{'turn' if axis == 'yaw' else 'lean'} of {turn:.0f} deg takes at least {takes:.1f} s, whatever the gains and the motors "
+                        "can do. The craft answers late and swings past its target.",
+                        recommendation=f"Raise {param} for the size of the craft: the parameter list calls "
+                        f"{'9000' if axis == 'yaw' else '30000'} cdeg/s/s 'very slow'. A low value that AutoTune wrote comes from a craft that "
+                        "shook or could not turn faster; cure that first and tune again.",
+                        samples={param: float(v or 0.0), "limit_deg_s2": round(limit, 1)},
                     )
                 )
         return out

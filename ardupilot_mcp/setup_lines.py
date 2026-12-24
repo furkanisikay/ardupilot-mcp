@@ -72,8 +72,9 @@ def _compasses(p: dict[str, float]) -> list[str]:
         if not use:
             words.append(f"switched off (COMPASS_USE{_suffix(n)} 0)")
         said.append(" ".join(words))
-    if p.get("COMPASS_ENABLE") == 0:
-        return ["all switched off (COMPASS_ENABLE 0)"]
+    for switch in ("COMPASS_ENABLE", "MAG_ENABLE"):  # MAG_ENABLE: Copter up to 3.6
+        if p.get(switch) == 0:
+            return [f"all switched off ({switch} 0)"]
     return said
 
 
@@ -109,8 +110,13 @@ def _gains(p: dict[str, float]) -> str | None:
     for before in ANGLE_GAINS:
         said += [f"{name} {_short(p[name])}" for axis in AXES if p.get(name := f"{before}{axis}_P")]
     for name in RATE_GAINS:
-        if p.get(f"{name}_P"):
-            said.append(f"{name} P/I/D " + "/".join(_short(p.get(f"{name}_{k}", 0.0)) for k in "PID"))
+        ahead = p.get(f"{name}_FF")  # the main term of a plane and of a helicopter
+        if p.get(f"{name}_P") or ahead:
+            said.append(
+                f"{name} P/I/D "
+                + "/".join(_short(p.get(f"{name}_{k}", 0.0)) for k in "PID")
+                + (f" FF {_short(ahead)}" if ahead else "")
+            )
     return "Speed and gains: " + ", ".join(said) + "." if said else None
 
 

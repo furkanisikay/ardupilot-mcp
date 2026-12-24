@@ -55,6 +55,12 @@ def flight(amps, motor=1500.0, **more):
     }
 
 
+def test_the_feed_forward_of_a_plane_is_a_gain_even_with_no_p():
+    said = lines(kind="plane", RLL_RATE_P=0.0, RLL_RATE_FF=1.93)  # 144100_0
+    assert "RLL_RATE P/I/D 0/0/0 FF 1.93" in said
+    assert "all switched off (MAG_ENABLE 0)" in lines(MAG_ENABLE=0.0, **COMPASS)
+
+
 def test_the_moment_that_stands_out_is_told_with_its_time():
     # 110507_0: a current spike of 150 A in a flight on 57 A.
     amps = [57.0] * 100

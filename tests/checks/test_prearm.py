@@ -431,7 +431,35 @@ def test_a_missing_position_names_what_the_ekf_lacked():
     waits = _position(3, good, said=[(3, "EKF3 IMU0 MAG0 initial yaw alignment complete")])
     assert waits.title.endswith("(the EKF had not started on the GPS)") and "gyro bias" in waits.explanation
     assert _position(3, good | 1 << 9).title == plain
-    assert _position(1, none, params={"EK3_SRC1_POSXY": 6}).title == plain
+    assert "external navigation" in _position(1, none, params={"EK3_SRC1_POSXY": 6}).title
+    assert _position(3, none | 1 << 9, params={"EK3_SRC1_POSXY": 6}).title == plain
+    assert _position(0, none).title.endswith("(the GPS does not answer)")
+
+
+def test_a_refusal_is_not_answered_with_waiting_for_a_position_that_is_there():
+    def advice(text, kind="copter", **params):
+        log = _bench((90, f"PreArm: {text}"), params=params)
+        log.meta.vehicle_kind = kind
+        (f,) = StartupMessagesCheck().run(log)
+        return f.explanation + f.recommendation
+
+    for text, word in (
+        ("GPS[2] yaw not available", "antennas"),  # forum log 145446_0
+        ("GPS 2: Bad fix", "GPS_TYPE to 0"),
+        ("GPS 1: primary but TYPE 0", "GPS_PRIMARY"),
+        ("GPS_AUTO_SWITCH==2 but no blending", "to 1"),
+        ("Battery 1 capacity failsafe critical >= low", "BATTx_CRT_VOLT"),
+        ("Throttle radio min too high", "alibrate the radio"),
+        ("AHRS: GPS speed error 1.2 (needs 0.5)", "own checks"),  # forum log 98592_0
+        ("Vehicle breaching Polygon fence", "outside its own fence"),
+    ):
+        said = advice(text)
+        assert word in said and "ait for a GPS position" not in said, text
+    assert "BRD_SAFETYENABLE 0" in advice("Hardware safety switch", BRD_SAFETYENABLE=1)
+    assert "Stabilize" in advice("Need Position Estimate")
+    assert "Stabilize" not in advice(
+        "GPS 1: Bad fix", kind="ArduPlane"
+    )  # Plane asks for the fix in every mode
 
 
 def test_a_new_refusal_after_the_flight_is_one_warning_and_an_old_one_none():

@@ -222,6 +222,8 @@ EKF_GPS_CHECKS = (
 )
 NO_FIX = "no 3D GPS fix"
 SRC_POSXY_GPS = 3  # EK3_SRC1_POSXY
+OTHER_POSITION_SOURCES = {4: "beacon system", 6: "external navigation system"}
+NO_GPS_STATUS = 0  # AP_GPS::GPS_Status NO_GPS: no receiver heard
 NO_POSITION_WINDOW_S = 5.0  # design choice: the records this close before a refusal tell the state it met
 YAW_GSF, YAW_COMPASS = 8, 1  # EK3_SRC1_YAW
 _YAW_ALIGNED = re.compile(r"EKF[23] IMU\d+ .*yaw.*align", re.IGNORECASE)
@@ -236,21 +238,48 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
     if setup := no_position_setup(log):
         return setup.reason, setup.explanation, setup.recommendation
     p = log.params
-    if p.get("EK3_SRC1_POSXY", SRC_POSXY_GPS) != SRC_POSXY_GPS and p.get("AHRS_EKF_TYPE", 3) == 3:
-        return None
+    ekf = "XKF4" if log.has("XKF4") else "NKF4"
+    words, failed = 0, 0
+    for core in log.instances(ekf):
+        te, (ss, checks) = log.series_many(ekf, ["SS", "GPS"], core)
+        near = (te >= t - NO_POSITION_WINDOW_S) & (te <= t + 1.0) & np.isfinite(ss) & np.isfinite(checks)
+        if near.any():
+            words |= int(ss[near][-1])
+            failed |= int(checks[near][-1])
+    has_position = bool(words & (1 << SS_HORIZ_POS_ABS_BIT | 1 << SS_PRED_POS_ABS_BIT))
+    source = p.get("EK3_SRC1_POSXY", SRC_POSXY_GPS)
+    if source != SRC_POSXY_GPS and p.get("AHRS_EKF_TYPE", 3) == 3:
+        name = OTHER_POSITION_SOURCES.get(int(source))
+        if name is None or has_position:
+            return None
+        return (
+            f"no position from the {name}",
+            f"EK3_SRC1_POSXY is {source:g}: the EKF takes its position from the {name}, not from a GPS, and it had none.",
+            f"Check that the {name} runs and that its data reach the autopilot, or set EK3_SRC1_POSXY to 3 to use a GPS.",
+        )
+    free = log.meta.vehicle_kind != "plane"  # Plane checks its GPS in every mode
     types = [p[k] for k in ("GPS_TYPE", "GPS1_TYPE", "GPS_TYPE2", "GPS2_TYPE") if k in p]
     if types and not any(types):
         return (
             "no GPS is set up",
             "No GPS is set up (GPS_TYPE is 0), so the EKF has nothing to take a position from.",
-            "Set GPS_TYPE (GPS1_TYPE since 4.6) to 1 and reboot, or arm in a mode without GPS.",
+            "Set GPS_TYPE (GPS1_TYPE since 4.6) to 1 and reboot"
+            + (", or arm in a mode without GPS." if free else "."),
         )
-    fixes = []
+    fixes, stopped = [], False
     for inst in log.instances("GPS"):
         tg, (status, sats) = log.series_many("GPS", ["Status", "NSats"], inst)
         near = (tg >= t - NO_POSITION_WINDOW_S) & (tg <= t + 1.0)
         if near.any():
             fixes.append((float(status[near].max()), int(sats[near].max())))
+        stopped |= bool(tg.size) and tg[-1] < t - NO_POSITION_WINDOW_S
+    if (stopped and not fixes) or (fixes and max(fixes)[0] == NO_GPS_STATUS):
+        return (
+            "the GPS does not answer",
+            "The autopilot heard no GPS receiver then"
+            + (" (GPS.Status 0)." if fixes else ": its records had stopped before the refusal."),
+            "Check the wiring and supply of the GPS, its serial port (SERIALx_PROTOCOL 5) and GPS_TYPE.",
+        )
     if not fixes:
         if log.has("GPS") or not types:
             return None
@@ -266,15 +295,7 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             f"The GPS had no 3D fix then (GPS.Status {fix:.0f}, {seen} satellites).",
             "Wait outdoors with a clear view of the sky for the fix; if none comes, check the antenna and what transmits next to it.",
         )
-    ekf = "XKF4" if log.has("XKF4") else "NKF4"
-    words, failed = 0, 0
-    for core in log.instances(ekf):
-        te, (ss, checks) = log.series_many(ekf, ["SS", "GPS"], core)
-        near = (te >= t - NO_POSITION_WINDOW_S) & (te <= t + 1.0) & np.isfinite(ss) & np.isfinite(checks)
-        if near.any():
-            words |= int(ss[near][-1])
-            failed |= int(checks[near][-1])
-    if not words or words & (1 << SS_HORIZ_POS_ABS_BIT | 1 << SS_PRED_POS_ABS_BIT):
+    if not words or has_position:
         return None  # nothing logged, or it did have a position
     names = [name for bit, name in enumerate(EKF_GPS_CHECKS) if failed >> bit & 1]
     passed = bool(words >> SS_GPS_QUALITY_GOOD_BIT & 1)
@@ -299,8 +320,12 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             (
                 " EK3_SRC1_YAW is 8 (GSF): the estimator behind it finds the heading from the motion the GPS and the IMU see, and it runs only in flight, "
                 "so a vehicle on the ground never gets it.",
-                "Switch a calibrated compass on (COMPASS_ENABLE 1, COMPASS_USE 1, EK3_SRC1_YAW 1), or take off in a mode that needs no position "
-                "(Stabilize, AltHold) and fly about until the EKF reports its yaw alignment.",
+                "Switch a calibrated compass on (COMPASS_ENABLE 1, COMPASS_USE 1, EK3_SRC1_YAW 1)"
+                + (
+                    ", or take off in a mode that needs no position (Stabilize, AltHold) and fly about until the EKF reports its yaw alignment."
+                    if free
+                    else "."
+                ),
             )
             if yaw == YAW_GSF
             else (

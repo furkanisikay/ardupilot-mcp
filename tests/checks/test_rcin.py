@@ -581,12 +581,14 @@ def test_channels_that_jump_away_and_back_are_damaged_frames(back, switches, sev
 
 def test_channels_that_stand_still_to_the_end_with_a_stick_off_centre_are_a_dead_link():
     # Forum log 62240_0: the receiver held its last values for 69 s.
-    def run(pitch=1390.0, still_from=200, end=600):
+    def run(pitch=1390.0, still_from=200, end=600, **params):
         moving = [1500.0 + k % 7 for k in range(still_from)]
         ch = {f"C{i}": moving + [1500.0] * (end - still_from) for i in range(1, 9)}
         ch["C2"] = moving + [pitch] * (end - still_from)
         ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 100_000, "Id": 28}]
-        log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "EV": ev}, vehicle_kind="copter")
+        log = make_flight_log(
+            {"RCIN": build_series(0.0, 10.0, **ch), "EV": ev}, vehicle_kind="copter", params=params
+        )
         return [f for f in RCInputCheck().run(log) if f.title.startswith("RC input frozen")]
 
     (f,) = run()
@@ -595,6 +597,9 @@ def test_channels_that_stand_still_to_the_end_with_a_stick_off_centre_are_a_dead
         39.9
     )
     assert run(pitch=1500.0) == []  # nobody touches the sticks
+    assert (
+        run(FS_THR_ENABLE=1.0, FS_THR_VALUE=1510.0) == []
+    )  # the held throttle is below the threshold: the failsafe runs
     assert run(still_from=400) == []  # 20 s
 
 
@@ -708,7 +713,7 @@ def test_arming_with_the_throttle_stick_up():
 def test_no_receiver_and_a_mode_that_flies_the_sticks():
     from ardupilot_mcp.checks.rcin import NO_INPUT_TITLE, ZERO_TITLE
 
-    def titles(pwm=0.0, mode=16, lean=-30.0, pitch=-28.0, version="ArduCopter V3.5.5"):
+    def titles(pwm=0.0, mode=16, lean=-30.0, pitch=-28.0, version="ArduCopter V3.5.5", **params):
         zero, asked = [0.0] * 100, [0.0] * 100 + [lean] * 100
         sticks = {f"C{i}": [pwm] * 200 for i in (1, 2, 3, 4)}
         log = make_flight_log(
@@ -720,10 +725,12 @@ def test_no_receiver_and_a_mode_that_flies_the_sticks():
             },
             vehicle_kind="copter",
             firmware_version=version,
+            params=params,
         )
         return [(f.title, f.severity) for f in RCInputCheck().run(log)]
 
     assert titles() == [(f"{ZERO_TITLE} (POSHOLD)", Severity.CRITICAL)]  # 33228_0
+    assert titles(pitch=31.0, RC2_REVERSED=1.0) == [(f"{ZERO_TITLE} (POSHOLD)", Severity.CRITICAL)]
     assert titles(lean=-3.0) == [(NO_INPUT_TITLE, Severity.INFO)]  # it held its place
     assert titles(pitch=0.0) == [(NO_INPUT_TITLE, Severity.INFO)]  # a lean against the wind
     # From 4.0 on the firmware asks for no lean without a receiver (Mode::get_pilot_desired_lean_angles).

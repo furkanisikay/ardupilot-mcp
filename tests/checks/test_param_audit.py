@@ -37,6 +37,15 @@ def test_accel_limit_nonzero_ok():
     assert _run({"ATC_ACC_P_MAX": 1100.0}) == []
 
 
+def test_accel_limit_that_makes_every_turn_slow():
+    # 28273_0: a large octocopter with 10 deg/s/s in yaw; 126196_0: 40 deg/s/s in roll, left by AutoTune
+    [f] = _run({"ATC_ACCEL_Y_MAX": 1000.0, "ATC_ACCEL_R_MAX": 110000.0})
+    assert f.title.startswith("Yaw acceleration limit so low") and "at least 6.0 s" in f.explanation
+    assert _titles(_run({"ATC_ACCEL_R_MAX": 4000.0}))[0].startswith("Roll acceleration limit so low")
+    assert _titles(_run({"ATC_ACC_Y_MAX": 10.0}))[0].startswith("Yaw acceleration limit so low")
+    assert _run({"ATC_ACCEL_Y_MAX": 3000.0, "ATC_ACCEL_P_MAX": 6600.0}) == []  # large craft that flew well
+
+
 def test_accel_limit_disabled_under_its_4_7_name_and_unit():
     f = _run({"ATC_ACC_P_MAX": 0.0, "ATC_ACC_R_MAX": 1100.0})
     assert _titles(f) == ["Pitch acceleration limit disabled"]

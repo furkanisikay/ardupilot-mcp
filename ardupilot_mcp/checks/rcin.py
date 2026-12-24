@@ -830,6 +830,8 @@ def _frozen_sticks(log: FlightLog) -> Finding | None:
                 steering[axis] = off
     if held < FROZEN_S or not steering or not flying[start:].all():
         return None
+    if _failsafe_told(log, [(float(t[start]), float(t[-1]))], np.array([c[-1] for c in cols]), names):
+        return None
     sticks = " and ".join(f"{a} {v:+.0f} us" for a, v in steering.items())
     return make_finding(
         RCInputCheck.id,
@@ -1069,7 +1071,10 @@ def _zero_sticks_flown(log: FlightLog) -> Finding | None:
         return None
     lean = np.hypot(dr, dp)
     pilot = flying & log.mode_mask(ta, STICK_THROTTLE_MODES)
-    full = np.minimum(-dr, -dp)  # both sticks at their lower end
+    p = log.params  # RCn_REV before 3.5
+    turned = [p.get(f"RC{n}_REVERSED") == 1 or p.get(f"RC{n}_REV") == -1 for n in (roll, pitch)]
+    # Both sticks at their lower end, which a reversed channel reads as the upper one.
+    full = np.minimum(dr if turned[0] else -dr, dp if turned[1] else -dp)
     runs = intervals_above(ta, np.where(pilot, full, 0.0), ZERO_LEAN_DEG, min_duration_s=ZERO_LEAN_S)
     if not runs:
         return None
