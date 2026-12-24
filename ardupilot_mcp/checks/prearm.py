@@ -399,6 +399,7 @@ class StartupMessagesCheck(Check):
             if cleared is not None or put_away:
                 sev = Severity.INFO
             kind = "warning" if sev is Severity.WARN else "note"
+            landed = not in_flight and ts is not None and bool(armed) and ts > over
             explanation = (
                 f'The firmware logged: "{text}". '
                 + _again_text(log, text, ts, again)
@@ -419,6 +420,8 @@ class StartupMessagesCheck(Check):
                     + (
                         f"but the same check refused again at {back:.1f} s, after that flight: do not rule it out for that flight."
                         if (back := _refused_again(log, text, cleared)) is not None
+                        else "no flight followed."
+                        if landed
                         else "it says nothing about the flight that followed."
                     )
                     if cleared is not None
@@ -431,7 +434,6 @@ class StartupMessagesCheck(Check):
                     "(an anomaly it auto-corrected, a reset, or an info-level event)."
                 )
             )
-            landed = not in_flight and ts is not None and bool(armed) and ts > over
             samples: dict[str, float] = {"notable_messages": total}
             is_last = idx == len(capped) - 1
             if is_last and total > len(capped):

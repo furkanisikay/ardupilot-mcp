@@ -284,6 +284,20 @@ def test_a_message_after_the_last_flight_is_no_startup_note_while_still_armed():
     assert f.title.startswith("Startup")
 
 
+def test_a_refusal_after_the_last_flight_speaks_of_no_later_flight():
+    # Forum log 118894_0: refused after the landing, then armed once more without taking off.
+    log = make_flight_log(
+        {
+            "MSG": [{"TimeUS": 30_000_000, "Message": "PreArm: Check mag field (xy diff:129>100)"}],
+            "EV": [{"TimeUS": t * 1_000_000, "Id": n} for t, n in ((0, 10), (27, 11), (40, 10), (45, 11))],
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * 250 + [0] * 350),
+        },
+        vehicle_kind="copter",
+    )
+    (f,) = StartupMessagesCheck().run(log)
+    assert f.title.startswith("After-flight") and "no flight followed" in f.explanation
+
+
 def test_an_autotune_that_gave_up_is_no_pre_arm_message():
     # Forum log 137245_0.
     def said(text):

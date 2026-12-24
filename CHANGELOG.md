@@ -38,8 +38,6 @@ All notable changes to this project are documented here. The format is based on
   (forum log 63452).
 - `gps`: a heading that the GPS stopped giving is a note when the EKF still agreed with it as it came back (forum log 71308), and is judged by the source set
   in use, on EKF3 only.
-- `attitude`: "Position hold swings up" says when the EKF had no sensor for the horizontal speed at all (forum log 145616), and advises to tune roll and
-  pitch first only when the craft did not lean as far as it was asked to.
 - `rcin`: "Motors at idle in the air" is a warning when the copter caught itself, also shortly before a landing, and is not said of a craft that had turned over
   before its motors stopped (forum log 31874).
 - `firmware`, `events`: an EKF variance that came after the flight no longer reads as one from before the takeoff (forum log 141707), and the EKF failsafe raised with it
@@ -49,6 +47,8 @@ All notable changes to this project are documented here. The format is based on
 - `param_audit`: a copter that sinks at each switch from Stabilize into a height-holding mode because the throttle stick stands below THR_DZ
   (forum logs 83397, 130747).
 - `power`: a supply of the peripheral ports in overcurrent from the first record on, with the GPS and the compass silent, is a finding (forum log 66506).
+- `rcin`: a receiver that has never given a pulse is not lost: a mission flown without one no longer reads as an "RC signal loss" (forum log 74371).
+- `prearm`: an "After-flight" refusal says that no flight followed (forum log 118894).
 - `rcin`: "RC signal loss" says that without the radio failsafe the firmware took 0 us for the sticks, and blames the mode channel only for a mode that the
   radio chose (forum log 26036).
 - `events`: AutoTune that gave no twitch because a stick was off its centre says which stick, the throttle included, from 20 s on (forum logs 131181, 98493,

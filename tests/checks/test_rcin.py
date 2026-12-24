@@ -90,6 +90,13 @@ def test_registered():
     assert get_check("rcin") is not None
 
 
+def test_a_receiver_that_comes_on_late_was_not_lost_before():
+    # Forum log 74371_0: a mission without a radio, and its first pulse came at the end.
+    c = [0.0] * 300 + [1500.0] * 100
+    rcin = build_series(0.0, 10.0, C1=c, C2=c, C3=c, C4=c)
+    assert RCInputCheck().run(make_flight_log({"RCIN": rcin, "EV": [{"TimeUS": 0, "Id": 10}]})) == []
+
+
 def test_the_loss_reports_the_minimum_inside_the_loss_window():
     # 800 us at boot (before arming), the loss itself sits at 990 us.
     c = [800.0] * 20 + [1500.0] * 180 + [990.0] * 100 + [1500.0] * 100
@@ -376,7 +383,10 @@ def test_a_throttle_at_zero_in_stabilize_stops_the_motors_in_the_air():
     title = "Motors at idle in the air: throttle at zero in Stabilize"
     assert found() == [(title, Severity.CRITICAL)]
     assert found(n=250) == [(title, Severity.WARN)]  # 62151_0: the stick came up again and it flew on
-    assert found(n=130) == [(title, Severity.WARN)]  # in the air for 5 s more at one height: caught as well
+    assert found(n=130, sink=4.0) == [
+        (title, Severity.WARN)
+    ]  # in the air for 5 s more at one height: caught as well
+    assert found(n=130) == [(title, Severity.CRITICAL)]  # it lies on the ground
     assert found(lean=170.0) == []  # 31874_0: it had turned over before
     assert found(mode=2) == [] == found(stick=1200.0)  # AltHold; a stick that is only low
     assert found(out=1300.0) == []  # air mode keeps the motors at work

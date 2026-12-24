@@ -2258,17 +2258,6 @@ def _position_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
     hz = len(run) / (2.0 * (t1 - t0))
     names = [log.param_name(*(pre + g for pre in ("PSC_NE_VEL_", "PSC_VELXY_", "VEL_XY_"))) for g in "PID"]
     shown = ", ".join(f"{n} ({log.params[n]:.3g})" for n in names if n in log.params)
-    from .limits import source_set
-
-    used = source_set(log, t0)
-    tg, (fix,) = log.series_many("GPS", ["Status"])
-    lately = fix[(tg >= t0 - 5.0) & (tg <= t1)]
-    # Forum log 145616_1: the third source set, all zero, with no satellite fix.
-    blind = (
-        log.params.get("AHRS_EKF_TYPE", 3) == 3
-        and log.params.get(f"EK3_SRC{used}_VELXY") == 0
-        and not (lately.size and lately.max() >= FIX_3D)
-    )
     mode = next(m for m in HOLD_MODES if log.mode_mask(np.array([t0]), {m})[0])
     return make_finding(
         check_id,
@@ -2278,27 +2267,10 @@ def _position_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
         f"further each time: {', '.join(f'{a:.0f}' for _, a in run)} deg across (ATT.Des{axis.capitalize()}), with the stick "
         "near its middle. The position controller itself asked for that, so it was overcorrecting: by the time the craft had "
         "leaned, its speed had already changed, and the next correction came out larger. "
-        f"The craft leaned {over:.0%} of what was asked, from side to side."
-        + (
-            f" The EKF had no sensor to take the horizontal speed from: EK3_SRC{used}_VELXY is 0 and the GPS had no 3D fix. So the speed "
-            "it steered by was carried on from the accelerometers alone, and is the first suspect."
-            if blind
-            else _flow_note(log, [t0])
-        ),
+        f"The craft leaned {over:.0%} of what was asked, from side to side." + _flow_note(log, [t0]),
         recommendation="If it happens again, leave the position mode at once: in Stabilize or AltHold this loop does not run. "
-        + (
-            f"Set EK3_SRC{used}_VELXY to a sensor that this craft has (3 GPS, 5 optical flow, 6 external navigation), or choose a source set that "
-            "has one, before you use such a mode again. "
-            if blind
-            else ""
-            if 0.85 <= over <= 1.15
-            else "Tune roll and pitch first (rate gains, angle P and their filters), because a craft that answers late or overshoots makes this loop unstable. "
-        )
-        + (
-            f"{'Then halve' if blind or not 0.85 <= over <= 1.15 else 'Halve'} the horizontal velocity gains, {shown}, and try again in Loiter."
-            if shown
-            else ""
-        ),
+        + "Tune roll and pitch first (rate gains, angle P and their filters), because a craft that answers late or overshoots makes this loop unstable. "
+        + (f"Then halve the horizontal velocity gains, {shown}, and try again in Loiter." if shown else ""),
         time_start_s=t0,
         time_end_s=t1,
         message_types=["ATT", "MODE", *(["RCIN"] if log.has("RCIN") else [])],

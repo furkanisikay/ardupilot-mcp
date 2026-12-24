@@ -127,7 +127,7 @@ THROTTLE_ZERO_S, IDLE_S, IDLE_FALL_M = 0.35, 0.5, 3.0
 ZERO_JOIN_S, IDLE_FALL_WITHIN_S = 1.0, 5.0
 CAUGHT_S = 10.0  # design choice, as timeline.FLOWN_OUT_S: it had caught itself
 # Design choice: or it was in the air for 3 s more and by then no longer sank faster than this (142840_0 fell at 19 m/s).
-CAUGHT_LOW_S, CAUGHT_SINK_MS = 3.0, 3.0
+CAUGHT_LOW_S, CAUGHT_SINK_MS, CAUGHT_ABOVE_M = 3.0, 3.0, 2.0
 INVERTED_COS = -0.5  # a lean over 120 deg
 LOST_LEAN_DEG = 20.0  # design choice, as consequences.THROTTLE_CUT_LEAN_DEG
 THROTTLE_DZ_DEFAULT = 30  # Copter::default_dead_zones (ArduCopter/radio.cpp)
@@ -357,6 +357,8 @@ class RCInputCheck(Check):
         armed = log.flying_mask(times)
         if armed is not None:
             all_low_b &= armed
+        # A receiver that has never spoken is not lost: 74371_0 flew its mission without one, and it came on at the end.
+        all_low_b &= np.maximum.accumulate(np.any(stack > NO_SIGNAL_US, axis=0))
         all_low = all_low_b.astype(float)
         intervals = intervals_above(times, all_low + 0.0, 0.5, min_duration_s=SUSTAINED_S)
         # intervals_above with threshold 0.5 on a 0/1 mask finds windows where mask==1.
@@ -414,7 +416,7 @@ class RCInputCheck(Check):
             if isinstance(r.get("timestamp"), (int, float))
             # Not one that a failsafe or a ground station asked for (26036_0).
             and r.get("Rsn", meta.MODE_REASON_PILOT) == meta.MODE_REASON_PILOT
-            and any(iv.start_s - 0.2 <= float(r["timestamp"]) <= iv.end_s + 0.5 for iv in intervals)
+            and any(iv.start_s - 0.2 <= float(r["timestamp"]) <= iv.end_s for iv in intervals)
         ]
         if modes:
             tail += f" The flight mode changed during a drop ({len(modes)} time(s)): the mode channel fell with it."
@@ -1470,8 +1472,10 @@ def _idle_in_air_finding(log: FlightLog) -> Finding | None:
         off = lean_error_before(log, t0)
         lost = off >= LOST_LEAN_DEG  # the pilot gave up a craft that was already going over (42625_0)
         flew_on = flown_after(log, b)
-        sank = float(-np.diff(np.interp([b + 1.0, b + CAUGHT_LOW_S], tb, alt))[0]) / (CAUGHT_LOW_S - 1.0)
-        caught = flew_on >= CAUGHT_S or (flew_on >= CAUGHT_LOW_S and sank <= CAUGHT_SINK_MS)
+        above, there = np.interp([b + 1.0, b + CAUGHT_LOW_S], tb, alt)
+        # A craft on the ground no longer sinks either, so it has to be above the lowest the log shows.
+        held = there - alt.min() >= CAUGHT_ABOVE_M and above - there <= CAUGHT_SINK_MS * (CAUGHT_LOW_S - 1.0)
+        caught = flew_on >= CAUGHT_S or (flew_on >= CAUGHT_LOW_S and held)
         return make_finding(
             RCInputCheck.id,
             Severity.WARN if lost or caught else Severity.CRITICAL,
