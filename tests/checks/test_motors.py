@@ -911,6 +911,11 @@ def test_the_spin_directions_of_six_and_eight_motors_are_told_apart():
     assert both.title == "Motor output imbalance" and "motor 6 runs almost as hard" in both.explanation
     assert "89 PWM lies between the two spin directions" in both.explanation
     assert "102 PWM lies across the craft" in both.explanation and "single hot" not in both.recommendation
+    front = run((1, 1), 1473, 1323, 1467, 1227)  # 35024_0: motors 1 and 3 are the front of an X quad
+    assert "240 PWM lies across the craft, with the front side working harder" in front.explanation
+    assert (
+        "with the front right side" in run((1, 0), 1473, 1323, 1467, 1300).explanation
+    )  # a plus: 1 right, 3 front
     # Motor 1 makes too little thrust: the mixer asks two thirds of what is missing from it, and takes a third from its opposite.
     weak = run((2, 1), 1700, 1400, 1550, 1550, 1550, 1550)
     assert (

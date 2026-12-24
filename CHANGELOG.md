@@ -1006,6 +1006,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- Where two motors work about as hard, the motor imbalance finding now names the side that carries more, and does so on a quad too.
 - A copter whose throttle never came near a hover and whose barometer stayed down is no longer said to have flown because the EKF height drifted.
 - An attitude or heading error that begins while the motor interlock is off now names the interlock, and the interlock finding is then a warning instead of a note.
 - A GPS fault that had been running for a minute or more no longer stands in front of a motor that then lost its thrust, and two receivers that lose their fix together say so once.
