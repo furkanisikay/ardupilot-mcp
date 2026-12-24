@@ -1427,6 +1427,22 @@ def test_vibration_before_a_motor_pinned_under_control_is_listed_after_it():
     assert survived_faults_last([shake, motor]) == [motor, shake]
 
 
+def test_a_launch_or_setting_fault_just_before_a_bare_loss_leads():
+    from ardupilot_mcp.consequences import fault_of_the_moment_first
+
+    def order(fault, at, lost=None):
+        lost = lost or _att(10.0, 12.0)
+        f = make_finding(fault, Severity.WARN, "A fault", "x", time_start_s=at)
+        return [x.title for x in fault_of_the_moment_first([lost, f])][0]
+
+    assert order("launch", 9.8) == order("param_audit", 5.0) == "A fault"
+    assert order("vibration", 9.8) != "A fault"  # a sensor may as well show the loss itself
+    assert order("param_audit", 2.0) != "A fault" and order("param_audit", 10.5) != "A fault"
+    named = _att(10.0, 12.0)
+    named.explained_by.append("Thrust loss on motor 1")
+    assert order("param_audit", 9.0, named) != "A fault"
+
+
 def test_an_attitude_loss_it_recovered_from_comes_before_sensor_warnings():
     from ardupilot_mcp.consequences import recovered_loss_first
 

@@ -32,6 +32,7 @@ from .consequences import (
     downgrade_voltage_drop_after_loss_of_control,
     earlier_flight_last,
     explanations_first,
+    fault_of_the_moment_first,
     flown_through_warnings,
     is_shifted_accelerometer,
     link_attitude_loss_to_airspeed_jumps,
@@ -283,6 +284,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = earlier_flight_last(findings, timeline._impact_flight[0] if timeline._impact_flight else None)
     # Nor are sensor warnings before a loss of attitude the vehicle happened to recover from.
     findings = recovered_loss_first(findings)
+    # A launch or a setting that went wrong just before a bare loss of attitude tells more than the loss.
+    findings = fault_of_the_moment_first(findings)
     # A finding another one names as its explanation is listed before it.
     findings = explanations_first(findings)
     # The same of another EKF core, IMU or axis is one line.

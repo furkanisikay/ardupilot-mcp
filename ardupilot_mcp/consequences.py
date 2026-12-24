@@ -2557,6 +2557,40 @@ def recovered_loss_first(findings: list[Finding]) -> list[Finding]:
     return rest[:at] + behind + rest[at:]
 
 
+# Design choice: a fault of the launch or of a setting this close before a loss of attitude is the first suspect for it.
+FAULT_BEFORE_LOSS_S = 6.0
+
+
+def fault_of_the_moment_first(findings: list[Finding]) -> list[Finding]:
+    """Move a launch or setting warning that began just before a bare loss of attitude in front of it.
+
+    Runs on the sorted list. The loss names no reason, and those two checks tell what went wrong at that moment (37840_0: the
+    throttle jumped to full at the launch; 68125_0: launched too slowly to fly; 60455_0: AutoTune without
+    the initial setup).
+    """
+    out = list(findings)
+    bare = [
+        f
+        for f in findings
+        if BARE_LOSS.fullmatch(f.title.removesuffix(" during AutoTune")) and not f.explained_by
+    ]
+    for loss in bare:
+        t = loss.evidence.time_start_s
+        for f in findings:
+            at = f.evidence.time_start_s
+            if (
+                t is None
+                or at is None
+                or f.check_id not in ("launch", "param_audit")
+                or f.severity == Severity.INFO
+            ):
+                continue
+            if t - FAULT_BEFORE_LOSS_S <= at <= t and out.index(f) > out.index(loss):
+                out.remove(f)
+                out.insert(out.index(loss), f)
+    return out
+
+
 def downgrade_recovered_attitude_loss(findings: list[Finding], recovered_s: float | None) -> list[Finding]:
     """A loss of attitude the vehicle recovered from, in a flight that ended without an impact, is a warning."""
     if recovered_s is None:
