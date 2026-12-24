@@ -107,6 +107,10 @@ STICK_REST_MAX_OFFSET_US = 150
 # on the labelled channel (143210_0's roll stick is the lowest), forum log 143010_0 0.53; every
 # other log 0.
 STICK_REST_SHARE = 0.02
+# AutoTune holds its tests while roll, pitch or yaw input or the climb rate asked for is not zero and announces it every second as
+# "AUTOTUNE: pilot overrides active" (AC_AutoTune::run, libraries/AC_AutoTune/AC_AutoTune.cpp, Copter-4.0.7). Design choice: the
+# resting stick is named when OVERRIDE_MIN or more were sent and it stood outside its band at OVERRIDE_SHARE of them.
+AUTOTUNE_OVERRIDE_MSG, OVERRIDE_MIN, OVERRIDE_SHARE = "pilot overrid", 3, 0.8
 # A plane is flown on its trims and its pilot holds the stick more, so there the rest has to command PLANE_REST_INPUT of the full
 # input beyond the deadzone. Design choice: of the forum planes only 70227_0, whose trims were the fault, does (0.19 and 0.13);
 # the next one rests at 0.09 of it.
@@ -526,6 +530,28 @@ def _sticks_steer_auto(log: FlightLog) -> dict[str, tuple[float, float, float]]:
     return found
 
 
+def _autotune_overrides(log: FlightLog, axes: list[str]) -> int:
+    """How often AutoTune announced a pilot override, when one of ``axes`` alone stood off its trim each time (OVERRIDE_*)."""
+    said = np.array(
+        [
+            float(r["timestamp"])
+            for r in log.get("MSG")
+            if "timestamp" in r and AUTOTUNE_OVERRIDE_MSG in str(r.get("Message", "")).lower()
+        ]
+    )
+    if said.size < OVERRIDE_MIN or log.meta.vehicle_kind == "plane":
+        return 0
+    resting = np.zeros(said.size, dtype=bool)
+    for axis, rcmap, default_ch in _STICKS:
+        ch = int(log.params.get(rcmap, default_ch))
+        t, v = log.series("RCIN", f"C{ch}")
+        if axis in axes and t.size:
+            trim = log.params.get(f"RC{ch}_TRIM", 1500.0)
+            dz = log.params.get(f"RC{ch}_DZ", STICK_DZ_DEFAULT[axis])
+            resting |= np.abs(np.interp(said, t, v) - trim) > dz
+    return int(said.size) if float(np.mean(resting)) >= OVERRIDE_SHARE else 0
+
+
 def _stick_rest_finding(log: FlightLog) -> Finding | None:
     """A Copter, heli or plane whose roll, pitch or yaw stick rested outside RCn_TRIM +/- RCn_DZ."""
     kind = log.meta.vehicle_kind
@@ -600,10 +626,12 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
     if not off:
         return None
     axes = ", ".join(o.split(" ")[0] for o in off)
+    overrides = _autotune_overrides(log, axes.split(", "))
     return make_finding(
         "calibration",
         Severity.WARN,
-        f"Stick rests outside its trim deadzone ({axes})",
+        f"Stick rests outside its trim deadzone ({axes})"
+        + (": AutoTune takes it for the pilot's input" if overrides else ""),
         "With the stick released, ArduPilot reads no input only within RCn_TRIM +/- RCn_DZ. "
         + "; ".join(o[0].upper() + o[1:] for o in off)
         + ". Outside that band the resting stick is a constant input: "
@@ -613,7 +641,13 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
             if kind == "plane"
             else "the vehicle drifts or turns in modes that take stick input, and Auto takes yaw from it."
         )
-        + (f" {steered}" if steer else ""),
+        + (f" {steered}" if steer else "")
+        + (
+            f" AutoTune stops tuning while any stick is off its centre, and said so {overrides} times ('pilot overrides active') "
+            "with this stick at rest."
+            if overrides
+            else ""
+        ),
         recommendation="Recalibrate the radio (with the transmitter trims centred) so RCn_TRIM matches where "
         "each stick rests, or centre the transmitter trims.",
         time_start_s=first,
