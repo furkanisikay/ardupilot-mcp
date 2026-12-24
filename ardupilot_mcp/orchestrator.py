@@ -423,7 +423,7 @@ def _build_summary(
     for n, x in enumerate(stretches, 1):
         if n <= len(stretches) - 3 and n != crashed:
             continue
-        top_m = f", up to {x.max_height_m:.0f} m" if x.max_height_m is not None else ""
+        top_m = f", up to {x.max_height_m:.0f} m" if x.max_height_m else ""
         lines.append(
             f"Flight {n} of {len(stretches)} (armed {x.armed_s:.0f}-{x.disarmed_s:.0f}s{top_m}): {x.ended}."
         )

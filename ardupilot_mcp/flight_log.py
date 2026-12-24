@@ -44,6 +44,14 @@ SAME_EVENT_S = 0.5
 STRETCH_SHARE, STRETCH_RECORDS = 0.05, 20
 # Design choice: a fixed-wing that never reached this GPS speed while the flag read 1 was carried or taxied.
 NEVER_FLEW_MS = 5.0
+# Design choices (docs/SOURCES.md): the craft flew when it rose FLEW_M or, for one that takes off rolling, moved at NEVER_FLEW_MS.
+FLEW_M = 1.5
+# Without a GPS nothing tells a barometer that the propellers suck down from a real height: one that sank this far below the
+# arming and never rose as far above it (121399_0: 10 m down while it hovered indoors) gives none.
+BARO_SANK_M = 3.0
+# Two heights without a third to judge between them: a barometer this much over twice the GPS climb jumped (126100_0).
+BARO_BEYOND_GPS_M = 100.0
+FIX_3D = 3
 # Design choice: a stretch without servo records longer than both of these (the gap `timing` reports), after which no output
 # of a copter moves again for at least this many records, hides the disarm. Motors that idle or stand at full stand still too, so
 # they have to be at the value that stops them, and the barometer must not run more than LOST_DISARM_STILL_M meanwhile.
@@ -1048,8 +1056,88 @@ class FlightLog:
             return True
         return any(r.get("Id") in (18, 28) for r in self.get("EV"))
 
+    def heights(self, start: float, end: float) -> list[tuple[np.ndarray, np.ndarray]]:
+        """(times, height over where it stood at ``start``) by the autopilot's own estimate, the barometer and the GPS.
+
+        First instances only, and the GPS where it had a 3D fix; a source the log lacks is left out.
+        """
+        out = []
+        for options in (
+            (("POS", "RelHomeAlt"), ("CTUN", "Alt")),
+            (("BARO", "Alt"), ("CTUN", "BarAlt")),  # Copter up to 3.2 has the barometer in CTUN only
+            (("GPS", "Alt"),),
+        ):
+            for mtype, name in options:
+                inst = next(iter(self.instances(mtype)), None)
+                t, h = self.series(mtype, name, inst)
+                use = (t >= start) & (t <= end) & np.isfinite(h)
+                if mtype == "GPS":
+                    tf, fix = self.series(mtype, "Status", inst)
+                    use &= (np.interp(t, tf, fix) >= FIX_3D) if tf.size else False
+                if use.any():
+                    t, h = t[use], h[use]
+                    out.append((t, h - float(np.median(h[t <= t[0] + 1.0]))))
+                    break
+        return out
+
+    def climb(self, start: float, end: float) -> float | None:
+        """How far the craft rose above where it was armed at ``start``: every tool that names a height takes this one.
+
+        Of the autopilot's estimate, the barometer and the GPS the middle one: each fails alone (docs/SOURCES.md).
+        """
+        return self._agreed_height(start, end, lambda t, h: float(np.max(h)))
+
+    def highest_climb(self) -> float | None:
+        """The largest climb of all armed stretches, 0 for one that never left the ground; None when the log does not tell."""
+        grounded = self.on_the_ground()
+        tops = [0.0 if iv in grounded else self.climb(*iv) for iv in self.armed_intervals()]
+        top = max((h for h in tops if h is not None), default=None)
+        return None if top is None or (top < FLEW_M and None in tops) else top
+
+    def height_at_end(self, start: float, end: float) -> float | None:
+        """The height over the arming in the last second before ``end``, judged like ``climb``."""
+        return self._agreed_height(
+            start, end, lambda t, h: float(np.median(h[-3:])) if t[-1] >= end - 1.0 else None
+        )
+
+    def _agreed_height(
+        self, start: float, end: float, pick: Callable[[np.ndarray, np.ndarray], float | None]
+    ) -> float | None:
+        gps = self.instances("GPS")
+        fixed = (self.series("GPS", "Status", gps[0] if gps else None)[1] >= FIX_3D).any()
+        heights = self.heights(start, end)
+        baro = self.series("BARO", "Alt", next(iter(self.instances("BARO")), None))[1]
+        if not fixed and baro.size and heights:
+            sank = heights[min(1, len(heights) - 1)][1]
+            if float(sank.min()) <= -BARO_SANK_M and float(sank.max()) < BARO_SANK_M:
+                return None
+        got = [x for t, h in heights if (x := pick(t, h)) is not None]
+        if len(got) == 3:
+            return sorted(got)[1]
+        if len(got) == 2 and fixed and got[0] > 2 * got[1] + BARO_BEYOND_GPS_M:
+            return got[1]
+        return got[0] if got else None
+
+    def on_the_ground(self) -> list[tuple[float, float]]:
+        """The armed stretches in which the craft never left the ground, found once."""
+        from .checks.attitude import grounded_stretches  # late: the checks read this module
+
+        return grounded_stretches(self)
+
     def flying_mask(self, times: np.ndarray) -> np.ndarray | None:
-        """``times`` that are armed AND not on the ground (None if arming is unknown).
+        """``times`` that are armed and off the ground (None if arming is unknown).
+
+        ``recorded_flight`` without the armed stretches that never left the ground: the land detector says "not landed" as soon
+        as a pilot gives throttle, so a copter that stood there at full throttle counts as flying in its records.
+        """
+        flying = self.recorded_flight(times)
+        if flying is not None and flying.any():
+            for start, end in self.on_the_ground():
+                flying &= (times < start) | (times > end)
+        return flying
+
+    def recorded_flight(self, times: np.ndarray) -> np.ndarray | None:
+        """``times`` that are armed AND not on the ground by the vehicle's own records (None if arming is unknown).
 
         Plane logs ``STAT.isFlying`` (ArduPlane/Log.cpp), which is used when present.
         Copter's land detector logs EV LAND_COMPLETE (18) and NOT_LANDED (28)

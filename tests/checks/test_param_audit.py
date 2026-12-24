@@ -425,7 +425,7 @@ def test_a_plane_below_airspeed_min_at_full_throttle():
     assert _slow_plane(20.0, {**params, "ARSPD_TYPE": 0}) == []  # no sensor: synthetic airspeed
 
 
-def _parm_log(changed=(), other_accel_names="ATC_ACC_"):
+def _parm_log(changed=(), other_accel_names="ATC_ACC_", **messages):
     from ardupilot_mcp.checks.param_audit import INITIAL_TUNE_PARAMS
 
     parm = []
@@ -435,8 +435,19 @@ def _parm_log(changed=(), other_accel_names="ATC_ACC_"):
         value = default + 1.0 if name in changed else default
         parm.append({"TimeUS": 1000 + i, "Name": name, "Value": value, "Default": default})
     params = {r["Name"]: r["Value"] for r in parm}
-    log = make_flight_log({"PARM": parm}, params=params, vehicle_kind="copter")
+    log = make_flight_log({"PARM": parm, **messages}, params=params, vehicle_kind="copter")
     return [f for f in ParamAuditCheck().run(log) if f.title == "Initial tuning parameters never set"]
+
+
+def test_a_copter_that_never_left_the_ground_did_not_fly_untuned():
+    def told(height):  # 101885_1: armed for 20 s and stood there
+        baro = build_series(0.0, 5.0, Alt=[0.0] * 10 + [height] * 90)
+        ev = [{"TimeUS": t, "Id": i} for t, i in ((0, 10), (0, 18), (2_000_000, 28 if height else 18))]
+        att = build_series(0.0, 5.0, Roll=[0.0] * 100, Pitch=[0.0] * 100)
+        (f,) = _parm_log(BARO=baro, EV=ev, ATT=att)
+        return "flew untuned" in f.explanation
+
+    assert told(5.0) and not told(0.0)
 
 
 def test_a_copter_with_every_initial_tuning_parameter_at_default():
@@ -554,7 +565,9 @@ def test_a_collective_floor_above_the_hover_collective():
         msgs = {
             "ATT": build_series(0.0, 10.0, Roll=[roll] * n, Pitch=[0.0] * n),
             "EV": [{"TimeUS": 0, "Id": 10}, *([{"TimeUS": 1e6, "Id": 18}] if landed else [])],
-            "CTUN": build_series(0.0, 10.0, ThO=[collective] * n, Alt=[90 - sink * i / 10 for i in range(n)]),
+            "CTUN": build_series(
+                0.0, 10.0, ThO=[collective] * n, Alt=[90 - sink * i / 10 if i > 10 else 80 for i in range(n)]
+            ),
             "GPS": build_series(0.0, 5.0, Spd=[speed] * (n // 2), Status=[3] * (n // 2)),
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
         }

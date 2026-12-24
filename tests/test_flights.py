@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from ardupilot_mcp import server
@@ -5,6 +6,7 @@ from ardupilot_mcp.flights import flight_of_impact, flights
 from ardupilot_mcp.forum_report import build_forum_report
 from ardupilot_mcp.model import Evidence, Finding, Flight, Severity
 from ardupilot_mcp.orchestrator import diagnose
+from ardupilot_mcp.profile import build_profile
 from ardupilot_mcp.timeline import (
     DISARM_FALL_LABEL,
     END_ARMED_LABEL,
@@ -310,7 +312,7 @@ def test_a_recording_cut_after_the_landing_shows_no_impact():
         msgs = {m: log.get(m) for m in ("BARO", "GPS")}
         return build_timeline(make_flight_log({**msgs, "EV": ev}, vehicle_kind="copter"), [])
 
-    assert not timeline(18.0).log_ended_armed and timeline(18.0).impact_s is None
+    assert timeline(18.0).log_ended_armed and timeline(18.0).impact_s is None
     assert timeline(19.7).log_ended_armed  # a crash sets the flag too, at the very end (11283_0)
 
 
@@ -402,7 +404,7 @@ def test_why_an_armed_copter_stayed_on_the_ground():
     )  # by hand it may leave the ground below the middle
     assert _on_the_ground(1700, ev=on) == "never left the ground"  # it asked for a climb: other findings tell
     assert _on_the_ground(1410, mode=3, ev=on) == "never left the ground"  # a mission does not read the stick
-    held = [(1.0, 18)]  # the event log works, but no INTERLOCK_ENABLED came
+    held = [(0.0, 18)]  # the event log works, but no INTERLOCK_ENABLED came
     assert _on_the_ground(1700, ev=held) == "never left the ground"
     assert "motor interlock stayed off" in _on_the_ground(1700, ev=held, params={"RC7_OPTION": 32})
     assert "emergency stop switch" in _on_the_ground(1700, ev=[*held, (1.0, 54)])
@@ -440,3 +442,94 @@ def test_a_fall_after_a_disarm_in_the_air_is_the_impact_of_that_flight():
     assert at == pytest.approx(21.5) and basis == DISARM_FALL_LABEL
     assert ended == "disarmed in the air and fell, 20 m above where it armed"
     assert impact(8.0)[1] != DISARM_FALL_LABEL  # no jolt: the log does not show where it came down
+
+
+def _hop(*, sway=0.0, drop=9.8, baro=0.0, ev=()):
+    """Armed 0-20 s; the land detector has it off the ground from 2 s to 18 s. ``drop`` is what AccZ reads for 0.5 s at 17 s."""
+    n = 1000  # 50 Hz
+    t = np.arange(n) / 50
+    accz = np.where((t > 17.0) & (t < 17.5), -drop, -9.8)
+    height = np.where((t > 3.0) & (t < 17.0), baro, 0.0)
+    log = make_flight_log(
+        {
+            "EV": [{"TimeUS": int(s * 1e6), "Id": i} for s, i in ((0, 10), (2, 28), (18, 18), (20, 11))],
+            "ERR": [{"TimeUS": int(s * 1e6), "Subsys": 12, "ECode": 1} for s in ev],
+            "ATT": build_series(0.0, 50.0, Roll=sway * np.sin(t), Pitch=np.zeros(n)),
+            "IMU": build_series(0.0, 50.0, AccX=np.zeros(n), AccY=np.zeros(n), AccZ=accz),
+            "BARO": build_series(0.0, 50.0, Alt=height),
+            "CTUN": build_series(0.0, 50.0, ThO=[0.4] * n),
+        },
+        vehicle_kind="copter",
+    )
+    (flight,) = flights(log, None, None)
+    return log, flight
+
+
+def test_a_copter_that_stood_still_did_not_fly_for_any_tool():
+    # Forum log 23307_0: its land detector says "not landed" from the first throttle on, but nothing moved.
+    log, flight = _hop()
+    assert (flight.ended, flight.in_the_air_s, flight.max_height_m) == ("never left the ground", 0.0, 0.0)
+    flying = log.flying_mask(np.array([10.0]))
+    assert flying is not None and not flying.any()
+    assert log.highest_climb() == 0.0 and build_profile(log).hover_throttle is None
+
+
+def test_a_hop_that_no_height_shows_is_still_time_in_the_air():
+    # Forum log 121404_0: hops of a second, below the 1.5 m that count as a flight by height; 27180_0 made forty.
+    for moved in ({"sway": 5.0}, {"drop": 5.0}):
+        log, flight = _hop(**moved)
+        assert flight.ended == "stayed below 1.5 m and was disarmed" and flight.in_the_air_s == 16.0
+        assert not flight.ended_badly and build_profile(log).hover_throttle == 0.4
+
+
+def test_a_barometer_that_sinks_in_the_propeller_wash_gives_no_height():
+    # Forum log 121399_0: 10 m "down" in every flight, and no GPS to tell the real height.
+    log, flight = _hop(sway=5.0, baro=-10.0)
+    assert flight.max_height_m is None and log.highest_climb() is None
+    assert flight.ended == "disarmed; nothing in the log tells how high it was"
+
+
+def test_a_flight_the_crash_check_ended_did_not_land():
+    # Forum log 103707_1: the report's impact lies in a later flight.
+    _, flight = _hop(baro=3.0, ev=[19.9])
+    assert flight.ended == "the crash check disarmed it at 19.9 s" and flight.ended_badly
+
+
+def test_the_height_is_the_middle_one_of_three_sources():
+    # Forum logs 129378_0 (barometer off), 38764_0 (EKF off): each source fails alone.
+    def top(ekf, baro, gps, fix=3):
+        def climbs(to):
+            return [0.0] * 10 + [to] * 90
+
+        log = make_flight_log(
+            {
+                "EV": [{"TimeUS": 0, "Id": 10}],
+                "POS": build_series(0.0, 5.0, RelHomeAlt=climbs(ekf)),
+                "BARO": build_series(0.0, 5.0, Alt=climbs(baro)),
+                "GPS": build_series(0.0, 5.0, Alt=climbs(gps), Status=[fix] * 100),
+            },
+            vehicle_kind="copter",
+        )
+        (flight,) = flights(log, None, None)
+        assert flight.max_height_m == log.highest_climb()  # log_summary takes the same one
+        return flight.max_height_m
+
+    assert top(18.0, 60.0, 17.0) == 18.0
+    assert top(130.0, 17.0, 18.0) == 18.0
+    assert top(18.0, 25.0, 90.0, fix=1) == 18.0  # without a fix the autopilot's own estimate
+
+
+def test_a_log_without_arming_records_that_stops_high_up_ended_armed():
+    # Forum log 76576_0 (LOG_DISARMED 0) stops 17 m up; such a log also stops armed after every normal landing.
+    def ended_armed(height):
+        log = make_flight_log(
+            {
+                "STAT": build_series(0.0, 5.0, isFlying=[1] * 100, Armed=[1] * 100),
+                "BARO": build_series(0.0, 5.0, Alt=[0.0] * 10 + [height] * 90),
+            },
+            params={"LOG_DISARMED": 0},
+            vehicle_kind="plane",
+        )
+        return build_timeline(log, []).log_ended_armed
+
+    assert ended_armed(17.0) and not ended_armed(4.0)

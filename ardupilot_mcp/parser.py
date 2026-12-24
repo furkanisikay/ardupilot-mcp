@@ -909,15 +909,16 @@ _REL_ALT_SOURCES = (("POS", "RelHomeAlt"), ("CTUN", "Alt"), ("BARO", "Alt"))
 
 
 def _extract_max_alt(log: FlightLog) -> float | None:
-    """Maximum altitude above home (m) while armed, from the first relative source the log has.
+    """The highest climb of an armed stretch (as in ``flights``); without one, the first relative source's maximum.
 
     On the ground the EKF's height drifts and is reset: 83360_0 read 30 m there and flew no higher than 15 m.
     """
+    if log.armed_intervals():
+        return log.highest_climb()
     for mtype, field in _REL_ALT_SOURCES:
         # First instance only: a second barometer is never mixed into the primary's altitude.
         insts = log.instances(mtype)
-        t, vals = log.series(mtype, field, insts[0] if insts else None)
-        armed = log.armed_mask(t)
-        if (vals := vals if armed is None else vals[armed]).size:
+        _, vals = log.series(mtype, field, insts[0] if insts else None)
+        if vals.size:
             return float(np.max(vals))
     return None

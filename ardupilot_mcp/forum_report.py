@@ -193,7 +193,7 @@ def _vehicle_line(log: FlightLog) -> str:
     if log.meta.duration_s is not None:
         parts.append(f"log {log.meta.duration_s / 60:.1f} min")
     if log.meta.max_altitude_m is not None:
-        parts.append(f"max {log.meta.max_altitude_m:.0f} m above home")
+        parts.append(f"max {log.meta.max_altitude_m:.0f} m above where it armed")
     return " · ".join(parts)
 
 

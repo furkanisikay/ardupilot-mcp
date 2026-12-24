@@ -7,26 +7,27 @@ import numpy as np
 
 from .checks.attitude import TAILSITTER_FRAME_CLASS, no_lift_spans
 from .checks.limits import _stick
-from .flight_log import FlightLog
+from .flight_log import FIX_3D, FLEW_M, NEVER_FLEW_MS, FlightLog
 from .model import Flight
 from .timeline import (
     DISARM_FALL_LABEL,
     END_ARMED_LABEL,
     END_DIVE_LABEL,
     END_FALL_LABEL,
+    ERR_CRASH_CHECK,
+    ERR_CRASH_CODE_CRASH,
     FELL_OVER_DEG,
-    FIX_3D,
     STOP_FROM_MS,
     STOP_JOLT_MS2,
     STOP_SINK_MS,
     _flight_ending_hits,
     _jolts,
     flew_again,
+    recording_cut,
 )
 
-# Design choices (docs/SOURCES.md): the craft flew when it rose FLEW_M or, for one that takes off rolling, moved at FLEW_MS;
-# a disarm came in the air when it then fell another DROP_M within DROP_S or was sinking at STOP_SINK_MS.
-FLEW_M, FLEW_MS = 1.5, 5.0
+# Design choice (docs/SOURCES.md): a disarm came in the air when it then fell another DROP_M within DROP_S or was sinking at
+# STOP_SINK_MS.
 HIT_ABOVE_M = 5.0  # design choice: both the barometer and the GPS put the hit this high
 DROP_M, DROP_S = 2.0, 5.0
 IN_THE_AIR = "disarmed in the air and fell"
@@ -43,8 +44,6 @@ ARMING_SETTLE_S = 4.0  # design choice: twice the arming delay of 2 s (ARMING_DE
 # Modes where a climb begins THR_DZ above the middle of the throttle stick (AltHold, Loiter, PosHold: get_pilot_desired_climb_rate,
 # ArduCopter/Attitude.cpp).
 STICK_CLIMB = {2, 5, 16}
-# A barometer that read this much more than twice the GPS climb jumped (forum log 126100_0: 5150 m on a flight of 51 m).
-BARO_BEYOND_GPS_M = 100.0
 
 
 def flight_of_impact(stretches: list[Flight], impact_s: float | None) -> int:
@@ -54,19 +53,6 @@ def flight_of_impact(stretches: list[Flight], impact_s: float | None) -> int:
         return last
     return next(
         (n for n, x in enumerate(stretches) if x.armed_s - 0.1 <= impact_s <= x.disarmed_s + DROP_S), last
-    )
-
-
-def _disarm_logged(log: FlightLog, end: float) -> bool:
-    """A record says that it was disarmed at ``end``, at most half a second before the log stopped."""
-    late = [
-        r
-        for m in ("EV", "ARM", "MSG")
-        for r in log.get(m)
-        if "timestamp" in r and float(r["timestamp"]) >= end - 0.5
-    ]
-    return any(
-        r.get("Id") == 11 or r.get("ArmState") == 0 or r.get("Message") == "Throttle disarmed" for r in late
     )
 
 
@@ -165,40 +151,39 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
     lean = np.degrees(np.arccos(np.clip(np.cos(np.radians(roll)) * np.cos(np.radians(pitch)), -1.0, 1.0)))
     if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
         lean = np.zeros(ta.size)  # it stands on its tail
-    end_of_log = log.meta.duration_s
     again = flew_again(log, impact_s) if impact_s is not None else None
     hits = _flight_ending_hits(log)
-    stood = no_lift_spans(log)  # the propellers' wash alone moves the barometer by metres
+    stood = no_lift_spans(log)
+    grounded = {start for start, _ in log.on_the_ground()}
+    checked = [
+        float(r["timestamp"])
+        for r in log.get("ERR")
+        if (r.get("Subsys"), r.get("ECode")) == (ERR_CRASH_CHECK, ERR_CRASH_CODE_CRASH) and "timestamp" in r
+    ]
     ts, (gps_alt, alt_fix) = log.series_many("GPS", ["Alt", "Status"], gps[0] if gps else None)
     ts, gps_alt = ts[alt_fix >= FIX_3D], gps_alt[alt_fix >= FIX_3D]
     out = []
     for start, end in log.armed_intervals():
         up = tb[(tb >= start) & (tb <= end)]
         height = alt[(tb >= start) & (tb <= end)]
-        ground = float(np.median(height[up <= up[0] + 1.0])) if up.size else None
-        top = float(np.nanmax(height)) - ground if ground is not None else None
-        climbed = gps_alt[(ts >= start) & (ts <= end)]
-        if (
-            top is not None
-            and climbed.size
-            and top > 2 * (rise := float(np.ptp(climbed))) + BARO_BEYOND_GPS_M
-        ):
-            top = rise
+        top = log.climb(start, end)
         moved = speed[(tg >= start) & (tg <= end)]
-        fast = bool(np.nanmax(moved, initial=0.0) >= FLEW_MS)
-        flew = (
-            None
-            if top is None and not fast
-            else bool((top or 0.0) >= FLEW_M or fast)
-            and not (any(start <= iv.start_s <= end for iv in stood))
-        )
+        fast = bool(np.nanmax(moved, initial=0.0) >= NEVER_FLEW_MS)
         seconds = np.arange(start, end, 1.0)
         mask = log.flying_mask(seconds)
-        air = seconds[mask] if mask is not None and flew is not False else np.empty(0)
+        air = seconds[mask] if mask is not None else np.empty(0)
+        flew: bool | None = fast or (top or 0.0) >= FLEW_M
+        low = False
+        if start in grounded:
+            flew, top = False, 0.0  # what the barometer drifted meanwhile is no height
+        elif not flew and air.size and ta.size and (top is not None or log.flight_state_logged):
+            flew = low = True  # it moved, under FLEW_M or at a height nothing tells
+        elif top is None and not flew:
+            flew = None
         landed = float(air[-1]) + 1.0 if air.size and air[-1] < end - 2.0 else None
         after = alt[(tb > end) & (tb <= end + DROP_S)]
         last = height[up >= end - 0.5]
-        off = float(np.median(last[-3:])) - ground if last.size and ground is not None else None
+        off = log.height_at_end(start, end)
         pace = float(np.nanmax(speed[(tg >= end - 0.5) & (tg <= end + 0.3)], initial=0.0))
         # The barometer jumps when the props stop and Plane zeroes it at the disarm, so the GPS decides where it had a fix.
         then = sink[(tg >= end - 0.5) & (tg <= end + DROP_S)]
@@ -207,7 +192,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             if np.isfinite(then).any()
             else (after.size and last.size and last[-1] - np.nanmin(after) >= DROP_M)
         )
-        cut = end_of_log is not None and end >= end_of_log - 0.5 and not _disarm_logged(log, end)
+        cut = recording_cut(log, end)
         hit = impact_s is not None and start <= impact_s <= end + DROP_S
         own = next(
             (
@@ -239,14 +224,14 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
                 ended += f" and took off again at about {again:.0f} s"
         elif own is not None and not hit:
             ended = _hit(own, up, height, ts, gps_alt, start)
-        elif flew is False and lay_first >= FELL_OVER_DEG:
+        elif (low or flew is False) and lay_first >= FELL_OVER_DEG:
             ended, bad = f"armed while it lay over (lean {lay_first:.0f} deg)", False
         elif (
             lay >= FELL_OVER_DEG
             and (flew is False or landed is not None or not fell)
             and not (cut and pace >= STOP_FROM_MS)  # the recording stops in a roll
         ):
-            ended = "tipped over on the ground" if flew is False else "came down and lay over"
+            ended = "tipped over on the ground" if low or flew is False else "came down and lay over"
             ended += f" (lean {lay:.0f} deg)"
         elif flew is False:
             ended, bad = "never left the ground", False
@@ -261,8 +246,14 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
                 if landed
                 else "the recording stops" + _where(off)
             )
+        elif (hit_check := next((t for t in checked if start <= t <= end + 0.5), None)) is not None:
+            ended = f"the crash check disarmed it at {hit_check:.1f} s"
         elif landed is None and (fell or pace >= STOP_FROM_MS):
             ended = (f"disarmed at {pace:.0f} m/s" if pace >= STOP_FROM_MS else IN_THE_AIR) + _where(off)
+        elif low:
+            ended, bad = f"stayed below {FLEW_M:g} m and was disarmed", False
+            if top is None:
+                ended = "disarmed; nothing in the log tells how high it was"
         elif log.flight_state_logged and not air.size and not fast:
             ended, bad = "never left the ground", False
         elif flew is None and not log.flight_state_logged:

@@ -69,7 +69,7 @@ def test_a_copter_that_shakes_on_the_ground_is_not_reported_landed():
                 + ([{"TimeUS": 21_000_000, "Id": 18}] if landed else []),
                 "CTUN": build_series(
                     0.0, 50.0, ThO=air + [out] * 500, CRt=[0.0] * n, DCRt=[0.0] * 1000 + [wanted] * 500,
-                    Alt=[5.0] * 1000 + [-sinks * k / 500 for k in range(500)],
+                    Alt=[0.0] * 50 + [5.0] * 950 + [-sinks * k / 500 for k in range(500)],
                 ),
                 "ATT": build_series(0.0, 50.0, Roll=[0.0] * n, Pitch=[0.0] * n),
                 "IMU": build_series(

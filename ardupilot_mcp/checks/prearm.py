@@ -159,7 +159,7 @@ _PUT_AWAY = re.compile(
 # notable lines exist we note the overflow on the last finding.
 MAX_FINDINGS = 6
 
-TOOK_OFF_M = 1.5  # design choice, as flights.FLEW_M
+TOOK_OFF_M = 1.5  # design choice, as flight_log.FLEW_M
 
 # A refusal repeats every PREARM_DISPLAY_PERIOD (30 s) while it holds, and an arm attempt sends every one at once.
 # https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Arming/AP_Arming.cpp (AP_Arming::update, ::arm)

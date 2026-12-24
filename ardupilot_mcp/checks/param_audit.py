@@ -1322,7 +1322,11 @@ class ParamAuditCheck(Check):
                 "gyro filter, MOT_THST_EXPO, MOT_BAT_VOLT_MAX/MIN, acceleration limits, harmonic notch) are at "
                 "their firmware defaults (PARM.Default). Defaults are a starting point, not a tune for this "
                 "airframe"
-                + (": the copter has not been tuned." if log.never_armed else ": the copter flew untuned.")
+                + (
+                    ": the copter has not been tuned."
+                    if log.on_the_ground() == log.armed_intervals()
+                    else ": the copter flew untuned."
+                )
                 + (
                     " MOT_BAT_VOLT_MAX 0 leaves out battery-voltage compensation."
                     if off("MOT_BAT_VOLT_MAX")
