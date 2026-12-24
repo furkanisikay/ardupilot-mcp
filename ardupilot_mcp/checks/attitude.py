@@ -322,8 +322,8 @@ TONE_TITLE = "Uncommanded {} oscillation"
 # slower than TONE_MIN_HZ / 2 (turns, braking) is left out. Design choice: PAIR_HZ or more and PAIR_RATE_DPS rms on both axes, with
 # TONE_SHARE of the motion, the targets under PAIR_TARGET_SHARE of it, in PAIR_WINDOWS windows sliding by TONE_STEP_S. Of 995 forum
 # logs 11 copters and helicopters have it, nine with a label: eight name an oscillation as the cause or a part of it, one a tilted
-# motor (144503_0, which has an oscillation finding already). No other finding named the swing on 129104_0, 143910_0, 144691_1 and
-# 54349_0. With one window, or from 1.2 Hz on, other labels join (18 logs with 11, 12 with 9).
+# motor. Five of them have an oscillation finding already; the other six are 129104_0, 143910_0, 144691_1 and 54349_0, whose
+# labels name one, and two without a label. With one window, or from 1.2 Hz on, other labels join (18 logs with 11, 12 with 9).
 PAIR_HZ, PAIR_RATE_DPS, PAIR_TARGET_SHARE, PAIR_WINDOWS = 1.5, 8.0, 0.2, 2
 PAIR_TITLE = TONE_TITLE.format("roll and pitch")
 # A wing damps and gusts excite its own slow pitch and roll, and turns break a run, so the fixed-wing controller is judged on
@@ -1834,6 +1834,7 @@ def _pair_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding 
     if len(windows) < PAIR_WINDOWS:
         return None
     start, roll_hz, _, roll, pitch = max(windows, key=lambda w: min(w[3:]))
+    heli = log.meta.vehicle_kind == "heli"
     names = [f"ATC_RAT_{a}_{g}" for a in ("RLL", "PIT") for g in "PID"]
     gains = ", ".join(f"{n} {log.params[n]:.3g}" for n in names if n in log.params)
     logged = 1.0 / float(np.median(np.diff(log.times("ATT"))))
@@ -1842,11 +1843,14 @@ def _pair_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding 
         Severity.WARN,
         PAIR_TITLE,
         f"From t={start:.0f}s to t={start + TONE_WIN_S:.0f}s, at its worst, roll and pitch both swung back and forth about {roll_hz:.1f} times a "
-        f"second (ATT, logged {logged:.0f} times a second), {roll:.0f} and {pitch:.0f} deg/s rms, while neither target asked for it. A pilot or "
+        f"second{' or faster' if logged < TONE_TRUE_HZ else ''} (ATT, logged {logged:.0f} times a second), {roll:.0f} and {pitch:.0f} deg/s rms, while neither target asked for it. A pilot or "
         "a gust moves the two axes differently; one frequency on both is the attitude control swinging by itself, or a loose or "
-        "flexing part that feeds back into it." + (f" The rate gains are {gains}." if gains else ""),
-        recommendation="Before the next flight check for a loose battery, arm, mount or propeller. If all is tight, lower the P, I and D "
-        "rate gains of roll and pitch by a quarter and fly a short hover. If the swing gets worse, the rate loop is too slow for the "
+        "flexing part that feeds back into it."
+        + (" A rotor out of balance or track can look like this too." if heli else "")
+        + (f" The rate gains are {gains}." if gains else ""),
+        recommendation="Before the next flight check for a loose battery, "
+        + ("mount or linkage, and the blade tracking and balance" if heli else "arm, mount or propeller")
+        + ". If all is in order, lower the P, I and D rate gains of roll and pitch by a quarter and fly a short hover. If the swing gets worse, the rate loop is too slow for the "
         "angle loop around it: put them back and lower ATC_ANG_RLL_P and ATC_ANG_PIT_P instead.",
         time_start_s=start,
         time_end_s=start + TONE_WIN_S,
