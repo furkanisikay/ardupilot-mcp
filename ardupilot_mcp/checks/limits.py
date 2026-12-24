@@ -11,6 +11,7 @@ import re
 
 import numpy as np
 
+from ..ardupilot_meta import mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..param_meta import ParamCatalog, catalog_for, oldest_catalog
@@ -50,6 +51,10 @@ STICK_LEAN_MODES = {0, 2}  # STABILIZE, ALT_HOLD
 # STOPPED_S while the height moved less than STOPPED_M, within CEILING_NEAR_M of the limit. Of 194 forum logs with such a
 # stick only the two labelled so match (71734_0, 26834_0); 133582_0 stood at 0.99 m under a limit of 1 m.
 CLIMB_RATE_MODES = {2, 5, 13, 16, 22}  # ALT_HOLD, LOITER, SPORT, POSHOLD, FLOWHOLD
+# Design choice: twice or more in a flight, the copter had at least 3 s, and sank 1 m or more within 5 s of the switch. In Stabilize and
+# Acro the stick is the thrust itself, so in a hover it stands where the craft needs it, for a strong one far under the middle.
+SWITCH_FROM, SWITCH_TO = {0, 1}, {2, 5, 16}
+SWITCH_MIN, SWITCH_LEAST_S, SWITCH_S, SWITCH_SANK_M = 2, 3.0, 5.0, 1.0
 ASKED_CLIMB_MS, STOPPED_S, STOPPED_M, CEILING_NEAR_M = 0.5, 5.0, 1.0, 2.0
 CEILING_ALOFT_M = 2.0
 FENCE_TYPE_ALT_MAX = 1
@@ -388,6 +393,50 @@ def _ceiling(
         f"with a longer reach and set {name} to it. Do not set {name} beyond what the sensor can measure.",
         {name.lower(): float(p[name]), "limit_m": round(limit, 1)},
     )
+
+
+def sinks_at_the_switch(log: FlightLog) -> list[Finding]:
+    """Copter: the throttle stick of a hover in Stabilize, low under the middle, asks a height-holding mode for a descent."""
+    tm, modes = log.series("MODE", "ModeNum")
+    t, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
+    stick, flying = _stick(log, t, "RCMAP_THROTTLE", 3), log.flying_mask(t)
+    if stick is None or flying is None or tm.size < 2 or not t.size:
+        return []
+    dead = min(float(log.params.get("THR_DZ", 100.0)) / 1000.0, 0.4)
+    sank = []
+    for i in range(1, tm.size):
+        end = min(tm[i] + SWITCH_S, tm[i + 1] if i + 1 < tm.size else t[-1])
+        here = np.flatnonzero((t >= tm[i]) & (t <= end))
+        if modes[i - 1] not in SWITCH_FROM or modes[i] not in SWITCH_TO or end - tm[i] < SWITCH_LEAST_S:
+            continue
+        if here.size and flying[here].all() and np.mean(stick[0][here] < 0.5 - dead) > 0.9:
+            sank.append(
+                (
+                    float(tm[i]),
+                    float(alt[here[0]] - alt[here[-1]]),
+                    float(np.median(stick[0][here])),
+                    int(modes[i]),
+                )
+            )
+    sank = [s for s in sank if s[1] >= SWITCH_SANK_M]
+    if len(sank) < SWITCH_MIN:
+        return []
+    at, _, where, mode = sank[0]
+    name = mode_name(mode, "copter")
+    return [
+        make_finding(
+            CHECK_ID,
+            Severity.WARN,
+            f"Sinks after the switch to {name}: the throttle stick stands below its dead zone",
+            f"{len(sank)} times, first at t={at:.0f}s, the copter sank by {min(s[1] for s in sank):.1f} m or more in the seconds after a switch from "
+            f"Stabilize or Acro. The throttle stick stood at {where:.0%} of its travel. In Stabilize that is the thrust for a hover; in {name} only "
+            f"{0.5 - dead:.0%} to {0.5 + dead:.0%} (THR_DZ) means 'hold the height', and less asks for a descent. So it did what the stick told it.",
+            recommendation="Bring the throttle stick to the middle right after the switch.",
+            time_start_s=at,
+            message_types=["MODE", "RCIN", "BARO"],
+            samples={"switches": float(len(sank)), "stick_share": round(where, 2)},
+        )
+    ]
 
 
 def climb_stopped_at_ceiling(log: FlightLog) -> list[Finding]:

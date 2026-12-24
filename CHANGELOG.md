@@ -46,6 +46,11 @@ All notable changes to this project are documented here. The format is based on
   is a note as well (forum log 71545).
 - `ekf`: the plane whose heading said that it flew backwards is told when the EKF had just aligned that heading (forum log 98076).
 - `events`: a position mode refused on optical flow alone points to the flow sensor, not to EK3_SRC1_POSXY.
+- `param_audit`: a copter that sinks at each switch from Stabilize into a height-holding mode because the throttle stick stands below THR_DZ
+  (forum logs 83397, 130747).
+- `power`: a supply of the peripheral ports in overcurrent from the first record on, with the GPS and the compass silent, is a finding (forum log 66506).
+- `rcin`: "RC signal loss" says that without the radio failsafe the firmware took 0 us for the sticks, and blames the mode channel only for a mode that the
+  radio chose (forum log 26036).
 - `events`: AutoTune that gave no twitch because a stick was off its centre says which stick, the throttle included, from 20 s on (forum logs 131181, 98493,
   61382, 30683).
 - `prearm`: a message that came once the last flight was over, with the vehicle still armed, is an "After-flight" and no "Startup" one (forum log 53229).

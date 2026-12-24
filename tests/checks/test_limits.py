@@ -395,3 +395,27 @@ def test_a_mission_that_keeps_its_speed_or_was_told_to_slow_down():
     assert _landing_mission(2.0, WPNAV_SPEED=200.0) == []
     assert _landing_mission(2.0, items=((22, 15.0), (16, 20.0))) == []  # no landing
     assert _landing_mission(2.0, items=((21, 10.0), (178, 18.0), (16, 20.0))) == []  # told to
+
+
+def test_a_stick_below_the_middle_sinks_at_each_switch_out_of_stabilize():
+    # Forum logs 83397_0 and 130747_0: Stabilize for 20 s, PosHold for 10 s, and so on.
+    def found(stick=1300.0, sink=2.0, switches=2, back=0):
+        n = int(30 * switches * RATE)
+        t = np.arange(n) / RATE
+        hold = t % 30 >= 20
+        alt = 20.0 - sink / 5.0 * np.clip(t % 30 - 20, 0, 5)
+        modes = [(30.0 * k + a, m) for k in range(switches) for a, m in ((0.0, back), (20.0, 16))]
+        log = _log(
+            {
+                "MODE": [{"TimeUS": int(a * 1e6), "ModeNum": m} for a, m in modes],
+                "BARO": build_series(0.0, RATE, Alt=alt),
+                "RCIN": build_series(0.0, RATE, C3=np.where(hold, stick, 1300.0)),
+            },
+            {"THR_DZ": 100.0},
+        )
+        return _titles(log, "Sinks after the switch")
+
+    (f,) = found()
+    assert f.severity == Severity.WARN and "to POSHOLD" in f.title and "40% to 60%" in f.explanation
+    assert not found(stick=1450.0) and not found(sink=0.5) and not found(switches=1)
+    assert not found(back=2)  # AltHold reads the stick in the same way

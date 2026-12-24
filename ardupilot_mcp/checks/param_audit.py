@@ -31,6 +31,7 @@ from .limits import (
     fence_ignored,
     half_a_servo_pair,
     precision_landing_given_up,
+    sinks_at_the_switch,
     slow_after_mission_landing,
     slow_input_shaping,
     wide_mission_corners,
@@ -1155,6 +1156,7 @@ class ParamAuditCheck(Check):
             out.extend(_lean_limit(log))
             out.extend(slow_input_shaping(log))
             out.extend(climb_stopped_at_ceiling(log))
+            out.extend(sinks_at_the_switch(log))
             out.extend(wide_mission_corners(log))
             out.extend(precision_landing_given_up(log))
         if log.meta.vehicle_kind == "copter":

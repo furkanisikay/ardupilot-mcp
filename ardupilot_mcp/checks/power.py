@@ -1375,6 +1375,25 @@ def _overload_findings(log: FlightLog) -> list[Finding]:
     t, flags = log.series("POWR", "Flags")
     flying = log.flying_mask(t)
     known = (flags >= 0) & (flags < 2 * POWER_CHANGED)  # 11283_0 has one record of 65535
+    from ..logging_advice import logging_disabled
+
+    wanted = log.params.get("GPS_TYPE", log.params.get("GPS1_TYPE", 0))
+    if known.any() and np.all(flags[known].astype(int) & PERIPH_OVERCURRENT) and wanted:
+        if not (log.has("GPS") or log.has("MAG") or logging_disabled(log, "GPS")):
+            return [
+                make_finding(
+                    "power",
+                    Severity.WARN,
+                    "Supply of the peripheral ports overloaded: GPS and compass silent",
+                    "In every record the flight controller reported an overcurrent on the 5 V supply of its peripheral ports (POWR.Flags), and neither "
+                    "the GPS nor a compass gave any data. So a device or a cable on those ports draws more than the port gives, or is shorted, and "
+                    "takes the supply from everything on it.",
+                    recommendation="Unplug the devices from those ports one at a time, telemetry radio included, until the GPS and the compass come back. "
+                    "Then replace the cable or the device that you unplugged last.",
+                    time_start_s=float(t[0]),
+                    message_types=["POWR"],
+                )
+            ]
     if flying is None:
         return []
     t, bits, flying = t[known], flags[known].astype(int), flying[known]

@@ -856,10 +856,12 @@ def test_a_current_limiter_that_holds_the_throttle_down_is_reported():
 
 def test_an_overcurrent_of_the_peripheral_ports_is_reported_when_it_rises_in_flight():
     # AP_HAL::AnalogIn::PowerStatusFlag: 1 brick valid, 8 peripheral ports, 16 high-power ports, 32 changed while armed.
-    def found(flags, armed_s=0):
+    def found(flags, armed_s=0, **params):
         powr = build_series(0.0, 10.0, Vcc=[5.1] * len(flags), Flags=flags)
         log = make_flight_log(
-            {"POWR": powr, "EV": [{"TimeUS": armed_s * 1_000_000, "Id": 10}]}, vehicle_kind="copter"
+            {"POWR": powr, "EV": [{"TimeUS": armed_s * 1_000_000, "Id": 10}]},
+            vehicle_kind="copter",
+            params=params,
         )
         return [f for f in PowerCheck().run(log) if "peripheral ports overloaded" in f.title]
 
@@ -871,6 +873,13 @@ def test_an_overcurrent_of_the_peripheral_ports_is_reported_when_it_rises_in_fli
     assert "high-power peripheral ports in flight, at t=10.0s" in f.explanation
     assert not found([17] * 200)  # set from the first record on: a pin the board does not use (135496_0)
     assert not found([4] * 100 + [65535] + [4] * 100)  # a broken record (11283_0)
+    # Forum log 66506_0: a short in the telemetry cable. 143260_0a has the flag all the time as well, with a GPS that works.
+    dark = found([15] * 200, GPS_TYPE=9.0)
+    assert (
+        "GPS and compass silent" in dark[0].title
+        and not found([15] * 200)
+        and not found([1] * 200, GPS_TYPE=9.0)
+    )
     assert not found([1] * 100 + [41] + [33] * 100, armed_s=15)  # on the bench
 
 

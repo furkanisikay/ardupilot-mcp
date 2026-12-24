@@ -37,6 +37,7 @@ from .util import flown_after, intervals_above, make_finding, runs_above, wrap_1
 
 # Below this PWM a primary channel is outside its normal range (min stick ~1000).
 NO_SIGNAL_US = 1000.0
+SHORTEST_PULSE_US = 800.0  # RC_Channel::RC_MIN_LIMIT_PWM: no stick gives less
 # All primary channels under NO_SIGNAL_US for at least this long = link loss.
 SUSTAINED_S = 0.5
 # A channel pinned at/near zero is a hard no-pulse.
@@ -395,6 +396,11 @@ class RCInputCheck(Check):
             )
         if fs_off:
             tail += " FS_THR_ENABLE is 0, so the radio failsafe could not catch the low throttle."
+            if min_val < SHORTEST_PULSE_US:
+                tail += (
+                    f" So the firmware went on taking {min_val:.0f} us for the sticks, far past their end of travel: in a mode that listens to the "
+                    "yaw stick, RTL included, that turns the craft as fast as it can."
+                )
         if recovered:
             tail += RECOVERED_TXT
         if flown_on:
@@ -406,6 +412,8 @@ class RCInputCheck(Check):
             float(r["timestamp"])
             for r in log.get("MODE")
             if isinstance(r.get("timestamp"), (int, float))
+            # Not one that a failsafe or a ground station asked for (26036_0).
+            and r.get("Rsn", meta.MODE_REASON_PILOT) == meta.MODE_REASON_PILOT
             and any(iv.start_s - 0.2 <= float(r["timestamp"]) <= iv.end_s + 0.5 for iv in intervals)
         ]
         if modes:
