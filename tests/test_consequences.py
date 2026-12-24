@@ -1450,8 +1450,10 @@ def test_a_motor_that_did_not_stop_a_growing_swing_is_the_swing(t, severity):
         "attitude", "Growing pitch oscillation on the lift motors", 17.7, 22.3
     )  # forum log 100269_0
     loss = _crit("thrust_loss", "Thrust loss on motor 1", t, 19.9)
+    loss.explanation = "That corner was not producing its thrust: a failed motor."
     link_thrust_loss_to_oscillation([loss, swing])
     assert loss.severity == severity
+    assert ("not producing its thrust in time:" in loss.explanation) == (severity == Severity.WARN)
 
 
 def test_vibration_before_a_motor_pinned_under_control_is_listed_after_it():
@@ -1655,6 +1657,18 @@ def test_an_attitude_loss_names_the_oscillation_that_ran_until_then():
     assert run(_crit("thrust_loss", "Thrust loss on motor 1", 99.0, 102.0)) == []
     assert run(still=0.0) == []
     assert run(title="Attitude tracking failure (roll) as motor 3 lost thrust") == []
+    # The growing swing of a QuadPlane is critical itself and does not name itself (138573_0).
+    swing, loss = (
+        _crit("attitude", "Growing diagonal oscillation on the lift motors", 98.0, 99.9),
+        _att(100.0, 101.0),
+    )
+    swing.evidence.samples["oscillating_at_loss"] = 1.0
+    link_attitude_loss_to_oscillation([swing, loss])
+    assert (
+        loss.explained_by == [swing.title]
+        and not swing.explained_by
+        and "through the flight" not in loss.explanation
+    )
 
 
 def test_an_rc_link_lost_while_tumbling_is_a_warning_unless_something_explains_it():

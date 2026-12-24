@@ -266,6 +266,12 @@ BLIP_LEVEL_DEG, BLIP_DEG, BLIP_S, BLIP_MIN = 5.0, 20.0, 0.5, 2
 # the only forum QuadPlane that does it (16 to 55 deg); 136161_0 swings 25-30 deg and settles, and 114913_0, 144100_0 and
 # 30619_0 alternate only after the attitude was lost.
 LIFT_SWING_GAP_S, SWING_GROWTH = 2.0, 1.5
+# A fast one throws the craft over before the angle has swung four times. Then the turn rate shows it, along roll, pitch or a line between
+# them: RATE_SWINGS swings of OSC_RATE_DPS or more to alternating sides, each SWING_GROWTH times the one before, run into the loss.
+# Design choice: of the forum QuadPlanes that lost their attitude in a VTOL mode 138573_0 and 140099_0 do, both labelled with fixed-wing ESCs
+# on the lift motors; a failed motor leaves one swing the other way at most in the 36 other forum logs with a falling corner.
+RATE_SWINGS = 3
+LIFT_LAG_USUAL_S = 0.1
 # The time by which the angular acceleration follows the rate controller's output is the motors' and ESCs' response. Design
 # choice: slow at RESPONSE_SLOW_S. In large swings of the other forum QuadPlanes it is 0.02-0.22 s, on 140099_0 (fixed-wing ESCs) 0.3 s.
 RESPONSE_SLOW_S, RESPONSE_MAX_LAG_S, RESPONSE_MIN_MATCH = 0.25, 0.6, 0.6
@@ -1515,6 +1521,74 @@ def _response_lag_s(log: FlightLog, code: str, t0: float, t1: float) -> float | 
     return k * RESPONSE_STEP_S if match[k] >= RESPONSE_MIN_MATCH else None
 
 
+def _growing_rate_swings(log: FlightLog, lost: float) -> tuple[str, list[tuple[float, float]]] | None:
+    """(axis, [(s, peak deg/s)]) of the turn rate that swung wider and wider into the loss of attitude (RATE_SWINGS)."""
+    t, (r, p) = log.series_many("RATE", ["R", "P"])
+    near = (t >= lost - LIFT_SWING_GAP_S) & (t <= lost + CORNER_AFTER_S)
+    t, r, p = t[near], r[near], p[near]
+    if t.size < 2:
+        return None
+    best: tuple[str, list[tuple[float, float]]] | None = None
+    half = math.sqrt(0.5)
+    for axis, turn in (
+        ("roll", r),
+        ("pitch", p),
+        ("diagonal", half * (r + p)),
+        ("diagonal", half * (r - p)),
+    ):
+        run: list[tuple[float, float]] = []
+        side = 0.0
+        for i in np.split(np.arange(t.size), np.flatnonzero(np.diff(np.sign(turn))) + 1):
+            top = i[int(np.argmax(np.abs(turn[i])))]
+            peak = float(abs(turn[top]))
+            if peak < OSC_RATE_DPS:
+                continue
+            if run and (np.sign(turn[top]) == side or peak < SWING_GROWTH * run[-1][1]):
+                run = []
+            side = float(np.sign(turn[top]))
+            run.append((float(t[top]), peak))
+        if len(run) >= RATE_SWINGS and (best is None or run[-1][1] > best[1][-1][1]):
+            best = axis, run
+    return best
+
+
+def _fast_swing_finding(
+    log: FlightLog, check_id: str, axis: str, swings: list[tuple[float, float]]
+) -> Finding:
+    start, end = swings[0][0], swings[-1][0]
+    lags = [_response_lag_s(log, code, start, end) for code in "RP"]
+    lag = max((v for v in lags if v is not None), default=None)
+    return make_finding(
+        check_id,
+        Severity.CRITICAL,
+        f"Growing {axis} oscillation on the lift motors",
+        f"In a VTOL mode the craft swung {'about a line between roll and pitch' if axis == 'diagonal' else f'in {axis}'} to alternating "
+        f"sides and faster each time: {', '.join(f'{peak:.0f}' for _, peak in swings)} deg/s at t="
+        f"{', '.join(f'{t:.1f}' for t, _ in swings)} s (RATE), until it was thrown over. Each correction of the lift motors came too late or too "
+        "strong and drove the next swing."
+        + (
+            f" The craft turned {lag:.2f} s after the controller asked for it; lift motors usually need 0.1 s or less."
+            if lag is not None and lag > LIFT_LAG_USUAL_S
+            else ""
+        )
+        + " ESCs or motors that change speed too slowly, gains too high for this airframe, or a flexing motor arm cause it. A motor that "
+        "fails usually throws the craft to one side without such swings first, but RATE alone does not rule it out.",
+        recommendation="Check the lift ESCs before the gains: ESCs made for fixed wings ramp slowly, so look for a soft start or a slew limit, or fit "
+        "multirotor ESCs, and check the arms for flex. Halve Q_A_RAT_RLL_P/I/D, Q_A_RAT_PIT_P/I/D and both Q_A_ANG P gains for the next low hover "
+        "and tune up from there.",
+        time_start_s=start,
+        time_end_s=end,
+        message_types=["RATE", "ATT"],
+        samples={
+            OSC_AT_LOSS: 1.0,
+            "swings": float(len(swings)),
+            "first_dps": round(swings[0][1], 1),
+            "peak_dps": round(swings[-1][1], 1),
+            **({"response_lag_s": round(lag, 2)} if lag is not None else {}),
+        },
+    )
+
+
 def _vtol_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
     """QuadPlane: roll or pitch swung wider and wider around its target in a VTOL mode until it was lost."""
     if not log.params.get("Q_ENABLE"):
@@ -1549,7 +1623,8 @@ def _vtol_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
         ):
             found.append((axis, swings))
     if not found:
-        return None
+        fast = _growing_rate_swings(log, lost) if lost is not None and log.has("RATE") else None
+        return None if fast is None else _fast_swing_finding(log, check_id, *fast)
     axis, swings = min(found, key=lambda f: f[1][0][0])
     start, end = swings[0][0], swings[-1][1]
     peak = max(p for _, _, p in swings)

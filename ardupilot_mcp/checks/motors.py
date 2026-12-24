@@ -379,7 +379,11 @@ def _motor_names(log: FlightLog) -> dict[str, str]:
 
 
 def _harder_diagonal(log: FlightLog, means: dict[str, float]) -> list[str] | None:
-    """A quad's two motors of one spin direction (a diagonal) when both average above both of the other."""
+    """A quad's two motors of one spin direction (a diagonal) when both average above both of the other.
+
+    A yaw torque loads the two of a diagonal alike. Where the motors of one diagonal differ by more than the diagonals do, one motor
+    stands out by itself.
+    """
     from .thrust_loss import frame_geometry, motor_channel, opposite_side
 
     geo = frame_geometry(log)
@@ -391,7 +395,8 @@ def _harder_diagonal(log: FlightLog, means: dict[str, float]) -> list[str] | Non
         if (
             len(pair) == len(rest) == 2
             and set(pair) <= set(means)
-            and min(means[c] for c in pair) > max(rest)
+            and min(means[c] for c in pair) - max(rest)
+            > max(abs(means[pair[0]] - means[pair[1]]), abs(rest[0] - rest[1]))
         ):
             return sorted(pair)
     return None

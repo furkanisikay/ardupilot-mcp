@@ -1544,6 +1544,43 @@ def test_swings_that_do_not_grow_or_are_not_on_the_lift_motors_are_not_a_growing
     assert not _vtol_swing([16, 22, 41, 43, 55], Q_ENABLE=0.0)
 
 
+def test_turn_rate_that_swings_up_into_the_loss_is_a_growing_oscillation():
+    """Forum log 138573_0: thrown over on the line between two opposite motors before the angle had swung four times."""
+
+    def found(*peaks, mode=19):
+        half = 20  # samples at 50 Hz, 0.4 s
+        turn = np.zeros(200)
+        for k, peak in enumerate(peaks):
+            turn[100 + k * half : 100 + (k + 1) * half] = (
+                (-1) ** k * peak * np.sin(np.pi * np.arange(half) / half)
+            )
+        angle = np.cumsum(turn) / 50 * math.sqrt(0.5)
+        still = [0.0] * 200
+        messages = {
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 50.0, isFlying=[1] * 200),
+            "ATT": build_series(0.0, 50.0, DesRoll=still, Roll=angle, DesPitch=still, Pitch=-angle),
+            "RATE": build_series(
+                0.0,
+                50.0,
+                R=turn * math.sqrt(0.5),
+                ROut=still,
+                P=-turn * math.sqrt(0.5),
+                POut=still,
+            ),
+        }
+        log = make_flight_log(messages, params={"Q_ENABLE": 1.0}, vehicle_kind="plane")
+        return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Growing")]
+
+    (f,) = found(37, 65, 131, 400)
+    assert f.title == "Growing diagonal oscillation on the lift motors" and f.severity == Severity.CRITICAL
+    assert f.evidence.time_start_s == pytest.approx(2.2, abs=0.05) and f.evidence.samples["swings"] >= 3
+    assert not found(0, 38, 500)  # one swing the other way, then the fall: a motor (84979_6)
+    assert not found(60, 65, 70, 500)  # it does not grow
+    assert not found(37, 65, 131, 400, mode=5)
+
+
 def test_a_quadplane_standing_on_the_ground_does_not_fail_to_track():
     # Forum log 140119_0: 25 deg of pitch demand at a quarter of the lift throttle, never off the ground.
     def losses(pitch, speed=0.05, mode=17):

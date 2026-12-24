@@ -7,6 +7,21 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `landing`: a flare that ballooned out of **a height that was already swinging on the approach** says so, with the climb rates, from the first swing on
+  (forum log 13784, labelled with its TECS settings).
+- `motors`: an imbalance is put down to **one spin direction** only when the diagonals lie further apart than the two motors of either one. One hot
+  motor is called that, and no longer contradicts the yaw-spin finding that names it (forum log 83731).
+- `attitude`: **a QuadPlane thrown over by turn-rate swings that grow** is reported as a growing oscillation also when it went too fast for four swings
+  of the angle. The motor that stood at its maximum at the last peak is then a warning that names the swing, and its ESC, not a failed motor for certain
+  (forum log 138573, fixed-wing ESCs on the lift motors).
+- `sensors`: **an airspeed sensor in use that the firmware dropped once and flew on without** is reported with what it read against the GPS speed
+  meanwhile (forum log 93970, 135 s). Until now only a sensor dropped twice or more was.
+- `firmware`: the yaw-imbalance message of a helicopter says when **RTL stood over home and did not come down** because the heading stayed off
+  (forum log 124060: 42 s).
+- `events`, `firmware`: an arming by force names **what the arming checks had just refused with**, and a battery failsafe says when the craft was armed by
+  force afterwards although the battery still stopped it (forum log 120347).
+- `param_audit`: notches on every motor that are too wide are a **warning when the rate controller output also swung in that flight**, with the
+  measured jump, also in a flight too short for the oscillation rule (forum log 104971: 17% over 8 s, logged at 10 Hz).
 - **What the log shows and no finding said**:
   - `ekf`: the estimated height that leaves both the barometer and the GPS altitude while those two agree (forum log 18717); a height that runs away on
     the ground before arming, with the rangefinder offset that drives it (forum log 119838: 870 m); and a heading the EKF turned to the GPS track in

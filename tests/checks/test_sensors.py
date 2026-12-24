@@ -278,7 +278,7 @@ def test_an_unhealthy_compass_the_autopilot_does_not_use_is_information():
 
 
 def test_an_airspeed_sensor_the_firmware_keeps_disabling():
-    def found(*said):
+    def found(*said, use=0.0):
         text = {True: "Airspeed sensor 2 failure. Disabling", False: "Airspeed sensor 2 now OK. Re-enabled"}
         log = make_flight_log(
             {
@@ -286,7 +286,10 @@ def test_an_airspeed_sensor_the_firmware_keeps_disabling():
                 "EV": [{"TimeUS": 0, "Id": 10}],
                 "MSG": [{"TimeUS": int(t * 1e6), "Message": text[off]} for t, off in said]
                 + [{"Message": text[True]}],
+                "ARSP": build_series(0.0, 10.0, Airspeed=[7.0] * 1000),
+                "GPS": build_series(0.0, 10.0, Spd=[14.0] * 1000, Status=[3] * 1000),
             },
+            params={"ARSPD2_USE": use},
             vehicle_type="ArduPlane",
             vehicle_kind="plane",
         )
@@ -295,6 +298,10 @@ def test_an_airspeed_sensor_the_firmware_keeps_disabling():
     (f,) = found((20.0, True), (40.0, False), (50.0, True))  # 139620_0
     assert f.title == "Airspeed sensor 2 disabled in flight 2 times" and f.severity == Severity.WARN
     assert (f.evidence.time_start_s, f.evidence.time_end_s) == (20.0, 50.0)
+    (f,) = found((20.0, True), use=1.0)  # 93970_0: once, and flown on without it
+    assert f.title == "Airspeed sensor 2 disabled in flight: flown on without it for 80 s"
+    assert "read 7 m/s (median) with 14 m/s over the ground" in f.explanation
+    assert not found((20.0, True), (35.0, False), use=1.0)  # taken back after 15 s
     assert not found((20.0, True), (40.0, False))  # once: 121573_0, in its crash
     assert not found((2.0, True), (5.0, True), (20.0, True))  # the others on the ground
 

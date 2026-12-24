@@ -119,9 +119,13 @@ def test_a_usual_approach_or_one_not_flown_to_the_flare_is_clean():
     assert FlareCheck().run(_approach(16.6, flare=False)) == []
 
 
-def _balloon(after: float, *, jolt: float = 60.0, level_jolt: float = 9.8, level: float = 1.0):
+def _balloon(
+    after: float, *, jolt: float = 60.0, level_jolt: float = 9.8, level: float = 1.0, swings: int = 0
+):
     # The flare at 10 s stops the sink at 11 s; from 11.5 s on the plane sinks at `after` m/s until 14 s.
     dh = [-2.0] * 100 + [-level] * 10 + [0.5] * 5 + [-after] * 25 + [0.0] * 60
+    for k in range(swings):  # half swings of 1.5 s before the flare
+        dh[95 - 15 * (k + 1) : 95 - 15 * k] = [4.0 if k % 2 else -5.0] * 15
     h = [20.0]
     for v in dh[:-1]:
         h.append(h[-1] + v / 10)
@@ -132,7 +136,7 @@ def _balloon(after: float, *, jolt: float = 60.0, level_jolt: float = 9.8, level
     ]
     return make_flight_log(
         {
-            "TECS": build_series(0.0, 10.0, h=h, dh=dh),
+            "TECS": build_series(0.0, 10.0, h=h, dh=dh, dhdem=[-1.0] * 200),
             "MSG": messages,
             "IMU": build_series(0.0, 10.0, AccZ=az),
             "GPS": build_series(0.0, 10.0, Spd=[15.0] * 110 + [10.0] * 90),
@@ -148,6 +152,18 @@ def test_a_flare_that_balloons_and_drops_the_plane():
     assert f.severity == Severity.WARN and "ballooned" in f.title
     assert s["touchdown_sink_ms"] == 3.0 and s["land_point_distance_m"] == 129 and s["touchdown_s"] > 13.5
     assert diagnose(_balloon(3.0)).incident.impact_basis == "hard touchdown after the flare"
+
+
+def test_a_height_that_swung_before_the_flare_leads_the_ballooned_flare():
+    from ardupilot_mcp.checks.landing import DROPPED_TITLE, SWUNG_TITLE
+
+    [f] = FlareCheck().run(_balloon(3.0, swings=4))
+    assert f.title == DROPPED_TITLE  # four half swings are not enough (82633_0 has three)
+    log = _balloon(3.0, swings=6)  # as in 13784_0
+    log.params["TECS_PTCH_DAMP"] = 0.2
+    [f] = FlareCheck().run(log)
+    assert f.title == SWUNG_TITLE and f.evidence.time_start_s < 2.0
+    assert "TECS_PTCH_DAMP" in f.recommendation and f.evidence.samples["height_half_swings"] >= 5
 
 
 def test_a_sink_that_stops_on_the_ground_or_ends_softly_is_no_balloon():

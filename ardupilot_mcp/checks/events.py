@@ -95,6 +95,9 @@ ERR_FAILSAFE_VIBE = 29
 ERR_FAILSAFE_RADIO = 5
 ERR_EKF = (16, 17)  # EKFCHECK, FAILSAFE_EKFINAV
 ERR_CPU = 19
+# Design choice: a refusal this shortly before an arming by force is what the force option overrode. In the six forum logs that have one
+# the last came 1.3 to 3.7 s before.
+REFUSED_BEFORE_S = 5.0
 ERR_FAILSAFE_BATT = 6
 ERR_FAILSAFE_FENCE = 9
 ERR_THRUST_LOSS = 25
@@ -284,6 +287,26 @@ def _glided(log: FlightLog, start: float, end: float) -> bool:
     at = np.arange(start, end, 0.1)
     fastest = float(np.max(np.interp(at, tb, alt) - np.interp(at + 1.0, tb, alt), initial=0.0))
     return fastest < GLIDE_MS and not any(start < h <= end + 2.0 for h in hard_hits(log))
+
+
+def forced_over(log: FlightLog) -> list[tuple[float, list[str]]]:
+    """(time, what the arming checks refused with in the REFUSED_BEFORE_S before) of each arming with the force option."""
+    said = [
+        (float(r["timestamp"]), str(r.get("Message", "")).split("Arm: ", 1)[1])
+        for r in log.get("MSG")
+        if str(r.get("Message", "")).startswith(("Arm: ", "PreArm: ")) and _is_finite(r.get("timestamp"))
+    ]
+    out: list[tuple[float, list[str]]] = []
+    last = -math.inf
+    for rec in log.get("ARM"):
+        if not _is_finite(rec.get("timestamp")):
+            continue
+        t = float(rec["timestamp"])
+        if rec.get("ArmState") == 1 and rec.get("Forced") == 1:
+            since = max(last, t - REFUSED_BEFORE_S)
+            out.append((t, list(dict.fromkeys(text for u, text in said if since <= u <= t))))
+        last = t
+    return out
 
 
 @register_check
@@ -933,6 +956,7 @@ class EventsCheck(Check):
         if not forced:
             return []
         t, method = float(forced[0]["timestamp"]), forced[0].get("Method")
+        at, refused = next(((a, r) for a, r in reversed(forced_over(log)) if r), (t, []))
         who = ARM_METHODS.get(int(method), "unknown") if isinstance(method, (int, float)) else "unknown"
         return [
             make_finding(
@@ -940,7 +964,12 @@ class EventsCheck(Check):
                 Severity.INFO,
                 "Armed by force: the arming checks were skipped",
                 f"The vehicle was armed {len(forced)} time(s) with the force option, first at t={t:.1f}s by {who} (ARM.Forced 1). The "
-                "firmware then arms whatever its checks find, so a fault they would have caught can fly along.",
+                "firmware then arms whatever its checks find, so a fault they would have caught can fly along."
+                + (
+                    f" {'Just before the last one' if len(forced) > 1 else 'Just before'}, at t={at:.1f}s, they had refused with: {'; '.join(refused[:3])}."
+                    if refused
+                    else ""
+                ),
                 recommendation="Arm without the force option and correct what the PreArm message names.",
                 time_start_s=t,
                 time_end_s=float(forced[-1]["timestamp"]),
