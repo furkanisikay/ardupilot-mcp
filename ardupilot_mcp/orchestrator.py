@@ -442,9 +442,6 @@ def _build_summary(
     if incident is not None:
         armed = log.armed_intervals()
         first, late = leading_finding(findings, incident), closest_to_impact(findings, incident)
-        if late:
-            t = late.evidence.time_start_s
-            lines.append(f"Closest to the impact: {late.title} @ {t:.0f}s{_which_flight(stretches, t)}.")
         event = ""
         if incident.onset_s is not None:
             event = f"{incident.onset_basis} @ {incident.onset_s:.0f}s{_which_flight(stretches, incident.onset_s)}"
@@ -473,6 +470,10 @@ def _build_summary(
                 f"Leading event{' while armed' if stretches else ''}"
                 f"{' (no flight ended badly and no finding is critical)' if calm and stretches else ''}: {event}"
             )
+        # Behind the leading event: on 25 forum logs with both, that one names the labelled cause on 14 and this one on 6.
+        if late:
+            t = late.evidence.time_start_s
+            lines.append(f"Closest to the impact: {late.title} @ {t:.0f}s{_which_flight(stretches, t)}.")
         settings, lasting, moments = split_conditions(findings, incident, armed)
         for label, titles in (
             (

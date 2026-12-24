@@ -223,8 +223,6 @@ def build_forum_report(
     out.append("#### What went wrong first")
     first = leading_finding(report.findings, timeline) if timeline is not None else None
     if timeline is not None and (first or timeline.onset_s is not None or timeline.impact_s is not None):
-        if late := closest_to_impact(report.findings, timeline):
-            out.append(f"- **Closest to the impact** at t={late.evidence.time_start_s:.1f}s: {late.title}")
         if first:
             t, again = first.evidence.time_start_s, seen_again_until(first, timeline)
             when = (
@@ -240,6 +238,8 @@ def build_forum_report(
             out.append(f"- **{what}**{when}: {first.title}")
         if timeline.onset_s is not None:
             out.append(f"- **Leading event** at t={timeline.onset_s:.1f}s: {timeline.onset_basis}")
+        if late := closest_to_impact(report.findings, timeline):
+            out.append(f"- **Closest to the impact** at t={late.evidence.time_start_s:.1f}s: {late.title}")
         if timeline.impact_s is not None:
             out.append(f"- **Impact** at t={timeline.impact_s:.1f}s: {timeline.impact_basis}")
         out.append("- _Order in time is not proof of cause._")

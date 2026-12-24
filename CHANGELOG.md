@@ -958,9 +958,9 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
-- **The summary leads with what ended the flight** (`analyze_log`, `forum_report`):
+- **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
-    30 s first (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).
+    30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).
   - a finding that began in an earlier flight is dated in the one that crashed (forum log 120347).
   - a finding is no longer both the leading one and "context, not the onset", and what was measured at a moment or all flight long is no longer listed
     among the settings (forum logs 87096, 124060, 57348, 69107, 83731).

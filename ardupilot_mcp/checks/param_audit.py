@@ -1869,7 +1869,7 @@ def _flown_below_airspeed_min(log: FlightLog) -> list[Finding]:
             "controller, at half of it that of the pitch one too. Whatever only it can trim out then stays: a twisted wing or a lopsided load keeps the plane from "
             "reaching its bank, and it turns too wide or not at all. The parameter sets the slowest speed the autopilot may fly, "
             "not the one it does fly.",
-            recommendation=f"Find the real stall speed and set {name} about 20-30% above it, and AIRSPEED_CRUISE (TRIM_ARSPD_CM before 4.5) "
+            recommendation=f"Find the real stall speed and set {name} about 20-30% above it, and {log.param_name('AIRSPEED_CRUISE', 'TRIM_ARSPD_CM')} "
             "well above that. If it is right as it stands, fly faster, and check that the airspeed itself is right "
             "against the GPS speed over a full circle.",
             time_start_s=float(times[0]),

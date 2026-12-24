@@ -835,8 +835,14 @@ class PowerCheck(Check):
                         f"came back above {low:.2f} V and stayed there for {recovered:.0f} s. The pack was "
                         "not empty: it cannot hold its voltage at that current.",
                         recommendation="Use a pack with a higher discharge rating or more capacity, warm it before the flight, and "
-                        "check the resistance of its cells and connectors. Set BATT_LOW_VOLT and BATT_CRT_VOLT for this pack; "
-                        "BATT_FS_VOLTSRC 1 makes the failsafe judge the sag-compensated voltage.",
+                        "check the resistance of its cells and connectors."
+                        + (
+                            " Set BATT_LOW_VOLT and BATT_CRT_VOLT for this pack; "
+                            "BATT_FS_VOLTSRC 1 makes the failsafe judge the sag-compensated voltage."
+                            if "FS_BATT_VOLTAGE"
+                            not in log.params  # the only level of firmware before BATT_LOW_VOLT
+                            else " Set FS_BATT_VOLTAGE for this pack."
+                        ),
                         time_start_s=t_start,
                         time_end_s=_last_under(log, times, volts, float(crt), t_at_min),
                         message_types=[src],

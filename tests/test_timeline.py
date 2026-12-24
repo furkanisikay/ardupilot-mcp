@@ -591,7 +591,8 @@ def test_the_summary_names_what_came_just_before_the_impact():
     cut = warn("Sudden voltage drop", "power", 58.0)
     lines = _summary(log, [lane, cut])
     assert "Closest to the impact: Sudden voltage drop @ 58s." in lines
-    assert any(ln.startswith("Leading event") and "50 s before the impact." in ln for ln in lines)
+    lead = next(n for n, ln in enumerate(lines) if ln.startswith("Leading event"))
+    assert "50 s before the impact." in lines[lead] and lines[lead + 1].startswith("Closest to the impact")
     assert any("no event that stands on its own began in the last 30 s" in ln for ln in _summary(log, [lane]))
     cut.explained_by = [lane.title]  # then the first one tells it
     assert not any(ln.startswith("Closest") for ln in _summary(log, [lane, cut]))
