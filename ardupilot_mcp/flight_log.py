@@ -106,6 +106,9 @@ CENTIDEGREE_RATIO = 10.0
 # Design choice: RCO2 and RCOU records at most this far apart belong together (microseconds on the forum logs, and
 # RCOU comes every 40 to 100 ms).
 HIGH_OUTPUTS_LAG_S = 0.02
+# ATT comes at 10 Hz or more (ten_hz_logging_loop); under STARVED_ATT_HZ the logger lost it. Design choice: of about 200 forum logs with
+# ANG only 144835_1 is there (0.05 Hz, 341,259 records dropped), the next (145143_0) has 4 Hz. ANG is thinned to STARVED_ANG_HZ or a little more.
+STARVED_ATT_HZ, STARVED_ANG_HZ = 2.0, 25.0
 
 #: Copter up to 3.3 logged the outputs and the throttle under other names: RCOU fields Chan1.. (3.2) or Ch1.. (3.3)
 #: for C1.., CTUN.ThrIn and ThrOut (0-1000) for ThI and ThO (0-1) (libraries/DataFlash/DataFlash.h and
@@ -300,6 +303,7 @@ class FlightLog:
         self._modernise_old_plane_fields()
         self._widen_oneshot_pulses()
         self._join_high_outputs()
+        self._fill_starved_attitude()
         self._rebase_times()
 
     # -- construction helpers ------------------------------------------------
@@ -432,6 +436,22 @@ class FlightLog:
         for name in ("C15", "C16", "C17", "C18"):
             if name in high.cols and name not in low.cols:
                 low.cols[name] = np.where(together, self._numeric(high.cols[name])[at], np.nan)
+
+    def _fill_starved_attitude(self) -> None:
+        """Take the attitude from ANG where the logger dropped nearly every ATT record.
+
+        AC_AttitudeControl::Write_ANG (Copter and Plane since 4.6) writes ATT's angles and targets in the fast loop, and a card that
+        cannot keep up with that stream loses the 10 Hz messages first.
+        """
+        att, ang = self._tables.get("ATT"), self._tables.get("ANG")
+        if ang is None or ang.n < 2:
+            return
+        span = float(ang.t[-1] - ang.t[0])
+        if not span > 0 or (att is not None and att.n >= STARVED_ATT_HZ * span):
+            return
+        step = max(1, int(ang.n / span / STARVED_ANG_HZ))
+        cols = {k: v[::step] for k, v in ang.cols.items() if k != "Dt"}
+        self._tables["ATT"] = _Table(cols, len(next(iter(cols.values()))), ang.int_cols - {"Dt"})
 
     #: High-rate flight-controller messages that reliably carry the boot clock.
     #: Used to anchor the flight duration so a message family on a *different*

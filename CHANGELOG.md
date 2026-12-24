@@ -247,6 +247,8 @@ All notable changes to this project are documented here. The format is based on
 - `health`: **a watchdog reset is found on firmware from before the WDOG record**, from the "Restored watchdog" and "for watchdog" texts (forum
   log 47335).
 - Motors on outputs 15 to 18 (RCO2) are read by the checks that read the motor outputs (forum logs 142148, 145577, 146567).
+- A log whose attitude records (ATT) the logger dropped takes the attitude from the fast one (ANG), so `event_snapshot` and the checks see
+  it again (forum log 144835_1).
 - An ERR record that the firmware writes several times is one finding when it is critical too, so it no longer pushes the cause out of the first
   three (forum logs 82913, 25518, 23691).
 - `calibration` (Plane): **a roll that does not answer the ailerons**: they are held over for seconds and the bank stays, or goes the other

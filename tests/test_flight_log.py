@@ -465,3 +465,14 @@ def test_a_renamed_parameter_is_found_under_its_old_name_and_unit():
     assert log(RNGFND1_MIN_CM=20.0).param("RNGFND1_MIN", "RNGFND1_MIN_CM") == 20.0
     assert log(MOT_SPIN_ARMED=70.0).param("MOT_SPIN_ARM") is None
     assert log(MOT_SPIN_ARMED=70.0).param_name("MOT_SPIN_ARM") == "MOT_SPIN_ARM"
+
+
+def test_attitude_the_logger_dropped_is_taken_from_the_fast_record():
+    def angle(i, dt):
+        return {"TimeUS": int(i * dt * 1e6), "DesRoll": 0.0, "Roll": float(i % 30), "Dt": 0.0025}
+
+    fast = [angle(i, 0.0025) for i in range(8000)]  # 20 s at 400 Hz
+    starved = FlightLog({"ATT": [angle(0, 1.0), angle(1, 1.0)], "ANG": fast})
+    assert 25 <= starved.count("ATT") / 20 <= 26 and "Dt" not in starved.fields("ATT")
+    whole = FlightLog({"ATT": [angle(i, 0.1) for i in range(200)], "ANG": fast})
+    assert whole.count("ATT") == 200
