@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `param_audit`: **four setup steps that forum helpers often find skipped**, picked by counting the causes they name in 1365 threads:
+  - a harmonic notch that is told to follow the motors but stands still because INS_HNTCH_REF is 0; a warning when the motor speed
+    (ESC telemetry) or the strongest line of the raw gyro spectrum is outside its band (forum logs 98578, 114496), otherwise a note.
+  - notes on a clear line in the gyro noise while no harmonic notch is set up, on a vertical acceleration gain (PSC_ACCZ_P, PSC_D_ACC_P) of
+    twice the hover throttle or more while a rate output oscillates (forum log 143061), and on an internal compass used before the external
+    one (forum logs 98577, 98578).
 - `baro`: **a barometer that reads half the real air pressure**, an MS5607 taken for an MS5611 as on many Pixhawk clones, which doubles Copter's
   outputs and gains (from 4.6 on only on boards that take the air density from the pressure; 48 of 995 forum logs).
 - `rcin`: **roll and pitch that jump together**, a loose contact in the transmitter's stick (forum log 13799). Channels that a
