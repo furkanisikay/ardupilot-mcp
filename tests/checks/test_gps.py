@@ -900,6 +900,8 @@ def test_one_of_two_receivers_far_less_accurate_than_the_other():
     assert f.severity == Severity.WARN and f.title == "GPS1 is far less accurate than GPS2"
     assert f.evidence.time_start_s is None and f.evidence.samples["gps_instance"] == 0
     assert found(poor=0.3, good=1.11)[0].title == "GPS2 is far less accurate than GPS1"
+    assert "GPS_AUTO_SWITCH, GPS_PRIMARY" in found(GPS_PRIMARY=0.0)[0].recommendation
+    assert "0, always the first receiver" in found(poor=0.3, good=1.11)[0].recommendation  # before 4.1
     assert "worse than 1 m/s" in f.explanation
     assert not found(poor=1.2, EK3_CHECK_SCALE=150.0)  # Plane's default: the EKF starts on up to 1.5 m/s
     assert "worse than 1.5 m/s" in found(poor=1.7, EK3_CHECK_SCALE=150.0)[0].explanation

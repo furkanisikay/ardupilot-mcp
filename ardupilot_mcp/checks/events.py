@@ -964,7 +964,7 @@ class EventsCheck(Check):
                 Severity.INFO,
                 "Armed by force: the arming checks were skipped",
                 f"The vehicle was armed {len(forced)} time(s) with the force option, first at t={t:.1f}s by {who} (ARM.Forced 1). The "
-                "firmware then arms whatever its checks find, so a fault they would have caught can fly along."
+                "firmware then skips all but a few mandatory checks, so a fault the others would have caught can fly along."
                 + (
                     f" {'Just before the one' if len(forced) > 1 else 'Just before, '} at t={at:.1f}s, they had refused with: {'; '.join(refused[:3])}."
                     if refused

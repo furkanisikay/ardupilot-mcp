@@ -330,7 +330,7 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
         and passed
     ):
         yaw = p.get("EK3_SRC1_YAW")
-        off = p.get("COMPASS_ENABLE") == 0 or (
+        off = log.param("COMPASS_ENABLE") == 0 or (
             "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
         )
         why, do = (
@@ -617,7 +617,13 @@ class GpsCheck(Check):
                 else ""
             ),
             recommendation="If the position twitches at these moments, "
-            + ("set GPS_AUTO_SWITCH 4 (keep the primary while it has a 3D fix) and " if by_satellites else "")
+            + (
+                ""
+                if not by_satellites
+                else "set GPS_AUTO_SWITCH 4 (keep the primary while it has a 3D fix) and "
+                if log.param_name("GPS_PRIMARY") in log.params
+                else "set GPS_AUTO_SWITCH 0 (always the first receiver) and "  # 4 and the primary are new in 4.1
+            )
             + "check that the GPS position offsets match where the antennas are.",
             time_start_s=float(t[turned[0]]),
             time_end_s=float(t[turned[-1]]),
@@ -644,6 +650,13 @@ class GpsCheck(Check):
                 return None  # a receiver without a fix is told by the fix finding
             rated.append((float(np.median(sacc)), float(np.median(hacc)), float(np.median(nsats)), inst))
         good, poor = sorted(rated)
+        fixed = (
+            f"GPS_AUTO_SWITCH, {primary}"
+            if (primary := log.param_name("GPS_PRIMARY")) in log.params  # new in 4.1
+            else "GPS_AUTO_SWITCH 0, always the first receiver"
+            if good[3] == 0
+            else "GPS_AUTO_SWITCH 3 in firmware 4.0; before that, plug it in as the first receiver"
+        )
         ekf = "EKF2" if flies_on_ekf2(log) else "EKF3"
         prefix = f"EK{ekf[-1]}"
         limit = PAIR_POOR_SACC * (log.params.get(f"{prefix}_CHECK_SCALE") or 100.0) / 100.0
@@ -660,8 +673,7 @@ class GpsCheck(Check):
             f"({good[2]:.0f} satellites). Both see the same sky, so what is wrong is at that receiver: its antenna, its place on the "
             f"craft or noise near it. {starts} switch to this one moves "
             "the position.",
-            recommendation=f"Let the autopilot use GPS{good[3] + 1} until this is cured (GPS_AUTO_SWITCH, "
-            f"{log.param_name('GPS_PRIMARY')}). Swap the places of the two receivers: if the poor accuracy moves with the unit, replace "
+            recommendation=f"Let the autopilot use GPS{good[3] + 1} until this is cured ({fixed}). Swap the places of the two receivers: if the poor accuracy moves with the unit, replace "
             "it; if it stays at the place, look for the electronics that radiate there (video transmitter, companion computer, "
             "camera, ESC wires) or for what covers the antenna.",
             # A property of the installation, not an event: no time.
@@ -1530,8 +1542,8 @@ def _silences(log: FlightLog, inst: int) -> np.ndarray:
 def _compass_stops(log: FlightLog, mag: int) -> np.ndarray:
     """When the compass was taken for unhealthy.
 
-    Copter also writes an ERR record for its first compass. That one alone tells before 4.1, which logs no MAG while the compass is
-    unhealthy (79582_0), and where the readings stutter between two MAG records (89920_0).
+    Copter also writes an ERR record for its first compass. That one alone tells where no MAG is logged while the compass is
+    unhealthy (before 4.1, and later with a single compass; 79582_0), and where the readings stutter between two MAG records (89920_0).
     """
     t, health = log.series("MAG", "Health", mag if log.instances("MAG") else None)
     said = [

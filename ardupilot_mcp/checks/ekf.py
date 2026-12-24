@@ -907,7 +907,9 @@ def _height_away_on_ground(log: FlightLog, mtype: str) -> list[Finding]:
     )
     samples = {"ekf_height_moved_m": round(moved, 1), "baro_moved_m": round(seen, 1)}
     offset = log.params.get("RNGFND1_POS_Z", 0.0)
-    clear = max(log.params.get("RNGFND1_GNDCLEAR", 10.0) / 100.0, 0.05)
+    clearance = log.param_name("RNGFND1_GNDCLR", "RNGFND1_GNDCLEAR")  # metres from 4.7 on, centimetres before
+    in_cm = clearance in log.params and clearance == "RNGFND1_GNDCLEAR"
+    clear = max(log.params.get(clearance, 0.1) / (100.0 if in_cm else 1.0), 0.05)
     tr, reads = log.series("RFND", "Dist", min(log.instances("RFND"), default=None))
     if log.params.get("EK3_SRC1_POSZ") == 2 and offset and (tr < arms[0][0]).any():
         read = float(np.median(reads[tr < arms[0][0]]))
@@ -915,12 +917,12 @@ def _height_away_on_ground(log: FlightLog, mtype: str) -> list[Finding]:
         if off >= RANGE_OFFSET_M:
             text += (
                 f" The rangefinder is its height source (EK3_SRC1_POSZ 2). It read {read:.2f} m on the ground, and RNGFND1_POS_Z {offset:g} m is added "
-                f"to that, but on the ground the EKF expects {clear:.2f} m (RNGFND1_GNDCLEAR): it corrects the {off:.2f} m between them with every reading "
+                f"to that, but on the ground the EKF expects {clear:.2f} m ({clearance}): it corrects the {off:.2f} m between them with every reading "
                 "and never gets there."
             )
             advice = (
-                "Set RNGFND1_POS_Z to the real height of the sensor below the flight controller, in metres, and RNGFND1_GNDCLEAR to what the "
-                "sensor should read on the ground, in centimetres. Then watch the height on the ground station stay at zero before arming."
+                "Set RNGFND1_POS_Z to the real height of the sensor below the flight controller, in metres, and "
+                f"{clearance} to what the sensor reads on the ground plus that height, in {'centimetres' if in_cm else 'metres'}. Then watch the height on the ground station stay at zero before arming."
             )
             samples["rangefinder_offset_m"] = round(off, 2)
     return [
@@ -993,7 +995,7 @@ def _height_left_both(log: FlightLog, mtype: str) -> list[Finding]:
 def _heading_turned(log: FlightLog) -> list[Finding]:
     """The EKF threw the compass heading away in flight and turned to the direction the GPS sees the vehicle move."""
     p = log.params
-    if p.get("COMPASS_ENABLE") == 0 or (
+    if log.param("COMPASS_ENABLE") == 0 or (
         "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
     ):
         return []  # without a compass this is how the heading is found
@@ -1057,9 +1059,10 @@ def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:
     ):
         return []
     p = log.params
-    no_compass = p.get("COMPASS_ENABLE") == 0 or (
+    no_compass = log.param("COMPASS_ENABLE") == 0 or (
         "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
     )
+    switch = log.param_name("COMPASS_ENABLE")
     ta, sacc = log.series("GPA", "SAcc", min(log.instances("GPA"), default=None))
     rated = sacc[(ta > off) & (ta < aligned)]
     poor = float(np.median(rated)) if rated.size and YAW_FROM_GSF in how else 0.0
@@ -1083,9 +1086,9 @@ def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:
                 else ""
             ),
             recommendation=(
-                "Fit and calibrate a compass (COMPASS_ENABLE 1), or fly without one on purpose with EK3_SRC1_YAW 8 (GSF). "
+                f"Fit and calibrate a compass ({switch} 1, COMPASS_USE 1), or fly without one on purpose with EK3_SRC1_YAW 8 (GSF). "
                 if no_compass and "EK3_SRC1_YAW" in p
-                else "Fit and calibrate a compass (COMPASS_ENABLE 1). "
+                else f"Fit and calibrate a compass ({switch} 1, COMPASS_USE 1). "
                 if no_compass
                 else "Check the compass and its calibration. "
             )

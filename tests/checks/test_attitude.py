@@ -2661,19 +2661,29 @@ def test_a_craft_that_never_moved_since_arming_did_not_lose_its_attitude():
 
 def test_a_loss_that_began_with_a_far_stick_says_so(monkeypatch):
     # 67656_0: the pitch stick back to two thirds, and the quad went over backwards a second later.
-    def found(stick, *, before=0.0):
+    def found(stick, *, before=0.0, kind="copter"):
         n, at = 60, 20  # the stick moves at 2.0 s, the error passes 30 deg at 2.6 s
         pitch = [before] * at + [before + 5.0 * i for i in range(20)] + [100.0 + before] * 20
         asked = [before] * at + [before + min(20.0, 5.0 * i) for i in range(40)]
         log = _copter(n, DesPitch=asked, Pitch=pitch)
         rc = build_series(0.0, 10.0, C1=[1500.0] * n, C2=[1500.0] * at + [stick] * (n - at))
-        log = make_flight_log({"ATT": log.get("ATT"), "RCIN": rc}, vehicle_kind="copter")
+        rtl = {
+            "MODE": [{"TimeUS": 0, "Mode": 11, "ModeNum": 11}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+            "GPS": build_series(0.0, 10.0, Spd=[15.0] * n, Status=[3] * n),
+        }
+        rc = [r | {"C3": 1500.0} for r in rc]
+        rtl = rtl if kind == "plane" else {}
+        log = make_flight_log({"ATT": log.get("ATT"), "RCIN": rc, **rtl}, vehicle_kind=kind)
         (f,) = [f for f in AttitudeTrackingCheck().run(log) if f.severity == Severity.CRITICAL]
         return f
 
     f = found(1900.0)
     assert "Just before, the pitch stick had moved" in f.explanation and "nose up (RCIN.C2)" in f.explanation
     assert f.evidence.samples["stick_share"] == 1.0
+    f = found(1900.0, kind="plane")  # 106039_0: STICK_MIXING moves the demand itself
+    assert "adds the stick to what it asks for" in f.explanation and "could not achieve" in f.explanation
     assert "stick_share" not in found(1600.0).evidence.samples  # a small input
     assert "stick_share" not in found(1100.0).evidence.samples  # the other way: the pilot fights it
     assert (

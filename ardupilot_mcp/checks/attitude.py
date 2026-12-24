@@ -568,7 +568,7 @@ STICK_FAR, STICK_NEAR, STICK_BEFORE_S, STICK_FOLLOWED_DEG = 0.6, 0.4, 5.0, 10.0
 # The craft was within STICK_LEVEL_DEG of level then, and not leaning half that much against the stick: in 69170_0, 114913_0 and
 # 121573_0 a motor had failed and the stick was the pilot's correction.
 STICK_LEVEL_DEG = 10.0
-STICK_DEAD_US = 800.0  # RC_Channel takes no pulse under 800 us (RC_MIN_LIMIT_PWM)
+STICK_DEAD_US = 800.0  # design choice, after RC_MIN_LIMIT_PWM, under which RC_Channel reads no switch
 STICK_END = 0.85  # at its end
 DIVE_STICK_S, DIVE_PITCH_DEG = 1.0, 10.0
 DIVE_TITLE = "Flew into the ground with the pitch stick fully nose down"
@@ -1234,9 +1234,6 @@ class AttitudeTrackingCheck(Check):
             msg += pushed[0]
             samples.update(pushed[1])
             types.append("RCIN")
-            if pushed[2]:
-                msg = msg.replace(NOT_ACHIEVED, "").replace(NOT_ACHIEVED_SHORT, "")
-                rec = "Ask the pilot about that input first. Look for a fault in the airframe only if the stick was not moved."
         if sev == Severity.CRITICAL and log.meta.vehicle_kind == "plane":
             note = _plane_speed_note(log, t0)
             if note is not None:
@@ -3262,8 +3259,8 @@ def _stick(log: FlightLog, axis: str) -> tuple[np.ndarray, np.ndarray, str]:
     return t, s, f"RCIN.C{n}"
 
 
-def _far_stick_note(log: FlightLog, axis: str, t0: float | None) -> tuple[str, dict[str, float], bool] | None:
-    """A stick that went far out shortly before the loss, with the craft going the way it asked; True when the demand does not hold it."""
+def _far_stick_note(log: FlightLog, axis: str, t0: float | None) -> tuple[str, dict[str, float]] | None:
+    """A stick that went far out shortly before the loss, with the craft going the way it asked."""
     from ..timeline import hard_hits  # late: the timeline reads the checks
 
     if axis not in ("roll", "pitch") or t0 is None or not _stick_steers(log, t0):
@@ -3300,13 +3297,9 @@ def _far_stick_note(log: FlightLog, axis: str, t0: float | None) -> tuple[str, d
     )
     from .plane_settings import STEERS_ITSELF
 
-    mixed = plane and bool(log.mode_mask(np.array([t0]), STEERS_ITSELF)[0])
-    if mixed:
-        text += (
-            " The mode steered itself, and STICK_MIXING adds the stick to that: the demand in the log does not hold all the stick "
-            "asked for, so part of this error is the plane obeying the pilot."
-        )
-    return text, {"stick_share": round(float(s[i]), 2), "stick_far_s": round(t0 - float(t[j]), 1)}, mixed
+    if plane and log.mode_mask(np.array([t0]), STEERS_ITSELF)[0]:
+        text += " The mode steered itself; STICK_MIXING adds the stick to what it asks for."
+    return text, {"stick_share": round(float(s[i]), 2), "stick_far_s": round(t0 - float(t[j]), 1)}
 
 
 def _stick_steers(log: FlightLog, at: float) -> bool:
@@ -3866,7 +3859,7 @@ def unmoved_since_arming(
 def _at_takeoff_height(log: FlightLog, times: np.ndarray) -> np.ndarray:
     """Where the barometer has the craft within STANDING_MAX_M of the height it armed at; nowhere without one."""
     height = height_over_takeoff(log, times)
-    if height is None:  # Copter up to 3.2 logs the barometer in CTUN only, zeroed as it arms
+    if height is None:  # Copter up to 3.2 may log the barometer in CTUN only, zeroed as it arms
         tb, alt = log.series("CTUN", "BarAlt")
         height = np.interp(times, tb, alt) if tb.size else np.full(times.shape, np.inf)
     return np.abs(height) < STANDING_MAX_M

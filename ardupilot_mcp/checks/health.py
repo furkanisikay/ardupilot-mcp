@@ -330,7 +330,7 @@ class HealthCheck(Check):
                 if ok.any():
                     first = float(t[ok][0])
                 break
-        # PM is written every 10 s, the ERR record at once.
+        # PM is written every 10 s (Plane: 5 s), the ERR record at once.
         raised = [
             float(r["timestamp"])
             for r in log.get("ERR")

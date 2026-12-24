@@ -348,7 +348,7 @@ def _half_pressure(log: FlightLog) -> list[Finding]:
             recommendation=(
                 "Set BARO_OPTIONS to 1 and restart"
                 if "BARO_OPTIONS" in log.params
-                else "Set BARO_OPTIONS to 1 and restart (this log does not have the parameter; firmware 4.4 and later does)"
+                else "Set BARO_OPTIONS to 1 and restart (this log does not have the parameter; firmware 4.3.2 and later does)"
             )
             + "; the barometer then reads the real pressure."
             + (

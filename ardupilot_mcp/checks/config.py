@@ -111,7 +111,7 @@ FS_THR_LOWEST_US = (
     910  # under it, FS_THR_VALUE is too close to the 900 us a PPM encoder sends for a lost signal
 )
 # QSTABILIZE, QHOVER, QLOITER, QLAND, QRTL. AP_Arming::is_armed is true with ARMING_REQUIRE 0, but AP_Motors::armed is set only by
-# AP_Arming_Plane::change_arm_state, on arming and disarming; QuadPlane::motors_output writes QTUN while it is (ArduPlane-3.8.3 to 4.6.3).
+# AP_Arming_Plane::change_arm_state, on arming and disarming, and by the motor test; QuadPlane writes QTUN while it is (ArduPlane-3.8.3 to 4.6.3).
 QUADPLANE_MODES = {17, 18, 19, 20, 21}
 Q_FRAME_TAILSITTER = 10  # AP_Motors::MOTOR_FRAME_TAILSITTER
 # AP_SerialManager.h: SerialProtocol_AlexMos 7, SerialProtocol_Gimbal 8. MNTx_TYPE (AP_Mount_Params.cpp, Copter-4.6.3): the drivers

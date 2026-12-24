@@ -728,7 +728,7 @@ def _rtl_held_text(log: FlightLog) -> str:
     flying = log.flying_mask(t)
     if flying is None or min(t.size, tc.size, tg.size) < 2:
         return ""
-    if log.params.get("RTL_ALT_FINAL"):
+    if log.param("RTL_ALT_FINAL_M", "RTL_ALT_FINAL"):
         return ""  # RTL hovers over home by design
     off = np.abs(wrap_180(want - got))
     height = np.interp(t, tc, target)
