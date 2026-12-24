@@ -51,6 +51,7 @@ from .consequences import (
     link_attitude_loss_to_throttle_cut,
     link_attitude_loss_to_thrust_loss,
     link_attitude_loss_to_yaw_imbalance,
+    link_attitude_to_interlock,
     link_compass_rejection_to_interference,
     link_disarm_to_battery_failsafe,
     link_disarm_to_rc_glitches,
@@ -213,6 +214,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # A yaw spin, a failed transition or an in-flight disarm that begins inside the fault behind it names it.
     findings = downgrade_manual_throttle_drop_after_failure(findings)
     findings = link_to_running_cause(findings)
+    # What the attitude does while the interlock holds the drive off follows from that.
+    findings = link_attitude_to_interlock(findings)
     findings = name_the_motor_that_kept_it_down(findings)
     findings = link_thrust_loss_to_falling_pack(findings, log)
     # The EKF rejects a compass that motor current moves.

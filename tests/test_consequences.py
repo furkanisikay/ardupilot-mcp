@@ -948,6 +948,27 @@ def test_a_receiver_that_kept_losing_its_fix_is_listed_after_the_motor_that_fail
     assert survived_faults_last([gps, hit]) == [gps, hit]
 
 
+def test_an_attitude_error_while_the_interlock_is_off_names_it():
+    from ardupilot_mcp.checks.events import INTERLOCK_TITLE
+    from ardupilot_mcp.consequences import link_attitude_to_interlock
+
+    def run(error_s):  # forum log 90624_0: the switch went off 1 m up, the roll error came two seconds later
+        stop = make_finding("events", Severity.INFO, INTERLOCK_TITLE, "x", time_start_s=31.3, time_end_s=38.6)
+        error = make_finding(
+            "attitude",
+            Severity.WARN,
+            "Sustained attitude tracking error (roll)",
+            "x",
+            time_start_s=error_s,
+            time_end_s=38.0,
+        )
+        link_attitude_to_interlock([stop, error])
+        return stop.severity, error.explained_by
+
+    assert run(33.5) == (Severity.WARN, [INTERLOCK_TITLE])
+    assert run(30.0) == (Severity.INFO, [])  # control was going already
+
+
 def test_two_receivers_that_lose_the_fix_together_say_so_once():
     from ardupilot_mcp.consequences import link_velocity_rejections_to_gps_loss
 

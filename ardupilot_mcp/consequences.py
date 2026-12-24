@@ -1698,6 +1698,27 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+def link_attitude_to_interlock(findings: list[Finding]) -> list[Finding]:
+    """Attitude findings that begin while the interlock keeps the drive off name it, and it is then more than a note (90624_0)."""
+    attitude = [f for f in findings if f.check_id == "attitude" and f.severity != Severity.INFO]
+    for stop in (f for f in findings if f.check_id == "events" and f.title == INTERLOCK_TITLE):
+        t0, t1 = stop.evidence.time_start_s or 0.0, stop.evidence.time_end_s or 0.0
+        spans = [(f, f.evidence.time_start_s, f.evidence.time_end_s) for f in attitude]
+        if any(a is not None and a <= t0 <= (b or a) + SLACK_S for _, a, b in spans):
+            continue  # switched off because control was going already
+        for f, a, _ in spans:
+            if a is None or not t0 < a <= t1 or stop.title in f.explained_by:
+                continue
+            f.explained_by.append(stop.title)
+            f.explanation += (
+                f" It began {a - t0:.1f} s after the motor interlock had gone off (see that finding): without drive "
+                "there is ever less to hold the attitude with."
+            )
+            if stop.severity == Severity.INFO:
+                stop.severity = Severity.WARN
+    return findings
+
+
 # Faults measured at one moment of the flight, and the axis they are on.
 MOMENTARY_FAULTS = {
     ROLLS_AGAINST_TITLE: "(roll)",
