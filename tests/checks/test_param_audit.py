@@ -456,8 +456,8 @@ def test_a_throttle_notch_with_its_reference_far_above_hover_does_not_track():
     (f,) = [x for x in _run({**notch, "INS_HNTCH_REF": 1.0}) if "notch" in x.title]
     assert f.severity == Severity.WARN and f.title == "Throttle notch does not track: INS_HNTCH_REF is 1.00"
     assert not [x for x in _run({**notch, "INS_HNTCH_REF": 0.33}) if "notch" in x.title]
-    # REF 0 is a static notch by design; an ESC-RPM notch (MODE 3) uses REF 1 as a multiplier.
-    assert not [x for x in _run({**notch, "INS_HNTCH_REF": 0.0}) if "notch" in x.title]
+    # REF 0 is a static notch, which can be meant (test_setup_steps.py); an ESC-RPM notch (MODE 3) uses REF 1 as a multiplier.
+    assert not [x for x in _run({**notch, "INS_HNTCH_REF": 0.0}) if "Throttle notch" in x.title]
     assert not [x for x in _run({**notch, "INS_HNTCH_MODE": 3, "INS_HNTCH_REF": 1.0}) if "notch" in x.title]
 
 

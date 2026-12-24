@@ -38,6 +38,7 @@ from .limits import (
 from .motors import OVERPOWERED_HOVER, THST_HOVER_MIN, measured_hover
 from .plane_settings import plane_settings
 from .position_setup import position_setup
+from .setup_steps import setup_steps
 from .util import intervals_above, make_finding, wrap_180
 
 # Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
@@ -1056,6 +1057,7 @@ class ParamAuditCheck(Check):
                 out.extend(self._rate_gains(log))
         out.extend(self._contradictions(log, multirotor))
         out.extend(_throttle_notch_reference(log) if multirotor else [])
+        out.extend(setup_steps(log))
         if log.meta.vehicle_kind in ("copter", "plane"):
             out.extend(_wide_motor_notches(log))
         if log.meta.vehicle_kind in ("copter", None):
