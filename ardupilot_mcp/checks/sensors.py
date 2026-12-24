@@ -73,6 +73,15 @@ GYRO_STEP_S, GYRO_APART_DPS, GYRO_APART_S = 0.5, 100.0, 3.0
 GYRO_MAG_SAMPLES = 10  # compass samples needed to say which of two gyros is right
 GYRO_TITLE = "Gyro failed"
 
+# Optical flow: OF.flowX/Y is the turn rate of the picture, OF.bodyX/Y that of the craft. The picture turns with the craft and by speed
+# over height (AP_NavEKF3_OptFlowFusion.cpp), so a fit of the flow on both gives the scale that FLOW_FXSCALER and FLOW_FYSCALER correct, in
+# parts per thousand. AP_OpticalFlow_Calibrator.cpp (Copter-4.3.8) fits it from the same two rates.
+# Design choice: report a scale more than FLOW_SCALE_OFF too large on both axes, which share one lens and so agree within FLOW_AXES_AGREE,
+# where the fit follows the flow (FLOW_FIT_R) over FLOW_MIN_SAMPLES readings in flight. One too small is not reported: a picture that
+# lags the gyro gives the same.
+FLOW_SCALE_OFF, FLOW_AXES_AGREE, FLOW_FIT_R, FLOW_MIN_SAMPLES, FLOW_MIN_HEIGHT_M = 0.1, 1.25, 0.8, 300, 1.0
+SRC_VELXY_FLOW, EKF_GPS_TYPE_FLOW = 5, 3
+
 # Over a flight a craft gains no lasting vertical speed, so its accelerometers have to average 1 g along the vertical, aloft or
 # on the ground. Vibration past what the sensor can follow, or a failing sensor, shifts that average, and the EKF takes the rest
 # for motion. The limit is what it can learn as a bias: EK3_ACC_BIAS_LIM, 1 m/s^2 by default, and the same fixed in EKF2
@@ -172,6 +181,7 @@ class SensorsCheck(Check):
                 _rangefinder_unfollowing_finding(log),
                 _airspeed_jump_finding(log),
                 _airspeed_dead_finding(log),
+                _flow_scale_finding(log),
             )
             if f and f.check_id == self.id  # a shift made by vibration is reported by that check
         ]
@@ -1226,4 +1236,59 @@ def _failed_accel_finding(log: FlightLog, shift: Finding | None) -> Finding | No
             "apart_s": round(run.duration_s + GYRO_STEP_S, 1),
         }
         | ({"ekf_core": core} if core is not None else {}),
+    )
+
+
+def _flow_scale_finding(log: FlightLog) -> Finding | None:
+    """The optical flow sensor reads the craft's own turning too large."""
+    from .attitude import height_over_takeoff
+
+    kf = next((m for m in ("XKF1", "NKF1") if log.has(m)), None)
+    t, flow = log.series_many("OF", ["Qual", "flowX", "flowY", "bodyX", "bodyY"])
+    if kf is None or t.size < FLOW_MIN_SAMPLES:
+        return None
+    quality, flow_x, flow_y, body_x, body_y = flow
+    tk, (north, east, yaw) = log.series_many(kf, ["VN", "VE", "Yaw"], min(log.instances(kf), default=None))
+    height, flying = height_over_takeoff(log, t), log.flying_mask(t)
+    if not tk.size or height is None or flying is None:
+        return None
+    heading = np.interp(t, tk, np.unwrap(np.radians(yaw)))
+    north, east = np.interp(t, tk, north), np.interp(t, tk, east)
+    forward = north * np.cos(heading) + east * np.sin(heading)
+    right = east * np.cos(heading) - north * np.sin(heading)
+    use = flying & (quality > 0) & (height > FLOW_MIN_HEIGHT_M)
+    if np.count_nonzero(use) < FLOW_MIN_SAMPLES:
+        return None
+    scales = []
+    for seen, turned, passed in ((flow_x, body_x, -right), (flow_y, body_y, forward)):
+        both = np.column_stack((turned[use], passed[use] / height[use]))
+        fit = np.linalg.lstsq(both, seen[use], rcond=None)[0]
+        if np.std(both @ fit) == 0 or not np.corrcoef(both @ fit, seen[use])[0, 1] >= FLOW_FIT_R:
+            return None
+        scales.append(float(fit[0]))
+    if min(scales) <= 1 + FLOW_SCALE_OFF or max(scales) > FLOW_AXES_AGREE * min(scales):
+        return None
+    p = log.params
+    # FLOW_FXSCALER -140 multiplies the reading by 1 - 0.14.
+    old = [p.get(f"FLOW_F{axis}SCALER", 0.0) for axis in "XY"]
+    new = [round((1000.0 + o) / s - 1000.0) for o, s in zip(old, scales, strict=True)]
+    steers = any(p.get(f"EK3_SRC{n}_VELXY") == SRC_VELXY_FLOW for n in (1, 2, 3)) or any(
+        p.get(name) == EKF_GPS_TYPE_FLOW for name in ("EK2_GPS_TYPE", "EK3_GPS_TYPE")
+    )
+    return make_finding(
+        "sensors",
+        Severity.WARN if steers else Severity.INFO,
+        "Optical flow scale too large (FLOW_FXSCALER, FLOW_FYSCALER)",
+        "When the craft rolls or pitches, the picture under it turns at the same rate, and the EKF takes that part out with the gyro. Here "
+        f"the flow sensor showed {scales[0]:.2f} times (OF.flowX against OF.bodyX) and {scales[1]:.2f} times (flowY against bodyY) that rate, with the "
+        "speed over ground already allowed for. What is left over looks like a movement to the EKF, and the more so the higher the craft flies"
+        + (
+            ". While optical flow is its source of speed, position hold swings or wanders."
+            if steers
+            else ". The EKF is not set to use the sensor, so this flight did not depend on it."
+        ),
+        recommendation=f"Calibrate the sensor: turn the craft by hand or in flight with the optical flow calibration (RCx_OPTION 158 in newer "
+        f"firmware), or set FLOW_FXSCALER {new[0]} and FLOW_FYSCALER {new[1]} (now {old[0]:.0f} and {old[1]:.0f}), and compare the two rates again.",
+        message_types=["OF", kf],
+        samples={"scale_x": round(scales[0], 2), "scale_y": round(scales[1], 2)},
     )

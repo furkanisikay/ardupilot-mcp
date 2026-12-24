@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format is based on
 - `config`: "No battery monitor configured" no longer comes when a later monitor (BATT2_MONITOR to BATT9_MONITOR) measures the pack.
 - EKF rejections name two receivers that lost their fix together once, not with the same sentence twice. Q_FRAME_CLASS 0 is a quad and
   no unusual setting.
+- `sensors`: **Optical flow scale too large**: the flow sensor shows more than the craft's own turning on both axes; the report gives the
+  FLOW_FXSCALER and FLOW_FYSCALER that correct it (forum logs 102698, 116877, 118260 and three more).
 - `param_audit`: **MOT_PWM_MIN far over 1000** (forum log 70128), **a negative MOT_THST_EXPO** (forum log 42348) and **a batch log from before
   the filters**, which cannot show the notch at work (forum log 74340). MOT_SPIN_MIN from 0.20 on is named when a motor sat on it for a
   fifth of the flight (forum log 134455). A rate P ten times the default is a warning (forum log 32272). The notch that does not track is

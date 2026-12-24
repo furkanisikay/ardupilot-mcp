@@ -821,3 +821,39 @@ def test_a_craft_flown_without_gps_sources_needs_no_gps_data():
     assert found() == found(EK3_SRC1_POSXY=3.0, EK3_SRC1_VELXY=3.0) == ["GPS configured but no data logged"]
     assert found(EK3_SRC1_POSXY=0.0, EK3_SRC1_VELXY=5.0) == []  # 115549_1: optical flow
     assert found(EK3_SRC1_VELXY=5.0, EK3_SRC2_VELXY=3.0) != []  # GPS on the second source set
+
+
+def test_an_optical_flow_sensor_that_shows_the_turning_of_the_craft_too_large():
+    # Forum log 102698_0: a HereFlow at scaler 0 showed 1.16 times the rate of the gyro on both axes.
+    n = 1200
+    t = np.arange(n) / 20.0
+    body_x, body_y = 0.3 * np.sin(3 * t), 0.3 * np.sin(2.3 * t)
+    north = 2.0 * np.sin(0.5 * t)  # 10 m up and heading north, so flowY carries north/10
+
+    def run(scale_x, scale_y, noise=0.0, **params):
+        shake = noise * np.random.default_rng(1).standard_normal(n)
+        messages = {
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 20.0, isFlying=[1.0] * n),
+            "BARO": build_series(0.0, 20.0, Alt=[0.0] + [10.0] * (n - 1)),
+            "XKF1": build_series(0.0, 20.0, C=[0] * n, VN=north.tolist(), VE=[0.0] * n, Yaw=[0.0] * n),
+            "OF": build_series(
+                0.0,
+                20.0,
+                Qual=[100.0] * n,
+                flowX=(scale_x * body_x + shake).tolist(),
+                flowY=(scale_y * (body_y + north / 10.0) + shake).tolist(),
+                bodyX=body_x.tolist(),
+                bodyY=body_y.tolist(),
+            ),
+        }
+        log = make_flight_log(messages, params=params, vehicle_kind="copter")
+        return [f for f in SensorsCheck().run(log) if "Optical flow scale" in f.title]
+
+    (f,) = run(1.16, 1.16, EK3_SRC1_VELXY=5)
+    assert f.severity == Severity.WARN and "FLOW_FXSCALER -138 and FLOW_FYSCALER -138" in f.recommendation
+    (f,) = run(1.5, 1.5, EK3_SRC1_VELXY=3, FLOW_FXSCALER=200, FLOW_FYSCALER=200)  # 39349_0
+    assert f.severity == Severity.INFO and "FLOW_FXSCALER -200" in f.recommendation
+    assert not run(1.0, 1.0) and not run(0.7, 0.7)  # a late picture reads small as well
+    assert not run(1.2, 2.0)  # one lens serves both axes
+    assert not run(1.2, 1.2, noise=1.0)
