@@ -20,6 +20,8 @@ little and the surfaces cannot hold the aircraft against the motor's torque.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
@@ -56,6 +58,14 @@ LOST_FOR_S = 0.4
 STOPPED_FOR_S = 3.0
 # Design choice: with the throttle at half or more, a motor that draws less than a tenth of the most it drew did not run.
 MOTOR_THROTTLE, MOTOR_SHARE, MOTOR_WORKS_A = 50.0, 0.1, 5.0
+# Plane::auto_takeoff_check (ArduPlane/takeoff.cpp, 3.8.5 to 4.6.3): the forward acceleration passes TKOFF_THR_MINACC, the firmware waits
+# TKOFF_THR_DELAY and starts the motor if the GPS speed is over TKOFF_THR_MINSPD then or within 100 ms after it; else it starts over.
+LAUNCH_SEEN = re.compile(r"Armed AUTO, xaccel = ([\d.]+) m/s/s, waiting ([\d.]+) sec")
+LAUNCH_TAKEN, LAUNCH_BAD = "Triggered AUTO", "Bad launch AUTO"
+LAUNCH_WINDOW_S = 0.1
+# Design choice: thrown, not shaken, when the GPS speed passes this within CLIMB_WITHIN_S.
+THROWN_MS = 5.0
+NOT_TAKEN_TITLE = "The motor never started: the throw did not meet the automatic take-off's conditions"
 STEEP_TITLE = "Launched too steeply to fly"
 SLOW_TITLE = "Launched too slowly to fly"
 
@@ -162,12 +172,82 @@ class LaunchCheck(Check):
                     },
                 )
             )
+        missed = self._not_taken(log)
+        out += missed
         steep = [(f.evidence.time_start_s or 0.0, f.evidence.time_end_s or 0.0) for f in out]
         near = PUSH_S + CLIMB_WITHIN_S
         return out + [
             f
             for f in slow
             if not any(t0 - near <= (f.evidence.time_start_s or 0.0) <= t1 + near for t0, t1 in steep)
+        ]
+
+    def _not_taken(self, log: FlightLog) -> list[Finding]:
+        """Throws the firmware noticed and yet did not start the motor for."""
+        said = [
+            (float(m["timestamp"]), str(m.get("Message") or ""))
+            for m in log.get("MSG")
+            if isinstance(m.get("timestamp"), (int, float))
+        ]
+        tg, ground = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+        found = []
+        for t0, text in said:
+            seen = LAUNCH_SEEN.match(text)
+            if seen is None:
+                continue
+            wait = float(seen[2])
+            # On wheels the plane keeps rolling until the speed is there, and the motor starts then.
+            after = [m for t, m in said if t0 <= t <= t0 + wait + BACK_DOWN_S]
+            before = ground[(tg >= t0 - 2 * PUSH_S) & (tg <= t0 - PUSH_S)]
+            after_speed = ground[(tg >= t0) & (tg <= t0 + CLIMB_WITHIN_S)]
+            if (
+                any(m.startswith(LAUNCH_TAKEN) for m in after)
+                or (before > STILL_SPEED_MS).any()  # it was flying already
+                or not after_speed.size
+                or after_speed.max() < THROWN_MS
+            ):
+                continue
+            asked = tg[(tg <= t0 + wait + LAUNCH_WINDOW_S)]
+            speed = float(ground[asked.size - 1]) if asked.size else 0.0
+            found.append((t0, float(seen[1]), wait, speed, any(m.startswith(LAUNCH_BAD) for m in after)))
+        if not found:
+            return []
+        t0, push, wait, speed, bad = found[-1]
+        need = float(log.params.get("TKOFF_THR_MINSPD", 0.0))
+        if bad:
+            why = 'the plane was pitched or rolled too far at that moment ("Bad launch AUTO": nose 45 deg up or 30 deg down, or 30 deg of roll). '
+        elif need and speed <= need:
+            why = (
+                f"the GPS speed was {speed:.1f} m/s then, and TKOFF_THR_MINSPD asks for more than {need:g}. The GPS speed comes late, so a "
+                "hand launch rarely has both the push and the speed in that short time. "
+            )
+        else:
+            return []  # neither condition explains it
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN
+                if any(t > t0 and m.startswith(LAUNCH_TAKEN) for t, m in said)
+                else Severity.CRITICAL,
+                NOT_TAKEN_TITLE,
+                f"At t={t0:.1f}s the firmware noticed the throw (forward acceleration {push:g} m/s^2, TKOFF_THR_MINACC), waited {wait:g} s "
+                f'(TKOFF_THR_DELAY) and then had {LAUNCH_WINDOW_S:g} s to start the motor, but it never announced "{LAUNCH_TAKEN}": '
+                + why
+                + "Without that the throttle stays at zero and the plane glides to the ground."
+                + (f" The same happened {len(found)} times in this log." if len(found) > 1 else ""),
+                recommendation="Throw again with the plane level."
+                if bad
+                else "For a hand launch set TKOFF_THR_MINSPD to 0 and let TKOFF_THR_MINACC and TKOFF_THR_DELAY decide, with the propeller clear of the "
+                "hand; for a catapult raise TKOFF_THR_DELAY until the plane has that speed.",
+                time_start_s=t0 - PUSH_S,
+                time_end_s=t0 + wait + LAUNCH_WINDOW_S,
+                message_types=["MSG", "GPS"],
+                samples={
+                    "speed_then_mps": round(speed, 1),
+                    "speed_asked_mps": need,
+                    "launches_missed": len(found),
+                },
+            )
         ]
 
     def _slow_launch(self, log: FlightLog, a: float, b: float) -> Finding | None:

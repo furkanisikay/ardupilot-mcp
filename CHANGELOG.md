@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `launch`: **an automatic take-off that noticed the throw and never started the motor** is reported with the condition that failed, TKOFF_THR_MINSPD or a
+  "Bad launch AUTO" (forum logs 91664, 80437 and 123764). "Throw harder" was the wrong advice there.
+- `events`: a **motor interlock or emergency stop switch that kept the motors off** while the throttle was raised is a warning, with the channel that sets
+  it and whether that channel ever moved (forum log 7716). Firmware up to 3.6 (CHn_OPT) is read too.
+- `gps`: **two receivers that stop at the same moment** are reported as one fault of what they share, also when no compass stopped with them (forum log 18553).
+- `power`: **a battery voltage that rises with the current** is a wrong reading, and is no longer judged against the failsafe levels (forum logs 27672, 39447).
+- `sensors`: a barometer that jumps and that the firmware called unhealthy is a warning, counted from the arming on. The advice names the other devices on
+  its bus (forum log 63992).
 - `landing`: a flare that ballooned out of **a height that was already swinging on the approach** says so, with the climb rates, from the first swing on
   (forum log 13784, labelled with its TECS settings).
 - `motors`: an imbalance is put down to **one spin direction** only when the diagonals lie further apart than the two motors of either one. One hot

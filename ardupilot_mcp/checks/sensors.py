@@ -108,6 +108,8 @@ BARO_JUMP_M = 50.0
 BARO_STEP_M, BARO_HELD_M, BARO_FOLLOWED_M = 5.0, 0.5, 1.0
 BARO_STEP_OVER_NOISE = 5.0  # times what the barometer moved in the second before (111390_0 wanders by 5 m)
 BARO_THROTTLE_STEADY, BARO_THROTTLE_SHARE = 0.05, 0.2
+ERR_BARO_UNHEALTHY = (18, 4)  # LogErrorSubsystem::BARO, LogErrorCode::UNHEALTHY (AP_Logger.h)
+BARO_ERR_WITHIN_S = 2.0  # design choice
 BARO_JUMP_TITLE = "Barometer height jumped in flight"
 # AP_RangeFinder_Backend::update_status (Copter-4.6.3): under RNGFNDn_MIN is status 2, over the maximum 3, else 4 (good), so with
 # a minimum of 0 a reading of 0 is good. Design choice: RFND_UP_M off the ground for RFND_ZERO_S (one log: 86311_1, 44 s).
@@ -789,6 +791,18 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
         return None
     felt, _, at, by, inst, gps, said, level = max(found, key=lambda f: f[:2])
     found = [f for f in found if f[4] == inst]
+    if inst == primary and any(
+        (e.get("Subsys"), e.get("ECode")) == ERR_BARO_UNHEALTHY
+        and any(abs(float(e.get("timestamp") or -1.0) - f[2]) <= BARO_ERR_WITHIN_S for f in found)
+        for e in log.get("ERR")
+    ):
+        said = [*said, "the firmware took it for unhealthy (ERR BARO)"]
+        felt = True
+    # The same jumps between arming and takeoff belong to it: the EKF is already fed with them.
+    t, alt = log.series("BARO", "Alt", inst)
+    armed_at = next((a for a, b in log.armed_intervals() if a <= found[0][2] <= b), found[0][2])
+    early = t[(t >= armed_at) & (t < found[0][2]) & (_jumps(t, alt)[0] >= BARO_JUMP_M)]
+    first = float(early[0]) if early.size else found[0][2]
     name = "barometer" if len(log.instances("BARO")) < 2 else f"barometer {inst + 1}"
     return make_finding(
         SensorsCheck.id,
@@ -808,7 +822,13 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
         + (f"It happened {len(found)} times in this flight. " if len(found) > 1 else "")
         + "A single wrong value comes from the sensor or its bus. One that lasts longer can also be pressure: wind or "
         "propeller wash on the flight controller, or a hatch that opens.",
-        recommendation="Check the barometer: its solder joints, cable and bus if it is external, and the foam and cover over it. If the "
+        recommendation="Check the barometer: its solder joints, cable and bus if it is external, and the foam and cover over it. "
+        + (
+            "Unplug whatever else hangs on its I2C bus (an external compass, a rangefinder) and see if the jumps stop. "
+            if len(found) > 1
+            else ""
+        )
+        + "If the "
         f"jumps come back, use another barometer ({log.param_name('BARO_PRIMARY', 'GND_PRIMARY')}) or replace the board."
         # Renamed in 4.1; firmware that has neither name has no such filter.
         + (
@@ -816,7 +836,7 @@ def _barometer_jump_finding(log: FlightLog) -> Finding | None:
             if (spread := log.param_name("BARO_FLTR_RNG", "GND_FLTR_RNG")) in log.params or not log.params
             else ""
         ),
-        time_start_s=min(f[2] for f in found),
+        time_start_s=min(first, *(f[2] for f in found)),
         time_end_s=max(f[2] for f in found) + JUMP_WITHIN_S,
         message_types=["BARO", "CTUN", lane_type] if said else ["BARO"],
         samples={

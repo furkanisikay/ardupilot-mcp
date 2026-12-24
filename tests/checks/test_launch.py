@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.launch import LaunchCheck
+from ardupilot_mcp.checks.launch import NOT_TAKEN_TITLE, LaunchCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -166,3 +166,43 @@ def test_a_launch_into_the_wind_is_judged_by_the_airspeed_sensor():
     # A dead sensor: the ground speed decides.
     assert _slow(params=sensor, sensor=0.0, top=12.0) == []
     assert _slow(params=sensor, sensor=0.0)[0].evidence.samples["fastest_mps"] == 6.0
+
+
+# -- the motor never started -------------------------------------------------------------
+
+
+def _missed(*, min_speed=4.0, triggered=(), bad=False, before=0.1, after=8.0, speed_then=3.0):
+    """Armed at 0 s, thrown at 10 s; the GPS reads ``speed_then`` in the firmware's window and ``after`` later on."""
+    t = np.arange(0.0, 30.0, 0.1)
+    spd = np.where(t < 9.9, before, np.where(t < 10.6, speed_then, np.where(t < 14.0, after, 0.1)))
+    said = [(10.0, "Armed AUTO, xaccel = 16.1 m/s/s, waiting 0.2 sec")]
+    said += [(10.1, "Bad launch AUTO")] * bad + [(x, "Triggered AUTO. GPS speed = 4.4") for x in triggered]
+    msgs = {
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "IMU": build_series(0.0, 10.0, AccX=[5.0] * t.size),
+        "BARO": build_series(0.0, 10.0, Alt=[0.0] * t.size),
+        "ATT": build_series(0.0, 10.0, Pitch=[5.0] * t.size),
+        "GPS": build_series(0.0, 10.0, Spd=list(spd)),
+        "MSG": [{"TimeUS": int(x * 1e6), "Message": m} for x, m in said],
+    }
+    log = make_flight_log(msgs, params={"TKOFF_THR_MINSPD": min_speed}, vehicle_kind="plane")
+    return [f for f in LaunchCheck().run(log) if f.title == NOT_TAKEN_TITLE]
+
+
+def test_a_throw_the_automatic_takeoff_did_not_take():
+    # Forum logs 91664_0, 80437_1 and 123764_1: the GPS speed was under TKOFF_THR_MINSPD in the 0.3 s after the throw.
+    (f,) = _missed()
+    assert f.severity == Severity.CRITICAL and "GPS speed was 3.0 m/s" in f.explanation
+    assert "TKOFF_THR_MINSPD to 0" in f.recommendation
+    (f,) = _missed(triggered=(25.0,))  # a later throw of the same log flew
+    assert f.severity == Severity.WARN
+    (f,) = _missed(bad=True, min_speed=0.0)
+    assert "Bad launch AUTO" in f.explanation and "level" in f.recommendation
+
+
+def test_a_throw_that_started_the_motor_or_was_none_is_left_alone():
+    assert not _missed(triggered=(10.2,))
+    assert not _missed(triggered=(11.3,))  # 61489_0: on wheels the motor starts when the speed is there
+    assert not _missed(after=3.0)  # shaken in the hand
+    assert not _missed(before=15.0)  # 18167_0: switched to a take-off in flight
+    assert not _missed(min_speed=0.0)  # neither condition explains it

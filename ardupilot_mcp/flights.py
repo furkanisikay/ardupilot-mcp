@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .checks.attitude import TAILSITTER_FRAME_CLASS, no_lift_spans
@@ -40,7 +42,8 @@ STANDING_THROTTLE = (
     0.1  # design choice: a throttle output over this is worth naming when a recording stops on the ground
 )
 # LogEvent (AP_Logger.h), RC_Channel::AUX_FUNC::MOTOR_INTERLOCK; ArduCopter/motors.cpp (motors_output), Copter-3.6.12 to 4.6.3.
-EV_STOPPED, EV_STOP_CLEARED, EV_MOTORS_ON, MOTOR_INTERLOCK_AUX = 54, 55, 57, 32
+EV_ARMED = 10
+EV_STOPPED, EV_STOP_CLEARED, EV_MOTORS_ON, MOTOR_INTERLOCK_AUX, MOTOR_STOP_AUX = 54, 55, 57, 32, 31
 ARMING_SETTLE_S = 4.0  # design choice: twice the arming delay of 2 s (ARMING_DELAY_SEC, ArduCopter/config.h)
 # Modes where a climb begins THR_DZ above the middle of the throttle stick (AltHold, Loiter, PosHold: get_pilot_desired_climb_rate,
 # ArduCopter/Attitude.cpp).
@@ -109,22 +112,39 @@ def _throttle_at(log: FlightLog, end: float) -> str:
     return f", the throttle at {share:.0%}" if share >= STANDING_THROTTLE else ""
 
 
+def held_off(log: FlightLog, start: float, end: float) -> tuple[str, int, str] | None:
+    """(switch, its aux function, the parameter that sets it or "") of what kept a copter's motors off all through an armed stretch."""
+    ev = [(float(r["timestamp"]), r.get("Id")) for r in log.get("EV") if "timestamp" in r]
+    # Copter's motors_output writes INTERLOCK_ENABLED once per arming, when the arming delay is over and no switch holds the motors.
+    if (
+        end - start < ARMING_SETTLE_S
+        or not any(abs(t - start) <= 1.0 and i == EV_ARMED for t, i in ev)  # events are logged
+        or any(start <= t <= end and i == EV_MOTORS_ON for t, i in ev)
+    ):
+        return None
+
+    def option(function: int) -> str:
+        """The channel option with this function: RCn_OPTION, CHn_OPT up to 3.6."""
+        named = (
+            k for k, v in log.params.items() if v == function and re.fullmatch(r"RC\d+_OPTION|CH\d+_OPT", k)
+        )
+        return next(named, "")
+
+    stop = [i for t, i in ev if t <= end and i in (EV_STOPPED, EV_STOP_CLEARED)]
+    if stop and stop[-1] == EV_STOPPED:
+        return "emergency stop switch", MOTOR_STOP_AUX, option(MOTOR_STOP_AUX)
+    lock = option(MOTOR_INTERLOCK_AUX)
+    return ("motor interlock", MOTOR_INTERLOCK_AUX, lock) if lock or log.meta.vehicle_kind == "heli" else None
+
+
 def _kept_down(log: FlightLog, start: float, end: float) -> str:
     """ "; the ..." when the log shows why a copter that armed did not climb: motors held off, or the throttle stick too low."""
     if log.meta.vehicle_kind not in ("copter", "heli") or end - start < ARMING_SETTLE_S:
         return ""
-    ev = [(float(r["timestamp"]), r.get("Id")) for r in log.get("EV") if "timestamp" in r]
-    # Copter's motors_output writes INTERLOCK_ENABLED once per arming, when the arming delay is over and no switch holds the motors.
-    if ev and log.flight_state_logged and not any(start <= t <= end and i == EV_MOTORS_ON for t, i in ev):
-        stop = [i for t, i in ev if t <= end and i in (EV_STOPPED, EV_STOP_CLEARED)]
-        if stop and stop[-1] == EV_STOPPED:
+    if (held := held_off(log, start, end)) is not None:
+        if held[1] == MOTOR_STOP_AUX:
             return "; the emergency stop switch held the motors off"
-        if log.meta.vehicle_kind == "heli" or any(
-            k.startswith("RC") and k.endswith("_OPTION") and v == MOTOR_INTERLOCK_AUX
-            for k, v in log.params.items()
-        ):
-            return "; the motor interlock stayed off, so the motors never got a throttle"
-        return ""
+        return "; the motor interlock stayed off, so the motors never got a throttle"
     if log.meta.vehicle_kind == "heli":
         return ""
     if any(

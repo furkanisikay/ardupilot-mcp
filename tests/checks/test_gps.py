@@ -933,6 +933,33 @@ def test_a_receiver_without_a_fix_does_not_quote_a_refusal_about_the_other_one()
     assert not quoted("PreArm: GPS 1: Bad fix")
 
 
+def test_two_receivers_that_stop_together_without_the_compass():
+    # Forum log 18553_0: both receivers, then the compass and the telemetry, all on one 5 V rail with a 1 A limit.
+    def run(second_stops=20.0, mag_stops=None, back=None):
+        def receiver(stop):
+            t = [i / 5 for i in range(200) if i / 5 <= stop or (back is not None and i / 5 >= back)]
+            rows = [{"TimeUS": int(x * 1e6), "Status": 3, "NSats": 14, "HDop": 0.8} for x in t]
+            return [*rows, {"TimeUS": int((stop + 4) * 1e6), "Status": 0, "NSats": 0, "HDop": 0.8}]
+
+        gps = interleave_instances("I", {0: receiver(20.0), 1: receiver(second_stops)})
+        msgs = {"GPS": sorted(gps, key=lambda r: r["TimeUS"]), "EV": [{"TimeUS": 0, "Id": 10}]}
+        if mag_stops is not None:
+            msgs["MAG"] = interleave_instances(
+                "I", {0: [{"TimeUS": i * 100_000, "Health": int(i / 10 < mag_stops)} for i in range(400)]}
+            )
+        params = {"COMPASS_DEV_ID": 97283.0, "COMPASS_EXTERNAL": 1.0}
+        found = GpsCheck().run(make_flight_log(msgs, params=params, vehicle_kind="copter"))
+        return [f for f in found if "stopped together" in f.title]
+
+    (f,) = run()
+    assert (f.title, f.severity) == ("GPS1 and GPS2 stopped together", Severity.CRITICAL)
+    (f,) = run(mag_stops=23.0)
+    assert "Compass 1 fell silent" in f.explanation
+    (f,) = run(back=30.0)
+    assert "both were back at t=30.0s" in f.explanation and f.evidence.time_end_s == 30.0
+    assert not run(second_stops=10.0)
+
+
 def test_two_receivers_and_a_compass_that_stop_together_share_more_than_one_unit():
     # Forum log 79582_0 (Copter 4.0: no MAG record while the compass is unhealthy, only the ERR record): a faulty supply wire.
     def run(second_stops=20.0, err_at=20.7):
@@ -964,7 +991,7 @@ def test_two_receivers_and_a_compass_that_stop_together_share_more_than_one_unit
         assert next(f for f in findings if f.title == title).explained_by == [unit.title]
     (one,) = [f for f in run(second_stops=10.0) if "stopped together" in f.title]
     assert one.title == "GPS1 and compass stopped together"
-    assert not [f for f in run(err_at=30.0) if "stopped together" in f.title]
+    assert not [f for f in run(err_at=30.0) if "compass stopped together" in f.title]
 
 
 def test_a_gps_in_use_that_changes_to_and_fro_is_counted():

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.integrity import IntegrityCheck
 from ardupilot_mcp.checks.motors import no_lift_finding
-from ardupilot_mcp.checks.power import SERVO_RAIL_TITLE, PowerCheck
+from ardupilot_mcp.checks.power import RISING_VOLTAGE_TITLE, SERVO_RAIL_TITLE, PowerCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.profile import build_profile
@@ -1223,3 +1223,19 @@ def test_a_second_battery_is_advised_on_its_own_settings():
     # Battery 1 measured the flight current: that monitor 2 reads none is no fault.
     (idle,) = [f for f in found if f.title == "Battery monitor reads no current in flight (battery 2)"]
     assert idle.severity == Severity.INFO and "Battery 1 measured the flight current" in idle.explanation
+
+
+def test_a_voltage_that_rises_with_the_current_is_a_wrong_reading():
+    # Forum log 27672_3: 15.5 V at 18 A before the take-off, 17.7 V at 21 A in flight; a pack only sags under load.
+    def found(volt, curr):
+        log = _flown([15.5] * 100 + [volt] * 300, [1.0] * 100 + [curr] * 300, params={"BATT_LOW_VOLT": 17.0})
+        ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 10_000_000, "Id": 28}]
+        log = make_flight_log({"BAT": log.get("BAT"), "EV": ev}, params=log.params, vehicle_kind="copter")
+        return [f.title for f in PowerCheck().run(log)]
+
+    assert found(17.7, 20.0) == [
+        RISING_VOLTAGE_TITLE
+    ]  # and the voltage is not judged against the failsafe level
+    assert RISING_VOLTAGE_TITLE not in found(15.0, 20.0)
+    assert RISING_VOLTAGE_TITLE not in found(15.7, 20.0)  # within the noise
+    assert RISING_VOLTAGE_TITLE not in found(17.7, 2.0)  # no load that could have moved it

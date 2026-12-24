@@ -203,7 +203,7 @@ ERR_COMPASS_UNHEALTHY = (3, 4)  # Subsys COMPASS, ECode UNHEALTHY (AP_Logger.h)
 # Design choice: GPS and compass stopped together when their last readings are this close. On the forum logs
 # the four such pairs are 0.0-0.5 s apart.
 STOPPED_TOGETHER_S = 1.0
-STOPPED_TITLE = "and compass stopped together"
+STOPPED_TITLE = "stopped together"
 SILENT_FROM_TXT = "The receiver sent nothing at all from t={:.1f}s"
 NOT_BACK_NOTE = "they did not both come back"
 # "GPS 1: specified as DroneCAN1-125": the CAN node (UAVCAN before 4.3).
@@ -769,15 +769,14 @@ class GpsCheck(Check):
         self, log: FlightLog, inst: int, label: str, receivers: list[int]
     ) -> Finding | None:
         """The receiver and an external compass going silent at the same moment: their shared unit or cable."""
-        if not log.has("MAG") or "Health" not in log.fields("MAG"):
-            return None
+        mags = (log.instances("MAG") or [0]) if "Health" in log.fields("MAG") else []
         silent = _silences(log, inst)
         flying = log.flying_mask(silent)
         if flying is not None:
             silent = silent[flying]
         met: list[tuple[int, int, float, float]] = []
         for last in silent:
-            for mag in log.instances("MAG") or [0]:
+            for mag in mags:
                 devid, internal = _compass_device(log, mag)
                 stops = np.array([]) if internal else _compass_stops(log, mag)
                 stops = stops[np.abs(stops - COMPASS_TIMEOUT_S - last) <= STOPPED_TOGETHER_S]
@@ -785,7 +784,7 @@ class GpsCheck(Check):
                     met.append((mag, devid, float(last), float(stops[0])))
                     break
         if not met:
-            return None
+            return self._receivers_stopped_finding(log, inst, receivers, silent, mags)
         also = [
             i
             for i in receivers
@@ -801,6 +800,51 @@ class GpsCheck(Check):
             f.evidence.samples["times_together"] = len(met)
             f._repeats_s = [x[2] for x in met[1:]]
         return f
+
+    def _receivers_stopped_finding(
+        self, log: FlightLog, inst: int, receivers: list[int], silent: np.ndarray, mags: list[int]
+    ) -> Finding | None:
+        """Two receivers going silent at the same moment, the compass not with them: the supply or bus they share."""
+        pairs = [
+            (float(last), i)
+            for last in silent
+            for i in receivers
+            if i > inst and (np.abs(_silences(log, i) - last) <= STOPPED_TOGETHER_S).any()
+        ]
+        if not pairs:
+            return None
+        last, other = pairs[0]
+        backs = []
+        for i in (inst, other):
+            t, status = log.series("GPS", "Status", i)
+            backs.append(min(t[(t > last + STOPPED_TOGETHER_S) & (status >= FIX_3D)], default=None))
+        back = None if None in backs else float(max(b for b in backs if b is not None))
+        end = back if back is not None else float(log.times("GPS")[-1])
+        later = [
+            (float(s), m)
+            for m in mags
+            if not _compass_device(log, m)[1]
+            for s in _compass_stops(log, m)
+            if last < s <= end
+        ]
+        return make_finding(
+            self.id,
+            Severity.CRITICAL,
+            f"GPS{inst + 1} and GPS{other + 1} {STOPPED_TITLE}",
+            f"Both receivers sent their last positions at t={last:.1f}s, within {STOPPED_TOGETHER_S:.0f} s of each other, and then nothing for at "
+            f"least {GPS_TIMEOUT_S:.0f} s; "
+            + (f"both were back at t={back:.1f}s. " if back is not None else f"{NOT_BACK_NOTE}. ")
+            + (f"Compass {later[0][1] + 1} fell silent at t={later[0][0]:.1f}s. " if later else "")
+            + "Two receivers are two units, so one unit or its cable does not explain it: look at the supply, the hub or the bus they "
+            "have in common. Sensors that stop at once point to what they share, not to interference or the sky view.",
+            recommendation="Find what feeds both receivers (a regulator, a hub, the autopilot's peripheral supply), add up what hangs on it "
+            "(telemetry radio, rangefinder, compass) against what it can deliver, and check its connectors: wiggle the wiring with the vehicle "
+            "powered and watch both receivers for a dropout.",
+            time_start_s=last,
+            time_end_s=end,
+            message_types=["GPS", "MAG"] if later else ["GPS"],
+            samples={"gps_instance": inst, "other_gps": other, "times_together": len(pairs)},
+        )
 
     def _stopped_finding(
         self,
@@ -825,7 +869,7 @@ class GpsCheck(Check):
         f = make_finding(
             self.id,
             Severity.CRITICAL,
-            f"{names} {STOPPED_TITLE}",
+            f"{names} and compass {STOPPED_TITLE}",
             f"{names} sent {'their last positions' if also else 'its last position'} at t={last:.1f}s and compass {mag + 1} its last reading within "
             f"{max(abs(stop - COMPASS_TIMEOUT_S - last), 0.1):.1f} s of that. {'Each' if also else 'The'} receiver then sent nothing for at least "
             f"{GPS_TIMEOUT_S:.0f} s; "

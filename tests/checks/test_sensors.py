@@ -487,7 +487,17 @@ def test_a_log_that_never_armed_with_one_imu_still_gets_its_sensor_findings():
 # -- readings no craft can produce -------------------------------------------
 
 
-def _hover(height=None, gps=None, throttle=None, estimate=None, lane=None, params=None, armed=True):
+def _hover(
+    height=None,
+    gps=None,
+    throttle=None,
+    estimate=None,
+    lane=None,
+    params=None,
+    armed=True,
+    err=None,
+    takeoff=None,
+):
     """60 s of a copter at 10 Hz, 20 m up; each argument is a function time -> value."""
     t = np.arange(600) / 10
 
@@ -503,6 +513,10 @@ def _hover(height=None, gps=None, throttle=None, estimate=None, lane=None, param
         ),
         "XKF4": build_series(0.0, 10.0, C=[0] * 600, PI=[int(x) for x in line(lane, 0)]),
     }
+    if err is not None:
+        msgs["ERR"] = [{"TimeUS": int(err * 1e6), "Subsys": 18, "ECode": 4}]
+    if takeoff is not None:
+        msgs["EV"].append({"TimeUS": int(takeoff * 1e6), "Id": 28})
     log = make_flight_log(msgs, params=params or {}, vehicle_kind="copter")
     return [f for f in SensorsCheck().run(log) if f.title == "Barometer height jumped in flight"]
 
@@ -527,6 +541,18 @@ def test_a_barometer_value_no_craft_can_reach():
     # A fast climb both sensors see is none, and neither is the impact that ends it.
     climb = [lambda t, base=b: base + 60.0 * min(max(t - 20.0, 0.0), 10.0) for b in (20.0, 120.0)]
     assert not _hover(climb[0], gps=climb[1])
+
+
+def test_a_barometer_the_firmware_called_unhealthy_jumped_before_the_takeoff_too():
+    # Forum log 63992_0: jumps from the arming on, ERR BARO unhealthy, and a radio failsafe on the ground after it.
+    def twice(t):
+        return _spike(-2200.0)(t) + (-2200.0 if 5.0 <= t < 5.1 else 0.0)
+
+    (f,) = _hover(twice, err=31.0, takeoff=10.0)
+    assert f.severity == Severity.WARN and "ERR BARO" in f.explanation
+    assert 4.5 <= f.evidence.time_start_s <= 5.0
+    (f,) = _hover(_spike(-2200.0), err=50.0, takeoff=10.0)
+    assert f.severity == Severity.INFO and "ERR BARO" not in f.explanation
 
 
 def test_a_barometer_step_that_moved_the_copter():

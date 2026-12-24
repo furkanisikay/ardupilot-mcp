@@ -75,7 +75,7 @@ from .firmware import (
     low_battery_failsafe,
     vtol_climbed,
 )
-from .gps import gps_switched_off, why_no_position
+from .gps import _seconds, gps_switched_off, why_no_position
 from .position_setup import no_position_setup
 from .rcin import (
     arm_switch_glitch,
@@ -217,6 +217,8 @@ LINK_DROP_TEST = (
 # A plane sets its barometer to zero at the disarm, and a glider with a dead motor does not fall.
 UNSEEN_FALL = "the log does not show how it came down"
 INTERLOCK_TITLE = "Motor interlock switched off in flight"
+# Design choices: a stick this far up for this long asks for thrust; a channel that moves less than this never moved.
+HELD_OFF_STICK, HELD_OFF_S, STILL_CHANNEL_US = 0.1, 1.0, 10.0
 INTERLOCK_AUX = {32: "Motor Interlock"}  # RC_Channel::AUX_FUNC::MOTOR_INTERLOCK
 # A failing barometer can put a craft on the ground high in the air. Design choice: a GPS with a fix has to show half of the height
 # too. On the 14 forum logs with such a disarm and a fix it shows 71% (49961_0) or more.
@@ -332,7 +334,56 @@ class EventsCheck(Check):
         findings.extend(self._inflight_disarms(log))
         findings.extend(self._inflight_motor_stops(log))
         findings.extend(self._inflight_interlock(log))
+        findings.extend(self._motors_held_off(log))
         return findings
+
+    # -- EV: armed, throttle up, and a switch that keeps the motors off -------
+
+    def _motors_held_off(self, log: FlightLog) -> list[Finding]:
+        """A copter armed, its throttle raised, and the motor interlock or the emergency stop kept the motors off."""
+        from ..flights import held_off  # late: flights reads the checks
+        from .limits import _stick
+
+        if log.meta.vehicle_kind != "copter":
+            return []  # a helicopter is armed with its interlock off on purpose
+        tries = []
+        for start, end in log.armed_intervals():
+            t = log.times("RCIN")
+            t = t[(t >= start) & (t <= end)]
+            stick = _stick(log, t, "RCMAP_THROTTLE", 3) if t.size > 1 else None
+            held = held_off(log, start, end)
+            if held and stick and _seconds(t, stick[0] >= HELD_OFF_STICK) >= HELD_OFF_S:
+                tries.append((start, end, float(stick[0].max()), held))
+        if not tries:
+            return []
+        switch, function, name = tries[-1][3]
+        where = f"It is on {name} ({function})" if name else ""
+        ch = re.search(r"\d+", name)
+        _, pwm = log.series("RCIN", f"C{ch.group()}") if ch else (None, np.array([]))
+        if pwm.size and float(np.ptp(pwm)) <= STILL_CHANNEL_US:
+            where += (
+                f", and channel {ch.group() if ch else ''} stood at {float(np.median(pwm)):.0f} us through the whole log: either nobody moved "
+                "that switch or the transmitter sends nothing on that channel"
+            )
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"The {switch} kept the motors off while the throttle was raised",
+                f"Armed at t={', '.join(f'{a:.1f}' for a, *_ in tries)}s, with the throttle stick up to {max(x[2] for x in tries):.0%}, but the "
+                f"firmware never let the motors run (no EV MOTORS_INTERLOCK_ENABLED): the {switch} stood in the way. "
+                + (where + ". " if where else "")
+                + "Then the copter does not answer the throttle and can disarm itself after a few seconds (DISARM_DELAY).",
+                recommendation=f"Arm first, then move the switch of the {switch} to its on position. If a copter only needs a switch that stops the motors, "
+                "use the emergency stop (function 31) in place of the interlock."
+                if function == 32
+                else f"Release the {switch}, and check on the radio calibration page that its channel moves.",
+                time_start_s=tries[0][0],
+                time_end_s=tries[-1][1],
+                message_types=["EV", "RCIN"],
+                samples={"attempts": len(tries), "throttle_stick_max": round(max(x[2] for x in tries), 2)},
+            )
+        ]
 
     # -- ARM: a disarm while still flying -------------------------------------
 

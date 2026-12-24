@@ -536,7 +536,7 @@ def radio_failsafe_on_ground(log: FlightLog, ts: float) -> bool:
     It does so only when landed, or in Stabilize and Acro with the throttle at zero (should_disarm_on_failsafe,
     ArduCopter/events.cpp); a disarm in the air stays what it is.
     """
-    from .events import inflight_disarms  # events imports this module
+    from .events import _airborne_at, inflight_disarms  # events imports this module
 
     said = any(
         str(r.get("Message", "")).startswith(DISARMING_MSG)
@@ -547,7 +547,8 @@ def radio_failsafe_on_ground(log: FlightLog, ts: float) -> bool:
     return (
         said
         and log.flight_state_logged  # else "on the ground" is not known
-        and bool(log.get("ARM"))
+        # Without the ARM message (Copter up to 4.0) not every disarm in the air is known; the land detector says where it was.
+        and (bool(log.get("ARM")) or not _airborne_at(log, ts))
         and not any(abs(t - ts) <= DISARM_WITHIN_S for t, _ in inflight_disarms(log))
     )
 

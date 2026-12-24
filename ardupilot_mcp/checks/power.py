@@ -172,6 +172,11 @@ VOLT_PARAMS = ("VOLT_PIN", "VOLT_MULT")
 # 35 V whenever the motors run; the other 313 analog monitors of the forum logs have 139 or less.
 ANALOG_MONITORS = {3, 4}
 VOLT_MULT_NOISE = 1000.0
+# A pack's voltage falls under load. Design choice: the reading is wrong when it is this much higher in flight than before the take-off, with
+# this much more current, and follows the current this closely (two of 945 forum logs; 100269_0 follows it with a current that does not change).
+RISE_SHARE, RISE_V, RISE_A, RISE_CORRELATION = 0.03, 0.4, 3.0, 0.8
+RISE_MIN_SAMPLES = 20
+RISING_VOLTAGE_TITLE = "Battery voltage rises with the current: the reading is wrong"
 CURR_PARAMS = ("CURR_PIN", "AMP_PERVLT", "AMP_PERVOLT", "AMP_OFFSET", "CURR_MULT")
 # Design choice: an electric multirotor cannot fly on this little current; on the 48
 # benchmark logs every copter whose monitor works peaked at 6.9 A or more in flight.
@@ -289,7 +294,9 @@ class PowerCheck(Check):
                 _, volts = log.series(src, "Volt", inst)
                 med = float(np.median(volts)) if volts.size else None
                 plausible = med is None or PLAUSIBLE_MIN_V <= med <= PLAUSIBLE_MAX_V
-                noise = self._noise_voltage_finding(log, src, inst)
+                noise = self._noise_voltage_finding(log, src, inst) or self._rising_voltage_finding(
+                    log, src, inst
+                )
                 if noise is not None:
                     found.append(noise)
                 elif plausible and not any(f.title == NO_VOLTAGE_TITLE for f in found):
@@ -472,6 +479,45 @@ class PowerCheck(Check):
             # A property of the sensor, not an event: no time.
             message_types=[src, "PARM"],
             samples={"volt_mult": round(mult, 1)},
+        )
+
+    def _rising_voltage_finding(self, log: FlightLog, src: str, inst: int) -> Finding | None:
+        """A voltage that goes up when the motors draw current: the two readings disturb each other."""
+        t, (volts, curr) = log.series_many(src, ["Volt", "Curr"], inst)
+        flying = log.flying_mask(t)
+        if flying is None or not flying.any():
+            return None
+        ok = np.isfinite(volts) & np.isfinite(curr)
+        before = ok & (t < t[flying][0])
+        flight = ok & flying
+        if min(before.sum(), flight.sum()) < RISE_MIN_SAMPLES:
+            return None
+        rest, load = float(np.median(volts[before])), float(np.median(volts[flight]))
+        idle, drawn = float(np.median(curr[before])), float(np.median(curr[flight]))
+        if load - rest < max(RISE_V, RISE_SHARE * rest) or rest < PLAUSIBLE_MIN_V or drawn - idle < RISE_A:
+            return None
+        both = before | flight
+        if np.corrcoef(volts[both], curr[both])[0, 1] < RISE_CORRELATION:
+            return None
+        prefix = "BATT_" if inst == 0 else f"BATT{inst + 1}_"
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            RISING_VOLTAGE_TITLE,
+            f"Before the take-off the battery read {rest:.1f} V at {idle:.1f} A, in flight {load:.1f} V at {drawn:.1f} A. A pack's voltage falls "
+            "when current is drawn, it never rises, so the power module's voltage and current signals disturb each other or its ground is "
+            f"poor. The logged voltage ({src}.Volt) says nothing about the pack and is not judged here; the voltage failsafe and the voltage "
+            "compensation of the motor output work from the same number.",
+            recommendation=f"Replace the power module or its cable and check the ground connection{_and_params(log, prefix, *VOLT_PARAMS)}, then compare "
+            "the reading with a multimeter on the pack, standing and with the motors running.",
+            # A property of the sensor, not an event: no time.
+            message_types=[src],
+            samples={
+                "volt_before": round(rest, 2),
+                "volt_in_flight": round(load, 2),
+                "curr_before": round(idle, 1),
+                "curr_in_flight": round(drawn, 1),
+            },
         )
 
     def _idle_current_findings(self, log: FlightLog, src: str, inst: int) -> list[Finding]:

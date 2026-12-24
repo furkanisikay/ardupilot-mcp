@@ -474,6 +474,32 @@ def _interlock_log(events, *, kind="heli", params=None, **kw):
     )
 
 
+def test_a_switch_that_kept_the_motors_off_while_the_throttle_was_raised():
+    # Forum log 7716_0: CH10_OPT 32, channel 10 at 1100 us through the log; armed, throttle up, disarmed after seconds.
+    def found(params, ids=(), stick=1500.0, kind="copter", c10=1100.0):
+        ev = [(1.0, 10), *((2.0, i) for i in ids), (11.0, 11)]
+        n = 150
+        rcin = build_series(
+            0.0, 10.0, C3=[1100.0] * 40 + [stick] * 60 + [1100.0] * 50, C10=[c10] * (n - 1) + [1100.0]
+        )
+        msgs = {"EV": [{"TimeUS": int(t * 1e6), "Id": i} for t, i in ev], "RCIN": rcin}
+        log = make_flight_log(msgs, params=params, vehicle_kind=kind)
+        return [f for f in EventsCheck().run(log) if "kept the motors off" in f.title]
+
+    for name in ("CH10_OPT", "RC10_OPTION"):
+        (f,) = found({name: 32.0})
+        assert f.severity == Severity.WARN and f.title.startswith("The motor interlock")
+        assert name in f.explanation and "channel 10 stood at 1100 us" in f.explanation
+    (f,) = found({"RC10_OPTION": 32.0}, c10=1900.0)
+    assert "stood at" not in f.explanation
+    (f,) = found({"RC9_OPTION": 31.0}, ids=(54,))
+    assert f.title.startswith("The emergency stop switch") and "RC9_OPTION" in f.explanation
+    assert not found({"CH10_OPT": 32.0}, ids=(57,))  # the motors were released
+    assert not found({"CH10_OPT": 32.0}, stick=1110.0)  # nobody asked for thrust
+    assert not found({"CH10_OPT": 32.0}, kind="heli")  # armed like this on purpose
+    assert not found({})  # nothing says what held them
+
+
 def test_the_motor_interlock_switched_off_in_flight():
     # Forum log 119050_0: RC3_OPTION 32 put the interlock on the throttle stick of a helicopter.
     def found(log):

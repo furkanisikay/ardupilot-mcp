@@ -1002,7 +1002,7 @@ def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
                 # Shorter dropouts came before, but the outage this finding is about is that one.
                 if f.check_id == "gps" and SILENT_FROM_TXT.format(a) in f.explanation:
                     f.explained_by.append(cause.title)
-                    f.explanation += " That silence is the one it shared with the compass (see that finding)."
+                    f.explanation += f' That silence is the one told in "{cause.title}".'
                 continue
             if (
                 f.check_id == "ekf"
@@ -1011,9 +1011,7 @@ def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
                 or (f.check_id == "gps" and f.severity != Severity.INFO)
             ):
                 f.explained_by.append(cause.title)
-                f.explanation += (
-                    f" The GPS and a compass had stopped together at t={start:.1f}s; this followed from it."
-                )
+                f.explanation += f" {cause.title.replace(' stopped', ' had stopped')} at t={start:.1f}s; this followed from it."
                 if f.check_id == "gps":
                     f.explanation += (
                         " The receiver was silent, so the outage is longer than its few records show."
