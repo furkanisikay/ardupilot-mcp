@@ -15,6 +15,12 @@ All notable changes to this project are documented here. The format is based on
   mission (forum log 60087).
 - `prearm`: "GPS 1: not healthy" with **GPS_PRIMARY on a receiver that is switched off** names that setting, not the wiring, and a position that
   EK3_SRC1_POSXY 0 keeps from the EKF names that one (forum log 133536).
+- `gps`: **the GPS gave no heading while armed, and the EKF takes its heading from it** (EK3_SRC1_YAW 2 or 3, longer than the 10 s EKF3
+  waits; forum log 74197). An unhealthy compass that is switched off is no longer sent to repair.
+- `param_audit`: **MOT_PWM_MIN far over 1000** (forum log 70128), **a negative MOT_THST_EXPO** (forum log 42348) and **a batch log from before
+  the filters**, which cannot show the notch at work (forum log 74340). MOT_SPIN_MIN from 0.20 on is named when a motor sat on it for a
+  fifth of the flight (forum log 134455). A rate P ten times the default is a warning (forum log 32272). The notch that does not track is
+  told with its frequency.
 - `rcin`: **a stick that never gives its full calibrated travel**, as with dual rates in the transmitter, with the bank FBWA can still ask for
   (forum log 63452).
 - `prearm`: "radio min too high" and "radio max too low" name the RCx value and the bound of the firmware. `timing`: the pause while a ground

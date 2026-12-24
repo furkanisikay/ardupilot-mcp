@@ -257,6 +257,10 @@ OTHER_POSITION_SOURCES = {4: "beacon system", 6: "external navigation system"}
 NO_GPS_STATUS = 0  # AP_GPS::GPS_Status NO_GPS: no receiver heard
 NO_POSITION_WINDOW_S = 5.0  # design choice: the records this close before a refusal tell the state it met
 YAW_GSF, YAW_COMPASS = 8, 1  # EK3_SRC1_YAW
+YAW_GPS, YAW_GPS_FALLBACK = 2, 3
+# Without a heading from the GPS for this long EKF3 goes over to the compass with EK3_SRC1_YAW 3, and to nothing with 2 (SelectMagFusion,
+# AP_NavEKF3_MagFusion.cpp, Copter-4.3.8 and 4.6.3).
+GPS_YAW_LOST_S = 10.0
 _YAW_ALIGNED = re.compile(r"EKF[23] IMU\d+ .*yaw.*align", re.IGNORECASE)
 
 
@@ -633,6 +637,7 @@ class GpsCheck(Check):
             self._origin_height_finding(log, receivers[0]),
             self._worse_receiver_finding(log, receivers),
             self._primary_changes_finding(log, receivers),
+            _heading_missing(log, receivers),
         )
         return findings + [f for f in whole if f is not None]
 
@@ -1804,3 +1809,56 @@ def _ekf_position_onsets(log: FlightLog) -> np.ndarray:
         high = (sp > WARN_RATIO).astype(int)
         onsets += list(t[1:][np.diff(high) == 1])
     return np.array(sorted(onsets))
+
+
+def _heading_missing(log: FlightLog, receivers: list[int]) -> Finding | None:
+    """The EKF takes its heading from the GPS, and while armed no receiver gave one for longer than EKF3 waits."""
+    source = log.params.get("EK3_SRC1_YAW")
+    if source not in (YAW_GPS, YAW_GPS_FALLBACK) or "Yaw" not in log.fields("GPS"):
+        return None
+    times, yaw = log.series("GPS", "Yaw")
+    given = times[yaw != 0]  # Write_GPS logs 0 where gps_yaw_deg has no heading
+    if not given.size or not receivers:
+        return None
+    holes = []
+    for a, b in log.armed_intervals():
+        edges = np.r_[a, given[(given > a) & (given < b)], min(b, float(times[-1]))]
+        holes += [(float(e), float(d)) for e, d in zip(edges[:-1], np.diff(edges), strict=True)]
+    holes = [(at, long) for at, long in holes if long > GPS_YAW_LOST_S]
+    if not holes:
+        return None
+    at, longest = max(holes, key=lambda h: h[1])
+    fell_back = [
+        float(r["timestamp"])
+        for r in log.get("MSG")
+        if "yaw fallback active" in str(r.get("Message")) and "timestamp" in r
+    ]
+    covered = source == YAW_GPS_FALLBACK and any(
+        s <= t <= s + long + 1.0 for s, long in holes for t in fell_back
+    )
+    effect = (
+        "The EKF said that it went over to the compass meanwhile."
+        if covered
+        else "With 2 the EKF has no other source to go to. The heading then runs on the gyro and drifts, and only the GPS velocity "
+        "corrects it while the vehicle speeds up or turns."
+        if source == YAW_GPS
+        else "With 3 the EKF goes over to the compass after 10 s in flight, but only a compass that agreed with the GPS before. "
+        "It did not say that it did. The heading then runs on the gyro and drifts, and only the GPS velocity corrects it while the "
+        "vehicle speeds up or turns."
+    )
+    return make_finding(
+        "gps",
+        # A plane never stops, so its GPS velocity keeps the heading: 143682_0 flew well through five holes of up to 26 s.
+        Severity.INFO if covered or log.meta.vehicle_kind == "plane" else Severity.WARN,
+        "The GPS gave no heading while armed, and the EKF takes its heading from it",
+        f"EK3_SRC1_YAW is {source:.0f}, which takes the heading from the GPS. From t={at:.1f}s no receiver gave one for {longest:.0f} s"
+        + (f", and {len(holes)} times in all for over {GPS_YAW_LOST_S:.0f} s" if len(holes) > 1 else "")
+        + f" (GPS.Yaw is 0). {effect} Loiter, RTL and Auto steer by that heading.",
+        recommendation="The heading of two antennas needs an RTK fixed solution between them (GPS.Status 6 on the one that gives it). Give both "
+        "antennas a clear sky, a ground plane and distance from transmitters, and check their spacing and the link between the receivers. Do not take "
+        "off while the heading is missing. If a compass on this vehicle can be calibrated, set EK3_SRC1_YAW 3 and COMPASS_USE 1 as a fallback.",
+        time_start_s=at,
+        time_end_s=at + longest,
+        message_types=["GPS", "PARM"],
+        samples={"no_heading_s": round(longest, 1), "times": len(holes)},
+    )

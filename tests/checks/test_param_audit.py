@@ -940,6 +940,26 @@ def test_a_hover_throttle_below_the_firmware_minimum_is_a_warning():
     assert found(0.125) == [] and found(0.3) == [] and found(0) == [] and found(0.05, "heli") == []
 
 
+def test_motor_range_and_thrust_curve_that_no_motor_has():
+    def titles(**params):
+        return {f.title: f for f in _run(params)}
+
+    # Forum log 70128_0: the ESCs saw half throttle before arming.
+    f = titles(MOT_PWM_MIN=1520.0, MOT_PWM_MAX=1940.0)[
+        "Lowest motor output set far too high: MOT_PWM_MIN is 1520"
+    ]
+    assert f.severity == Severity.WARN and "52% throttle" in f.explanation
+    assert not titles(MOT_PWM_MIN=1100.0, MOT_PWM_MAX=1940.0)
+    # Forum logs 42348_0 and 34559_0.
+    f = titles(MOT_THST_EXPO=-0.42)["Thrust curve bent the wrong way: MOT_THST_EXPO is -0.42"]
+    assert f.severity == Severity.INFO
+    assert not titles(MOT_THST_EXPO=0.65) and not titles(MOT_THST_EXPO=0.0)
+    # Forum log 32272_0: eleven times the default.
+    f = titles(ATC_RAT_RLL_P=1.5)["Unusually high roll rate gain"]
+    assert f.severity == Severity.WARN and "11 times the default" in f.explanation
+    assert titles(ATC_RAT_RLL_P=0.6)["Unusually high roll rate gain"].severity == Severity.INFO
+
+
 def test_a_high_minimum_motor_output_that_motors_sat_on_is_named():
     def found(spin_min, low, kind="copter", prefix="MOT_", others=1500.0, roll=5.0, up=5.0):
         motors = {f"C{n}": [1500.0] * 100 + [others] * 100 for n in range(1, 5)}
@@ -959,6 +979,9 @@ def test_a_high_minimum_motor_output_that_motors_sat_on_is_named():
 
     # Forum log 83840_0: MOT_SPIN_MIN 0.3, and motors that sat at 1300 us while the X8 swung.
     assert found(0.3, 1300.0) == ["Minimum motor output set high: MOT_SPIN_MIN is 0.30"]
+    # Forum log 134455_0: 0.24, with a motor on the floor for a third of the flight.
+    assert found(0.24, 1240.0) == ["Minimum motor output set high: MOT_SPIN_MIN is 0.24"]
+    assert found(0.17, 1170.0) == []
     assert found(0.3, 1300.0, "plane", "Q_M_") == ["Minimum motor output set high: Q_M_SPIN_MIN is 0.30"]
     assert found(0.3, 1400.0) == []  # high, but no motor ever needed less
     assert found(0.3, 1000.0) == []  # stopped, not held at the floor

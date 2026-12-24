@@ -81,6 +81,10 @@ RANGE_CHECK_M, RANGE_CHECK_S, RANGE_LOW, RANGE_LOW_SHARE = 3.0, 5.0, 0.25, 0.9
 RANGE_CLIMB_M, RANGE_MIN_M = 2.0, 0.2  # RNGFND1_MIN_CM defaults to 20
 LOW_MAH_TITLE = "Low-battery failsafe fires with most of the pack left"
 RATE_P_HIGH = 0.5  # above the usual valid range -> unusually high
+RATE_P_FAR = 10.0  # times the default: a slip of the decimal point, as limits.FAR_FACTOR
+# Design choice: ESCs take 1000 to 2000 us (esc-calibration, setting-up-for-tuning: "check ESC manual for fixed range or 1000us"). Of
+# 1268 forum logs only 70128_0 (1520) is over 1200.
+PWM_MIN_HIGH = 1300.0
 _MULTIROTOR = {"copter", "heli", None}
 # Design choice: a pack is outside MOT_BAT_VOLT_MAX/_MIN only when it is 2% beyond it (the
 # 5th / 95th voltage percentile while armed), so sensor calibration error is not a finding.
@@ -166,8 +170,10 @@ ACCZ_IMAX = 800.0
 # arm (AP_MotorsMulticopter.cpp). Design choice: reported only when a motor sat on that floor for this share of the
 # flight, a second at least, while the others carried the craft and it was not tumbling, so that the lost room is seen and not assumed. All
 # motors on the floor is a closed throttle (a landing). Of four forum logs at 0.25 or more, 83840_0 has 0.15 (21 s),
-# 140907_0 0.04, 142278_0 0.02 and 135358_0 0.4 s in a tip-over.
+# 140907_0 0.04, 142278_0 0.02 and 135358_0 0.4 s in a tip-over. From SPIN_MIN_RAISED, a third over the default, it takes SPIN_FLOOR_LONG
+# of the flight: 134455_0 (0.24, labelled too high) has 0.30, and of the other logs only 73859_0, 72938_0 and 142218_0 reach it.
 SPIN_MIN_HIGH = 0.25
+SPIN_MIN_RAISED, SPIN_FLOOR_LONG = 0.2, 0.2
 SPIN_FLOOR_SHARE, SPIN_FLOOR_S, SPIN_FLOOR_US, SPIN_FLOOR_LEAN_DEG = 0.05, 1.0, 2.0, 30.0
 # With the floor at any value, a craft that needs little thrust runs out of room below: at a low throttle the mixer can slow no
 # motor any further, so a roll or pitch demand has only half of its effect. Design choice: the lean error grows from under
@@ -353,13 +359,16 @@ def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
             continue
         if ref < NOTCH_REF_HOVER_RATIO * hover or (flown is not None and ref < NOTCH_REF_HOVER_RATIO * flown):
             continue
+        freq = _p(p, pre + "FREQ")
+        least = (freq or 0.0) * p.get(pre + "FM_RAT", 1.0)
+        here = f", {least:.0f} Hz here" if least > 0 else ""
         out.append(
             make_finding(
                 "param_audit",
                 Severity.WARN,
                 f"Throttle notch does not track: {pre}REF is {ref:.2f}",
                 f"{pre}MODE is 1 (throttle), so the notch frequency is {pre}FREQ x sqrt(throttle / {pre}REF), held "
-                f"at its minimum ({pre}FREQ x {pre}FM_RAT) below that; without the TreatLowAsMin option the filter fades "
+                f"at its minimum ({pre}FREQ x {pre}FM_RAT{here}) below that; without the TreatLowAsMin option the filter fades "
                 f"the notch out there instead. {pre}REF should be the hover throttle; it is {ref:.2f} against a hover "
                 f"throttle of {hover:.2f} (MOT_THST_HOVER), so at hover and in ordinary flight the notch sits at or "
                 "below its minimum frequency instead of following the motor noise.",
@@ -537,10 +546,10 @@ def _spin_min_too_high(log: FlightLog) -> list[Finding]:
     up = np.ones(t.size, dtype=bool) if height is None else np.abs(height) > 1.0
     held = flying & up & upright & on_floor.any(axis=0) & (np.median(pwm, axis=0) > floor + SPIN_FLOOR_US)
     total = float(np.count_nonzero(held) * np.median(np.diff(t)))
-    high = (
-        spin_min >= SPIN_MIN_HIGH - 0.005
-        and total >= SPIN_FLOOR_S
-        and int(np.count_nonzero(held)) >= SPIN_FLOOR_SHARE * int(np.count_nonzero(flying))
+    share = float(np.count_nonzero(held)) / max(int(np.count_nonzero(flying)), 1)
+    high = total >= SPIN_FLOOR_S and (
+        (spin_min >= SPIN_MIN_HIGH - 0.005 and share >= SPIN_FLOOR_SHARE)
+        or (spin_min >= SPIN_MIN_RAISED - 0.005 and share >= SPIN_FLOOR_LONG)
     )
     name = "Q_M_SPIN_MIN" if log.meta.vehicle_kind == "plane" else "MOT_SPIN_MIN"
     lost = _lost_on_the_floor(log, t, (pwm - pmin) / (pmax - pmin), spin_min, flying)
@@ -1744,11 +1753,14 @@ class ParamAuditCheck(Check):
                 out.append(
                     make_finding(
                         self.id,
-                        Severity.INFO,
+                        Severity.WARN if v >= RATE_P_FAR * default else Severity.INFO,
                         f"Unusually high {axis} rate gain",
-                        f"{param}={shown:.4f} is above the usual range (default ~{default}); excessive rate gain "
+                        f"{param}={shown:.4f} is {shown / default:.0f} times the default of ~{default}; excessive rate gain "
                         "is prone to high-frequency oscillation.",
-                        recommendation="Re-check tuning; an overly high rate P often shows up as oscillation/hot motors.",
+                        recommendation=f"Go back to the default ({default}) before the next flight and tune up from there; it looks like a "
+                        "slip of the decimal point."
+                        if v >= RATE_P_FAR * default
+                        else "Re-check tuning; an overly high rate P often shows up as oscillation/hot motors.",
                         samples={param: round(shown, 4), "default": default},
                     )
                 )
@@ -1841,6 +1853,37 @@ class ParamAuditCheck(Check):
                         f"MOT_PWM_MIN={pmin:.0f} >= MOT_PWM_MAX={pmax:.0f}: the motor output range is empty/inverted.",
                         recommendation="Set MOT_PWM_MIN below MOT_PWM_MAX (typically 1000 and 2000).",
                         samples={"mot_pwm_min": round(pmin, 0), "mot_pwm_max": round(pmax, 0)},
+                    )
+                )
+            elif pmin and pmin >= PWM_MIN_HIGH:
+                out.append(
+                    make_finding(
+                        self.id,
+                        Severity.WARN,
+                        f"Lowest motor output set far too high: MOT_PWM_MIN is {pmin:.0f}",
+                        f"No motor output goes below MOT_PWM_MIN, {pmin:.0f} us here, not even with the throttle closed and before "
+                        "arming. An ESC that takes the usual 1000 to 2000 us reads that as "
+                        f"{min(max((pmin - 1000) / 10, 0), 100):.0f}% throttle. The motors then either refuse to start or run fast at "
+                        "once, and only the small rest of the range is left to hold the attitude.",
+                        recommendation="Take the propellers off. Set MOT_PWM_MIN to 1000 and MOT_PWM_MAX to 2000, or to the fixed range in the "
+                        "ESC manual, and calibrate the ESCs. Then set MOT_SPIN_ARM and MOT_SPIN_MIN with the motor test.",
+                        samples={"mot_pwm_min": round(pmin, 0)},
+                    )
+                )
+            expo = _p(p, "MOT_THST_EXPO")
+            if expo is not None and expo < 0:
+                out.append(
+                    make_finding(
+                        self.id,
+                        Severity.INFO,
+                        f"Thrust curve bent the wrong way: MOT_THST_EXPO is {expo:.2f}",
+                        f"MOT_THST_EXPO tells the firmware how the thrust grows with the output: 0 is a straight line, 1 a square. A propeller's "
+                        f"thrust grows faster the faster it turns, so the value is above 0. With {expo:.2f} the firmware takes the "
+                        "opposite curve. It then gives too much output for a hard climb and reacts more weakly in the hover, so height and "
+                        "attitude are held differently at each throttle.",
+                        recommendation="Set MOT_THST_EXPO for the propeller: 0.55 for 5 inch, 0.65 for 10 inch, 0.75 for 20 inch and more. If you measured "
+                        "the curve on a thrust stand, check that thrust is taken over the output between MOT_SPIN_MIN and MOT_SPIN_MAX.",
+                        samples={"mot_thst_expo": round(expo, 2)},
                     )
                 )
         # From mode 2 on (RPM, ESC telemetry, FFT) the frequency is only the lower limit of a measured one.

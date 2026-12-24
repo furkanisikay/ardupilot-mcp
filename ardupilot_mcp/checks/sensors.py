@@ -286,7 +286,9 @@ class SensorsCheck(Check):
                     "failing or disconnected magnetometer."
                     + (f" {use} is 0, so the autopilot did not fly on it." if unused else ""),
                     recommendation=(
-                        "Inspect the compass wiring/connector (especially external compasses), check for "
+                        f"Nothing to repair for this flight. Look at its wiring only if you want to use it ({use} 1)."
+                        if unused
+                        else "Inspect the compass wiring/connector (especially external compasses), check for "
                         "interference, and confirm the magnetometer is detected and calibrated."
                     ),
                     time_start_s=float(times[bad_idx[0]]),
