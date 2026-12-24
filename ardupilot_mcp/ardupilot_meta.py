@@ -854,5 +854,18 @@ RENAMED_PARAMS: dict[str, dict[str, float]] = {
         for end in ("MIN", "MAX")
     },
 }
+#: Name in our texts -> what an older firmware, or a QuadPlane, calls the same setting. Only for the wording of a finding: the unit or the
+#: meaning may differ enough that a check must not read one for the other.
+NAMES_IN_ADVICE: dict[str, str] = {
+    "AIRSPEED_MIN": "ARSPD_FBW_MIN",
+    "AIRSPEED_MAX": "ARSPD_FBW_MAX",
+    "ATC_RAT_YAW_FF": "ATC_RAT_YAW_VFF",
+    "BATT_LOW_VOLT": "FS_BATT_VOLTAGE",
+    "EK3_CHECK_SCALE": "EK2_CHECK_SCALE",
+    "EK3_IMU_MASK": "EK2_IMU_MASK",
+    "MOT_BAT_VOLT_MAX": "Q_M_BAT_VOLT_MAX",
+    "MOT_BAT_VOLT_MIN": "Q_M_BAT_VOLT_MIN",
+    "RNGFND1_TYPE": "RNGFND_TYPE",
+}
 #: The rate gains of a frame that is no X, V or H (Copter's FRAME 1, 2 and 3), and a helicopter's, went up instead of down.
 OLD_RATE_GAIN_OTHER_FRAME = 1.27

@@ -10,7 +10,10 @@ never invents findings the engine did not produce.
 
 from __future__ import annotations
 
+import re
+
 from . import ardupilot_docs as docs
+from .ardupilot_meta import NAMES_IN_ADVICE
 from .checks.attitude import NOISE_TITLE, AttitudeTrackingCheck, advise_on_named_setting
 from .checks.base import Check, get_checks
 from .checks.gps import NO_FIX
@@ -312,6 +315,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # Attach authoritative ArduPilot doc references to each finding (vehicle-aware).
     kind = log.meta.vehicle_kind
     for f in findings:
+        f.explanation = _in_the_logs_names(f.explanation, log)
+        f.recommendation = f.recommendation and _in_the_logs_names(f.recommendation, log)
         if not f.references:
             f.references = docs.references_for(f.check_id, kind)
         f.related = fold_related(f.related, capped=bool(f._repeats_s))
@@ -351,6 +356,14 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
         incident=incident,
         logging_advice=logging_advice(log),
     )
+
+
+def _in_the_logs_names(text: str, log: FlightLog) -> str:
+    """``text`` with the settings this log's firmware knows under an older name called by that name."""
+    for name, old in NAMES_IN_ADVICE.items():
+        if name not in log.params and old in log.params and old not in text:
+            text = re.sub(rf"\b{name}\b", old, text)
+    return text
 
 
 def _dedupe_refs(refs: list[Reference]) -> list[Reference]:

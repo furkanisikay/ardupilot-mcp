@@ -242,3 +242,32 @@ def test_a_secondary_imu_that_shook_the_flying_lane_explains_its_lost_horizon():
 
     found = {f.title: f for f in diagnose(make_flight_log({}), checks=[Shaken()]).findings}
     assert found[LANE_JUMP_TITLE].explained_by == ["Elevated VibeZ vibration (IMU2)"]
+
+
+def test_advice_names_a_setting_as_this_logs_firmware_does():
+    class Advice(Check):
+        id = "advice"
+        title = "Advice"
+        requires = set()
+
+        def run(self, log):
+            return [
+                make_finding(
+                    "advice",
+                    Severity.INFO,
+                    "t",
+                    "AIRSPEED_MIN is high.",
+                    recommendation="Lower AIRSPEED_MIN; run fewer lanes (EK3_IMU_MASK, EK2_IMU_MASK before 4.1).",
+                )
+            ]
+
+    def said(params):
+        (f,) = diagnose(make_flight_log({}, params=params), checks=[Advice()]).findings
+        return f.explanation, f.recommendation
+
+    old = said({"ARSPD_FBW_MIN": 12.0, "EK2_IMU_MASK": 3.0})
+    assert old == (
+        "ARSPD_FBW_MIN is high.",
+        "Lower ARSPD_FBW_MIN; run fewer lanes (EK3_IMU_MASK, EK2_IMU_MASK before 4.1).",
+    )
+    assert said({"AIRSPEED_MIN": 12.0})[0] == said({})[0] == "AIRSPEED_MIN is high."
