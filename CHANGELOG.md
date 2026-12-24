@@ -1496,6 +1496,8 @@ All notable changes to this project are documented here. The format is based on
 ### Changed
 - `gps`: **a fix or satellite count first lost after the attitude was lost** is a warning that says so, not a second critical fault: the antenna of a
   tumbling vehicle no longer faces the sky. Five false criticals fewer on the benchmark, no true one changed (forum logs 40649, 48069, 70766, 88144).
+- `vibration`: **clipping in under 5% of the seconds in flight** is a warning, critical only when it is dense somewhere: the wiki's serious case is a
+  count that rises through the log. Five false criticals fewer, one more first-place hit, none lost (forum logs 71140, 28290, 80437, 125871, 40649).
 - `rcin`: a switch to Stabilize or Acro with the throttle stick down counts from 2 m of height on, not 3 m (forum log 79294, which fell from 2.9 m).
 - `calibration`: a stick that rests outside its trim deadzone says so when AutoTune took it for the pilot's input ("pilot overrides active") and
   therefore never tuned (forum log 66109).

@@ -55,6 +55,12 @@ CLIP_EPISODE_GAP_S = 5.0
 # is detected after 2 s of lost attitude control, crash_check.cpp).
 CLIP_STEADY_EPISODES = 3
 CLIP_STEADY_SPAN_S = 8.0
+# ...unless it is thin: what the same page calls serious is "a regularly increasing number through the log". Design choice: a rise
+# is thin when less than this share of the seconds in flight clipped, and no CLIP_DENSE_S holds clips in half of its seconds (a
+# part that came loose late in a long flight). The five benchmark logs with a CRITICAL count and a label that names something
+# else have clips in 0.6 to 3.6% of their seconds, the 21 whose label names the vibration in 9.6% or more.
+CLIP_THIN_FRACTION = 0.05
+CLIP_DENSE_S = 20.0
 # Design choice: only clips in flight can be that rise. One while the vehicle stands or lies on the ground, or within this
 # long of its landing, is the "hard landing" the wiki allows for.
 CLIP_LANDING_S = 1.0
@@ -468,6 +474,7 @@ class VibrationCheck(Check):
                 ),
                 default=0.0,
             )
+            thin = _thin(log, times, clip_times)
             # The wiki: "a small count (less than ~100) is likely ok, especially around a
             # hard landing"; a large, steadily rising count is a serious problem.
             if total < CLIP_CRIT_COUNT:
@@ -476,8 +483,10 @@ class VibrationCheck(Check):
                     f"Fewer than {CLIP_CRIT_COUNT} clips is usually fine (a hard landing or touchdown "
                     "produces a few); watch whether the count grows from flight to flight."
                 )
-            elif float(flown.sum()) >= CLIP_CRIT_COUNT and (
-                episodes >= CLIP_STEADY_EPISODES or longest_span >= CLIP_STEADY_SPAN_S
+            elif (
+                float(flown.sum()) >= CLIP_CRIT_COUNT
+                and (episodes >= CLIP_STEADY_EPISODES or longest_span >= CLIP_STEADY_SPAN_S)
+                and thin is None
             ):
                 sev = Severity.CRITICAL
                 meaning = (
@@ -490,6 +499,8 @@ class VibrationCheck(Check):
                 short = (
                     f"fewer than {CLIP_CRIT_COUNT}"
                     if flown.sum() < CLIP_CRIT_COUNT
+                    else f"in {thin:.1%} of the seconds in flight, not as a steady rise"
+                    if thin is not None
                     else "not as a steady rise"
                 )
                 meaning = (
@@ -547,6 +558,17 @@ def primary_imu(log: FlightLog, imus: list[int]) -> int:
 
 
 SECONDARY_NOTE = " (Secondary IMU: reported one level lower; the primary IMU decides severity.)"
+
+
+def _thin(log: FlightLog, times: np.ndarray, clip_times: np.ndarray) -> float | None:
+    """The share of the seconds in flight that clipped, when it is too small for a steady rise, else None."""
+    flying = log.flying_mask(times)
+    if flying is None or not flying.any() or not clip_times.size:
+        return None
+    clipped = np.unique(np.floor(clip_times))
+    share = clipped.size / np.unique(np.floor(times[flying])).size
+    within = np.searchsorted(clipped, clipped + CLIP_DENSE_S) - np.arange(clipped.size)
+    return None if share >= CLIP_THIN_FRACTION or within.max() >= CLIP_DENSE_S / 2 else share
 
 
 def demote(f: Finding) -> bool:
