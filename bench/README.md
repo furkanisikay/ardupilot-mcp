@@ -83,6 +83,7 @@ only then did it join the benchmark. These rows are never re-measured.
 | 73 forum flights, 10 of them without a fault, December 2026 | `4e0aeb0` | 24 / 61 | 40 / 61 | 17 / 62 | 27 / 62 | 33 |
 | 78 forum flights, 12 of them without a fault, December 2026 | `b9eb05d` | 23 / 60 | 33 / 60 | 19 / 66 | 30 / 66 | 47 |
 | 74 flights from the forum and the issue tracker, 11 of them without a fault, December 2026 | `542c801` | 19 / 55 | 29 / 55 | 15 / 63 | 25 / 63 | 28 |
+| 68 flights from the forum and the issue tracker, 12 of them without a fault, December 2026 | `542c801` | 17 / 52 | 25 / 52 | 14 / 53 | 18 / 53 | 21 |
 
 Of the 76 flights, 21 labels are weak (a guess in the thread, or one its owner doubted). Those flights did not join the benchmark; the 55
 others score 17 / 49, 31 / 49, 14 / 51, 22 / 51 and 18 false criticals. Of the 72 flights, 16 labels are weak and stay out too; the 56 others score
@@ -97,7 +98,16 @@ Of the 74 flights, 3 labels are weak and none of them is scored. The 74 also sco
 23 / 63 and 36 false criticals, `ab41ec4` with 11 / 55, 23 / 55, 9 / 63, 15 / 63 and 51. Eight of the 63 causes are firmware bugs, eleven are
 settings: the tool states one of these nineteen first.
 
-A setting that causes the fault is what the tool misses most on new flights: of the 49 such causes in the last four batches it states three first.
+Of the 68 flights, 17 labels are weak; the 51 others score 16 / 40, 23 / 40, 13 / 41, 17 / 41 and 12 false criticals. The 68 also scored `a56fd88`
+with 18 / 52, 26 / 52, 14 / 53, 17 / 53 and 22 false criticals, and `ab41ec4` with 11 / 52, 18 / 52, 7 / 53, 14 / 53 and 28.
+
+On the same 68 flights a language model that saw nothing but the answers of this server's tools (about twelve calls a flight; no thread, no
+label, no raw log) wrote down its causes in order. It named the labelled cause first on 23 of the 53 and among its first three on 30, where the list of findings
+has 14 and 18. Of the 12 flights without a fault it called 5 sound, left 4 open and saw a fault in 3. Whether its words meant the labelled cause was
+judged by hand, not by the pattern that scores the findings, so the two counts compare only roughly. The findings are the smaller part of what
+the tools can show: on 15 of the 30 the list has the cause nowhere in its first three.
+
+A setting that causes the fault is what the tool misses most on new flights: of the 63 such causes in the last five batches it states five first.
 
 Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
 
