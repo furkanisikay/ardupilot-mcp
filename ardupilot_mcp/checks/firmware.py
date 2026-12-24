@@ -36,7 +36,7 @@ from ..model import Finding, Severity
 from .base import Check, register_check
 from .known_bugs import known_bug_findings
 from .rcin import NO_ACTION_MSG, RECOVERED_TXT, radio_failsafe_on_ground, radio_failsafe_recovered
-from .util import make_finding, wrap_180
+from .util import intervals_above, make_finding, wrap_180
 from .vibration import NOT_VIBRATION, trigger_note
 
 # QuadPlane::thrust_loss_check (ArduPlane/quadplane.cpp, Plane-4.7.0): throttle over 90%.
@@ -103,6 +103,12 @@ HELI_TAIL_TXT = (
 )
 HELI_HEADING_TXT = " In flight the heading stood {:.1f} deg off its target (median of ATT.DesYaw and Yaw)."
 HELI_RTL_TXT = " RTL starts to come down only within 2 deg of the heading it armed with, if WP_YAW_BEHAVIOR turns the nose."
+# Design choice: over home (under RTL_HOME_MS) with a height target that stands still for RTL_HELD_S longer than RTL_LOIT_TIME.
+RTL_HELD_S, RTL_HOME_MS, RTL_LOIT_DEFAULT_MS = 10.0, 1.0, 5000.0
+HELI_RTL_HELD_TXT = (
+    " In this flight that held it up: from t={:.0f}s RTL stood over home at one height for {:.0f} s with the heading {:.1f} deg off "
+    "(median), where RTL_LOIT_TIME asks for {:.0f} s."
+)
 HELI_TAIL_ADVICE = (
     "Lengthen or shorten the tail linkage so that the tail holds the heading in a hover with little help from the integrator{}, then tune ATC_RAT_YAW_FF, _P and _I. If it still runs into its limit, raise "
     "ATC_RAT_YAW_IMAX."
@@ -481,7 +487,11 @@ class FirmwareVerdictsCheck(Check):
                     + (f" ({len(seen)} times)" if len(seen) > 1 else "")
                     + f": {HELI_TAIL_TXT if tail else meaning}. This is the firmware's own on-board conclusion, not an inference."
                     + ("" if off is None else HELI_HEADING_TXT.format(off))
-                    + (HELI_RTL_TXT if off is not None and off >= HEADING_HELD_DEG else "")
+                    + (
+                        HELI_RTL_TXT + _rtl_held_text(log)
+                        if off is not None and off >= HEADING_HELD_DEG
+                        else ""
+                    )
                     + (LOW_LEVEL_TXT if low_level else "")
                     + (RECOVERED_TXT if recovered else "")
                     + (" It came on the ground, where the firmware answers with a disarm." if stood else "")
@@ -688,6 +698,29 @@ NOT_VIBRATION_ADVICE = (
     "Find why the EKF's height and the accelerometers disagreed before flying again: check the height source, and "
     "return the PSC_* parameters that were changed to their defaults."
 )
+
+
+def _rtl_held_text(log: FlightLog) -> str:
+    """The longest wait of RTL over home with the heading off its target (RTL_HELD_S), or nothing."""
+    t, (want, got) = log.series_many("ATT", ["DesYaw", "Yaw"])
+    tc, target = log.series("CTUN", "DAlt")
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    flying = log.flying_mask(t)
+    if flying is None or min(t.size, tc.size, tg.size) < 2:
+        return ""
+    off = np.abs(wrap_180(want - got))
+    height = np.interp(t, tc, target)
+    level = np.abs(np.interp(t + 1.0, tc, target) - height) < 0.05
+    # 6 is RTL.
+    waits = flying & log.mode_mask(t, {6}) & level & (np.interp(t, tg, speed) < RTL_HOME_MS)
+    held = max(intervals_above(t, waits.astype(float), 0.5), key=lambda iv: iv.duration_s, default=None)
+    asked = log.params.get("RTL_LOIT_TIME", RTL_LOIT_DEFAULT_MS) / 1000.0
+    if held is None or held.duration_s < asked + RTL_HELD_S:
+        return ""
+    error = float(np.median(off[(t >= held.start_s) & (t <= held.end_s)]))
+    if error < HEADING_HELD_DEG:
+        return ""
+    return HELI_RTL_HELD_TXT.format(held.start_s, held.duration_s, error, asked)
 
 
 def _heading_off_deg(log: FlightLog) -> float | None:

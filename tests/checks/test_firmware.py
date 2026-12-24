@@ -52,9 +52,31 @@ def test_yaw_imbalance_on_a_helicopter_is_about_its_tail():
     assert "H_YAW_TRIM" in found(3.0, H_YAW_TRIM=0.0).recommendation
     assert "tail" not in found(3.0, FRAME_CLASS=11.0).recommendation  # two rotors and no tail
     f = found(1.0)
+    assert "held it up" not in f.explanation
     assert f.severity == Severity.INFO and "RTL" not in f.explanation  # the integrator does its work
     f = found(1.0, "copter")
     assert f.severity == Severity.WARN and "tail" not in f.explanation + f.recommendation
+
+
+def test_a_helicopter_that_rtl_kept_over_home_for_its_heading_says_so():
+    def text(speed=0.2, sink=0.0, off=4.0):
+        msgs = {
+            "MSG": _msgs((0, "boot"), (30, "Yaw Imbalance 38%")),
+            "MODE": [{"TimeUS": 0, "ModeNum": 2}, {"TimeUS": 20_000_000, "ModeNum": 6}],
+            "ATT": build_series(0.0, 10.0, DesYaw=[195.0] * 600, Yaw=[195.0 - off] * 600),
+            "CTUN": build_series(0.0, 10.0, DAlt=[24.0 - sink * i / 10 for i in range(600)]),
+            "GPS": build_series(0.0, 5.0, Spd=[speed] * 300, Status=[3] * 300),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        [f] = FirmwareVerdictsCheck().run(
+            make_flight_log(msgs, vehicle_kind="heli", params={"RTL_LOIT_TIME": 5000.0})
+        )
+        return f.explanation
+
+    assert (
+        "from t=20s RTL stood over home at one height for 40 s with the heading 4.0 deg off" in text()
+    )  # 124060_0
+    assert "held it up" not in text(speed=5.0) + text(sink=0.5) + text(off=1.0)
 
 
 def test_crash_disarm_is_critical():

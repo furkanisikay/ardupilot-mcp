@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format is based on
   (forum log 138573, fixed-wing ESCs on the lift motors).
 - `sensors`: **an airspeed sensor in use that the firmware dropped once and flew on without** is reported with what it read against the GPS speed
   meanwhile (forum log 93970, 135 s). Until now only a sensor dropped twice or more was.
+- `firmware`: the yaw-imbalance message of a helicopter says when **RTL stood over home and did not come down** because the heading stayed off
+  (forum log 124060: 42 s).
 - **What the log shows and no finding said**:
   - `baro`: a barometer that rises by metres as the motors stop under a craft that stands still (forum log 121399). The check now runs without a GPS
     too, for the parts that need none.
