@@ -666,7 +666,7 @@ def test_a_receiver_that_falls_back_to_its_preset_values():
     from ardupilot_mcp.checks.rcin import PRESET_TITLE
 
     # Forum log 13560_0: every channel goes to the neutral 1493 us, the mode channel too, and at last it stays there.
-    def run(drops, preset=1493.0, wobble=0.0, switches=3, params=None, err=()):
+    def run(drops, preset=1493.0, wobble=0.0, switches=3, params=None, err=(), mask=0):
         n = 1000
         ch = {f"C{i}": [1500.0 + 40 * (i == 2) + 3 * (k // 20 % 2) for k in range(n)] for i in range(1, 5)}
         ch |= {f"C{i}": [1900.0 if i < 5 + switches else preset] * n for i in range(5, 9)}
@@ -676,6 +676,7 @@ def test_a_receiver_that_falls_back_to_its_preset_values():
         log = make_flight_log(
             {
                 "RCIN": build_series(0.0, 10.0, **ch),
+                "RCI2": build_series(0.0, 10.0, OMask=[mask] * n),
                 "MODE": [{"TimeUS": 0, "ModeNum": 3}]
                 + [{"TimeUS": int(a * 1e5 + 1e5), "ModeNum": 0} for a, _ in drops],
                 "ERR": [{"TimeUS": int(t * 1e6), "Subsys": 5, "ECode": 1} for t in err],
@@ -692,6 +693,7 @@ def test_a_receiver_that_falls_back_to_its_preset_values():
     assert f.severity == Severity.CRITICAL and f.evidence.time_start_s == 50.0
     assert f.evidence.samples["drops"] == 4 and f.evidence.samples["mode_changes_with_them"] == 4
     assert "did not come back" in f.explanation and "1493 us, for the 50 s" in f.explanation
+    assert not found([(100, 130), (200, 250), (300, 340)], mask=0xFF)  # overridden over MAVLink
     (f,) = found([(100, 130), (200, 250), (300, 340)])  # it came back each time
     assert f.severity == Severity.WARN and f.evidence.time_start_s == 10.0
     assert (

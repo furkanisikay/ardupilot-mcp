@@ -447,6 +447,7 @@ def _turns_at_each_takeoff(log: FlightLog) -> Finding | None:
         first = flight & (t >= off[0].start_s) & (t <= off[0].end_s)
         if np.median(heading[first] - heading[flight][0]) * np.median(error[first]) <= 0:
             lagged += 1  # the target moved away (the pilot's yaw stick) and the craft stayed behind it
+            continue
         for iv in off:
             during = (t >= iv.start_s) & (t <= iv.end_s)
             sign = float(np.sign(np.median(error[during])))
@@ -460,9 +461,7 @@ def _turns_at_each_takeoff(log: FlightLog) -> Finding | None:
         "motors",
         Severity.WARN,
         "Yaw imbalance: constant yaw correction in flight",
-        f"In each of the {flights} flights the craft turned {side} away from its heading target "
-        + (f"(in {lagged} of them it stayed behind a commanded turn instead) " if lagged else "")
-        + f"within {YAW_TURN_TO_S:.0f} s of "
+        f"In {f'{flights - lagged} of the' if lagged else 'each of the'} {flights} flights the craft turned {side} away from its heading target within {YAW_TURN_TO_S:.0f} s of "
         f"leaving the ground, in this log by up to {abs(furthest[2]):.0f} deg (ATT.Yaw against DesYaw), while the yaw controller pushed {back} "
         f"with {abs(held):.2f} of its full authority (median, RATE.YOut). The same way every time is no gust: a constant yaw "
         "torque turns the craft until the controller has learnt to hold against it. Twisted or misaligned motor mounts, a motor or "
@@ -473,7 +472,7 @@ def _turns_at_each_takeoff(log: FlightLog) -> Finding | None:
         time_end_s=turns[-1][1],
         message_types=["RATE", "ATT"],
         samples={
-            "flights": float(flights),
+            "flights": float(flights - lagged),
             "yaw_off_deg": round(furthest[2], 1),
             "yaw_out_median": round(held, 3),
             **({"vtol_only": 1.0} if log.meta.vehicle_kind == "plane" else {}),

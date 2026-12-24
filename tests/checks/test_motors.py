@@ -931,7 +931,7 @@ def test_a_craft_that_turns_the_same_way_at_every_takeoff_has_a_yaw_imbalance():
     assert "counter-clockwise away" in found([-30.0, -30.0])[0].explanation
     assert not found([30.0, 30.0], asked=[60.0, 60.0])  # it follows a commanded turn, 30 deg behind
     (lag,) = found([30.0, 30.0, 30.0], asked=[0.0, 60.0, 0.0])  # 91975_0: so in one of its flights
-    assert "(in 1 of them it stayed behind a commanded turn instead)" in lag.explanation
+    assert "In 2 of the 3 flights" in lag.explanation and lag.evidence.samples["flights"] == 2
     assert len(found([30.0, 30.0], kind="copter")) == 1
     assert not found([30.0, -30.0])  # a gust: once each way
     assert not found([30.0, 5.0])  # one flight held its heading

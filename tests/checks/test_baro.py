@@ -190,6 +190,8 @@ def test_barometer_at_half_the_standard_pressure_is_the_wrong_chip_type():
         49933.0, firmware_version="ArduCopter V3.2.1 (36b405fb)"
     )  # 36836_0: no scaling with the air density yet
     assert "doubles" not in old.explanation and "tune again" not in old.recommendation
+    (rc,) = run(49933.0, firmware_version="APM:Copter V3.4-rc2 (d5a5fa66)")
+    assert "doubles the thrust" in rc.explanation
     (new,) = run(
         49933.0, firmware_version="ArduCopter V4.6.3 (3fc7011a)"
     )  # an H7 board takes the density from the height

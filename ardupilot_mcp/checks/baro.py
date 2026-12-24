@@ -25,12 +25,13 @@ spin up while the GPS altitude stays where it was.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .plane_settings import since
 from .util import make_finding
 
 FIX_3D = 3
@@ -259,7 +260,8 @@ def _half_pressure(log: FlightLog) -> list[Finding]:
     if not low <= read / standard <= high:
         return []
     copter = log.meta.vehicle_kind != "plane"
-    known = bool(log.meta.firmware_version)
+    version = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    release = (int(version[1]), int(version[2])) if version else (4, 5)  # unknown: the usual behaviour
     thin = (
         "Copter makes up for thin air and doubles the thrust it asks for, so the hover throttle and the gains act as if they were "
         "twice as high."
@@ -267,13 +269,13 @@ def _half_pressure(log: FlightLog) -> list[Finding]:
         else "Plane then takes its true airspeed for about 40% higher than it is."
     )
     right = "The height above the ground stays right, because it comes from the ratio of two readings"
-    if since(log, (4, 6)):
+    if release >= (4, 6):
         effect = (
             f"From 4.6 on the board decides what follows. Where the firmware reads the air density from the pressure (boards such as F4): {right[0].lower()}{right[1:]}, "
             f"but the air seems half as dense. {thin} On boards with a double-precision EKF (such as H7) the density is right, but "
             "the height reads about 12% too small."
         )
-    elif copter and known and not since(log, (3, 3)):
+    elif copter and release < (3, 3):
         effect = f"{right}, and this version does not scale its thrust with the air density."
         thin = ""
     else:

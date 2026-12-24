@@ -73,7 +73,7 @@ RUNAWAY_MS, RUNAWAY_STANDING_MS, RUNAWAY_WINDOW_S = 5.0, 1.0, 3.0
 # rule within seconds. Time counts from the first flight faster than YAW_MOTION_MS over the ground, because the ground course gives no
 # yaw below that (GPS_VEL_YAW_ALIGN_MIN_SPD for Plane, same file): 114629_1 counted as flying for 4 s while it stood still and
 # aligned within a second of moving off. Design choice: over a minute is late. Of the forum plane logs whose first alignment is one of
-# these 91518_0 (181 s, labelled so) passes it.
+# these 91518_0 (182 s, labelled so) passes it.
 # A compass alignment that comes first in flight follows a reset of the EKF (131237_0) and is no late start. Up to 4.0 the message
 # names no MAG.
 YAW_ALIGNED_RE = re.compile(r"EKF[23] IMU\d+ (?:MAG\d+ )?(?:\S+ |ext nav )?yaw (?:align|external)")
