@@ -100,6 +100,9 @@ FALL_LABEL = "fell and then lay still"
 # Design choice: the first strong jolt this long before a crash check is the hit it saw. Of 46 forum logs with one, 27 have a jolt of
 # FALL_JOLT_MS2 or more in that time, 2.0 to 7.3 s before it (median 2.8 s).
 CRASH_CHECK_LAG_S = 8.0
+# Design choice: a descent of STOP_SINK_MS that is under half of it this soon after stopped at the ground (forum log 145916_0: from
+# 6.4 m/s to a bounce within 1.2 s).
+DESCENT_STOP_S = 1.5
 # An onset this long before the impact was flown on from: the anomaly nearest to the impact is named beside it.
 FLOWN_ON_S = 30.0
 # Falling at the end of the log, whatever the ground speed: no ArduPilot mode sinks a copter this fast by default.
@@ -748,8 +751,9 @@ def _crash_check_hit(log: FlightLog, t: float, label: str) -> tuple[float, str]:
     tg, (sink, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
     near = np.flatnonzero((tg >= t - CRASH_CHECK_LAG_S) & (tg <= t) & (fix >= FIX_3D))
     fast = near[sink[near] >= STOP_SINK_MS]
-    if fast.size and (after := near[near > fast[-1]]).size and sink[after[0]] < STOP_SINK_MS / 2:
-        return float(tg[after[0]]), f"fast descent that stopped, then {label} at {t:.1f} s"
+    slow = near[(near > fast[-1]) & (sink[near] < STOP_SINK_MS / 2)] if fast.size else fast
+    if slow.size and tg[slow[0]] - tg[fast[-1]] <= DESCENT_STOP_S:
+        return float(tg[slow[0]]), f"fast descent that stopped, then {label} at {t:.1f} s"
     return t, label
 
 

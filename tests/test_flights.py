@@ -241,3 +241,19 @@ def test_the_flight_of_the_impact_is_the_one_shown():
         for t in (0, 20, 40)
     )
     assert [flight_of_impact([a, b, c], t) for t in (None, 5.0, 31.0, 38.0)] == [2, 0, 1, 2]
+
+
+def test_a_crash_check_without_a_jolt_names_the_end_of_the_fast_descent():
+    # Forum log 145916_0: 6.4 m/s down, then a bounce, and no jolt of FALL_JOLT_MS2 in the IMU record.
+    err = [{"TimeUS": 15_000_000, "Subsys": 12, "ECode": 1}]
+    log = _log(UP + [0.0] * 30, [0.0] * 50 + [6.0] * 10 + [0.0] * 60, [1.0] * 120, ERR=err)
+    timeline = build_timeline(log, [])
+    assert timeline.impact_s == pytest.approx(12.0) and "at 15.0 s" in (timeline.impact_basis or "")
+
+
+def test_the_second_receiver_is_the_gps_when_the_first_logged_nothing():
+    log = make_flight_log(
+        {"GPS2": build_series(0.0, 5.0, Spd=[3.0] * 10, Status=[3] * 10)}, params={"GPS_TYPE": 1}
+    )
+    assert log.series("GPS", "Spd")[1].tolist() == [3.0] * 10
+    assert "Only the second GPS logged data" in [f.title for f in diagnose(log).findings]
