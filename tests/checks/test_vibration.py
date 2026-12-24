@@ -433,3 +433,16 @@ def test_without_vibe_the_accelerometers_are_judged():
     assert found(x=5.0, kind="plane")[0] == "skipped"  # it leans into its turns and climbs
     quiet = build_series(0.0, 10.0, VibeX=[5.0] * 200, VibeY=[5.0] * 200, VibeZ=[5.0] * 200)
     assert found(x=5.0, VIBE=quiet) == ("ran", [])  # VIBE decides where it is logged
+
+
+def test_a_helicopter_that_only_shakes_sideways_gets_a_note():
+    # Forum logs 145022_0 and 145269_0, two healthy helicopters: VibeY over 30 for half of the flight, 46 at most.
+    def severities(kind, y, z=8.0):
+        recs = build_series(0.0, 10.0, VibeX=[8.0] * 100, VibeY=[y] * 100, VibeZ=[z] * 100)
+        log = make_flight_log({"VIBE": recs}, vehicle_kind=kind)
+        return {f.title: f.severity for f in VibrationCheck().run(log)}
+
+    assert severities("heli", 45.0) == {"Elevated VibeY vibration": Severity.INFO}
+    assert severities("copter", 45.0) == {"Elevated VibeY vibration": Severity.WARN}
+    assert severities("heli", 45.0, z=40.0)["Elevated VibeY vibration"] == Severity.WARN
+    assert severities("heli", 70.0) == {"Elevated VibeY vibration": Severity.CRITICAL}

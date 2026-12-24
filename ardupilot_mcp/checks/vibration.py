@@ -339,6 +339,17 @@ class VibrationCheck(Check):
             ):
                 out.append(side)
         self._raise_shared_level(log, primary, [f for f in out if f.evidence.samples["imu"] == primary])
+        # Design choice: a helicopter that shakes only sideways and never over CRIT_MS2 gets a note. Of the five forum helicopters
+        # that do (129104_0, 14128_0, 145022_0, 145269_0, 58380_0) none is labelled with vibration, two are healthy flights.
+        shaking = [f for f in out if f.severity != Severity.INFO]
+        if log.meta.vehicle_kind == "heli" and not any("VibeZ" in f.title for f in shaking):
+            peaks = [v for f in shaking for k, v in f.evidence.samples.items() if k.startswith("max_Vibe")]
+            for f in shaking if max(peaks, default=0.0) <= CRIT_MS2 else []:
+                f.severity = Severity.INFO
+                f.explanation += (
+                    " On a helicopter the rotors shake the frame sideways like this, and the height estimate rests on the "
+                    "vertical axis, which did not reach the warning level."
+                )
         # Those above the normal level; a passing peak carries no advice.
         raised = [f for f in out if f.recommendation]
         high = {a for a in "XYZ" for f in raised if f"Vibe{a}" in f.title}

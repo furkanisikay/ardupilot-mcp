@@ -1536,6 +1536,13 @@ All notable changes to this project are documented here. The format is based on
   - `attitude`: a helicopter's lost heading is explained by its tail and no longer by a motor mixer. It is a note when it lasted under 3 s with the
     tail short of its limit, and is not judged in ACRO with an external gyro, which has no heading target.
   - `attitude`: a weak roll or pitch oscillation of a wing (under 25 deg/s rms) is a note; three healthy planes do that (forum logs 115620, 80380, gh16166).
+  - `esc`: a forward motor's current that fell as the throttle came down and came back later is a note: the air turned the propeller (forum logs
+    42576, 109650).
+  - `calibration`: a pitch stick alone that rests off its trim is a note on a plane or helicopter, where the pilot trims it on the transmitter
+    (forum logs 80211, 80380).
+  - `vibration`: a helicopter that shakes only sideways, and never over 60 m/s^2, gets a note (forum logs 145022, 145269).
+  - `compass`: a field strength that swings because the craft banks with an uncalibrated compass is no longer blamed on the motors: the finding
+    gives the constant offset that explains it and asks for a calibration (forum logs 108827, 109650).
 - `attitude`, `thrust_loss`: a corner that falls is traced to its motor from 1.5 s after the take-off and from 45 deg/s on (before: 3 s and 60 deg/s).
 - `gps`: **a fix or satellite count first lost after the attitude was lost** is a warning that says so, not a second critical fault: the antenna of a
   tumbling vehicle no longer faces the sky. Five false criticals fewer on the benchmark, no true one changed (forum logs 40649, 48069, 70766, 88144).

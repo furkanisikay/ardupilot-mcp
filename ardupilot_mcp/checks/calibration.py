@@ -648,7 +648,10 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
     overrides = _autotune_overrides(log, rests)
     return make_finding(
         "calibration",
-        Severity.WARN,
+        # Pitch alone is how a pilot trims a plane or a flybar helicopter on the transmitter. Of the forum logs of planes and
+        # helicopters with it (142805_0, 18350_0, 54194_0, 80211_0, 80380_0, 93970_0, 94127_0) none is labelled with the
+        # stick; with roll or yaw off its trim 46004_0 and 70227_0 are.
+        Severity.INFO if kind != "copter" and list(rests) == ["pitch"] and not steer else Severity.WARN,
         f"Stick rests outside its trim deadzone ({axes})"
         + (": AutoTune takes it for the pilot's input" if overrides else ""),
         "With the stick released, ArduPilot reads no input only within RCn_TRIM +/- RCn_DZ. "
