@@ -463,6 +463,20 @@ def test_a_missing_position_names_what_the_ekf_lacked():
     bare = _bench((90, "PreArm: Compass not healthy"), params=lost)
     (f,) = StartupMessagesCheck().run(bare)
     assert "every COMPASS_DEV_ID is 0" in f.explanation and "SDA and SCL" in f.recommendation
+    # Forum log 133536_0: the position came from nowhere by the settings, with a good GPS.
+    nowhere = _position(3, good, params={"EK3_SRC1_POSXY": 0, "EK3_SRC1_VELXY": 5})
+    assert nowhere.title.endswith("(EK3_SRC1_POSXY is 0)") and "Optical flow" in nowhere.explanation
+
+
+def test_a_primary_gps_that_is_not_there_makes_every_receiver_unhealthy():
+    # Forum log 133536_0: a steady 5 Hz and 9 satellites, GPS_PRIMARY 1 and GPS_TYPE2 0 (AP_GPS::is_healthy).
+    def said(**params):
+        (f,) = StartupMessagesCheck().run(_bench((90, "PreArm: GPS 1: not healthy"), params=params))
+        return f.explanation + f.recommendation
+
+    assert "names receiver 2, and GPS_TYPE2 is 0" in said(GPS_PRIMARY=1, GPS_TYPE=1, GPS_TYPE2=0)
+    assert "Set GPS_PRIMARY to 0" in said(GPS_PRIMARY=1, GPS1_TYPE=1, GPS2_TYPE=0)
+    assert "data come late" in said(GPS_PRIMARY=0, GPS_TYPE=1, GPS_TYPE2=0)
     assert _position(3, none | 1 << 9, params={"EK3_SRC1_POSXY": 6}).title == plain
     assert _position(0, none).title.endswith("(the GPS does not answer)")
     for seconds, said in (

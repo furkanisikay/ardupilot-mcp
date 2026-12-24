@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format is based on
   consequence of it (forum logs 74035, 73868 and 98076).
 - `events`: a refused mode names in its title what the position lacked, and a refused AUTO on Copter up to 3.6 what it needs: a position and a stored
   mission (forum log 60087).
+- `prearm`: "GPS 1: not healthy" with **GPS_PRIMARY on a receiver that is switched off** names that setting, not the wiring, and a position that
+  EK3_SRC1_POSXY 0 keeps from the EKF names that one (forum log 133536).
 - `calibration`: **negative COMPASS_DIA_X/Y/Z**, which turn the measured field round and the heading by about 180 degrees (forum logs 27480, 26675).
 - `attitude`: a copter that **sinks at full throttle in a hard lean** is told, with its lean, speed and height loss; a warning from 10 m on (forum logs
   60077, 115598).

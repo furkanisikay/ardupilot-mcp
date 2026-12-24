@@ -252,6 +252,7 @@ EKF_GPS_CHECKS = (
 )
 NO_FIX = "no 3D GPS fix"
 SRC_POSXY_GPS = 3  # EK3_SRC1_POSXY
+SRC_VELXY_FLOW = 5  # EK3_SRC1_VELXY
 OTHER_POSITION_SOURCES = {4: "beacon system", 6: "external navigation system"}
 NO_GPS_STATUS = 0  # AP_GPS::GPS_Status NO_GPS: no receiver heard
 NO_POSITION_WINDOW_S = 5.0  # design choice: the records this close before a refusal tell the state it met
@@ -280,6 +281,18 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
     source = p.get("EK3_SRC1_POSXY", SRC_POSXY_GPS)
     if source != SRC_POSXY_GPS and p.get("AHRS_EKF_TYPE", 3) == 3:
         name = OTHER_POSITION_SOURCES.get(int(source))
+        if source == 0 and not has_position:
+            flow = p.get("EK3_SRC1_VELXY") == SRC_VELXY_FLOW
+            return (
+                "EK3_SRC1_POSXY is 0",
+                "EK3_SRC1_POSXY is 0: the EKF is set to take its position from nothing, so it does not use the GPS for it, however good the GPS is."
+                + (
+                    " Optical flow (EK3_SRC1_VELXY 5) gives it a speed and only a rough position from where it started."
+                    if flow
+                    else ""
+                ),
+                "Set EK3_SRC1_POSXY to 3 to use the GPS, or switch off what needs a position, such as the fence (FENCE_ENABLE 0).",
+            )
         if name is None or has_position:
             return None
         return (

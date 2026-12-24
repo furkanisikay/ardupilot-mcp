@@ -667,6 +667,8 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
         if re.match(r"compass.* not (healthy|found)", body, re.IGNORECASE) and no_compass_found(log):
             means = "no compass was found when the autopilot started: every COMPASS_DEV_ID is 0 and this log holds no compass data"
             do = NO_COMPASS_WIRING
+        if re.match(r"gps \d.*not healthy", body, re.IGNORECASE) and (off := _primary_gps_off(log)) is not None:
+            means, do = off
         if root and means == _NEEDS_POSITION:
             names.append(f"{body} ({root[0]})")
             parts.append(f'"{body}": {root[1]}')
@@ -735,6 +737,25 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
         f"prearm: {b}, t={a:.1f}s" + (f" to {t:.1f}s" if t > a else "") for a, t, b in sorted(seen.values())
     ]
     return [finding], notable & {text for _, text in lines}
+
+
+def _primary_gps_off(log: FlightLog) -> tuple[str, str] | None:
+    """(meaning, what to do) when GPS_PRIMARY names a receiver that is switched off, else None.
+
+    AP_GPS::is_healthy then returns false for every receiver, however good its data (Copter-4.3.8 to 4.6.3).
+    """
+    primary = log.params.get("GPS_PRIMARY")
+    if primary not in (0, 1):
+        return None
+    n = int(primary) + 1
+    key = log.param_name(f"GPS{n}_TYPE", "GPS_TYPE" if n == 1 else "GPS_TYPE2")
+    if log.params.get(key) != 0:
+        return None
+    return (
+        f"GPS_PRIMARY is {primary:g}, which names receiver {n}, and {key} is 0, so there is no such receiver. The firmware then calls every "
+        "receiver unhealthy, however good its data",
+        f"set GPS_PRIMARY to {2 - n}, the receiver that is fitted, or set {key} if there is a second one",
+    )
 
 
 def _no_pack_read(log: FlightLog, body: str, t: float) -> tuple[str, str] | None:
