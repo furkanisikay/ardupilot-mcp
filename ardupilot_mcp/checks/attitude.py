@@ -576,6 +576,8 @@ DEMAND_LAG_S, DEMAND_LAG_MATCH = 1.5, 0.85
 ROOM_S, ROOM_SLACK = 1.0, 0.02
 # Design choice: only an output at its end for half of that second had nothing left as the loss began (57348_0: 8%, reached at its end).
 ROOM_GONE_SHARE = 0.5
+# Design choice: a plane's surface that reaches its end this soon after the loss began, toward the target, had nothing left either.
+ROOM_LATE_S = 5.0
 
 NOT_ACHIEVED = (
     " The aircraft could not achieve the commanded attitude — consistent with "
@@ -1281,7 +1283,7 @@ class AttitudeTrackingCheck(Check):
                 samples.update(flat[1])
                 rec += flat[2]
                 types += [m for m in flat[3] if m not in types]
-            elif (room := _surface_room_note(log, axis, t0)) is not None:
+            elif (room := _surface_room_note(log, axis, t0, t1)) is not None:
                 msg += room
                 types.append("AETR")
         if axis_errs is not None and worst is not None:
@@ -1440,13 +1442,22 @@ def _motor_room_note(log: FlightLog, t0: float | None) -> str | None:
     )
 
 
-def _surface_room_note(log: FlightLog, axis: str, t0: float | None) -> str | None:
+def _surface_room_note(log: FlightLog, axis: str, t0: float | None, t1: float | None) -> str | None:
     """The same for a plane on its wing: was the aileron or elevator output at its end when the axis left its target?"""
     name, field = {"roll": ("aileron", "Ail"), "pitch": ("elevator", "Elev")}.get(axis, ("", ""))
     if t0 is None or not field or field not in log.fields("AETR"):
         return None
     t, out = log.series("AETR", field)
     during = (t >= t0) & (t <= t0 + ROOM_S)
+    ta, (want, got) = log.series_many("ATT", [f"Des{axis.capitalize()}", axis.capitalize()])
+    back = np.sign(np.interp(t, ta, want) - np.interp(t, ta, got)) if ta.size else np.zeros(t.size)
+    # both outputs count positive for a positive roll or pitch: at its end toward the target
+    later = (
+        (t > t0 + ROOM_S)
+        & (t <= min(t1 or t0, t0 + ROOM_LATE_S))
+        & (out * back >= (1.0 - ROOM_SLACK) * AILERON_FULL_SCALE)
+    )
+    ran_out = float(t[later][0]) if later.any() else None
     t, used = t[during], np.abs(out[during]) / AILERON_FULL_SCALE
     if (
         used.size < 3
@@ -1464,10 +1475,14 @@ def _surface_room_note(log: FlightLog, axis: str, t0: float | None) -> str | Non
                 else "."
             )
         )
-    return (
-        f" In the first {ROOM_S:.0f} s the {name} output used at most {float(np.max(used)):.0%} of its travel (AETR.{field}): there was control left to ask for, so "
-        "look at the gains and the linkage."
-    )
+    first = f" In the first {ROOM_S:.0f} s the {name} output used at most {float(np.max(used)):.0%} of its travel (AETR.{field})"
+    if ran_out is not None:
+        # 92798_0: 58% in the first second, at its end 1.5 s later while the bank grew on to 80 deg.
+        return (
+            f"{first}, but at {ran_out:.1f} s it was at its end and the {axis} was still off its target: full {name} did not bring it back. Look at "
+            f"the airspeed (a stalled wing does not answer), at the {name} linkage and servo, and at the surface's travel."
+        )
+    return f"{first}: there was control left to ask for, so look at the gains and the linkage."
 
 
 def _autotune_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:

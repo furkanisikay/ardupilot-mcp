@@ -1478,6 +1478,14 @@ class GpsCheck(Check):
                 "between the records: the receiver had no usable reception for that long."
             )
             rec = "Check the GPS receiver's cable and supply, its antenna and interference sources."
+        elif nmin < SATS_CRIT and (silent := _in_flight(log, _silences(log, inst))[0]).size:
+            sev = Severity.WARN
+            msg = (
+                f"{label} satellite count reads {int(nmin)} because the receiver had stopped sending: its last frame came at "
+                f"t={silent[0]:.1f}s, and the firmware writes one record without satellites after {GPS_TIMEOUT_S:.0f} s of silence. The count "
+                "says nothing about the reception."
+            )
+            rec = "Check the GPS receiver's cable, connector and supply."
         elif nmin < SATS_CRIT:
             sev = Severity.WARN
             msg = (

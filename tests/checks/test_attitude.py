@@ -1004,7 +1004,7 @@ def test_copter_corner_pattern_right_after_take_off_is_not_a_thrust_loss():
     assert "lost thrust" not in f[0].title
 
 
-def _plane_log(*, flat_s=6.0, ail=0.0, mode=5, ss=0.001, gps_spd=18.0, params=None):
+def _plane_log(*, flat_s=6.0, ail=0.0, later=None, mode=5, ss=0.001, gps_spd=18.0, params=None):
     # 2 s level, then roll diverges 40 deg from DesRoll for flat_s, then 2 s level again.
     n_div = int(flat_s * 10)
     roll = [0.0] * 20 + [40.0] * n_div + [0.0] * 20
@@ -1013,7 +1013,8 @@ def _plane_log(*, flat_s=6.0, ail=0.0, mode=5, ss=0.001, gps_spd=18.0, params=No
     att = build_series(
         0.0, 10.0, DesRoll=zeros, Roll=roll, DesPitch=zeros, Pitch=zeros, DesYaw=zeros, Yaw=zeros
     )
-    aetr = build_series(0.0, 10.0, Ail=[0.0] * 20 + [ail] * n_div + [0.0] * 20, SS=[ss] * n)
+    turned = [ail] * n_div if later is None else [ail] * 15 + [later] * (n_div - 15)  # from 1.5 s on
+    aetr = build_series(0.0, 10.0, Ail=[0.0] * 20 + turned + [0.0] * 20, SS=[ss] * n)
     messages = {
         "ATT": att,
         "AETR": aetr,
@@ -1054,6 +1055,15 @@ def test_plane_scaler_floor_at_low_ground_speed_is_not_named():
     # A low-speed VTOL-assisted hover: the floor is the firmware working as designed.
     f = _roll(_plane_log(gps_spd=3.0))
     assert "roll_surfaces_flat_s" not in f.evidence.samples
+
+
+def test_an_aileron_that_reaches_its_end_after_the_first_second_is_not_called_unused():
+    # Forum log 92798_0: 58% in the first second, at its end soon after while the bank grew.
+    f = _roll(_plane_log(ail=-2500.0, later=-4500.0))
+    assert "at most 56% of its travel" in f.explanation and "but at 3.5 s it was at its end" in f.explanation
+    assert "control left to ask for" not in f.explanation
+    for later in (-2500.0, 4500.0):  # never at its end, or at the end that turns it further away
+        assert "control left to ask for" in _roll(_plane_log(ail=-2500.0, later=later)).explanation
 
 
 def test_plane_moving_ailerons_are_not_flagged():

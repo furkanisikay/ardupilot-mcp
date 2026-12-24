@@ -1001,6 +1001,10 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `attitude`: "there was control left to ask for" looked at the first second only: an aileron or elevator that reaches its end within 5 s, toward the
+  target, now says so, and the advice names the airspeed and the linkage (forum log 92798).
+- `gps`: a receiver that **went silent** is no longer told as a 0.2 s dip of its satellite count (forum log 18553).
+- `motors`: a tip-over at takeoff also tells how the craft had fought its controller before it (forum log 71298).
 - `param_audit`: the finding on a hover throttle set far too high no longer promises a jump at the change to an altitude-holding mode: the firmware hands
   the flown throttle over there. It says what the middle of the stick gives in Stabilize instead, and keeps the jump for a value the integrator cannot
   reach (forum logs 73296, 62151).

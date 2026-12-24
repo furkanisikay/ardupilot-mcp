@@ -665,6 +665,29 @@ def _tip_at(
     return None
 
 
+def _fought_before(log: FlightLog, t: np.ndarray, rates: list[np.ndarray], tip_from: float) -> str:
+    """What the craft did before it tipped: turns at TIP_RATE_DPS or more against a correction past TIP_OUT, per axis."""
+    armed = np.zeros(t.size, dtype=bool)
+    for start, end in log.armed_intervals():
+        armed |= (t >= start) & (t <= end)
+    before = armed & (t < tip_from - TIP_WINDOW_S)
+    told, when = [], []
+    for k, name in enumerate(("roll", "pitch")):
+        rate, out = rates[2 * k], rates[2 * k + 1]
+        hit = before & (rate * out < 0) & (np.abs(rate) >= TIP_RATE_DPS) & (np.abs(out) >= TIP_OUT)
+        if hit.any():
+            told.append(f"{float(np.max(np.abs(rate[hit]))):.0f} deg/s in {name}")
+            when += [float(t[hit][0]), float(t[hit][-1])]
+    if not told:
+        return ""
+    span = (
+        f"at {min(when):.1f} s"
+        if max(when) - min(when) < 0.1
+        else f"between {min(when):.1f} and {max(when):.1f} s"
+    )
+    return f" It had fought its controller before, {span}, at up to {' and '.join(told)} against more than {TIP_OUT:.0%} of correction."
+
+
 def _tip_over_finding(log: FlightLog) -> Finding | None:
     """A copter that never flew and tips over while its rate controller pushes the other way."""
     if not log.has("RATE") or not log.has("ATT"):
@@ -720,6 +743,7 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
         else ""
     )
     often = f" It did so {len(tips)} times in this log." if len(tips) > 1 else ""
+    often += _fought_before(log, t, rates, tip_from)
     return make_finding(
         "motors",
         Severity.CRITICAL,

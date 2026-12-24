@@ -413,15 +413,18 @@ def test_a_motor_function_on_a_second_output_counts_once():
     assert len(_under(log)) == 1
 
 
-def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0, turned_round=False, swung=False, settling=0):
+def _takeoff(
+    *, sign, flown_m=0.3, angle_p=6.0, seconds=6.0, turned_round=False, swung=False, settling=0, fought=False
+):
     """A copter lifting off with a small tilt; ``sign`` -1 makes its pitch correction act backwards.
 
     ``settling``: so many first ATT samples lie 40 degrees off. ``turned_round``: from 50 ms after 25 degrees the output pushes the other way, as past the tumble.
     """
     n, dt = int(seconds * 100), 0.01
     pitch, rate, out = np.zeros(n), np.zeros(n), np.zeros(n)
-    pitch[0] = 1.0
-    for i in range(1, n):
+    first = 200 if fought else 1
+    pitch[first - 1] = 1.0
+    for i in range(first, n):
         out[i] = np.clip(0.004 * (-angle_p * pitch[i - 1] - rate[i - 1]), -1.5, 1.5)
         rate[i] = rate[i - 1] + dt * sign * 900.0 * out[i]
         pitch[i] = np.clip(pitch[i - 1] + dt * rate[i], -85, 85)
@@ -431,11 +434,23 @@ def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0, turned_round=False,
         out[over:] = -out[over:]
         if swung:
             rate[over - 60 : over - 50] = -40.0
+    roll_rate, roll_out = zero.copy(), zero.copy()
+    if fought:
+        roll_rate[10:31], roll_out[10:31] = 300.0, -0.5
     shown = pitch.copy()
     shown[:settling] = -40.0
     msgs = {
         "RATE": build_series(
-            0.0, 100.0, R=zero, ROut=zero, P=rate, POut=out, Y=zero, YOut=zero, YDes=zero, AOut=zero + 0.2
+            0.0,
+            100.0,
+            R=roll_rate,
+            ROut=roll_out,
+            P=rate,
+            POut=out,
+            Y=zero,
+            YOut=zero,
+            YDes=zero,
+            AOut=zero + 0.2,
         ),
         "ATT": build_series(0.0, 100.0, Roll=zero, DesRoll=zero, Pitch=shown, DesPitch=zero),
         "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [flown_m] * (n // 10 - 10)),
@@ -451,6 +466,16 @@ def test_a_copter_tipped_over_by_its_own_correction_at_takeoff_is_critical():
     (f,) = _takeoff(sign=-1)
     assert f.severity == Severity.CRITICAL
     assert "AHRS_ORIENTATION" in f.explanation and "FRAME_TYPE 1" in f.explanation
+
+
+def test_a_tip_over_tells_what_the_craft_did_just_before_it():
+    # Forum log 71298_2: it thrashed at 600 deg/s in roll and pitch 2 s before it tipped.
+    (f,) = _takeoff(sign=-1, fought=True)
+    assert (
+        "had fought its controller before, between 0.1 and 0.3 s, at up to 300 deg/s in roll against"
+        in f.explanation
+    )
+    assert "had fought" not in _takeoff(sign=-1)[0].explanation
 
 
 def test_a_tip_over_whose_output_turned_round_right_after_it_still_counts():
