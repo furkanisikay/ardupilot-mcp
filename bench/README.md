@@ -86,6 +86,7 @@ only then did it join the benchmark. These rows are never re-measured.
 | 68 flights from the forum and the issue tracker, 12 of them without a fault, December 2026 | `542c801` | 17 / 52 | 25 / 52 | 14 / 53 | 18 / 53 | 21 |
 | 61 flights from the forum and the issue tracker, 5 of them without a fault, December 2026 | `43e288b` | 16 / 50 | 25 / 50 | 11 / 56 | 16 / 56 | 22 |
 | 41 forum flights, 6 of them without a fault, December 2026 | `da257ab` | 15 / 30 | 19 / 30 | 9 / 35 | 11 / 35 | 15 |
+| 67 forum flights, 11 of them without a fault, December 2026 | `924d369` | 20 / 53 | 28 / 53 | 13 / 60 | 19 / 60 | 27 |
 
 Of the 76 flights, 21 labels are weak (a guess in the thread, or one its owner doubted). Those flights did not join the benchmark; the 55
 others score 17 / 49, 31 / 49, 14 / 51, 22 / 51 and 18 false criticals. Of the 72 flights, 16 labels are weak and stay out too; the 56 others score
@@ -125,6 +126,17 @@ Of the 41 flights, 13 labels are weak; the 28 others score 10 / 21, 12 / 21, 8 /
 
 The language model with nothing but the tools' answers named the labelled cause of these flights first on 14 of the 35 and among its first three
 on 21, where the list of findings has 9 and 11; 11 of the 35 verdicts were close. Of the six flights without a fault it called five sound.
+
+Of the 67 flights, 15 labels are weak; the 52 others score 17 / 44, 23 / 44, 11 / 49, 15 / 49 and 23 false criticals. The 67 also scored `da257ab` with
+19 / 53, 27 / 53, 13 / 60, 19 / 60 and 28 false criticals, and `ab41ec4` with 16 / 53, 23 / 53, 11 / 60, 16 / 60 and 40. The work between `da257ab` and
+`924d369` brought 12 more first causes on the logs already in the benchmark and none here. Of the 15 faults by a setting and the seven by
+tuning, the list names the category of two first.
+
+Two language models read the 67 flights with nothing but the tools' answers, one with those of `da257ab` and one with those of `924d369` (at most eight
+calls a flight). Two judges, who did not know which reader had written what, compared the causes with the labels and agreed on 130 of the 134. Of the
+56 faults the reader of the newer tools named the labelled cause first on 29 or 31, by judge, and among its first three on 37 or 40; the reader of the
+older ones on 22 and on 33 or 34. The findings alone have the labelled cause first on 13 of 60. Of the 11 flights without a fault the readers called four
+and five sound.
 
 A setting that causes the fault is what the tool misses most on new flights: of the 93 such causes in the last seven batches it states nine first.
 
