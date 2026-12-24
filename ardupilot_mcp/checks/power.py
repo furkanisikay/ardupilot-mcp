@@ -104,6 +104,9 @@ CARRIED_ON_S, CARRIED_ON_M, CARRIED_ON_MS = 3.0, 2.0, 10.0
 BEFORE_CUT_S = 3.0  # a connection that is opening drags the voltage down for a moment before the cut
 MOT_OPTIONS_RAW_VOLTAGE = 1  # MOT_OPTIONS bit 0, BATT_RAW_VOLTAGE (AP_MotorsMulticopter.h)
 FEED_CUT_TITLE = "Sudden voltage drop: the battery feed was cut"
+# POWR.Flags (AP_HAL::AnalogIn::PowerStatusFlag).
+PERIPH_OVERCURRENT, HIPOWER_OVERCURRENT, POWER_CHANGED = 8, 16, 32
+OVERLOAD_TITLE = "Supply of the peripheral ports overloaded in flight"
 
 # Current (A) at or above which the pack counts as loaded.
 HIGH_CURRENT_A = 20.0
@@ -324,6 +327,9 @@ class PowerCheck(Check):
             notes[0].explanation += f" The same goes for battery {others}."
         findings.extend(self._vcc_findings(log))
         findings.extend(_servo_rail_findings(log))
+        # Behind an opened feed the board itself runs down, and its flags with it (97012_0).
+        if not any(f.title.startswith(FEED_CUT_TITLE) for f in findings):
+            findings.extend(_overload_findings(log))
         return findings
 
     # -- a monitor that does not read the flight pack --------------------------
@@ -1273,6 +1279,40 @@ def _servo_rail_findings(log: FlightLog) -> list[Finding]:
                 "low_vservo": round(least, 2),
                 "dips": dips,
             },
+        )
+    ]
+
+
+def _overload_findings(log: FlightLog) -> list[Finding]:
+    """The supply of the peripheral ports goes into overcurrent in flight (POWR.Flags)."""
+    t, flags = log.series("POWR", "Flags")
+    flying = log.flying_mask(t)
+    known = (flags >= 0) & (flags < 2 * POWER_CHANGED)  # 11283_0 has one record of 65535
+    if flying is None:
+        return []
+    t, bits, flying = t[known], flags[known].astype(int), flying[known]
+    over = (bits & (PERIPH_OVERCURRENT | HIPOWER_OVERCURRENT)) > 0
+    # Set from the first record on, it is a pin that the board does not use or reads upside down.
+    rises = np.flatnonzero(over[1:] & ~over[:-1] & flying[1:]) + 1
+    if not rises.size:
+        return []
+    first = float(t[rises[0]])
+    hipower = not (bits[rises] & PERIPH_OVERCURRENT).any()
+    times = f"{rises.size} times in flight, first at" if rises.size > 1 else "in flight, at"
+    return [
+        make_finding(
+            "power",
+            Severity.WARN,
+            OVERLOAD_TITLE,
+            f"The flight controller reported an overcurrent on the 5 V supply of its {'high-power ' if hipower else ''}peripheral ports "
+            f"{times} t={first:.1f}s (POWR.Flags). A device or a cable on those ports drew more than the port gives, or was shorted for a "
+            "moment. While that lasts the supply breaks down for everything on it, such as the GPS, the compass, a rangefinder or telemetry.",
+            recommendation="Look for a crushed cable, a loose plug or water at the devices on those ports, and move each cable while you watch "
+            "whether the GPS and the compass stay. Give a device that draws much its own 5 V regulator.",
+            time_start_s=first,
+            time_end_s=float(t[np.flatnonzero(over & flying)[-1]]),
+            message_types=["POWR"],
+            samples={"overcurrents": float(rises.size)},
         )
     ]
 

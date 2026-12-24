@@ -8,6 +8,7 @@ import pytest
 from ardupilot_mcp.checks.attitude import GUST_TXT
 from ardupilot_mcp.checks.ekf import LANE_JUMP_TITLE
 from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
+from ardupilot_mcp.checks.power import OVERLOAD_TITLE
 from ardupilot_mcp.checks.sensors import AIRSPEED_DEAD_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
@@ -22,6 +23,7 @@ from ardupilot_mcp.consequences import (
     downgrade_recovered_attitude_loss,
     downgrade_rejections_after_loss_of_control,
     downgrade_transition_flown_home,
+    join_overload_to_gps_loss,
     link_attitude_loss_to_oscillation,
     link_attitude_loss_to_thrust_loss,
     link_faults_to_stopped_unit,
@@ -1069,6 +1071,20 @@ def test_a_gps_unit_that_stops_in_a_loss_of_control_is_not_the_cause():
     link_faults_to_stopped_unit([_att(10.0, 15.0), unit, ekf])
     assert unit.severity == Severity.WARN and "did not cause it" in unit.explanation
     assert ekf.explained_by == []
+
+
+def test_an_overcurrent_of_the_peripheral_ports_is_told_by_the_gps_that_stopped_with_it():
+    def told(gps_t, title="GPS and compass stopped together"):
+        gps = _crit("gps", title, gps_t, 30.0)
+        over = make_finding(
+            "power", Severity.WARN, OVERLOAD_TITLE, "An overcurrent.", time_start_s=11.0, time_end_s=11.5
+        )
+        return join_overload_to_gps_loss([gps, over])
+
+    (gps,) = told(10.5)  # forum logs 79582_0, 91009_0 and 50142_1
+    assert gps.explanation.endswith("An overcurrent.") and OVERLOAD_TITLE in gps.related[0]
+    assert len(told(10.8, "GPS lost 3D fix during the flight")) == 1  # 16834_0
+    assert len(told(5.0)) == len(told(12.0)) == 2  # 18553_0: another event
 
 
 def test_power_lost_in_a_tumble_names_the_loss_of_control():

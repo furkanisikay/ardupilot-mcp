@@ -97,6 +97,7 @@ from .checks.power import (
     FEED_CUT_TITLE,
     LEVEL_NEVER_READ_TITLE,
     LOW_VOLTAGE_TITLE,
+    OVERLOAD_TITLE,
     PER_CELL_CRIT_V,
 )
 from .checks.rcin import (
@@ -1017,6 +1018,35 @@ def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
                         " The receiver was silent, so the outage is longer than its few records show."
                     )
     return findings
+
+
+# The receiver's last message is up to one frame old and POWR is written at 10 Hz. Design choice: the overcurrent shows at most this
+# long after that message; on the forum logs with both it is 0.1 to 0.8 s.
+OVERLOAD_SEEN_S = 1.0
+
+
+def join_overload_to_gps_loss(findings: list[Finding]) -> list[Finding]:
+    """A GPS that went silent as the supply of the peripheral ports went into overcurrent: one event, told by the GPS finding."""
+    over = next((f for f in findings if f.title == OVERLOAD_TITLE), None)
+    if over is None or over.evidence.time_start_s is None:
+        return findings
+    seen = over.evidence.time_start_s
+    lost = [
+        f
+        for f in findings
+        if f.check_id == "gps"
+        and (f.title.endswith(STOPPED_TITLE) or "lost 3D fix" in f.title)
+        and f.evidence.time_start_s is not None
+        and 0 <= seen - f.evidence.time_start_s <= OVERLOAD_SEEN_S
+    ]
+    if not lost:
+        return findings
+    host = min(lost, key=lambda f: not f.title.endswith(STOPPED_TITLE))
+    host.explanation += f" {over.explanation}"
+    host.recommendation = " ".join(filter(None, (host.recommendation, over.recommendation)))
+    host.related.append(f"power: {over.title} at t={seen:.1f}s")
+    host.evidence.message_types.append("POWR")
+    return [f for f in findings if f is not over]
 
 
 # Design choice: the compass variance was last high at most this long before the rejection. In 140808_0 it had been calm

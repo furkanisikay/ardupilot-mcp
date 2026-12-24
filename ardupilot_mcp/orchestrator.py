@@ -39,6 +39,7 @@ from .consequences import (
     fault_of_the_moment_first,
     flown_through_warnings,
     is_shifted_accelerometer,
+    join_overload_to_gps_loss,
     link_attitude_loss_to_airspeed_jumps,
     link_attitude_loss_to_control_setup,
     link_attitude_loss_to_missing_tune,
@@ -185,6 +186,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_voltage_drop_after_loss_of_control(findings)
     # A GPS and a compass that stopped at one moment explain what the EKF and the firmware did next.
     findings = link_faults_to_stopped_unit(findings)
+    findings = join_overload_to_gps_loss(findings)
     # Rejections on an external position whose axes do not match the heading are its effect.
     findings = link_rejections_to_turned_external_nav(findings)
     findings = link_lane_jump_to_yaw_source(findings)
