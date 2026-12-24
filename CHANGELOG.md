@@ -999,6 +999,20 @@ All notable changes to this project are documented here. The format is based on
 - `recommend_tuning` names the rate gains of Plane before 4.1 as that firmware does (RLL2SRV_P, PTCH2SRV_P), and the advice on a barometer that jumps
   names only settings the log's firmware has (forum logs 13784, 10077).
 - `ekf`: a compass rejection on a craft that flies on optical flow no longer says that navigation carried on from GPS.
+- **What fresh readers of 19 forum logs could not find or was wrong**:
+  - `incident_timeline`, `flights`: a plane that flies flat into the ground is a hit when it stops harder than a slide can, also without a steep
+    descent (gh25290_1 read "landed and disarmed").
+  - `incident_timeline`: one row for an error and the finding about it, "cleared" rows for errors and failsafes that ended, the phase
+    `no_onset` when no onset was found, and notes that start after the impact are marked as such (forum logs 88482, 138468, 71140).
+  - `attitude`: a QuadPlane that turns against the asked yaw in a VTOL mode is a warning, one whose heading stays behind is a note (forum log
+    143955); a brief spike around the impact is no longer "usually a gust".
+  - `vehicle_profile`: no "healthy power margin" beside a motor that stood at its maximum for a tenth of the flight, or from a hover the log does
+    not show; an empty pack is named beside the margin (forum logs 38145, 145200, 87342).
+  - `health`: a NaN in a calculation is told as one, dated from its ERR record, with the command just before it and the source line, and no
+    longer as a failing bus (forum log 115598).
+  - `recommend_tuning` tells a plane without lift motors to fly level, not to hover; `circling` wants the craft to stay out on its orbit (forum
+    log 144548); the setup line says when no compass is in use; the advice on a shared mode channel does not promise a check that the log
+    disproves (forum log 143560).
 - `timeline`: **the onset is looked for in the flight that crashed, and not in what the crash itself did.**
   - A flight disarmed in the air ends with its fall, so a warning of the flight before no longer stands as the onset (forum logs 144835, 87611).
   - A loss of attitude the vehicle flew on from for 10 s or more, the lift motors' assist, and a supply or link that a hard hit knocked out are no

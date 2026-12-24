@@ -28,7 +28,7 @@ from .ardupilot_meta import names_in_log
 from .checks.util import wrap_180
 from .flight_log import FlightLog
 from .model import Evidence, Finding, Severity, TuningArea, TuningRecommendation
-from .notch import NOTCH_MIN_FS_HZ, analyze_notch
+from .notch import NOTCH_MIN_FS_HZ, analyze_notch, raw_gyro_flight
 
 # --- PID (attitude tracking) -------------------------------------------------
 # RMS attitude tracking error (deg) above which tracking is considered poor
@@ -122,7 +122,7 @@ def _no_notch(log: FlightLog) -> str:
         return "the gyro, FFT or ESC records show no clear motor noise peak in flight, or hold too little flight to tell."
     return (
         "this log cannot show the motor noise: no gyro batches, no in-flight FFT, no ESC RPM, and the IMU record is too slow. "
-        "Hover once with INS_LOG_BAT_MASK 1."
+        f"{raw_gyro_flight(log)} once with INS_LOG_BAT_MASK 1."
     )
 
 

@@ -245,7 +245,7 @@ def analyze_log(path: str) -> DiagnosisReport:
 def incident_timeline(path: str) -> IncidentTimeline:
     """What went wrong first, and what followed: the onset (where the best-ranked finding that is an event began), the impact (crash
     check, crash disarm, or the log ending while armed), and every firmware verdict, error, failsafe mode
-    change and finding in time order, each tagged before_onset / onset / after_onset / impact / after_impact.
+    change and finding in time order, each tagged before_onset / onset / after_onset / impact / after_impact (no_onset when nothing stands out as the start).
     Use it to answer "what failed first, and is the rest just the crash?". Time order only — never causation.
     """
     entry = _entry(path)

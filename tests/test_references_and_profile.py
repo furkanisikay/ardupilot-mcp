@@ -237,3 +237,46 @@ def test_helicopter_tuning_links_are_the_helicopter_guides():
     assert "traditional-helicopter-manual-tuning" in docs.references_for("attitude", "heli")[0].url
     assert "traditional-helicopter-autotune" in docs.tuning_references("autotune", "heli")[0].url
     assert "helicopter" not in docs.references_for("attitude", "copter")[0].url
+
+
+def test_a_hover_nobody_measured_is_no_healthy_margin():
+    # Forum log 145200_2 never lifted off.
+    p = build_profile(
+        make_flight_log(params={"FRAME_CLASS": 1, "MOT_THST_HOVER": 0.31}, vehicle_kind="copter")
+    )
+    assert any("Power margin not measured" in a for a in p.assessment)
+
+
+def test_the_margin_of_the_average_hides_a_motor_at_its_maximum(monkeypatch):
+    # Forum log 38145_0: 41% on average, one motor at its maximum half of the time.
+    from ardupilot_mcp import profile, setup_lines
+
+    def margin(share):
+        monkeypatch.setattr(setup_lines, "motor_at_maximum", lambda log: (share, 150.0, 10.0))
+        monkeypatch.setattr(profile, "_hover_throttle", lambda log: (0.41, False))
+        p = build_profile(make_flight_log(params={"FRAME_CLASS": 1}, vehicle_kind="copter"))
+        return next(a for a in p.assessment if "hovers at" in a)
+
+    assert "at its maximum for 50% of the flight" in margin(0.5) and "Healthy" not in margin(0.5)
+    assert "at its maximum" not in margin(0.02)
+
+
+def test_a_throttle_margin_does_not_speak_for_a_collapsing_pack():
+    # Forum log 87342_2: 9.2 V on 3S in flight.
+    def told(volts):
+        n = 200
+        msgs = {
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 0, "Id": 28}],
+            "BAT": build_series(0.0, 10.0, Volt=[12.4] * 100 + [volts] * 100, Curr=[20.0] * n),
+            "CTUN": build_series(0.0, 10.0, ThO=[0.33] * n, Alt=[10.0] * n),
+        }
+        return " ".join(
+            build_profile(
+                make_flight_log(
+                    msgs, params={"FRAME_CLASS": 2, "MOT_THST_HOVER": 0.33}, vehicle_kind="copter"
+                )
+            ).assessment
+        )
+
+    assert "down to 9.2 V (3.1 V a cell)" in told(9.2) and "Healthy" not in told(9.2)
+    assert "says nothing about the battery" not in told(11.1)

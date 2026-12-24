@@ -30,6 +30,7 @@ import numpy as np
 
 from .ardupilot_meta import (
     ERR_EKF_PRIMARY,
+    ERR_FLIGHT_MODE,
     MODE_REASONS,
     err_code_name,
     err_subsystem_name,
@@ -85,6 +86,10 @@ HIT_CALM_S = 2.0
 LAUNCH_S = 0.5  # design choice: a plane that the firmware called flying (STAT.isFlying) this long before is not being launched
 STOP_SINK_MS = 4.0
 STOP_SINK_LOOKBACK_S = 3.0
+# Without that sink the stop is a hit when the speed fell faster than a slide can take it: friction on the belly brakes at about 1 g at most,
+# and a 5 Hz GPS reads the healthy landings up to 11.5 m/s^2. Design choice, on 221 forum planes: over it lie 99973_0 (into a hillside,
+# 23) and gh25290_1 (a QuadPlane that flew flat into the ground at 9.7 m/s, 16), and nothing else that sank slower than STOP_SINK_MS.
+STOP_DECEL_MS2 = 1.4 * 9.80665
 EV_NOT_LANDED = 28
 # Design choice: motors at less than half of the flight's median output do not carry the craft, and one hit in its last minute
 # may hang in a tree.
@@ -149,6 +154,9 @@ LEFT_GROUND_SPEED_MS = 1.0
 # with a barometer, 30 moved it by 2.7 m at most from arming to disarming and the other seven by 7.7 m or more.
 AGAIN_M = 5.0
 GRAVITY = 9.80665
+SAME_RECORD_S = (
+    0.05  # design choice: the message and the ERR record of one event are written within milliseconds
+)
 # A log that ends armed after the vehicle lay still for REST_END_S or more did not stop at the
 # impact. Still: the first IMU's rotation under REST_GYRO_RADS and its acceleration within
 # REST_ACC_MS2 of 1 g, and the first GPS under LEFT_GROUND_SPEED_MS. The impact is the largest
@@ -528,6 +536,9 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     anomalies: list[tuple[float, str, str]] = []  # (time, source, label)
     impacts: list[tuple[float, str]] = []
     held = held_motors(log)
+    messages: set[tuple[float, str]] = (
+        set()
+    )  # (time, finding title) of the messages that have an event of their own
 
     for rec in log.get("MSG"):
         text, t = rec.get("Message"), _num(rec.get("timestamp"))
@@ -538,6 +549,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             continue
         label = text.strip()
         events.append(TimelineEvent(time_s=t, source="firmware", label=label, severity=v.severity, phase=""))
+        messages.add((t, v.title))
         if label.startswith("Crash: Disarming"):
             if level_at_the_crash_check(log, [t]) is None:  # else it stood on the ground: no crash
                 impacts.append(_crash_check_hit(log, t, f'firmware "{label}"'))
@@ -555,6 +567,9 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             events.append(TimelineEvent(time_s=t, source="err", label=label, phase=""))
             continue
         if code == 0:
+            if int(sub) != ERR_FLIGHT_MODE:  # there it is a refused mode 0
+                label = f"ERR {err_subsystem_name(int(sub))} cleared"
+                events.append(TimelineEvent(time_s=t, source="err", label=label, phase=""))
             continue
         said = err_code_name(int(sub), int(code))
         label = f"ERR {err_subsystem_name(int(sub))} (ECode {int(code)}{f': {said}' if said else ''})"
@@ -670,10 +685,16 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     conditions: list[str] = []
     for f in findings:
         t = f.evidence.time_start_s
-        if t is None or f.severity == Severity.INFO:
+        if t is None:
             continue
         # A loss of control that shows only just after the hit it led to is no consequence of it.
-        led_to_it = upset and f.check_id == "attitude" and impact_s is not None and t <= impact_s + HIT_CALM_S
+        led_to_it = (
+            upset
+            and f.check_id == "attitude"
+            and f.severity != Severity.INFO  # a brief spike is no loss of control (55598_0)
+            and impact_s is not None
+            and t <= impact_s + HIT_CALM_S
+        )
         if (
             impact_s is not None
             and t >= impact_s - IMPACT_SLACK_S
@@ -682,15 +703,31 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             and not led_to_it
         ):
             f.after_impact = True
+        if f.severity == Severity.INFO:
+            continue
         if f.check_id != "integrity" and _is_condition(f, armed, armed_total):
             conditions.append(f.title)
             continue
-        events.extend(
-            TimelineEvent(
-                time_s=at, source=f"finding:{f.check_id}", label=label, severity=f.severity, phase=""
-            )
-            for at, label in ((t, f.title), *((r, f.title) for r in f._repeats_s), *f._twins)
-        )
+        for at, label in ((t, f.title), *((r, f.title) for r in f._repeats_s), *f._twins):
+            if any(label == title and abs(at - told_s) <= SAME_RECORD_S for told_s, title in messages):
+                continue
+            # The ERR record that the finding was read from is listed as itself.
+            record = label.replace("Error: ", "ERR ", 1).removesuffix(")")
+            same = [
+                e
+                for e in events
+                if e.source == "err"
+                and abs((e.time_s or 0.0) - at) <= SAME_RECORD_S
+                and e.label.startswith((record + ")", record + ":"))
+            ]
+            for e in same:
+                e.severity = f.severity
+            if not same:
+                events.append(
+                    TimelineEvent(
+                        time_s=at, source=f"finding:{f.check_id}", label=label, severity=f.severity, phase=""
+                    )
+                )
         if (
             not f.after_impact
             and _in_armed(t, armed, never_armed)
@@ -759,7 +796,9 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             e.phase = "impact"
         elif impact_s is not None and t >= impact_s:
             e.phase = "after_impact"
-        elif onset_s is None or t < onset_s:
+        elif onset_s is None:
+            e.phase = "no_onset"
+        elif t < onset_s:
             e.phase = "before_onset"
         elif t == onset_s:
             e.phase = "onset"
@@ -775,7 +814,15 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         DISARM_FALL_LABEL,
     ):
         events.append(TimelineEvent(time_s=impact_s, source="log", label=impact_label, phase="impact"))
-    order = {"before_onset": 0, "onset": 1, "after_onset": 2, "impact": 3, "after_impact": 4, "unknown": 5}
+    order = {
+        "no_onset": 0,
+        "before_onset": 0,
+        "onset": 1,
+        "after_onset": 2,
+        "impact": 3,
+        "after_impact": 4,
+        "unknown": 5,
+    }
     events.sort(key=lambda e: (e.time_s if e.time_s is not None else float("inf"), order[e.phase]))
 
     caveats = [
@@ -857,6 +904,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
                 "the impact is the jolt just before it came to rest."
                 if rest[1] is not None
                 else "no jolt came before it, so it landed and the log shows no impact."
+                if impact_s is None
+                else f"no jolt came before it, so the last flight landed; the impact at {impact_s:.1f} s is an earlier one."
             )
         )
     if on_ground:
@@ -1068,6 +1117,10 @@ def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> floa
             continue  # a pull-out: it flew on (forum log 108827_0)
         before = (tz >= hit - STOP_SINK_LOOKBACK_S) & (tz < hit) & np.isfinite(vz)
         if before.any() and float(np.max(vz[before])) >= STOP_SINK_MS:
+            return hit
+        slow = np.flatnonzero(win & (v <= STOP_TO_MS))[0]
+        fast = np.flatnonzero((v >= STOP_FROM_MS) & (t < t[slow]))[-1]
+        if (v[fast] - v[slow]) / (t[slow] - t[fast]) >= STOP_DECEL_MS2:
             return hit
     return None
 

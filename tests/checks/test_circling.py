@@ -90,3 +90,16 @@ def test_a_dropped_psce_record_does_not_shift_the_pairing():
     }
     f = CirclingCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
     assert len(f) == 1 and f[0].evidence.samples["turns"] >= 2.5
+
+
+def test_two_swings_out_and_back_minutes_apart_are_no_orbit():
+    # Forum log 144548_0: 4.9 turns in 1420 s, past the floor for 3% of them.
+    n, e = _orbit(4.0, 1.5, 300)
+    still = np.zeros(4000)
+    assert CirclingCheck().run(_log(n, e))
+    assert (
+        CirclingCheck().run(
+            _log(np.concatenate([n[:150], still, n[150:]]), np.concatenate([e[:150], still, e[150:]]))
+        )
+        == []
+    )

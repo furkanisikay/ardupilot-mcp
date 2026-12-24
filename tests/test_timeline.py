@@ -189,9 +189,9 @@ def test_never_armed_log_has_no_onset_and_says_so():
     assert not any("could not be determined" in c for c in tl.caveats)
 
 
-def _plane_stop_log(jolt: float, sink: float | None = 6.0):
+def _plane_stop_log(jolt: float, sink: float | None = 6.0, slowing=(7.0, 3.0)):
     n = 400  # 40 s at 10 Hz; the plane flies at 15 m/s and stops between 30 and 31 s
-    spd = [15.0] * 300 + [7.0, 3.0] + [0.0] * 98
+    spd = [15.0] * 300 + list(slowing) + [0.0] * (100 - len(slowing))
     acc_z = [-9.8] * n
     acc_z[305] = -9.8 - jolt
     gps = {"Spd": spd, "Status": [3] * n} | ({} if sink is None else {"VZ": [sink] * n})
@@ -221,7 +221,8 @@ def test_plane_stop_without_a_jolt_is_not_an_impact():
 
 
 def test_plane_belly_landing_is_not_an_impact():
-    log = _plane_stop_log(jolt=60.0, sink=2.0)  # a firm landing, not a descent into the ground
+    # A firm landing, not a descent into the ground: 10 m/s^2 is what friction on the belly can do.
+    log = _plane_stop_log(jolt=60.0, sink=2.0, slowing=[15.0 - i for i in range(15)])
     tl = build_timeline(log, diagnose(log).findings)
     assert tl.impact_basis != "abrupt stop from flying speed"
 
@@ -631,3 +632,40 @@ def test_the_summary_dates_a_finding_in_the_flight_that_crashed():
     )  # fmt: skip
     (line,) = [ln for ln in _summary(log, [f]) if ln.startswith("Leading finding")]
     assert "last seen @ 65s (flight 2), first @ 10s (flight 1)" in line
+
+
+def _timeline_of(msgs, findings=(), **kw):
+    log = make_flight_log(msgs, **kw)
+    return build_timeline(log, list(findings) or diagnose(log).findings)
+
+
+def test_a_stop_harder_than_a_slide_is_an_impact_without_a_sink():
+    # gh25290_1: a QuadPlane flew flat into the ground, 9.7 to 0 m/s in 0.6 s, sinking at 1.9-2.9 m/s.
+    log = _plane_stop_log(jolt=60.0, sink=2.0, slowing=[10.0, 6.0, 1.0])
+    assert build_timeline(log, diagnose(log).findings).impact_basis == "abrupt stop from flying speed"
+
+
+def test_a_cleared_error_is_an_event_and_an_error_has_one_row():
+    # Forum log 88482_0: ERR GPS (glitch) at 48.3 s stood twice, and its end not at all.
+    errs = [{"TimeUS": 8_000_000, "Subsys": 11, "ECode": 2}, {"TimeUS": 9_000_000, "Subsys": 11, "ECode": 0}]
+    tl = _timeline_of({"EV": ARMED, "ERR": errs, "ATT": build_series(0.0, 10.0, Roll=[0.0] * 200)})
+    rows = [e for e in tl.events if "GPS" in e.label]
+    assert [round(e.time_s, 1) for e in rows] == [8.0, 9.0]
+    assert "cleared" in rows[1].label and "cleared" not in rows[0].label
+
+
+def test_without_an_onset_nothing_is_before_it():
+    tl = _timeline_of(
+        {
+            "EV": [*ARMED, {"TimeUS": 9_000_000, "Id": 11}],
+            "MODE": [{"TimeUS": 1_000_000, "Mode": 5, "ModeNum": 5, "Rsn": 1}],
+        }
+    )
+    assert tl.onset_s is None and {e.phase for e in tl.events} == {"no_onset"}
+
+
+def test_a_note_that_starts_after_the_impact_is_flagged_too():
+    note = make_finding("attitude", Severity.INFO, "Brief spike", "x", time_start_s=33.0)
+    before = make_finding("attitude", Severity.INFO, "Early spike", "x", time_start_s=5.0)
+    build_timeline(_plane_stop_log(jolt=60.0), [note, before])
+    assert note.after_impact and not before.after_impact

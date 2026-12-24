@@ -249,7 +249,9 @@ def _absorb(host: Finding, echo: Finding) -> None:
     # For a loss counted through the flight, the firmware's own count covers the short ones between its windows (135872_0).
     if host._windows and (counted := _window(echo)) is not None:
         host._windows.append(counted)
-    if t_echo is not None and t_host is not None and t_host - MERGE_SLACK_S <= t_echo < t_host:
+    # Not a "GPS Glitch cleared": that is the end of the event before (88482_0).
+    began = "cleared" not in echo.title.lower()
+    if began and t_echo is not None and t_host is not None and t_host - MERGE_SLACK_S <= t_echo < t_host:
         host.evidence.time_start_s = t_echo
 
 

@@ -165,6 +165,14 @@ def test_an_echo_that_came_first_moves_the_start_earlier():
     assert gps.evidence.time_start_s == 46.0 and gps.evidence.time_end_s == 60.0
 
 
+def test_the_end_of_an_earlier_glitch_does_not_move_the_start():
+    # Forum log 88482_0: "GPS Glitch cleared" at 44.9 s, the next glitch at 48.3 s.
+    glitch = _f("firmware", Severity.WARN, "Firmware reported a GPS glitch or compass error", 48.3)
+    cleared = _f("prearm", Severity.INFO, "In-flight note: GPS Glitch cleared", 44.9)
+    kept = merge_duplicates([glitch, cleared])
+    assert kept == [glitch] and glitch.evidence.time_start_s == 48.3
+
+
 def test_lane_switch_records_join_the_ekf_lane_switch_finding():
     lane = _f("ekf", Severity.INFO, "EKF primary core changed (lane switch)", 100.0, 120.0)
     baro = _f("ekf", Severity.WARN, "EKF lane switches driven by the barometer height", 100.0, 120.0)

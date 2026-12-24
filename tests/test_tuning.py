@@ -335,3 +335,16 @@ def test_an_empty_answer_says_why():
         make_flight_log({"IMU": _gyro_imu_records(1000.0, 2048, tone_hz=None)}), "notch", notes=notes
     )
     assert "no clear motor noise peak" in notes[0]
+
+
+def test_a_plane_without_lift_motors_is_not_told_to_hover():
+    def note(kind, **params):
+        notes: list[str] = []
+        log = make_flight_log(
+            {"ATT": _att_records(50.0, 600, roll_err_deg=1.0)}, params=params, vehicle_kind=kind
+        )
+        analyze_tuning(log, "notch", notes=notes)
+        return notes[0]
+
+    assert "Fly level once" in note("plane") and "Hover" not in note("plane")  # forum log 67240_0
+    assert "Hover once" in note("plane", Q_ENABLE=1) and "Hover once" in note("copter")
