@@ -408,10 +408,14 @@ def test_a_hit_that_threw_the_copter_over_ended_the_flight(lean, ended):
         "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero),
     }
     assert _ended_the_flight(make_flight_log(msgs, vehicle_kind="copter"), 20.0) is ended
-    climbed = {
-        "CTUN": build_series(0.0, 10.0, Alt=[0.0] * 220 + [22.0] * 80)
-    }  # 25640_0: up and away from that hit
-    assert not _ended_the_flight(make_flight_log(msgs | climbed, vehicle_kind="copter"), 20.0)
+    # 25640_0: up and away from that hit, and down again later. A barometer that fails (143577_0) first reads far too low.
+    for alt, flew_on in (
+        ([0.0] * 220 + [22.0] * 40, True),
+        ([0.0] * 210 + [-30.0] * 10 + [22.0] * 40, False),
+    ):
+        up = {m: build_series(0.0, 10.0, Alt=alt + [0.0] * 40) for m in ("BARO", "CTUN")}
+        after = _ended_the_flight(make_flight_log(msgs | up, vehicle_kind="copter"), 20.0)
+        assert after is (ended and not flew_on)
 
 
 @pytest.mark.parametrize(("rose", "ended"), [(5.0, False), (1.0, True)])
