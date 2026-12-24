@@ -210,6 +210,7 @@ def test_compass_rejected_alone_is_a_warning():
     assert [x.severity for x in f] == [Severity.WARN]
     assert "never acts on the compass alone" in f[0].explanation
     # Forum log 143505_0: no receiver ever had a fix, so the GPS carried nothing.
+    assert "GPS" not in f[0].explanation.split("so the EKF")[1]  # no GPS records: nothing to say about a fix
     for status, told in ((3, True), (1, False)):
         log = make_flight_log(
             {

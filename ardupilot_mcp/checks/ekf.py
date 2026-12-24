@@ -1023,15 +1023,15 @@ def _flown_on(
     )
 
 
-def _had_gps_fix(log: FlightLog) -> bool:
-    """Whether a receiver gave the EKF a position in flight."""
+def _had_gps_fix(log: FlightLog) -> bool | None:
+    """Whether a receiver gave the EKF a position in flight; None without GPS records."""
+    best = []
     receivers: list[int | None] = [*log.instances("GPS")]
     for inst in receivers or [None]:
         t, status = log.series("GPS", "Status", inst)
         flying = log.flying_mask(t)
-        if (status[flying] if flying is not None else status).max(initial=0) >= FIX_3D:
-            return True
-    return False
+        best += [float(x) for x in (status if flying is None else status[flying])]
+    return max(best) >= FIX_3D if best else None
 
 
 def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, primary: np.ndarray) -> None:
@@ -1055,6 +1055,12 @@ def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, pr
     stayed = (
         f"passed {limit} with it for only {held:.1f} s" if over.any() else f"never passed {limit} with it"
     )
+    fixed = _had_gps_fix(log)
+    went_on = (
+        "navigation carried on from GPS and the IMU"
+        if fixed
+        else "the EKF went on without it" + (" (no GPS fix either)" if fixed is False else "")
+    )
     f.explanation += (
         f" Velocity and position {stayed}, "
         + (
@@ -1066,8 +1072,7 @@ def _compass_alone(log: FlightLog, f: Finding, times: np.ndarray, cols: dict, pr
         + (
             f"but it did act at {acted[0]:.1f} s (ERR): see what else was rejected then."
             if (acted := ekf_check_acted(log))
-            else f"so {'navigation carried on from GPS and the IMU' if _had_gps_fix(log) else 'the EKF went on without it (no GPS fix either)'}: a compass "
-            "problem to fix, not an estimator failure."
+            else f"so {went_on}: a compass problem to fix, not an estimator failure."
         )
     )
 

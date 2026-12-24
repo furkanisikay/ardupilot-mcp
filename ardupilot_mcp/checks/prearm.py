@@ -373,7 +373,7 @@ class StartupMessagesCheck(Check):
                     ", and the firmware arms only once every check it runs "
                     "passes, so the condition had cleared; "
                     + (
-                        f"but the same check refused again at {back:.1f} s, after that flight: what it compares came apart in the air too."
+                        f"but the same check refused again at {back:.1f} s, after that flight: do not rule it out for that flight."
                         if (back := _refused_again(log, text, cleared)) is not None
                         else "it says nothing about the flight that followed."
                     )

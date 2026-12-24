@@ -974,4 +974,7 @@ def test_a_gps_in_use_that_changes_to_and_fro_is_counted():
     (f,) = run(40)
     assert f.title == "The GPS in use changed 7 times in flight" and f.severity == Severity.INFO
     assert f.evidence.samples["largest_step_m"] == 1.1
+    assert "GPS_AUTO_SWITCH" not in f.explanation + (
+        f.recommendation or ""
+    )  # the log does not hold the setting
     assert not run(100)  # twice: a fix lost and found again

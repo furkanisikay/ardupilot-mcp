@@ -596,22 +596,29 @@ class GpsCheck(Check):
         east = (lng[turned] - other[1][2][near]) * np.cos(np.radians(lat[turned]))
         apart = np.hypot(north, east)[both] * METERS_PER_DEG
         share = float(np.mean(use > 0))
+        by_satellites = log.params.get("GPS_AUTO_SWITCH") == 1
         names = [f"GPS{i + 1}" for i in used]
         return make_finding(
             self.id,
             Severity.INFO,
             f"The GPS in use changed {turned.size} times in flight",
             f"Between t={t[turned[0]]:.1f}s and t={t[turned[-1]]:.1f}s the autopilot went to and fro between {names[0]} ({share:.0%} of the "
-            f"log) and {names[1]}. With GPS_AUTO_SWITCH 1 it takes the receiver with the better fix or more satellites, so two that see "
-            "about the same swap places."
+            f"log) and {names[1]}."
+            + (
+                " With GPS_AUTO_SWITCH 1 it takes the receiver with the better fix or more satellites, so two that see about the same "
+                "swap places."
+                if by_satellites
+                else ""
+            )
             + (
                 f" At those moments their positions were {np.median(apart):.1f} m apart in the middle and {apart.max():.1f} m at most: that "
                 "is the step the position made."
                 if apart.size
                 else ""
             ),
-            recommendation="If the position twitches at these moments, set GPS_AUTO_SWITCH 4 (keep the primary while it has a 3D fix), "
-            "and check that the GPS position offsets match where the antennas are.",
+            recommendation="If the position twitches at these moments, "
+            + ("set GPS_AUTO_SWITCH 4 (keep the primary while it has a 3D fix) and " if by_satellites else "")
+            + "check that the GPS position offsets match where the antennas are.",
             time_start_s=float(t[turned[0]]),
             time_end_s=float(t[turned[-1]]),
             message_types=["GPS"],
