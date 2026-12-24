@@ -91,10 +91,11 @@ RECOVERED_S = 10.0
 # (57299_0: 1.6 V per cell; no other forum log but 140954_0, whose pack gave out too).
 COLLAPSE_CELL_V, COLLAPSE_S, COLLAPSE_A = 2.5, 1.5, 15.0
 # A pack whose load goes away rises; one whose voltage falls with its current was cut off, and what is read is the
-# capacitors behind the break running down. Design choice: from COLLAPSE_A or more to under half of it, with the voltage
-# under FEED_CUT_V of what it was for the next second (or to the end of the log). On the 331 forum logs six do (54% at
+# capacitors behind the break running down. Design choice: from FEED_CUT_LOAD_A or more, what the
+# motors of a small craft draw (esc.MIN_FLIGHT_CURRENT_A; 50267_0 hovered on 8 A), to under half of it, with the voltage under
+# FEED_CUT_V of what it was for the next second (or to the end of the log). On the 331 forum logs six do (54% at
 # most, three of them in the impact); the next highest keeps 95%.
-FEED_CUT_V, FEED_CUT_A = 0.75, 0.5
+FEED_CUT_V, FEED_CUT_A, FEED_CUT_LOAD_A = 0.75, 0.5, 3.0
 # A second later the current is gone: what capacitors give is over by then, a collapsing pack still delivers.
 FEED_CUT_LEFT_A, FEED_CUT_LEFT = 5.0, 0.25
 # Without power a copter falls 40 m in 3 s. One that is still CARRIED_ON_M up then and sank slower than CARRIED_ON_MS on the
@@ -1295,7 +1296,7 @@ def _feed_cuts(log: FlightLog, src: str, inst: int) -> list[tuple[float, float]]
         v0, a0 = np.median(volts[before]), np.median(amps[before])
         if (
             v0 >= PLAUSIBLE_MIN_V
-            and a0 >= COLLAPSE_A
+            and a0 >= FEED_CUT_LOAD_A
             and volts[after].max() < FEED_CUT_V * v0
             and amps[after].max() < FEED_CUT_A * a0
             and amps[after][-1] < max(FEED_CUT_LEFT_A, FEED_CUT_LEFT * a0)

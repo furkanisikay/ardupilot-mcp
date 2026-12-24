@@ -813,6 +813,8 @@ def test_voltage_and_current_that_fall_together_are_a_cut_feed():
         (Severity.CRITICAL, title)
     ]  # and no "critical voltage" for a pack not measured
     assert _cut(volt, curr, params=p, kind="plane") == [(Severity.CRITICAL, title)]
+    # 50267_0: a light craft that hovers on 8.6 A; the finding on "motor 1" 0.2 s later was the same cut.
+    assert _cut(volt, [8.6] * 200 + [0.5] + [0.0] * 21, params=p) == [(Severity.CRITICAL, title)]
     both = interleave_instances(
         "Inst",
         {
