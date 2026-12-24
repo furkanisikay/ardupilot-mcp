@@ -912,3 +912,20 @@ def test_one_of_two_receivers_far_less_accurate_than_the_other():
     assert not found(good=0.0)  # reports no accuracy
     assert not found(fix=1)  # told by the fix finding
     assert not found(both=False)
+
+
+def test_a_receiver_without_a_fix_does_not_quote_a_refusal_about_the_other_one():
+    # Forum log 86479_0: the finding on GPS 2 quoted "PreArm: GPS 1: Bad fix".
+    def quoted(message):
+        recs = _dual(
+            {k: [v] * 400 for k, v in {"Status": 1, "NSats": 2, "HDop": 99.99}.items()},
+            {k: [v] * 400 for k, v in {"Status": 1, "NSats": 0, "HDop": 99.99}.items()},
+        )
+        log = make_flight_log(
+            {"GPS": recs, "MSG": [{"TimeUS": 5_000_000, "Message": message}]}, params={"LOG_DISARMED": 1}
+        )
+        (f,) = [f for f in GpsCheck().run(log) if f.title == "GPS2 never achieved a 3D fix"]
+        return message in f.explanation
+
+    assert quoted("PreArm: GPS 2: Bad fix") and quoted("PreArm: Fence requires position")
+    assert not quoted("PreArm: GPS 1: Bad fix")

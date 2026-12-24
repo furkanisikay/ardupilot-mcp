@@ -509,6 +509,14 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
     # An "Arm:" refusal comes only with an attempt, so silence after it tells nothing.
     gone = tail >= GONE_AFTER_S and any(tag == "PreArm" and ts >= last - ROUND_S for ts, tag, _ in said)
     attempts = sorted({round(ts) for ts, tag, _ in said if tag == "Arm"})
+    # Said in one round only, before the next was due, while the craft had just come down: nothing shows that it lasted.
+    once = (
+        bool(arms)
+        and not attempts
+        and not gone
+        and said[0][0] >= last - ROUND_S
+        and last - since < PREARM_PERIOD_S
+    )
 
     root = why_no_position(log, last) if any(_meaning(b)[1] == _NEEDS_POSITION for _, _, b in now) else None
     names, parts, todo = [], [], []
@@ -538,16 +546,28 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
     ) + "; ".join(names[:NAMED_IN_TITLE])
     title += f" (+{more} more)" if more > 0 else ""
     text = (
-        (f"After its last flight in this log the firmware refused to arm at t={last:.1f}s" if arms else "")
+        (
+            f"{last - since:.0f} s after the disarm the arming checks, which run on their own while it is disarmed, named this once "
+            f"(t={last:.1f}s). They repeat what still stands every {PREARM_PERIOD_S:.0f} s and the log ends before that, so nothing "
+            "shows that it lasted. "
+            if once
+            else f"After its last flight in this log the firmware refused to arm at t={last:.1f}s"
+            if arms
+            else ""
+        )
         or f"This log records no arming. The firmware refused it, the last time at t={last:.1f}s"
     ) + (
-        f" ({len(attempts)} attempt(s) to arm were refused). "
+        ""
+        if once
+        else f" ({len(attempts)} attempt(s) to arm were refused). "
         if attempts
         else "; no line tells of an attempt to arm, as the checks also run on their own while it is disarmed. "
     )
     text += (
         f"The checks were silent for the {tail} s of records that followed, so nothing more was in the way then. It last named: "
         if gone
+        else ""
+        if once
         else "What still stood in the way then: "
     )
     text += " ".join(parts[:TOLD_BLOCKERS])
@@ -562,7 +582,7 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
     steps = " ".join(f"{d[0].upper()}{d[1:].rstrip('.')}." for d in todo[:TOLD_BLOCKERS])
     finding = make_finding(
         StartupMessagesCheck.id,
-        Severity.INFO if gone else Severity.WARN,
+        Severity.INFO if gone or once else Severity.WARN,
         title,
         text,
         recommendation=steps or "Look the message up on the pre-arm page and correct what it names.",

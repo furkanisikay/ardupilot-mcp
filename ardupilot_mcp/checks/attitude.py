@@ -228,6 +228,9 @@ RATE_I_DEFAULT_OLD = 0.09  # the same file, Copter 3.4 to 3.6
 #: ArduCopter/config.h, Copter 3.3: RATE_RLL_P, _I and _D (and the pitch ones) as that firmware counts them.
 RATE_DEFAULTS_3_3 = {"P": 0.15, "I": 0.1, "D": 0.004}
 OSC_LOOKBACK_S = 10.0
+# Design choice: a yaw stick past 90% of its half travel, with the craft turning that way at a rate no wind or drift gives. A pilot who
+# holds full stick against a spin turns the other way.
+YAW_STICK_END, YAW_TURN_DPS = 0.45, 45.0
 # Design choice: a QuadPlane whose attitude stays within STANDING_MAX_DEG for STANDING_MIN_S or more against a demand over
 # WARN_DEG away, and that does not move over the ground, stands on it until it turns: nothing in the air holds that still (140119_0,
 # which never lifted off, has a 25 deg pitch demand at a quarter of the lift throttle). So does a copter or helicopter that has
@@ -759,8 +762,11 @@ class AttitudeTrackingCheck(Check):
         resting = standing_mask(log, times)
         # Never moved, and still at the height it was armed at: whatever the throttle does, it stands there.
         as_armed = unmoved_since_arming(log, times, r, p) & _at_takeoff_height(log, times)
-        for iv in intervals_above(times, np.where(as_armed, lean, 0.0), WARN_DEG, STANDING_MIN_S):
-            resting |= (times >= iv.start_s) & (times <= iv.end_s)
+        # For the heading it must not have turned either: one that spins on its skids does move.
+        unturned = as_armed & (np.abs(wrap_180(y - _held_since_arming(log, times, y))) <= STANDING_MAX_DEG)
+        for off in (np.where(as_armed, lean, 0.0), np.where(unturned, heading, 0.0)):
+            for iv in intervals_above(times, off, WARN_DEG, STANDING_MIN_S):
+                resting |= (times >= iv.start_s) & (times <= iv.end_s)
         if resting.any():
             lean, heading = np.where(resting, 0.0, lean), np.where(resting, 0.0, heading)
             axis_errs = {axis: np.where(resting, 0.0, err) for axis, err in axis_errs.items()}
@@ -914,7 +920,8 @@ class AttitudeTrackingCheck(Check):
             heli = log.meta.vehicle_kind == "heli"
             tr, yout = log.series("RATE", "YOut")
             tail = safe_max(np.abs(yout[(tr >= worst.start_s) & (tr <= worst.end_s)])) if heli else None
-            if tail is not None and tail < HELI_TAIL_FULL and worst.duration_s < HELI_YAW_WARN_S:
+            asked = None if heli else _turned_by_stick(log, worst)
+            if asked or (tail is not None and tail < HELI_TAIL_FULL and worst.duration_s < HELI_YAW_WARN_S):
                 sev = Severity.INFO
             msg = (
                 f"Yaw failed to track the demand for {worst.duration_s:.1f} s, error up to "
@@ -939,6 +946,9 @@ class AttitudeTrackingCheck(Check):
                     )
                     + "The firmware's crash check does not count heading."
                     if heli
+                    else f". The pilot held the yaw stick at its end and the craft turned that way at {asked:.0f} deg/s, so the "
+                    "target only ran ahead of a turn that was asked for."
+                    if asked
                     else ". A multirotor gives heading the lowest priority: the motor "
                     "mixer fits yaw into whatever room roll and pitch leave, so heading is the first "
                     "thing given up when the motors saturate or one of them fails, and the firmware's "
@@ -949,6 +959,8 @@ class AttitudeTrackingCheck(Check):
                 "Check the tail first: its linkage, servo or motor, blade pitch range and direction, and that the rotor held its speed. "
                 "If it is in order, tune the yaw rate loop, the feed-forward (ATC_RAT_YAW_FF) before P and I."
                 if heli
+                else "Nothing to do if the turn was meant; otherwise look at the yaw stick and its channel."
+                if asked
                 else "Look at the motor outputs over the same window: one motor pinned high or low while "
                 "the heading drifts points at a failing motor or ESC, a damaged prop or a twisted arm; "
                 "all of them high points at an underpowered or overweight craft."
@@ -3335,6 +3347,30 @@ def _wing_drop_deg(log: FlightLog, t0: float) -> float:
         return 0.0
     side = float(np.sign(np.median(des[now])))
     return float(np.max(side * (des[after] - act[after])))
+
+
+def _held_since_arming(log: FlightLog, times: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """At each of ``times`` the value at the arming before it (the first one before any)."""
+    armed = np.array([a for a, _ in log.armed_intervals()] or [times[0]])
+    return values[np.searchsorted(times, armed).clip(max=times.size - 1)][
+        (np.searchsorted(armed, times, side="right") - 1).clip(min=0)
+    ]
+
+
+def _turned_by_stick(log: FlightLog, iv: Interval) -> float | None:
+    """How fast (deg/s) a copter turned the way its yaw stick pointed, held at its end through ``iv``; None when it was not."""
+    from .limits import _stick  # late: limits imports from here
+
+    t, yaw = log.series("ATT", "Yaw")
+    during = (t >= iv.start_s) & (t <= iv.end_s)
+    stick = _stick(log, t[during], "RCMAP_YAW", 4) if during.sum() > 1 else None
+    if stick is None:
+        return None
+    side = float(np.median(stick[0])) - 0.5
+    turned = float(np.ptp(t[during])) and float(
+        np.sum(wrap_180(np.diff(yaw[during]))) / np.ptp(t[during]) * np.sign(side)
+    )
+    return turned if abs(side) >= YAW_STICK_END and turned >= YAW_TURN_DPS else None
 
 
 def unmoved_since_arming(

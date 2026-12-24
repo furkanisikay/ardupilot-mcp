@@ -5,7 +5,13 @@ from ardupilot_mcp.flights import flight_of_impact, flights
 from ardupilot_mcp.forum_report import build_forum_report
 from ardupilot_mcp.model import Evidence, Finding, Flight, Severity
 from ardupilot_mcp.orchestrator import diagnose
-from ardupilot_mcp.timeline import END_ARMED_LABEL, END_DIVE_LABEL, HIT_LABEL, build_timeline
+from ardupilot_mcp.timeline import (
+    DISARM_FALL_LABEL,
+    END_ARMED_LABEL,
+    END_DIVE_LABEL,
+    HIT_LABEL,
+    build_timeline,
+)
 from tests.helpers import build_series, make_flight_log
 
 
@@ -419,3 +425,18 @@ def test_the_reports_tell_the_flight_of_the_impact_and_a_later_one_that_went_wro
     )
     text = build_forum_report(log, report)
     assert "**Flight 1 of 2:** hit" in text and "**Last flight:** disarmed in the air and fell" in text
+
+
+def test_a_fall_after_a_disarm_in_the_air_is_the_impact_of_that_flight():
+    # Forum logs 87611_0 and 144835_1: the crash was looked for in the flight before, or nowhere.
+    def impact(size):
+        log = _log(
+            UP + [20.0] * 11 + [5.0] * 19, [0.0] * 90 + [9.0] * 30, [1.0] * 120, IMU=_imu(21.5, size, 0, 1200)
+        )
+        tl = build_timeline(log, [])
+        return tl.impact_s, tl.impact_basis, diagnose(log).flights[0].ended
+
+    at, basis, ended = impact(50.0)
+    assert at == pytest.approx(21.5) and basis == DISARM_FALL_LABEL
+    assert ended == "disarmed in the air and fell, 20 m above where it armed"
+    assert impact(8.0)[1] != DISARM_FALL_LABEL  # no jolt: the log does not show where it came down

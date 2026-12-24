@@ -636,8 +636,12 @@ class VibrationCheck(Check):
                     message_types=["VIBE"],
                     samples={
                         "total_clips": int(total),
-                        "clip_episodes": episodes,
-                        "longest_clip_episode_s": round(longest_span, 1),
+                        # A handful of clips seconds apart is no episode of that length (76576_0: 6 clips, "9.6 s").
+                        **(
+                            {"clip_episodes": episodes, "longest_clip_episode_s": round(longest_span, 1)}
+                            if sev != Severity.INFO
+                            else {}
+                        ),
                         "imu": imu,
                         "crit_threshold": CLIP_CRIT_COUNT,
                     },

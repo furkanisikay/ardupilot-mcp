@@ -938,6 +938,24 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `timeline`: **the onset is looked for in the flight that crashed, and not in what the crash itself did.**
+  - A flight disarmed in the air ends with its fall, so a warning of the flight before no longer stands as the onset (forum logs 144835, 87611).
+  - A loss of attitude the vehicle flew on from for 10 s or more, the lift motors' assist, and a supply or link that a hard hit knocked out are no
+    longer the onset (forum logs 87408, 142096, 90510).
+  - A caveat says so when nothing dated from the flight can be the onset (forum log 99712), and when the onset belongs to a log in which no
+    flight ended badly and nothing is critical (forum logs 140393, 58366, 109568).
+- **Texts that said more than the log shows:**
+  - `motors`: "the outputs were at their maximum" stood there while the mixer held some of them back (forum logs 123689, 134598).
+  - `attitude`: "back on its demand by" gave the end of the log's last excursion for every one (forum log 142096); "Heading not held (yaw)" is a note
+    when the pilot held the stick at its end and the craft turned that way, and is gone for a craft that has not moved since it was armed (forum logs
+    99712, 48145).
+  - `power`: a pack at its low-voltage level is no longer "nearing depletion"; the text gives what the monitor had counted (forum log 48604).
+  - `prearm`: a refusal the checks named once while the craft came to rest is a note (forum logs 86513, 145627).
+  - `gps`: a receiver without a fix no longer quotes a refusal about the other one (forum log 86479).
+  - `esc`: a forward motor that drew little current as the throttle came down is not titled "lost power" (forum log 98734).
+  - `vibration`: the note on a few clips gives no episode length (forum log 76576).
+- `events`: an error code whose meaning is known says it in the explanation ("ECode 2 (bad variance)").
+- `recommend_tuning` says in `notes` why an analysis had nothing to recommend (forum logs 127804, 99897).
 - `thrust_loss`: **a thrust loss that names three motors or two opposite ones in an oscillating copter is a warning**. Its text already said that no
   motor failed, but it stood as critical (forum logs 53734, 81810).
 - **Ground time that counted as flight.** Copter's land detector reports no landing for a craft that tips over at idle or lies armed where it crashed.

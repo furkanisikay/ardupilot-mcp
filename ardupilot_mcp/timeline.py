@@ -107,6 +107,11 @@ HIT_LABEL = "hard hit that ended the flight"
 # copter that brakes a fast descent into a calm hover, or a glider in smooth air, has no such jolt.
 FALL_REST_S, LIE_S, FALL_JOLT_MS2 = 3.0, 3.0, STOP_JOLT_MS2 / 2
 FALL_LABEL = "fell and then lay still"
+END_HIT_S = 1.5  # design choice, as consequences.HIT_LOSS_S
+DISARM_FALL_LABEL = "fell to the ground after a disarm in the air"
+# Design choice, as consequences.FALL_S: a loss of attitude over for this long was flown out of. Of the labelled forum logs whose onset
+# was a bare one of these, ten had it over by then and none names it as the cause (87408_0: 21 s and a climb to 45 m later).
+FLOWN_OUT_S = 10.0
 # Design choice: the first strong jolt this long before a crash check is the hit it saw. Of 46 forum logs with one, 27 have a jolt of
 # FALL_JOLT_MS2 or more in that time, 2.0 to 7.3 s before it (median 2.8 s).
 CRASH_CHECK_LAG_S = 8.0
@@ -218,6 +223,10 @@ SYMPTOMS: tuple[tuple[str, str], ...] = (
     ("health", "Crash dump"),  # it tells of an earlier boot
     ("events", "Flight "),  # the mode timeline and the event summary: notes on what happened, not faults
     ("firmware", "Firmware reported"),
+    (
+        "firmware",
+        "VTOL motors assisted",
+    ),  # the answer to a sink or a lean: onset of three labelled logs, cause of none
 )
 # What the firmware itself reported, and not what it measured: these wait among the critical findings too. Of the 551 labelled
 # forum logs 127 carry an ERR code and 53 such a report; where one fits the label (65365_4), a measured finding says the same.
@@ -242,12 +251,27 @@ _BARE_TRACKING = re.compile(
 
 
 def is_symptom(f: Finding, kinds: tuple[tuple[str, str], ...] = SYMPTOMS) -> bool:
+    # A supply or a link that a hard hit knocked out (consequences.downgrade_losses_after_hit).
+    if "hit_s" in f.evidence.samples:
+        return True
     # One that names its explanation keeps its place in time: it brings that finding forward with it.
     if f.explained_by:
         return False
     if kinds is SYMPTOMS and f.severity == Severity.WARN and _BARE_TRACKING.fullmatch(f.title):
         return True
     return any(f.check_id == check and f.title.startswith(title) for check, title in kinds)
+
+
+def _flown_out(f: Finding, impact_s: float | None) -> bool:
+    """A bare loss of attitude that was over FLOWN_OUT_S or more before the impact: the vehicle had itself back."""
+    end = f.evidence.time_end_s
+    return (
+        impact_s is not None
+        and end is not None
+        and impact_s - end >= FLOWN_OUT_S
+        and f.check_id == "attitude"
+        and bool(_BARE_TRACKING.fullmatch(f.title))
+    )
 
 
 def leading_finding(findings: list[Finding], timeline: IncidentTimeline) -> Finding | None:
@@ -258,6 +282,8 @@ def leading_finding(findings: list[Finding], timeline: IncidentTimeline) -> Find
     """
     for f in findings:
         if f.severity == Severity.INFO or f.after_impact or f.check_id == "prearm" or is_symptom(f):
+            continue
+        if _flown_out(f, timeline.impact_s):
             continue
         t, flight, impact_s = f.evidence.time_start_s, timeline._impact_flight, timeline.impact_s
         if t is not None and flight is not None and impact_s is not None:
@@ -489,7 +515,15 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             impacts.append((down[0], HIT_LABEL))
         else:
             falling = _ended_in_dive(log, armed, never_armed) is not None
-            impacts.append((float(log.meta.duration_s), END_DIVE_LABEL if falling else END_ARMED_LABEL))
+            end = float(log.meta.duration_s)
+            # The hard hit that knocked out a supply or a link in the last moments is what stopped it (90510_0: 0.3 s before the end).
+            knocked = [f.evidence.samples["hit_s"] for f in findings if "hit_s" in f.evidence.samples]
+            struck = next((float(h) for h in knocked if 0 <= end - h <= END_HIT_S), None)
+            impacts.append(
+                (end, END_DIVE_LABEL if falling else END_ARMED_LABEL)
+                if falling or struck is None
+                else (struck, HIT_LABEL)
+            )
     elif (dive := _ended_in_dive(log, armed, never_armed)) is not None:
         impacts.append((dive, END_DIVE_LABEL))
     elif (fall := _ended_falling_after_disarm(log)) is not None:
@@ -501,6 +535,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         # Not a landing it went around from; without a flight record a plane that stands armed looks the same.
         if touchdown is not None and not (log.flight_state_logged and flew_on_level(log, float(touchdown))):
             impacts.append((float(touchdown), "hard touchdown after the flare"))
+    impacts += _falls_after_disarm(log)
     stop = _plane_abrupt_stop(log, armed)
     if stop is not None:
         impacts.append((stop, "abrupt stop from flying speed"))
@@ -577,20 +612,38 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
     # on one. A firmware finding stands in ``pre`` as the message it was read from.
     shown = [f for f in findings if f.severity != Severity.INFO]
     symptoms = [f for f in shown if is_symptom(f)]
-    symptom_at = {f.evidence.time_start_s for f in symptoms}
-    symptom_err = {
-        f.title.replace("Error: ", "ERR ", 1) for f in symptoms
-    }  # each record of an ERR that repeats
+    passed = [f for f in shown if _flown_out(f, impact_s)]
+    symptom_at = {f.evidence.time_start_s for f in symptoms + passed}
+    # Each record of an ERR that repeats; the label may tell more than the title behind the number.
+    symptom_err = tuple(
+        f.title.replace("Error: ", "ERR ", 1).removesuffix(")") + end
+        for end in "):"
+        for f in symptoms
+        if f.title.startswith("Error: ")
+    )
     told = {(t, "firmware") for t, source, _ in pre if source in ("firmware", "mode", "err")}
     began = [
         (f.evidence.time_start_s, f.check_id, f.title)
         for f in shown
-        if not is_symptom(f) and f.evidence.time_start_s is not None and not f.after_impact
+        if f not in symptoms
+        and f not in passed
+        and f.evidence.time_start_s is not None
+        and not f.after_impact
     ]
     onset = next(
         (a for a in began if a in pre or a[:2] in told),
-        min((a for a in pre if a[0] not in symptom_at and a[2] not in symptom_err), default=None),
+        min(
+            (a for a in pre if a[0] not in symptom_at and not (symptom_err and a[2].startswith(symptom_err))),
+            default=None,
+        ),
     )
+    if onset is None:  # nothing but symptoms: the attitude it lost for a while is the largest of them
+        lost = {
+            (f.evidence.time_start_s, f.title)
+            for f in symptoms
+            if f.title.startswith("Attitude tracking failure")
+        }
+        onset = min((a for a in pre if (a[0], a[2]) in lost), default=None)
     if onset is None:  # the firmware's own critical report is all there is (11562_0: its battery failsafe)
         reported = {f.evidence.time_start_s for f in symptoms if f.severity == Severity.CRITICAL}
         onset = min((a for a in pre if a[0] in reported), default=None)
@@ -618,6 +671,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         REST_LABEL,
         HIT_LABEL,
         FALL_LABEL,
+        DISARM_FALL_LABEL,
     ):
         events.append(TimelineEvent(time_s=impact_s, source="log", label=impact_label, phase="impact"))
     order = {"before_onset": 0, "onset": 1, "after_onset": 2, "impact": 3, "after_impact": 4, "unknown": 5}
@@ -643,6 +697,30 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             f"{len(sooner)} anomaly event(s) of this flight began before the onset and rank behind it, the first "
             f"{sooner[0][2]} @ {sooner[0][0]:.0f}s."
         )
+    dated = [
+        f
+        for f in shown
+        if (t := f.evidence.time_start_s) is not None and impact_s is not None and crashed <= t <= impact_s
+    ]
+    if onset is None and impact_s is not None and all(f in symptoms or f in passed for f in dated):
+        over = max(((f.evidence.time_end_s or 0.0, f.title) for f in passed if f in dated), default=None)
+        caveats.append(
+            "No finding that dates from this flight before the impact stands out as its start, so there is no onset"
+            + (
+                f" ({over[1]} was over at {over[0]:.0f}s and the vehicle flew on for {impact_s - over[0]:.0f} s)"
+                if over
+                else ""
+            )
+            + "; a setting or a statistic may still be the cause."
+        )
+    if onset is not None and impact_s is None and not any(f.severity == Severity.CRITICAL for f in findings):
+        from .flights import flights  # late: flights imports from here
+
+        if not any(x.ended_badly for x in flights(log, None, None)):
+            caveats.append(
+                "No flight in this log ended badly and no finding is critical: the onset is the best-ranked event of the log, not the "
+                "start of a crash."
+            )
     if onset is not None and impact_s is not None and impact_s - onset[0] >= FLOWN_ON_S:
         last = max(pre)
         caveats.append(
@@ -840,6 +918,24 @@ def _falls_to_rest(log: FlightLog) -> list[float]:
     return out
 
 
+def _falls_after_disarm(log: FlightLog) -> list[tuple[float, str]]:
+    """The hit that ended each flight disarmed in the air (``flights``): the first strong jolt of the fall."""
+    if len(log.armed_intervals()) == 0 or not any(r.get("Id") == 11 for r in log.get("EV")):
+        return []
+    from .flights import DROP_S, IN_THE_AIR, flights  # late: flights imports from here
+
+    t, jolt, _ = _jolts(log)
+    out = []
+    for x in flights(log, None, None):
+        if not x.ended.startswith(IN_THE_AIR):
+            continue
+        near = np.flatnonzero((t > x.disarmed_s) & (t <= x.disarmed_s + DROP_S))
+        most = float(np.max(jolt[near], initial=0.0))
+        if most >= STOP_JOLT_MS2:
+            out.append((float(t[near[jolt[near] >= most / 2][0]]), DISARM_FALL_LABEL))
+    return out
+
+
 def _plane_abrupt_stop(log: FlightLog, armed: list[tuple[float, float]]) -> float | None:
     """When an armed plane hit the ground: the largest jolt of a stop from flying speed, else None."""
     if log.meta.vehicle_kind != "plane" or not log.has("GPS") or not log.has("IMU"):
@@ -893,11 +989,6 @@ def _left_ground(log: FlightLog, start_s: float) -> bool:
 def _flight_ending_hits(log: FlightLog) -> list[float]:
     """Every hard hit or fall that ended a flight, in order, whatever came later."""
     return sorted([h for h in hard_hits(log) if _ended_the_flight(log, h)] + _falls_to_rest(log))
-
-
-def crashes(log: FlightLog) -> list[float]:
-    """Every hard hit or fall that ended a flight, in order; not the ones the vehicle flew on from."""
-    return [h for h in _flight_ending_hits(log) if flew_again(log, h) is None]
 
 
 def lying_after_hits(log: FlightLog) -> list[tuple[float, float]]:

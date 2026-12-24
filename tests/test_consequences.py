@@ -32,7 +32,7 @@ from ardupilot_mcp.consequences import (
     note_oscillation_on_power_loss,
 )
 from ardupilot_mcp.model import Severity
-from ardupilot_mcp.timeline import hard_hits
+from ardupilot_mcp.timeline import hard_hits, is_symptom
 from tests.helpers import build_series, interleave_instances, make_flight_log
 
 
@@ -1103,6 +1103,10 @@ def test_an_attitude_loss_the_vehicle_recovered_from_is_a_warning():
     assert lost.severity == Severity.CRITICAL
     downgrade_recovered_attitude_loss([lost, _ekf(11.0)], 12.0)
     assert lost.severity == Severity.WARN and "came down level" in lost.explanation
+    # Forum log 142096_0: the last excursion of the log ended at 725 s, this one at 599 s.
+    first = _att(10.0, 12.0)
+    downgrade_recovered_attitude_loss([first], 90.0)
+    assert "by 12.0 s" in first.explanation
 
 
 def test_a_loss_the_plane_flew_on_after_is_a_warning_and_a_later_one_is_not():
@@ -1342,6 +1346,11 @@ def test_a_supply_gps_or_rc_link_lost_with_a_hard_hit_is_a_warning_that_says_so(
     downgrade_losses_after_hit(lost, [11.1])
     assert [f.severity for f in lost] == [Severity.WARN] * 3
     assert all("hard hit" in f.explanation for f in lost)
+    # Forum log 90510_0: a drop that is only a WARN of its own came with the hit all the same, so it is no onset.
+    drop, before = (_critical("power", "Sudden voltage drop (battery 1)", t) for t in (11.15, 9.0))
+    drop.severity = before.severity = Severity.WARN
+    downgrade_losses_after_hit([drop, before], [11.1])
+    assert is_symptom(drop) and not is_symptom(before)
 
 
 def test_a_loss_before_a_hit_long_after_it_or_at_other_times_too_stays_critical():

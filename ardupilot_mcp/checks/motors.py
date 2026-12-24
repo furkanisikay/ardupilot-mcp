@@ -30,6 +30,7 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..profile import HOVER_UNDERPOWERED
+from ..snapshot import output_channels
 from .attitude import (
     NO_LIFT_DEG,
     PLANE_Q_MODES,
@@ -871,6 +872,33 @@ def pack_gives_way(log: FlightLog) -> bool:
     return low and _motors_cut_out(log) is None
 
 
+def _no_lift_outputs(log: FlightLog, span: Interval) -> str:
+    """How far the motor outputs were open over ``span`` of full throttle: the mixer takes some back for a correction."""
+    from .esc import _motor_setup  # late: esc imports from here
+
+    setup = _motor_setup(log)
+    held = {}
+    names = {ch: what for what, ch in output_channels(log).items()}
+    for ch in setup[0] if setup else []:
+        t, pwm = log.series("RCOU", ch)
+        during = pwm[(t >= span.start_s) & (t <= span.end_s)]
+        if during.size:
+            held[names.get(ch, ch)] = float(np.median(during))
+    if setup is None or not held:
+        return "The copter was told to lift off"
+    _, low, high, _ = setup
+    top = low + (float(log.params.get("MOT_SPIN_MAX", 0.95)) - OUTPUT_TOP_SLACK) * (high - low)
+    full = [name for name, pwm in held.items() if pwm >= top]
+    if len(full) == len(held):
+        return "The outputs were at their maximum"
+    least = min(held, key=lambda name: held[name])
+    at_top = f"{len(full)} stood at the maximum ({', '.join(full)})" if full else "none stood at the maximum"
+    return (
+        f"Of the {len(held)} motor outputs {at_top} and {least} at {held[least]:.0f} us: the mixer held power back for a "
+        "correction that a craft on the ground cannot follow. The throttle was fully open"
+    )
+
+
 def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
     """A copter that stands on the ground at full throttle; ``check_id`` is power's when its pack gives way."""
     spans = no_lift_spans(log)
@@ -916,8 +944,8 @@ def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
                 f"The pack held {pack[1]:.1f} V of {pack[0]:.1f} V meanwhile, so it was not what gave way. "
             )
         text += (
-            "The outputs were at their maximum and the thrust did not come: the ESCs do not follow the signal (throttle range not "
-            "calibrated, or a start-up or low-RPM protection that limits their power), the propellers are on upside down or on "
+            f"{_no_lift_outputs(log, longest)} and the thrust did not come: the ESCs do not follow the signal (throttle range not "
+            "calibrated, or a start-up or low-RPM protection that limits their power), the propellers are off, on upside down or on "
             "motors that turn the other way, or the craft is too heavy for its motors."
         )
         advice = (
@@ -1081,6 +1109,7 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     )
 
 
+OUTPUT_TOP_SLACK = 0.02  # design choice: an output this close to MOT_SPIN_MAX is at its maximum
 NO_LIFT_TITLE = "No lift-off at full throttle"
 NO_LIFT_PACK_TITLE = "No lift-off at full throttle: the battery gives way"
 NO_LIFT_CUT_TITLE = "No lift-off at full throttle: the motors cut out together"

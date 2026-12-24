@@ -133,6 +133,7 @@ def test_modern_clip_counter_reset_is_not_negative():
     assert clip[0].evidence.samples["total_clips"] == 50
     # Fewer than ~100 clips is "likely ok" per the wiki (e.g. a hard landing).
     assert clip[0].severity == Severity.INFO
+    assert "clip_episodes" not in clip[0].evidence.samples  # 76576_0: 6 clips read as an episode of 9.6 s
 
 
 def test_modern_vibration_secondary_imu_is_demoted():
