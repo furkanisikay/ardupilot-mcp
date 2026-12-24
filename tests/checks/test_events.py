@@ -42,6 +42,19 @@ def test_err_critical_subsystem_battery_failsafe():
     assert "ERR" in f.evidence.message_types
 
 
+def test_a_main_loop_that_stopped_is_critical_in_flight_only():
+    # Copter::failsafe_check (ArduCopter/failsafe.cpp) idles and disarms the motors.
+    msgs = {
+        "ERR": [{"TimeUS": 30_000_000, "Subsys": 19, "ECode": 1}],
+        "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}],
+    }
+    (f,) = [f for f in EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter")) if "Error" in f.title]
+    assert f.title == "Error: CPU (ECode 1)" and f.severity == Severity.CRITICAL
+    msgs["EV"] = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 40_000_000, "Id": 28}]
+    (f,) = [f for f in EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter")) if "Error" in f.title]
+    assert f.severity == Severity.WARN  # still on the ground
+
+
 def test_err_noncritical_subsystem_is_warn():
     # Subsys 3 == COMPASS is not in CRITICAL_ERR_SUBSYSTEMS -> WARN.
     err = build_series(0.0, 1.0, Subsys=[3.0], ECode=[2.0])

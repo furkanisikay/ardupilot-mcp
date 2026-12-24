@@ -275,7 +275,7 @@ def test_list_events_skips_a_corrupt_record(monkeypatch):
     )
     monkeypatch.setattr(server, "_load", lambda _p: log)
     names = [e.name for e in list_events("x.bin").events]
-    assert names == ["COMPASS error (ECode 2)", "FLIGHT_MODE: could not switch to STABILIZE"]
+    assert names == ["COMPASS error (ECode 2: no reading)", "FLIGHT_MODE: could not switch to STABILIZE"]
 
 
 def test_list_events_says_who_gave_a_command(monkeypatch):

@@ -112,7 +112,7 @@ IOMCU_BITS = (1 << 12) | (1 << 13)
 FROZEN_TITLE = "Motor outputs froze in flight"
 
 _WDG_TEXT = re.compile(r"WDG: T(-?\d+).*?\bFL(\d+) FT(\d+)")
-_INTERNAL_TEXT = re.compile(r"Internal errors? \(?0x([0-9a-f]+)\)?", re.IGNORECASE)
+_INTERNAL_TEXT = re.compile(r"Internal errors? \(?(?:0x)?([0-9a-f]+)\b\)?", re.IGNORECASE)
 
 
 # The logger copies the dump into the log at every arm while the flash holds one, and tells of nothing when it is empty

@@ -67,7 +67,13 @@ from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import low_battery_failsafe, vtol_climbed
 from .gps import gps_switched_off
-from .rcin import continued_auto, idled_by_the_stick, radio_failsafe_on_ground, radio_failsafe_recovered
+from .rcin import (
+    continued_auto,
+    failsafe_took_no_action,
+    idled_by_the_stick,
+    radio_failsafe_on_ground,
+    radio_failsafe_recovered,
+)
 from .thrust_loss import H_RSC_RUNUP_DEFAULT_S
 from .util import make_finding
 from .vibration import trigger_note
@@ -76,6 +82,7 @@ from .vibration import trigger_note
 ERR_FAILSAFE_VIBE = 29
 ERR_FAILSAFE_RADIO = 5
 ERR_EKF = (16, 17)  # EKFCHECK, FAILSAFE_EKFINAV
+ERR_CPU = 19
 ERR_FAILSAFE_BATT = 6
 ERR_FAILSAFE_FENCE = 9
 ERR_THRUST_LOSS = 25
@@ -540,9 +547,12 @@ class EventsCheck(Check):
             if disarmed or (subsys == ERR_THRUST_LOSS and motors_stopped):
                 sev = Severity.INFO
             elif (
-                subsys == ERR_FAILSAFE_RADIO and ecode != 0 and ts is not None and continued_auto(log, ts, ts)
+                subsys == ERR_FAILSAFE_RADIO
+                and ecode != 0
+                and ts is not None
+                and (continued_auto(log, ts, ts) or failsafe_took_no_action(log, ts))
             ):
-                # Copter flew the mission on (FS_OPTIONS continue in AUTO): the rcin check judges the loss.
+                # Copter went on with the mission (FS_OPTIONS continue in AUTO) or the landing: the rcin check judges the loss.
                 sev = Severity.WARN
             elif (
                 subsys == ERR_FAILSAFE_RADIO
@@ -564,10 +574,10 @@ class EventsCheck(Check):
                 and (vtol_climbed(log, ts) or slowing_descent(log, ts) is not None)
             ):
                 sev = Severity.WARN
-            elif subsys in ERR_EKF and ts is not None and log.flight_state_logged:
+            elif subsys in (*ERR_EKF, ERR_CPU) and ts is not None and log.flight_state_logged:
                 flying = log.flying_mask(np.array([ts]))
                 if flying is not None and not flying[0]:
-                    sev = Severity.WARN  # armed and still on the ground: nothing flew on that estimate yet
+                    sev = Severity.WARN  # armed and still on the ground: nothing flew yet
             kind = "failsafe/critical fault" if critical else "subsystem error"
             out.append(
                 make_finding(

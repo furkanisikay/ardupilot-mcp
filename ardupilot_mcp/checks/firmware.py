@@ -32,7 +32,7 @@ from ..ardupilot_meta import MODE_REASONS, least_cell_voltage, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
-from .rcin import RECOVERED_TXT, radio_failsafe_on_ground, radio_failsafe_recovered
+from .rcin import NO_ACTION_MSG, RECOVERED_TXT, radio_failsafe_on_ground, radio_failsafe_recovered
 from .util import make_finding, wrap_180
 from .vibration import NOT_VIBRATION, trigger_note
 
@@ -121,6 +121,14 @@ VERDICTS: tuple[Verdict, ...] = (
         "Radio failsafe: the mission continued",
         "the autopilot lost valid RC input for longer than the failsafe timeout and, as FS_OPTIONS "
         "asks (continue in AUTO), took no action and flew the mission on",
+        armed_only=True,
+    ),
+    Verdict(
+        NO_ACTION_MSG,
+        Severity.WARN,
+        "Radio failsafe: no action taken",
+        "the autopilot lost valid RC input for longer than the failsafe timeout and let the vehicle go on with what the "
+        "message names, because it was landing already or FS_OPTIONS asks for it",
         armed_only=True,
     ),
     Verdict(

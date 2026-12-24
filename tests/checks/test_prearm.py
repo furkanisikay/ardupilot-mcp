@@ -277,10 +277,44 @@ def test_what_the_firmware_gives_up_in_flight_is_told():
     assert _in_flight_titles((30, "No Crash Detected!")) == []
 
 
+def test_what_ends_the_flight_is_a_warning_and_a_change_of_estimator_a_note():
+    for text in (
+        "Crash detected",
+        "Terminating due to fence breach",
+        "Uncommanded engine stop",
+        "Governor Fault: Rotor Overspeed",
+        "Landing gear was not deployed",
+    ):
+        assert _in_flight_titles((30, text)) == [f"In-flight warning: {text}"]
+        assert _in_flight_titles((3, text)) == []
+    for text in ("AHRS: DCM active", "EKF3 IMU0 stopped aiding"):
+        assert _in_flight_titles((30, text)) == [f"In-flight note: {text}"]
+        assert _in_flight_titles((3, text)) == []  # normal while the EKF starts
+    assert _in_flight_titles((30, "AHRS: EKF3 active")) == []
+    # Copter logs the parachute as an event too, and the events check tells of the disarm.
+    ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 30_000_000, "Id": 51}]
+    assert _in_flight_titles((30, "Parachute: Released"), EV=ev) == ["In-flight note: Parachute: Released"]
+
+
+def test_a_part_of_the_firmware_that_failed_is_told_whenever_it_says_so():
+    for text in (
+        "EKF3 not enough memory",
+        "Fence corrupt",
+        "Chip full, logging stopped",
+        "AP_Logger: stuck thread (write)",
+        "Generator: Not healthy",
+        "Failed to initialise RC function (4)",
+        "ILAB: Gyros failure",
+        "Internal pressure critical!",
+    ):
+        assert _in_flight_titles((3, text)) == [f"Startup warning: {text}"]
+    assert _in_flight_titles((3, "EKF3 IMU0 initialised"), (4, "Mission storage OK")) == []
+
+
 def test_a_long_list_of_startup_lines_does_not_hide_one_in_flight():
     ground = [(1 + i / 10, f"PreArm: problem number {i}") for i in range(8)]
     titles = _in_flight_titles(*ground, (30, "Parachute: Released"))
-    assert titles[-1] == "In-flight note: Parachute: Released" and len(titles) == 7
+    assert titles[-1] == "In-flight warning: Parachute: Released" and len(titles) == 7
     routine = [
         (20 + i, f"IMU0 fast fifo reset {i}") for i in range(4)
     ]  # says nothing about the flight's course

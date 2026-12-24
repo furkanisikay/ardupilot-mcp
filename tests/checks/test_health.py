@@ -201,3 +201,10 @@ def test_a_crash_dump_tells_of_an_earlier_failure():
         log = make_flight_log({"MSG": _msg((11.3, text))})
         assert _titles(HealthCheck().run(log)) == [(CRASH_DUMP_TITLE, Severity.WARN)]
         assert StartupMessagesCheck().run(log) == []
+
+
+def test_the_internal_error_mask_of_copter_4_3_has_no_0x():
+    log = make_flight_log({"MSG": _msg((15.0, "Internal Errors 800"))})
+    (f,) = HealthCheck().run(log)
+    assert f.evidence.samples["internal_error_mask"] == 0x800
+    assert HealthCheck().run(make_flight_log({"MSG": _msg((15.0, "Internal error detected"))})) == []

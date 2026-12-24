@@ -100,7 +100,7 @@ def test_announced_failsafes_are_verdicts_and_cleared_lines_are_not():
         {
             "MSG": _msgs(
                 (0, "boot"),
-                (40, "Radio Failsafe - Continuing Landing"),
+                (40, "Radio Failsafe - Returning to Launch"),
                 (45, "Radio Failsafe Cleared"),
                 (60, "Battery Failsafe"),
                 (70, "GCS Failsafe Cleared"),
@@ -371,3 +371,22 @@ def test_a_failsafe_mode_on_the_ground_or_repeated_at_the_head_of_a_log_is_no_ev
     (ground,) = found(5)  # 146414_0: the transmitter was still off
     assert ground.severity == Severity.INFO and "disarmed each time" in ground.explanation
     assert found(50, first=3)[0].evidence.samples["occurrences"] == 1  # 71030_0
+
+
+def test_a_radio_failsafe_that_took_no_action_is_a_warning():
+    from ardupilot_mcp.checks.events import EventsCheck
+
+    # Forum log 70970_0: the link dropped while the copter was landing already (ArduCopter/events.cpp, "Continuing Landing").
+    for text in (
+        "Radio Failsafe - Continuing Landing",
+        "Radio + Battery Failsafe - Continuing Landing",
+        "Radio Failsafe - Continuing Guided Mode",
+    ):
+        msgs = {"MSG": _msgs((40, text)), "ERR": [{"TimeUS": 40_000_000, "Subsys": 5, "ECode": 1}]}
+        (f,) = FirmwareVerdictsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+        assert (f.severity, f.title) == (Severity.WARN, "Radio failsafe: no action taken")
+        (err,) = EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+        assert err.severity == Severity.WARN
+    msgs = {**msgs, "MSG": _msgs((40, "Radio Failsafe - Returning to Launch"))}
+    (err,) = EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+    assert err.severity == Severity.CRITICAL
