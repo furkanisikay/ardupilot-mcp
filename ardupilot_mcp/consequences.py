@@ -1023,12 +1023,28 @@ def link_attitude_loss_to_airspeed_jumps(findings: list[Finding], log: FlightLog
     return findings
 
 
-def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding]:
+def _one_flight(log: FlightLog, a: float, b: float) -> bool:
+    """Whether no disarm lies between the two moments."""
+    first, last = min(a, b), max(a, b)
+    return not any(first < end < last for _, end in log.armed_intervals())
+
+
+def link_attitude_loss_to_yaw_imbalance(
+    findings: list[Finding], log: FlightLog | None = None
+) -> list[Finding]:
     """An attitude CRITICAL during a yaw imbalance that was already running names it.
 
     A constant yaw correction is a mechanical fault (twisted mounts, mismatched motors) that was
     there before the attitude was lost, and it had already used up part of the yaw headroom.
+    A motor that lost its thrust in that flight before the attitude went is the nearer cause.
     """
+    failed = [
+        f.evidence.time_start_s
+        for f in findings
+        if f.check_id == "thrust_loss"
+        and f.severity == Severity.CRITICAL
+        and f.title.startswith("Thrust loss on motor")
+    ]
     imbalances = [
         f
         for f in findings
@@ -1043,6 +1059,10 @@ def link_attitude_loss_to_yaw_imbalance(findings: list[Finding]) -> list[Finding
         for m in imbalances:
             m0, m1 = m.evidence.time_start_s, m.evidence.time_end_s
             if m0 is None or m1 is None or not m0 < t <= m1 + SLACK_S or m.title in f.explained_by:
+                continue
+            if any(
+                s is not None and s <= t + SLACK_S and (log is None or _one_flight(log, s, t)) for s in failed
+            ):
                 continue
             f.explained_by.append(m.title)
             f.explanation += (
@@ -1109,6 +1129,25 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding], log: FlightLog | 
             held_to_the_end = abs(t - m1) <= SLACK_S and 0 < t - m0 <= THRUST_LOSS_HELD_S
             during = m0 - THRUST_LOSS_LEAD_S <= t <= last or held_to_the_end
             motor, t1 = m.evidence.samples.get("motor"), f.evidence.time_end_s
+            if (
+                not during
+                and not same_motor
+                and log is not None
+                and f.check_id == "attitude"
+                and motor is not None
+                and t1 is not None
+                and m.severity == Severity.CRITICAL
+                and m.title.startswith("Thrust loss on motor")
+                and m0 < t
+                and _one_flight(log, m0, t)
+                and _fell_toward(log, int(motor), t, t1)
+            ):
+                f.explained_by.append(m.title)
+                f.explanation += (
+                    f" It fell toward motor {motor:.0f}, which had lost its thrust {t - m0:.1f} s before (see that finding): the "
+                    "controller had held the craft on the other motors until then. Check that motor first."
+                )
+                continue
             if (
                 not during
                 and not same_motor

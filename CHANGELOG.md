@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
+- An attitude loss toward a motor that had lost its thrust earlier in the flight names that motor; a yaw imbalance is no longer given as its cause.
 - `thrust_loss`: a hexacopter or octocopter that spins without the torque of one motor names that motor, also right after takeoff, where it
   used to read as motors turning the wrong way (forum log 32965).
 - The findings of several EKF cores, IMUs or vibration axes that say the same at the same time are one line; the others stand in its

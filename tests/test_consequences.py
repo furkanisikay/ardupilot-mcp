@@ -311,6 +311,48 @@ def test_an_attitude_loss_during_an_earlier_yaw_imbalance_names_it():
     assert winged.explained_by == []
 
 
+def test_a_fall_toward_a_motor_that_failed_seconds_before_names_that_motor_not_the_yaw_imbalance():
+    # Forum log 78702_0: motor 1 of a hexacopter gave out at 265.8 s and the craft rolled over at 273.2 s.
+    from ardupilot_mcp.consequences import (
+        link_attitude_loss_to_thrust_loss,
+        link_attitude_loss_to_yaw_imbalance,
+    )
+
+    def explained(roll=60.0, disarm=30.0):
+        zero = [0.0] * 300
+        log = make_flight_log(
+            {
+                "EV": [{"TimeUS": int(at * 1e6), "Id": k} for at, k in ((0, 10), (disarm, 11))],
+                "ATT": build_series(
+                    0.0, 10.0, DesRoll=zero, Roll=[0.0] * 200 + [roll] * 100, DesPitch=zero, Pitch=zero
+                ),
+            },
+            params={"FRAME_CLASS": 1.0, "FRAME_TYPE": 0.0},
+            vehicle_kind="copter",
+        )
+        yaw = make_finding(
+            "motors",
+            Severity.WARN,
+            "Yaw imbalance: constant yaw correction in flight",
+            "x",
+            time_start_s=1.0,
+            time_end_s=29.0,
+        )
+        lost = _crit("thrust_loss", "Thrust loss on motor 1", 12.0, 13.0)
+        lost.evidence.samples["motor"] = 1.0
+        att = _att(20.0, 25.0)
+        findings = [att, yaw, lost]
+        link_attitude_loss_to_yaw_imbalance(findings, log)
+        link_attitude_loss_to_thrust_loss(findings, log)
+        return att.explained_by
+
+    assert explained() == ["Thrust loss on motor 1"]  # a plus frame: motor 1 is on the right
+    assert explained(roll=-60.0) == []  # the other way: that motor was not it, and neither was the imbalance
+    assert explained(disarm=16.0) == [
+        "Yaw imbalance: constant yaw correction in flight"
+    ]  # an earlier flight's motor
+
+
 def test_a_recording_that_ended_at_the_end_of_a_loss_of_control_names_it():
     from ardupilot_mcp.consequences import link_recording_end_to_loss_of_control
 

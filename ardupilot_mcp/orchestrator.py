@@ -186,7 +186,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # One that still has no explanation, while the receiver's own data are wrong, names the GPS finding.
     findings = link_rejections_to_wrong_gps(findings)
     # An attitude loss during a yaw imbalance that was already running names it.
-    findings = link_attitude_loss_to_yaw_imbalance(findings)
+    findings = link_attitude_loss_to_yaw_imbalance(findings, log)
     # A thrust-loss finding on a copter that hovers high in its throttle range names that.
     findings = link_thrust_loss_to_underpowered(findings)
     # One that named motor after motor in an oscillating copter names the oscillation.
