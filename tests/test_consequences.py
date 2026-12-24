@@ -1634,6 +1634,29 @@ def test_an_rc_link_lost_while_tumbling_is_a_warning_unless_something_explains_i
     assert run(12.0, explained=["Motor outputs froze in flight"]) == Severity.CRITICAL  # 143216_0
 
 
+def test_a_gps_lost_while_tumbling_is_a_warning_and_one_lost_before_it_is_not():
+    from ardupilot_mcp.consequences import downgrade_gps_loss_after_loss_of_control
+
+    def run(t, title="GPS lost 3D fix during the flight", windows=1.0, others=(), lean=90.0):
+        roll = [0.0] * 100 + [lean] * 300
+        log = make_flight_log({"ATT": build_series(0.0, 10.0, Roll=roll, Pitch=[0.0] * 400)})
+        gps = _crit("gps", title, t, t + 1.0)
+        gps.evidence.samples["loss_windows"] = windows
+        downgrade_gps_loss_after_loss_of_control([_att(10.0, 15.0), gps, *others], log)
+        return gps.severity
+
+    assert run(10.5) == Severity.WARN  # forum log 48069_1
+    assert run(11.0, title="Low GPS2 satellite count, min 0") == Severity.WARN
+    assert run(9.5) == Severity.CRITICAL  # it may have started the loss
+    assert run(10.5, lean=35.0) == Severity.CRITICAL  # the antenna still saw the sky
+    assert run(30.0) == Severity.CRITICAL
+    assert run(12.0, windows=3.0) == Severity.CRITICAL  # lost at other times too
+    assert run(12.0, title="GPS and compass stopped together") == Severity.CRITICAL
+    named = _crit("ekf", "EKF velocity variance (SV)", 40.0, 45.0)
+    named.explained_by = ["GPS lost 3D fix during the flight"]
+    assert run(12.0, others=[named]) == Severity.CRITICAL
+
+
 def test_a_cut_battery_feed_explains_the_attitude_and_the_thrust_that_went():
     from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
 
@@ -1824,6 +1847,35 @@ def test_a_critical_pack_that_carried_the_flight_home_is_a_warning():
     stopped = _crit("integrity", "Recording ended while armed", 65.0, 65.0)
     stopped.severity = Severity.WARN
     assert severity(stopped) == kept
+
+
+def test_a_pack_at_its_low_level_is_judged_like_one_at_its_critical_level():
+    def run(volts: float, impact: float | None = None):
+        pack = _crit("power", "Battery reached low-voltage threshold", 50.0, 60.0)
+        pack.evidence.samples.update({"min_volt": volts, "low_volt": 10.5})
+        return downgrade_critical_battery_flown_out([pack], [(0.0, 90.0)], impact)[0]
+
+    assert run(10.11).severity == Severity.WARN  # forum log 9874_0, which landed
+    assert "no margin left" not in run(10.11).explanation
+    assert run(10.03, impact=80.0).severity == Severity.CRITICAL  # 29795_0
+    assert run(8.23).severity == Severity.CRITICAL  # 87079_0, a pack that gave way
+
+
+def test_a_switch_with_the_stick_down_names_the_vibration_the_pilot_took_over_from():
+    from ardupilot_mcp.checks.rcin import DROP_TITLE
+    from ardupilot_mcp.consequences import downgrade_manual_throttle_drop_after_failure
+
+    def run(check, title, start, end):
+        drop = _crit("rcin", DROP_TITLE, 46.0, 50.0)
+        downgrade_manual_throttle_drop_after_failure([_crit(check, title, start, end), drop])
+        return drop.severity, drop.explained_by
+
+    shaken, height = "Elevated VibeY vibration", "EKF height variance (SH)"
+    assert run("vibration", shaken, 18.0, 48.0) == (Severity.CRITICAL, [shaken])
+    assert run("ekf", height, 45.2, 47.3) == (Severity.CRITICAL, [height])  # forum log 11778_1
+    assert run("vibration", shaken, 18.0, 30.0) == (Severity.CRITICAL, [])  # over long before
+    assert run("vibration", shaken, 47.0, 48.0) == (Severity.CRITICAL, [])  # it came after the switch
+    assert run("ekf", "EKF velocity variance (SV)", 10.0, 48.0) == (Severity.CRITICAL, [])  # 104106_0
 
 
 def test_a_passing_fault_flown_on_from_for_a_minute_is_a_warning_that_says_so():

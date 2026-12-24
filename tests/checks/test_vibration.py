@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from ardupilot_mcp.checks.vibration import VibrationCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -165,6 +167,33 @@ def test_clipping_burst_is_a_warning_not_critical():
     assert [f.severity for f in clip] == [Severity.WARN]
     assert clip[0].evidence.samples["clip_episodes"] == 1
     assert "burst" in clip[0].explanation
+
+
+def test_clipping_in_few_seconds_of_a_long_flight_is_a_warning_unless_it_is_dense():
+    def run(seconds, n=800):  # 40 clips in each of these seconds, of a flight of 800 s
+        steps = np.zeros(n)
+        steps[list(seconds)] = 40
+        log = make_flight_log(
+            {
+                "VIBE": build_series(
+                    0.0,
+                    1.0,
+                    VibeX=[5.0] * n,
+                    VibeY=[5.0] * n,
+                    VibeZ=[8.0] * n,
+                    Clip=list(np.cumsum(steps)),
+                    IMU=[0] * n,
+                ),
+                "EV": [{"timestamp": 0.0, "Id": 10}, {"timestamp": float(n - 1), "Id": 11}],
+            }
+        )
+        return next(f for f in VibrationCheck().run(log) if "clipping" in f.title)
+
+    thin = run([100, 300, 301, 500, 700])  # forum log 71140_1
+    assert thin.severity == Severity.WARN
+    assert "0.6% of the seconds in flight" in thin.explanation
+    assert run(range(50, 750, 10)).severity == Severity.CRITICAL  # all flight long
+    assert run(range(760, 775)).severity == Severity.CRITICAL  # a part came loose near the end
 
 
 def test_clipping_in_three_separate_episodes_is_critical():

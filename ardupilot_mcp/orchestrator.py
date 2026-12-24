@@ -20,6 +20,7 @@ from .consequences import (
     downgrade_after_impact,
     downgrade_critical_battery_flown_out,
     downgrade_flown_out,
+    downgrade_gps_loss_after_loss_of_control,
     downgrade_losses_after_hit,
     downgrade_manual_throttle_drop_after_failure,
     downgrade_rc_loss_after_loss_of_control,
@@ -251,6 +252,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_shaking_stop_to_oscillation(findings)
     # An RC link that failed during a loss of control did not start it.
     findings = downgrade_rc_loss_after_loss_of_control(findings, log)
+    # Nor did a GPS that lost the sky in it.
+    findings = downgrade_gps_loss_after_loss_of_control(findings, log)
     # A supply, GPS or RC link lost with a hard hit was knocked out by it.
     hits = hard_hits(log)
     findings = downgrade_losses_after_hit(findings, hits)

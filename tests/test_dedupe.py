@@ -277,6 +277,30 @@ def test_the_same_of_another_core_or_axis_is_one_line():
     assert loss.explained_by == [sh0.title, y.title]
 
 
+def test_the_other_axis_of_an_attitude_loss_joins_it_unless_it_has_its_own_cause():
+    from ardupilot_mcp.dedupe import join_twins
+
+    first, second, stall = (
+        "Attitude tracking failure (roll)",
+        "Attitude tracking failure (pitch)",
+        "Stalled: too slow to stay in the air",
+    )
+
+    def run(own=(), host=(stall,), named=(first,), title=first, severity=Severity.CRITICAL):
+        a, b = _f("attitude", Severity.CRITICAL, title, 10.0), _f("attitude", severity, second, 12.0)
+        a.explained_by, b.explained_by = list(host), [*own, *named]
+        return [(f.title, len(f.related)) for f in join_twins([a, b])]
+
+    both = [("Attitude tracking failure (roll and pitch)", 1)]
+    assert run() == run(own=[stall]) == both  # forum logs 97108_1 and 57706_0
+    assert run(severity=Severity.WARN) == [(first, 1)]  # named after the axis that was lost
+    apart = [(first, 0), (second, 0)]
+    assert run(own=["Elevator held"]) == apart
+    assert run(named=()) == apart
+    suffixed = f"{first} as motor 3 lost thrust"
+    assert run(title=suffixed, named=(suffixed,))[0] == (suffixed, 0)
+
+
 def test_a_folded_repeat_names_the_largest():
     # Forum log 110673_0: the first gap is 24 s, a later one 38 s.
     def gap(t: float, size: float) -> Finding:
