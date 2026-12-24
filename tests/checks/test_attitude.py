@@ -9,6 +9,7 @@ import pytest
 
 from ardupilot_mcp.checks.attitude import (
     BOUNCE_TITLE,
+    HARD_LEAN_TITLE,
     HEIGHT_SWING_TITLE,
     LATE_LOOP_TITLE,
     NOISE_TITLE,
@@ -1309,6 +1310,42 @@ def test_only_the_flight_before_the_loss_of_attitude_is_measured_for_a_late_turn
     assert _late_copter(0.30, 0.30, seconds=90, lost_at=45.0) == []
     (f,) = _late_copter(0.30, 0.30, seconds=300, lost_at=80.0)
     assert f.evidence.time_end_s < 80.0 and f.evidence.samples["roll_rate_lag_s"] == 0.3
+
+
+def test_a_copter_that_sinks_at_full_throttle_in_a_hard_lean_is_told():
+    # Forum logs 60077_0 (2 m at 16 m/s) and 115598_0 (69 m down at 45 deg).
+    def found(fall=0.2, lean=35.0, throttle=1.0, mode=5, off=0.0):
+        n = 400
+        on = [200 <= i < 260 for i in range(n)]
+        height = [50.0 - fall * min(max(i - 200, 0), 60) for i in range(n)]
+        pitch = [-lean if o else 0.0 for o in on]
+        zero = [0.0] * n
+        aim = [p + (off if o else 0.0) for p, o in zip(pitch, on, strict=True)]
+        msgs = {
+            "ATT": build_series(
+                0.0,
+                10.0,
+                DesPitch=aim,
+                Pitch=pitch,
+                **dict.fromkeys(("DesRoll", "Roll", "DesYaw", "Yaw"), zero),
+            ),
+            "CTUN": build_series(
+                0.0, 10.0, ThO=[throttle if o else 0.32 for o in on], Alt=height, DAlt=[51.5] * n
+            ),
+            "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, vehicle_kind="copter")
+        return [f for f in AttitudeTrackingCheck().run(log) if f.title == HARD_LEAN_TITLE]
+
+    (f,) = found()
+    assert f.severity is Severity.WARN and f.evidence.time_start_s == 20.0
+    assert "In the hover it needs 32%" in f.explanation and "LOIT_SPEED" in f.recommendation
+    (f,) = found(fall=0.04)
+    assert f.severity is Severity.INFO
+    assert not found(fall=0.0) and not found(lean=10.0) and not found(throttle=0.8)
+    assert not found(mode=0)  # in Stabilize the pilot holds the height
+    assert not found(off=15.0)  # it did not follow its target: that is a failure of its own
 
 
 def test_an_output_that_oscillates_in_parts_of_the_flight_is_told_with_them():

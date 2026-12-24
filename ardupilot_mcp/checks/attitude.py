@@ -304,6 +304,13 @@ NOISE_HOVER_SHARE, NOISE_FLOOR = 0.3, 0.02
 # noise. The logged output shows less of it (81822_0: 0.05). Design choice: of the forum QuadPlanes the
 # two tailsitters with Q_A_RAT_PIT_D 0.04 (81822_0, 80746_0) have 0.09 and 0.06, 7.5 and 8 times P; the next with 0.06 has 2.2 times P (136161_0).
 NOISE_D_LEAD = 4.0
+# A copter leaned hard at speed that runs out of throttle and sinks. Leaning by A takes 1 / cos A of the hover thrust, and at
+# speed the air pushes on the tilted craft as well. Design choice: throttle at its limit in an altitude-holding mode with
+# HARD_LEAN_DEG of lean or more, following its target, HARD_LEAN_UNDER_M below its height target and sinking by as much again; a
+# warning from HARD_LEAN_FALL_M on. The forum logs with it are 60077_0, 43244_0, 55480_0, 13799_0 and 115598_0 (69 m down at full lean).
+HARD_LEAN_THROTTLE, HARD_LEAN_DEG, HARD_LEAN_UNDER_M = 0.98, 20.0, 1.0
+HARD_LEAN_S, HARD_LEAN_GAP_S, HARD_LEAN_FALL_M = 0.3, 3.0, 10.0
+HARD_LEAN_TITLE = "Throttle at its limit in a hard lean: the copter sank"
 # The same jump in a part of the flight only, which the median hides (104386_0: at speed). Design choice: NOISE_SPELL_SHARE of
 # the hover throttle in NOISE_SPELLS windows or more, while the target turned at most TONE_TARGET_SHARE as much as the
 # craft. Of 780 forum copters 45 have it and all but 104386_0 were reported as oscillating already; the count is 33 at
@@ -753,6 +760,9 @@ class AttitudeTrackingCheck(Check):
             _height_swing_finding(log, self.id),
         ]
         found = [f for f in findings if f is not None]
+        starts = [f.evidence.time_start_s for f in found if f.severity == Severity.CRITICAL]
+        sank = _hard_lean_finding(log, self.id, min((s for s in starts if s is not None), default=None))
+        found += [sank] if sank is not None else []
         return found + _oscillation_findings(log, self.id, found)
 
     def _vtol_heading_finding(self, log: FlightLog) -> Finding | None:
@@ -2635,6 +2645,57 @@ def _throttle_noise_finding(log: FlightLog, check_id: str) -> Finding | None:
             "hover_throttle": round(hover, 3),
             **({"throttle_osc_hz": round(tone, 2)} if tone is not None else {}),
         },
+    )
+
+
+def _hard_lean_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
+    """Copter: out of throttle in a hard lean and sinking (HARD_LEAN_*)."""
+    if log.meta.vehicle_kind != "copter":
+        return None
+    t, (out, height, target) = log.series_many("CTUN", ["ThO", "Alt", "DAlt"])
+    ta, (roll, des_roll, pitch, des_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < TONE_MIN_SAMPLES or ta.size < 2 or np.nanmax(out) > 1.0:
+        return None
+    lean, aim = (np.interp(t, ta, np.hypot(r, p)) for r, p in ((roll, pitch), (des_roll, des_pitch)))
+    off = np.interp(t, ta, np.hypot(wrap_180(roll - des_roll), pitch - des_pitch))
+    top = flying & log.mode_mask(t, ALTITUDE_MODES) & (out >= HARD_LEAN_THROTTLE) & (lean >= HARD_LEAN_DEG)
+    top &= (off < HIT_LEVEL_DEG) & (target - height >= HARD_LEAN_UNDER_M)
+    if lost is not None:
+        top &= t < lost - 1.0
+    at = np.flatnonzero(top)
+    spells = []
+    for run in np.split(at, np.flatnonzero(np.diff(t[at]) > HARD_LEAN_GAP_S) + 1) if at.size else []:
+        first, last = run[0], run[-1]
+        near = (t >= t[first] - 1.0) & (t <= t[last] + 1.0)
+        fell = float(height[near][0] - np.nanmin(height[near]))
+        if t[last] - t[first] >= HARD_LEAN_S and fell >= HARD_LEAN_UNDER_M:
+            spells.append((fell, first, last, near))
+    if not spells:
+        return None
+    fell, first, last, near = max(spells, key=lambda s: s[0])
+    hover = _hover_output(log)
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    fast = safe_max(speed[(tg >= t[first] - 1.0) & (tg <= t[last] + 1.0)])
+    return make_finding(
+        check_id,
+        Severity.WARN if fell >= HARD_LEAN_FALL_M else Severity.INFO,
+        HARD_LEAN_TITLE,
+        f"From t={t[first]:.1f}s to t={t[last]:.1f}s the throttle output reached {float(np.nanmax(out[near])):.0%} (CTUN.ThO) and the copter still went down by "
+        f"{fell:.1f} m, up to {float(np.nanmax((target - height)[near])):.1f} m under its height target (CTUN.Alt, DAlt). It leaned up to "
+        f"{float(np.nanmax(lean[near])):.0f} deg then"
+        + (f" at up to {fast:.0f} m/s" if fast else "")
+        + f", and its lean target went between {float(np.nanmin(aim[near])):.0f} and {float(np.nanmax(aim[near])):.0f} deg."
+        + (f" In the hover it needs {hover:.0%}." if hover else "")
+        + " A leaned copter lifts with a part of its thrust only, and at speed the air pushes down on the tilted frame: the motors had "
+        "nothing left to hold the height with.",
+        recommendation="Fly slower or lean less: lower the speed limit of the mode (LOIT_SPEED in Loiter, WPNAV_SPEED in AUTO) or the lean limit "
+        "(ANGLE_MAX) until the throttle stays clear of its limit in the fastest leg. If nobody asked for that lean, find out "
+        "what did: a wrong position or heading estimate makes the copter chase its target at full lean.",
+        time_start_s=float(t[first]),
+        time_end_s=float(t[last]),
+        message_types=["CTUN", "ATT"],
+        samples={"height_lost_m": round(fell, 1), "lean_deg": round(float(np.nanmax(lean[near])), 1)},
     )
 
 

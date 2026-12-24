@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude`: a copter that **sinks at full throttle in a hard lean** is told, with its lean, speed and height loss; a warning from 10 m on (forum logs
+  60077, 115598).
 - `attitude`: a copter whose **rate controller output oscillates only in parts of the flight**, for example at speed, is a warning; the median over the
   flight hid it (forum log 104386).
 - `attitude`: **turn rates that come too late for the angle gain** are a warning on any rate gain: gain times delay over pi / 2 cannot be stable (forum
