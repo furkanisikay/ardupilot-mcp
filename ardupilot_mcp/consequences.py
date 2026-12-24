@@ -76,6 +76,7 @@ from .checks.health import FROZEN_TITLE
 from .checks.integrity import CUT_UNDER_CONTROL_TITLE
 from .checks.motors import (
     NO_HEADROOM_TITLE,
+    NO_LIFT_TITLE,
     SPIN_IN_FLIGHT_TITLE,
     UNDERPOWERED_TITLE,
     VANE_TITLE,
@@ -1571,6 +1572,28 @@ def link_thrust_loss_to_falling_pack(findings: list[Finding], log: FlightLog) ->
                 "earlier: a pack that gives way takes thrust from every motor, and the one driven hardest runs out first. Fix "
                 "the power before looking at that motor."
             )
+    return findings
+
+
+def name_the_motor_that_kept_it_down(findings: list[Finding]) -> list[Finding]:
+    """No lift-off with one motor alone at its maximum, and that motor showed the thrust-loss pattern as well: look at it first."""
+    for f in findings:
+        if f.title != NO_LIFT_TITLE:
+            continue
+        for m in findings:
+            motor, t = m.evidence.samples.get("motor"), m.evidence.time_start_s
+            if m.check_id != "thrust_loss" or motor is None or t is None:
+                continue
+            if f"1 stood at the maximum (motor{motor:.0f})" in f.explanation:
+                f.explanation += (
+                    f" Motor {motor:.0f} also showed the thrust-loss pattern at t={t:.1f}s (see that finding). It ran at its maximum both times "
+                    "and the craft did not go up, so it is the first suspect."
+                )
+                f.recommendation = (
+                    f"Check motor {motor:.0f} first: its propeller, its three phase wires, connectors and solder joints, and its ESC. "
+                    f"{f.recommendation or ''}"
+                )
+                break
     return findings
 
 

@@ -32,6 +32,7 @@ from ardupilot_mcp.consequences import (
     link_to_running_cause,
     link_velocity_rejections_to_late_vz,
     link_vibration_to_oscillation,
+    name_the_motor_that_kept_it_down,
     note_oscillation_on_power_loss,
     spikes_of_the_crash,
 )
@@ -1085,6 +1086,23 @@ def test_an_overcurrent_of_the_peripheral_ports_is_told_by_the_gps_that_stopped_
     assert gps.explanation.endswith("An overcurrent.") and OVERLOAD_TITLE in gps.related[0]
     assert len(told(10.8, "GPS lost 3D fix during the flight")) == 1  # 16834_0
     assert len(told(5.0)) == len(told(12.0)) == 2  # 18553_0: another event
+
+
+def test_no_lift_off_names_the_motor_that_also_showed_the_thrust_loss_pattern():
+    def told(motor, outputs="1 stood at the maximum (motor5) and motor6 at 1381 us"):
+        stuck = make_finding(
+            "motors", Severity.CRITICAL, "No lift-off at full throttle", outputs, time_start_s=356.0
+        )
+        pattern = make_finding(
+            "thrust_loss", Severity.WARN, "x", "x", time_start_s=11.5, samples={"motor": motor}
+        )
+        return name_the_motor_that_kept_it_down([stuck, pattern])[0]
+
+    f = told(5.0)  # forum log 28770_1
+    assert "Motor 5 also showed the thrust-loss pattern at t=11.5s" in f.explanation
+    assert f.recommendation.startswith("Check motor 5 first")
+    assert "first suspect" not in told(2.0).explanation
+    assert "first suspect" not in told(5.0, "2 stood at the maximum (motor1, motor5)").explanation
 
 
 def test_power_lost_in_a_tumble_names_the_loss_of_control():

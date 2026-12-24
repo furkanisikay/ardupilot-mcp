@@ -960,6 +960,40 @@ def test_copter_lean_after_a_corner_falls_at_full_output_names_the_motor():
     assert attitude.check_id == "attitude" and attitude.explained_by == [top.title]
 
 
+def test_a_craft_whose_target_jumps_onto_it_went_over_and_did_not_come_back():
+    def found(target_follows=True, opposite=1160.0):
+        n = 100  # 10 s at 10 Hz; from 6.0 s it falls to the rear right, and at 6.4 s the pilot stops the motors
+        fall = {60: 6.0, 61: 10.0, 62: 17.0, 63: 26.0, 64: 42.0}
+        lean = [fall.get(i, 48.0 if i > 64 and target_follows else 0.0) for i in range(n)]
+        want = [x if i > 64 else 0.0 for i, x in enumerate(lean)]
+        falling = [60 <= i <= 64 for i in range(n)]
+        messages = {
+            "ATT": build_series(
+                0.0, 10.0, DesRoll=want, Roll=lean, DesPitch=want, Pitch=lean, DesYaw=[0.0] * n, Yaw=[0.0] * n
+            ),
+            "RCOU": build_series(
+                0.0,
+                10.0,
+                C1=[1330.0] * n,
+                C2=[1400.0] * n,
+                C3=[opposite if f else 1450.0 for f in falling],
+                C4=[1800.0 if f else 1450.0 for f in falling],
+            ),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0}
+        return AttitudeTrackingCheck().run(make_flight_log(messages, params=params, vehicle_kind="copter"))
+
+    (f,) = found()  # forum log 17584_2: 0.1 s past 30 deg, and it lay on the ground
+    assert (f.severity, f.title) == (Severity.WARN, "The craft went over (roll)")
+    assert "It fell toward motor 4" in f.explanation and "usually a gust" not in f.explanation
+    assert (f.recommendation or "").startswith("Check motor 4 first")
+    (f,) = found(opposite=1600.0)  # another motor ran lowest: that is no correction against this fall
+    assert f.severity == Severity.WARN and "It fell toward" not in f.explanation
+    (f,) = found(target_follows=False)  # it came back to its target
+    assert (f.severity, f.title) == (Severity.INFO, "Brief attitude tracking spike (roll)")
+
+
 def test_a_motor_lost_low_after_a_new_arming_is_no_wreck_that_rolls_over():
     # Forum log 41956_0: tipped over, was set up and armed again, and lost motor 3 at 1 m.
     from ardupilot_mcp.checks.thrust_loss import ThrustLossCheck
