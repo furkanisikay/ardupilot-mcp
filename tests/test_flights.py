@@ -733,3 +733,29 @@ def test_a_copter_swung_by_hand_at_idle_did_not_fly(felt, throttle, flew):
     (flight,) = flights(log, None, None)
     assert (flight.in_the_air_s > 0) is flew
     assert (flight.ended == "never left the ground") is not flew
+
+
+def test_a_copter_whose_throttle_was_closed_in_the_air_and_that_lay_over_as_the_detector_saw_it_down():
+    # Forum log 14218_0: the stick went to zero at 1 m in STABILIZE, it fell and lay at 59 deg, and was set upright before the end.
+    def said(closed_s):
+        n = 240
+        roll = [0.0] * 125 + [10.0 * i for i in range(1, 6)] + [60.0] * 60 + [2.0] * (n - 190)
+        zero = [0.0] * n
+        log = _log(
+            UP[:60] + [0.0] * 60,
+            [0.5] * 120,
+            [0.5] * 120,
+            disarm_s=None,
+            EV=[{"TimeUS": int(t * 1e6), "Id": i} for t, i in ((0, 10), (1, 28), (17.5, 18))],
+            ATT=build_series(
+                0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero
+            ),
+            CTUN=build_series(0.0, 10.0, ThO=[0.4 if i < closed_s * 10 else 0.0 for i in range(n)]),
+            MODE=[{"TimeUS": 0, "ModeNum": 0}],
+        )
+        report = diagnose(log)
+        (lost,) = [f for f in report.findings if f.title.startswith("Attitude tracking failure")]
+        return report.flights[0].ended, "The throttle had been closed" in lost.explanation
+
+    assert said(12.0) == ("came down and lay over (lean 60 deg)", True)
+    assert said(13.0)[1] is False  # closed in answer to the loss

@@ -243,6 +243,10 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         lay, lay_first = (
             float(np.median(lean[w])) if w.any() else 0.0 for w in (rest, (ta >= start) & (ta <= start + 1.0))
         )
+        if landed is not None and air.size and _hard_touchdown(log, landed, start) is None:
+            # As the land detector had it down it may have lain on its side, to be set upright before the end (14218_0).
+            down = np.abs(ta - float(air[-1])) <= 0.5
+            lay = max(lay, float(np.median(lean[down])) if down.any() else 0.0)
         falling = hit and impact_basis in (END_DIVE_LABEL, END_FALL_LABEL)
         bad = True
         if falling:

@@ -253,6 +253,9 @@ RESTING_ACCEL_MSS, RESTING_LEAN_DEG = 1.0, 15.0
 # Design choice: under half the least hover throttle the firmware uses (AP_MOTORS_THST_HOVER_MIN 0.125, AP_MotorsMulticopter.h) the
 # propellers carry no craft, so one that does not fall stands on something.
 RESTING_THROTTLE = 0.0625
+# Stabilize with the throttle stick down: Copter 3.x relaxes its attitude controller, later ones set the motors to ground idle
+# (ModeStabilize::run). Design choice: closed for this long, the time a tumble at 100 deg/s takes to the 30 deg of a lost attitude.
+CLOSED_BEFORE_S = 0.3
 # In the air the accelerometer feels thrust and drag alone, so a copter that swings from side to side reads little across its body.
 # One held in a hand or on a strap reads gravity by its lean: the slope of the one over the other is 1. Design choice: within HELD_SLOPE,
 # a correlation of HELD_LIKE over a lean that varies by HELD_LEAN_DEG and never passes HELD_MAX_DEG, and never more throttle than the
@@ -1212,6 +1215,11 @@ class AttitudeTrackingCheck(Check):
                     title = f"Attitude tracking failure ({first_axis})"
                     msg += f" It began in {first_axis}: that axis was furthest off its target in the first {FIRST_AXIS_S:g} s"
                     msg += "." if lead >= FIRST_AXIS_CLEAR else f", and {axis} was close behind."
+            if closed := _throttle_closed_before(log, t0):
+                msg += (
+                    f" The throttle had been closed for {closed:.1f} s by then (CTUN.ThO), and in STABILIZE the motors then only "
+                    "idle, so nothing steered the copter: find out why the throttle was closed before you look for a failed part."
+                )
             if worst is not None and t0 < worst.start_s:
                 msg += f" It first left its target at {t0:.1f} s; the figures are from the worst excursion, at {worst.start_s:.1f} s."
         t1 = worst.end_s if worst is not None else None
@@ -1332,6 +1340,17 @@ class AttitudeTrackingCheck(Check):
             if vals.size and float(np.mean(vals)) >= MOTOR_SATURATION_US:
                 return True
         return False
+
+
+def _throttle_closed_before(log: FlightLog, lost: float) -> float | None:
+    """For how long a copter in STABILIZE had flown with its throttle closed as it lost its attitude at ``lost``; None if not CLOSED_BEFORE_S."""
+    t, out = log.series("CTUN", "ThO")
+    if log.meta.vehicle_kind != "copter" or not log.mode_mask(np.array([lost]), {0})[0]:
+        return None
+    driven = t[(t <= lost) & (out > 0)]
+    if not driven.size or not ((t > driven[-1]) & (t <= lost)).any() or lost - driven[-1] < CLOSED_BEFORE_S:
+        return None
+    return lost - float(driven[-1])
 
 
 def _demand_moved_note(demand: tuple[np.ndarray, np.ndarray, np.ndarray], worst: Interval) -> str | None:
