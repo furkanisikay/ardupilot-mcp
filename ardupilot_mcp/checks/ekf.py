@@ -174,6 +174,11 @@ SRC_BARO = 1  # AP_NavEKF_Source::SourceZ::BARO
 HEIGHT_AWAY_S = 2.0
 HEIGHT_NOISE_M, HEIGHT_GATE = 3.0, 500.0  # the largest defaults, for a log without the parameters
 IPD_FULL_M = 327.0  # IPD is logged as centimetres in 16 bits (format c, AP_NavEKF3/LogStructure.h) and wraps past 327.67 m
+# Design choice: a barometer step this large in this time, near the peak of the height test, three times what the EKF's climb
+# rate makes of it or more (at twice, 11778_1 was among them, whose EKF climbed on vibration). Of the 67 forum logs with a rejected
+# height 17 have one, among them all four whose label names air on the barometer and none whose label names vibration.
+# The firmware lets the barometer be off by 4 m in the ground effect (EK3_GND_EFF_DZ, AP_NavEKF3.cpp, Copter-4.6.3).
+BARO_STEP_M, BARO_STEP_S, BARO_STEP_NEAR_S, BARO_STEP_OVER = 5.0, 0.5, 2.0, 3.0
 HEIGHT_AWAY_TITLE = "EKF height diverged from the height sensor"
 
 
@@ -350,6 +355,8 @@ class EKFCheck(Check):
                     f.evidence.samples["yaw_realigned_s_before"] = round(turned, 1)
                 if field in ("SV", "SP") and f.severity != Severity.INFO:
                     _note_wrong_gps(log, f)
+                if field == "SH" and f.severity != Severity.INFO:
+                    _note_baro_step(log, f, core)
                 if field == "SM" and f.severity == Severity.CRITICAL:
                     _compass_alone(log, f, times, cols, primary)
                 if f.severity == Severity.CRITICAL:
@@ -917,6 +924,51 @@ def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:
             | ({"median_sacc_ms": round(poor, 2)} if poor else {}),
         )
     ]
+
+
+def _note_baro_step(log: FlightLog, f: Finding, core: int) -> None:
+    """Say so when the barometer stepped by itself as the rejection of its height was at its worst."""
+    jumped = _baro_step(log, f.evidence.samples["peak_at_s"], core)
+    if jumped is None:
+        return
+    at, moved, climbed = jumped
+    f.explanation += (
+        f" The barometer altitude (BARO.Alt) moved {moved:+.0f} m within {BARO_STEP_S:g} s from t={at:.1f}s, where the EKF's climb rate "
+        f"makes that {climbed:+.0f} m: the pressure at the barometer changed, not the height."
+    )
+    f.recommendation = (
+        "Look at the barometer: the air that hits it as the craft turns or speeds up, light, or a loose or failing sensor. Cover it with "
+        "open-cell foam and close the body around it. " + (f.recommendation or "")
+    )
+    f.evidence.samples["barometer_step_m"] = round(moved, 1)
+
+
+def _baro_step(log: FlightLog, t: float, core: int | None) -> tuple[float, float, float] | None:
+    """(when, how far the barometer moved, how far the EKF climbed) for a barometer step around ``t`` that no flight explains."""
+    first = min(log.instances("BARO"), default=None)
+    tb, alt = log.series("BARO", "Alt", first)
+    for name in ("XKF1", "NKF1"):
+        if log.has(name):
+            break
+    else:
+        return None
+    tv, down = log.series(name, "VD", core)
+    source = log.param("EK3_SRC1_POSZ")
+    if tb.size < 3 or tv.size < 3 or (source is not None and source != 1):
+        return None
+    climbed = np.concatenate(([0.0], np.cumsum(-(down[1:] + down[:-1]) / 2 * np.diff(tv))))
+    best: tuple[float, float, float] | None = None
+    for a in np.flatnonzero(np.abs(tb - t) <= BARO_STEP_NEAR_S):
+        before, b = alt[max(a - 1, 0) : a + 1], int(np.searchsorted(tb, tb[a] + BARO_STEP_S + 1e-3)) - 1
+        after = alt[b : b + 2]
+        if b <= a or np.ptp(before) > BARO_STEP_M / 2 or np.ptp(after) > BARO_STEP_M / 2:
+            continue  # one wild sample is no step
+        moved = float(np.median(after) - np.median(before))
+        rose = float(np.diff(np.interp([tb[a], tb[b]], tv, climbed))[0])
+        if abs(moved) >= max(BARO_STEP_M, BARO_STEP_OVER * abs(rose)):
+            if best is None or abs(moved - rose) > abs(best[1] - best[2]):
+                best = float(tb[a]), moved, rose
+    return best
 
 
 def _height_away(log: FlightLog, mtype: str) -> list[Finding]:

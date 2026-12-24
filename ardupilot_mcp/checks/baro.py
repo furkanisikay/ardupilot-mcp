@@ -73,6 +73,13 @@ SPIN_UP_FOLLOW_S = 4.0
 # Design choice: how far the GPS altitude may lag behind the barometer in a climb.
 SPIN_UP_LAGS_S = (0.5, 1.0, 1.5)
 SPIN_UP_TITLE = "Barometer altitude jumped as the propellers spun up"
+# Copter, without a GPS too: as the motors stop, a craft that stood level and still (CTUN.CRt) cannot rise, so a barometer that does was
+# held down by the propellers' air. The firmware expects up to 4 m of that near the ground (EK3_GND_EFF_DZ, AP_NavEKF3.cpp, Copter-4.6.3).
+# Design choices: the medians over STOP_BEFORE_S and STOP_AFTER_S around the stop, and a warning from SPIN_UP_STEP_M on. Of 459 forum copters
+# with such a stop three pass: 121399_0 (9.1 m and 6.0 m), 96204_0 (5.1 m) and 118420_6 (4.6 m); the next is at 3.0 m.
+STOP_STEP_M, STOP_BEFORE_S, STOP_AFTER_S = 4.0, (1.2, 0.2), (0.8, 1.8)
+STOP_CLIMB_MS, STOP_LEAN_DEG, STOP_RAN_S, MOTORS_OFF_US = 1.0, 15.0, 3.0, 30.0
+STOP_TITLE = "Barometer altitude rose as the motors stopped"
 GRAVITY = 9.80665
 # An MS5607 sold in place of the MS5611 reads half the real pressure when it is taken for one: its two pressure coefficients
 # are scaled by twice as much (_calculate_5607 and _calculate_5611, AP_Baro_MS5611.cpp). What the firmware makes of it depends on the
@@ -93,18 +100,18 @@ class BaroThrustCheck(Check):
     id = "baro"
     title = "Barometer disturbed by airflow"
     category = "sensors"
-    requires = {"BARO", "GPS", "CTUN"}
+    requires = {"BARO"}  # without GPS the step at the motor stop and the half pressure remain
     vehicles = {"copter", "plane"}
     description = (
         "Barometer altitude that follows the throttle or jumps at take-off (Copter), or steps with the airspeed (Plane), against "
-        "the GPS altitude: prop wash, duct airflow or the slipstream on the barometer."
+        "the GPS altitude, or rises as the motors stop: prop wash, duct airflow or the slipstream on the barometer."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
         half = _half_pressure(log)
         if log.meta.vehicle_kind == "plane":
             return _airspeed_findings(log) + half
-        return (self._throttle_findings(log) or _spin_up_findings(log)) + half
+        return (self._throttle_findings(log) or _spin_up_findings(log) or _motor_stop_findings(log)) + half
 
     def _throttle_findings(self, log: FlightLog) -> list[Finding]:
         tg, (galt, status) = log.series_many("GPS", ["Alt", "Status"], _first(log, "GPS"))
@@ -242,6 +249,55 @@ def _spin_up_findings(log: FlightLog) -> list[Finding]:
                 "gps_moved_m": round(climbed, 1),
                 "height_error_m": round(followed, 1),
             },
+        )
+    ]
+
+
+def _motor_stop_findings(log: FlightLog) -> list[Finding]:
+    """Copter: the barometer rises by metres as the motors stop under a craft that stands still; the largest rise of the log."""
+    from .motors import MotorsCheck  # late: importing it here would register it ahead of its place
+
+    outputs = [c for c in MotorsCheck._motor_channels(log)[0] if c in log.fields("RCOU")]
+    tb, alt = log.series("BARO", "Alt", _first(log, "BARO"))
+    tc, climb = log.series("CTUN", "CRt")
+    ta, lean = log.series_many("ATT", ["Roll", "Pitch"])
+    if not outputs or tb.size < 2 or tc.size < 2 or ta.size < 2:
+        return []
+    t, pwm = log.series_many("RCOU", outputs)
+    if t.size < 2:
+        return []
+    out = np.mean(pwm, axis=0)
+    on = out > out.min() + MOTORS_OFF_US
+    rises: list[tuple[float, float]] = []
+    for at in t[1:][on[:-1] & ~on[1:]]:
+        ran, off = on[(t >= at - STOP_RAN_S) & (t < at)], on[(t >= at) & (t <= at + STOP_AFTER_S[1])]
+        before = alt[(tb >= at - STOP_BEFORE_S[0]) & (tb <= at - STOP_BEFORE_S[1])]
+        after = alt[(tb >= at + STOP_AFTER_S[0]) & (tb <= at + STOP_AFTER_S[1])]
+        moving = climb[(tc >= at - STOP_BEFORE_S[0]) & (tc <= at)]
+        tilt = np.abs([a[(ta >= at - STOP_BEFORE_S[0]) & (ta <= at + STOP_AFTER_S[1])] for a in lean])
+        if min(before.size, after.size) < 3 or not ran.all() or off.any() or not moving.size or not tilt.size:
+            continue
+        if np.max(np.abs(moving)) <= STOP_CLIMB_MS and np.max(tilt) <= STOP_LEAN_DEG:
+            rises.append((float(np.median(after) - np.median(before)), float(at)))
+    seen = [r for r in rises if r[0] >= STOP_STEP_M]
+    if not seen:
+        return []
+    rise, at = max(seen)
+    return [
+        make_finding(
+            BaroThrustCheck.id,
+            Severity.WARN if rise >= SPIN_UP_STEP_M else Severity.INFO,
+            STOP_TITLE,
+            f"As the motors stopped at t={at:.1f}s the barometer altitude (BARO.Alt) rose by {rise:.1f} m within {STOP_AFTER_S[1]:g} s"
+            + (f", and {len(seen) - 1} more time(s) in this log" if len(seen) > 1 else "")
+            + ", while the craft stood level and did not climb. So the running propellers' air held the reading that much too low, near the ground "
+            "at least: a height mode climbs or drops with the throttle, and the heights this log gives for the flight can be too low by as much.",
+            recommendation="Shield the barometer from the airflow: open-cell foam over it, and a body closed towards the propellers. On "
+            "firmware and boards that have BARO1_THST_SCALE, it subtracts a pressure proportional to thrust. Fly in Stabilize until then.",
+            time_start_s=at,
+            time_end_s=at + STOP_AFTER_S[1],
+            message_types=["BARO", "RCOU", "CTUN", "ATT"],
+            samples={"barometer_rose_m": round(rise, 1), "stops": len(seen)},
         )
     ]
 

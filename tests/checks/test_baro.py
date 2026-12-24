@@ -201,3 +201,29 @@ def test_barometer_at_half_the_standard_pressure_is_the_wrong_chip_type():
     assert "airspeed" in run(49933.0, kind="plane")[0].explanation
     assert len(run(50895.0, alt=0.0, status=1)) == 1  # no fix: sea level assumed
     assert run(100000.0) == [] and run(50000.0, alt=5500.0) == []  # the real pressure up there
+
+
+def test_a_barometer_that_rises_as_the_motors_stop_warns_without_a_gps():
+    # Forum log 121399_0: flown indoors, 9 m up within a second of the motors stopping.
+    def found(rise, *, climb=0.0):
+        n = 200  # the motors run from 5 to 15 s
+        t = np.arange(n) / 10.0
+        ran = (t >= 5.0) & (t < 15.0)
+        msgs = {
+            "BARO": build_series(0.0, 10.0, Alt=list(np.where(ran, -rise, 0.0))),
+            "CTUN": build_series(0.0, 10.0, ThO=list(np.where(ran, 0.4, 0.0)), CRt=[climb] * n),
+            "ATT": build_series(0.0, 10.0, Roll=[1.0] * n, Pitch=[0.0] * n),
+            "RCOU": build_series(
+                0.0, 10.0, **{f"C{i}": list(np.where(ran, 1500.0, 1000.0)) for i in range(1, 5)}
+            ),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        params = {"FRAME_CLASS": 1.0, **{f"SERVO{i}_FUNCTION": 32.0 + i for i in range(1, 5)}}
+        result = BaroThrustCheck().execute(make_flight_log(msgs, params=params, vehicle_kind="copter"))
+        return [(f.title, f.severity) for f in result.findings]
+
+    title = "Barometer altitude rose as the motors stopped"
+    assert found(9.0) == [(title, Severity.WARN)]
+    assert found(5.0) == [(title, Severity.INFO)]
+    assert found(3.0) == []  # the ground effect the firmware expects
+    assert found(9.0, climb=-2.5) == []  # it fell on: the height did change

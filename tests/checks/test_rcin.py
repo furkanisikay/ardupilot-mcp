@@ -577,6 +577,12 @@ def test_channels_that_jump_away_and_back_are_damaged_frames(back, switches, sev
     log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "MODE": modes})
     found = [f for f in RCInputCheck().run(log) if "jump to other values" in f.title]
     assert [f.severity.name for f in found] == ([severity] if severity else [])
+    # Channel 5 changes the mode and jumped too; channel 7, the arm switch here, did not.
+    named = make_flight_log(
+        {"RCIN": build_series(0.0, 10.0, **ch)}, params={"FLTMODE_CH": 5, "RC7_OPTION": 153}
+    )
+    for f in (f for f in RCInputCheck().run(named) if "jump to other values" in f.title):
+        assert "the mode switch (RC5) in 3 and the arm switch (RC7) in 0 moved too" in f.explanation
     # The same steps on channels that a script overrides over MAVLink are its commands.
     rci2 = build_series(0.0, 10.0, OMask=[0b10111] * n)
     log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "MODE": modes, "RCI2": rci2})

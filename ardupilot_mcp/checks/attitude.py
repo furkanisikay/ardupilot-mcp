@@ -526,6 +526,22 @@ STALL_MAX_BANK_DEG = 85.0  # update_load_factor's own limit
 PLANE_PILOT_THROTTLE_MODES = {0, 2, 3, 4, 5, 8}
 # QTUN is logged while the VTOL motors may run; a sample older than this says nothing about now.
 QTUN_MAX_AGE_S = 2.0
+# Design choices for what the pilot's stick did. Shares are of the travel from trim to end. A stick counts as pushed far when it reached
+# STICK_FAR within STICK_BEFORE_S before the loss, from STICK_NEAR or less in the second before, and the craft moved STICK_FOLLOWED_DEG its way.
+NOT_ACHIEVED = (
+    " The aircraft could not achieve the commanded attitude — consistent with "
+    "loss of control, a mechanical failure, or an underpowered/overweight craft."
+)
+STICK_FAR, STICK_NEAR, STICK_BEFORE_S, STICK_FOLLOWED_DEG = 0.6, 0.4, 5.0, 10.0
+# The craft was within STICK_LEVEL_DEG of level then, and not leaning half that much against the stick: in 69170_0, 114913_0 and
+# 121573_0 a motor had failed and the stick was the pilot's correction.
+STICK_LEVEL_DEG = 10.0
+STICK_DEAD_US = 800.0  # RC_Channel takes no pulse under 800 us (RC_MIN_LIMIT_PWM)
+STICK_END = 0.85  # at its end
+DIVE_STICK_S, DIVE_PITCH_DEG = 1.0, 10.0
+DIVE_TITLE = "Flew into the ground with the pitch stick fully nose down"
+# A loss under SLOW_SHARE of the slowest airspeed is flown too slow; under SLOW_DEAD_SHARE of it the reading itself is in doubt (64456_0: 0).
+SLOW_SHARE, SLOW_DEAD_SHARE = 0.9, 1 / 3
 STALL_TITLE = "Stalled: too slow to stay in the air"
 # AIRSPEED_MIN is often left at its default, below the speed the wing really stalls at. Design choice: the plane also
 # stalled when its speed with the load of the bank taken out (V * sqrt(cos bank)) was below the slowest
@@ -593,7 +609,10 @@ class AttitudeTrackingCheck(Check):
             stall = _stall_finding(log, findings)
             swing = _vtol_swing_finding(log, self.id)
             blips = _circle_entry_finding(log, self.id)
-            findings.extend(f for f in (stall, swing, blips) if f is not None)
+            for f in findings if stall is None else []:
+                if f.severity == Severity.CRITICAL:
+                    _slow_note(log, f)
+            findings.extend(f for f in (stall, swing, blips, _dive_finding(log)) if f is not None)
             findings.extend(_oscillation_findings(log, self.id, findings))
             if all(f.severity != Severity.CRITICAL for f in findings):
                 rolled = _rolled_over_finding(log)
@@ -983,10 +1002,7 @@ class AttitudeTrackingCheck(Check):
                     f"error up to {worst.peak:.0f} deg (sustained >{crit_deg:.0f} deg)."
                 )
             title = f"Attitude tracking failure ({axis})"
-            msg = (
-                f"{what} The aircraft could not achieve the commanded attitude — consistent with "
-                "loss of control, a mechanical failure, or an underpowered/overweight craft."
-            )
+            msg = f"{what}{NOT_ACHIEVED}"
             rec = AIRFRAME_ADVICE
         elif lagged:
             worst, (step, toward) = max(lagged, key=lambda x: (x[0].peak, x[0].duration_s))
@@ -1109,6 +1125,16 @@ class AttitudeTrackingCheck(Check):
             f"peak_err_deg_{key}": round(peak_err, 1),
             f"worst_duration_s_{key}": worst_dur,
         }
+        pushed = None
+        for ax in (axis, *({"roll", "pitch"} - {axis})) if rule == "lean" else (axis,):
+            pushed = pushed or (_far_stick_note(log, ax, t0) if sev == Severity.CRITICAL else None)
+        if pushed is not None:
+            msg += pushed[0]
+            samples.update(pushed[1])
+            types.append("RCIN")
+            if pushed[2]:
+                msg = msg.replace(NOT_ACHIEVED, "")
+                rec = "Ask the pilot about that input first. Look for a fault in the airframe only if the stick was not moved."
         if sev == Severity.CRITICAL and log.meta.vehicle_kind == "plane":
             note = _plane_speed_note(log, t0)
             if note is not None:
@@ -2915,6 +2941,137 @@ def _body_axes(roll: np.ndarray, pitch: np.ndarray, yaw: np.ndarray) -> tuple[np
     return x, z
 
 
+def _stick(log: FlightLog, axis: str) -> tuple[np.ndarray, np.ndarray, str]:
+    """(times, deflection -1 to 1 with right and nose up positive, field) of a stick; no times without its channel.
+
+    Trim to end point counts as full travel, as RC_Channel::norm_input does.
+    """
+    n = int(log.params.get(f"RCMAP_{axis.upper()}", {"roll": 1, "pitch": 2, "yaw": 4}[axis]))
+    t, us = log.series("RCIN", f"C{n}")
+    low, trim, high = (
+        log.params.get(f"RC{n}_{k}", d) for k, d in (("MIN", 1100.0), ("TRIM", 1500.0), ("MAX", 1900.0))
+    )
+    if not t.size or not low < trim < high:
+        return np.array([]), np.array([]), ""
+    s = np.clip(np.where(us >= trim, (us - trim) / (high - trim), (us - trim) / (trim - low)), -1.0, 1.0)
+    s[us < STICK_DEAD_US] = 0.0
+    if log.params.get(f"RC{n}_REVERSED") or log.params.get(f"RC{n}_REV") == -1:
+        s = -s
+    return t, s, f"RCIN.C{n}"
+
+
+def _far_stick_note(log: FlightLog, axis: str, t0: float | None) -> tuple[str, dict[str, float], bool] | None:
+    """A stick that went far out shortly before the loss, with the craft going the way it asked; True when the demand does not hold it."""
+    from .plane_settings import STICK_MIXING_OFF, sticks_act
+
+    if axis not in ("roll", "pitch") or t0 is None:
+        return None
+    t, s, field = _stick(log, axis)
+    i = int(np.searchsorted(t, t0, side="right")) - 1
+    if i < 1 or abs(s[i]) < STICK_FAR:
+        return None
+    side = float(np.sign(s[i]))
+    j = i
+    while j > 0 and s[j - 1] * side >= STICK_FAR:
+        j -= 1
+    just = (t >= t[j] - 1.0) & (t < t[j])
+    if t0 - t[j] > STICK_BEFORE_S or not just.any() or np.min(np.abs(s[just])) > STICK_NEAR:
+        return None
+    ta, (asked, act) = log.series_many("ATT", [f"Des{axis.capitalize()}", axis.capitalize()])
+    lean = float(np.interp(t[j], ta, act))
+    if abs(lean) > STICK_LEVEL_DEG or side * lean < -STICK_LEVEL_DEG / 2:
+        return None  # it already leaned: that stick is a correction, not the start
+    went = side * (np.interp(t0, ta, act) - np.interp(t[j], ta, act))
+    plane = log.meta.vehicle_kind == "plane"
+    wanted = side * (np.interp(t0, ta, asked) - np.interp(t[j], ta, asked))
+    if went < STICK_FOLLOWED_DEG or (not plane and wanted < STICK_FOLLOWED_DEG):
+        return None
+    way = {("roll", 1.0): "right", ("roll", -1.0): "left", ("pitch", 1.0): "nose up"}.get(
+        (axis, side), "nose down"
+    )
+    text = (
+        f" Just before, the {axis} stick had moved: from {t[j]:.1f} s on it stood at {np.max(np.abs(s[j : i + 1])):.0%} of its travel, {way} "
+        f"({field}), and the craft went that way, from {np.interp(t[j], ta, act):.0f} to {np.interp(t0, ta, act):.0f} deg at {t0:.1f} s. "
+        "So look first at whether that input was meant."
+    )
+    mixed = (
+        plane
+        and bool(sticks_act(log, np.array([t0]))[0])
+        and log.params.get("STICK_MIXING", 1.0) not in STICK_MIXING_OFF
+    )
+    if mixed:
+        text += (
+            " The mode steered itself, and STICK_MIXING adds the stick to that: the demand in the log does not hold all the stick "
+            "asked for, so part of this error is the plane obeying the pilot."
+        )
+    return text, {"stick_share": round(float(s[i]), 2), "stick_far_s": round(t0 - float(t[j]), 1)}, mixed
+
+
+def _slow_note(log: FlightLog, f: Finding) -> None:
+    """A plane's loss of control flown under its slowest speed, on a flight too slow all along for the stall finding."""
+    name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
+    vmin, t0 = log.params.get(name), f.evidence.time_start_s
+    if not vmin or t0 is None:
+        return
+    grid = np.arange(max(t0 % STALL_GRID_S, float(log.times("ATT")[0])), t0 + 1e-6, STALL_GRID_S)
+    speed, source, types = _plane_speed(log, grid)
+    flying = log.flying_mask(grid)
+    if flying is None:
+        return
+    wing = flying & ~log.mode_mask(grid, PLANE_Q_MODES) & ~vtol_motors_on(log, grid)
+    at = grid > t0 - STALL_WINDOW_S
+    before = speed[wing & ~at & np.isfinite(speed)]
+    if not wing[at].all() or before.size * STALL_GRID_S < STALL_PRIOR_S or np.median(before) > vmin:
+        return
+    v = float(np.nanmedian(speed[at])) if np.isfinite(speed[at]).any() else 0.0
+    if not SLOW_DEAD_SHARE * vmin < v < SLOW_SHARE * vmin:
+        return
+    f.explanation += (
+        f" It began at {v:.1f} m/s, below {name} ({vmin:.0f} m/s): that slow the wing can stall and the surfaces have little grip, so "
+        f"a plane in order can break away like this too. The speed is {source}."
+    )
+    f.recommendation = f"{f.recommendation or ''} Keep the speed above {name} as well, and check that this value and the speed reading are right."
+    f.evidence.samples["airspeed_mps"] = round(v, 1)
+    f.evidence.message_types += [m for m in types if m not in f.evidence.message_types]
+
+
+def _dive_finding(log: FlightLog) -> Finding | None:
+    """A plane that hit the ground with the pitch stick held fully nose down, the nose following it."""
+    from ..timeline import hard_hits  # late: the timeline reads the checks
+
+    t, s, field = _stick(log, "pitch")
+    ta, pitch = log.series("ATT", "Pitch")
+    for hit in hard_hits(log)[-1:] if t.size and ta.size else []:
+        i = int(np.searchsorted(t, hit - 0.1, side="right")) - 1
+        j = i
+        while j > 0 and s[j - 1] <= -STICK_END:
+            j -= 1
+        if (
+            i < 1
+            or s[i] > -STICK_END
+            or t[i] - t[j] < DIVE_STICK_S
+            or log.mode_mask(t[j : i + 1], PLANE_Q_MODES).any()
+        ):
+            continue
+        began, ended = (float(np.interp(x, ta, pitch)) for x in (t[j], hit - 0.1))
+        if ended > -DIVE_PITCH_DEG or began - ended < STICK_FOLLOWED_DEG:
+            continue
+        return make_finding(
+            "attitude",
+            Severity.WARN,
+            DIVE_TITLE,
+            f"From {t[j]:.1f} s until the hit at {hit:.1f} s the pitch stick stood at its nose-down end ({field}), and the plane followed: "
+            f"its nose went from {began:.0f} to {ended:.0f} deg. The dive was asked for on the stick; the log does not show whether the pilot "
+            "meant it, or why.",
+            recommendation="Ask the pilot what the stick was meant to do, and check its direction: in FBWA stick back must raise the nose.",
+            time_start_s=float(t[j]),
+            time_end_s=hit,
+            message_types=["RCIN", "ATT"],
+            samples={"pitch_deg": round(ended, 1), "stick_down_s": round(hit - float(t[j]), 1)},
+        )
+    return None
+
+
 def _plane_speed_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
     """The airspeed a plane's loss of control began at, when the flight ran above AIRSPEED_MAX.
 
@@ -3452,6 +3609,9 @@ def no_lift_spans(log: FlightLog) -> list[Interval]:
     return spans
 
 
+SPUN_DEG = 40.0  # design choice (docs/SOURCES.md)
+
+
 @kept
 def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
     """The armed stretches of an aircraft that never left the ground: no height, no speed, and either no flight in the vehicle's own
@@ -3460,6 +3620,7 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
         return []
     stood = no_lift_spans(log)  # the propellers' wash alone moves the barometer by metres
     ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    ty, yaw = log.series("ATT", "Yaw")
     ti, axes = log.series_many("IMU", ["AccX", "AccY", "AccZ"], next(iter(log.instances("IMU")), None))
     felt = np.sqrt(sum(a**2 for a in axes)) if ti.size else ti
     tg, (speed, fix) = log.series_many("GPS", ["Spd", "Status"], next(iter(log.instances("GPS")), None))
@@ -3484,6 +3645,10 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
         if during.sum() < 5:
             continue
         lean = np.hypot(*(a[during] - np.median(a[during]) for a in (roll, pitch)))
+        # A copter that spins on its skids does move; a plane's heading jumps when it aligns.
+        turned = yaw[(ty >= start) & (ty <= end)] if log.meta.vehicle_kind != "plane" else yaw[:0]
+        if turned.size and float(np.percentile(np.abs(wrap_180(turned - np.median(turned))), 98)) > SPUN_DEG:
+            continue
         near = (ti >= start) & (ti <= end)
         if float(np.percentile(lean, 98)) <= STANDING_MAX_DEG and not _lost_weight(ti[near], felt[near]):
             out.append((start, end))

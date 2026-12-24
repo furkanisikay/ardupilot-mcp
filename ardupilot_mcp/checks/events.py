@@ -39,6 +39,7 @@ from ..ardupilot_meta import (
     AUXF_SOURCE_MISSION,
     AUXF_SOURCES,
     CMD_ARM_DISARM,
+    CMD_MOTOR_TEST,
     COPTER_MODES,
     CRITICAL_ERR_SUBSYSTEMS,
     DISARMING_AUX,
@@ -71,6 +72,7 @@ from .firmware import LEVEL_CRASH_TXT, level_at_the_crash_check, low_battery_fai
 from .gps import gps_switched_off, why_no_position
 from .position_setup import no_position_setup
 from .rcin import (
+    arm_switch_glitch,
     continued_auto,
     failsafe_took_no_action,
     idled_by_the_stick,
@@ -193,6 +195,10 @@ AUTOTUNE_INITIALISED, AUTOTUNE_OFF, AUTOTUNE_SUCCESS, AUTOTUNE_SAVED = (
     33,
     37,
 )  # LogEvent (AP_Logger.h)
+MOTOR_TEST_TITLE = "Motor test from the ground station"
+# Design choices: an output turns its motor in a test when it is TEST_RISE_US over its least value of the TEST_BEFORE_S before; a test
+# shorter than TEST_LEAST_S is watched that long; and at most TEST_LINES are listed.
+TEST_RISE_US, TEST_BEFORE_S, TEST_LEAST_S, TEST_LINES = 30.0, 2.0, 1.0, 8
 DISARMED_TITLE, MOTOR_STOP_TITLE = "Disarmed in flight", "Motors stopped in flight (emergency stop switch)"
 # With the "last value held" or preset outputs of a receiver, a lost link can move a switch channel by itself.
 LINK_DROP_TEST = (
@@ -288,6 +294,7 @@ class EventsCheck(Check):
         findings.extend(self._mode_finding(log))
         findings.extend(self._contested_mode(log))
         findings.extend(self._flight_commands(log))
+        findings.extend(_motor_tests(log))
         findings.extend(self._takeoff_refused(log))
         findings.extend(self._forced_arming(log))
         findings.extend(self._invalid_mission(log))
@@ -411,6 +418,11 @@ class EventsCheck(Check):
             commanded = (
                 method in ARM_METHODS_COMMANDED | {ARM_METHOD_UNKNOWN} and on_stick is None and not mission
             )
+            glitch = (
+                arm_switch_glitch(log, t)
+                if method == ARM_METHOD_AUXSWITCH and commanded and not mission
+                else None
+            )
             idled = method == ARM_METHOD_RUDDER and idled_by_the_stick(log, t - CONTROLLED_S, t)
             command = _mavlink_disarm(log, t) if method == ARM_METHOD_MAVLINK else None
             forced = command is not None and command.get("P2") == FORCE_DISARM
@@ -465,6 +477,17 @@ class EventsCheck(Check):
                     "Find out what released it: the parachute switch (RCx_OPTION), a mission item, the ground station, or the "
                     "sink-rate check (CHUTE_CRT_SINK). For the switch, " + LINK_DROP_TEST
                 )
+            elif glitch is not None:
+                ch, leapt, old, new, others = glitch
+                msg += (
+                    f" No hand did that: the switch is on RC{ch} (RC{ch}_OPTION {log.params[f'RC{ch}_OPTION']:.0f}), and at t={leapt:.1f}s that "
+                    f"channel leapt from {old:.0f} to {new:.0f} us in one record together with {others} others. The firmware took the leap and "
+                    "the return for the switch being moved, and disarmed."
+                )
+                rec = (
+                    "Do not fly before the RC input is clean (receiver, its signal wire and supply). Until then set "
+                    f"RC{ch}_OPTION to 0, so that a glitch on this channel cannot disarm the vehicle."
+                )
             elif commanded and dropped is not None:
                 msg += (
                     f" It was {dropped[0]:.0f} m above the place it armed at and holding its attitude to within "
@@ -509,7 +532,7 @@ class EventsCheck(Check):
                     self.id,
                     # A flight stick that also disarms is no deliberate stop: it brought the vehicle down.
                     Severity.INFO
-                    if commanded and dropped is None
+                    if commanded and dropped is None and glitch is None
                     else Severity.CRITICAL
                     if on_stick or mission or commanded
                     else Severity.WARN,
@@ -519,6 +542,7 @@ class EventsCheck(Check):
                     time_start_s=t,
                     time_end_s=t if dropped is None else dropped[1],
                     message_types=["ARM" if log.has("ARM") else "EV"]
+                    + ([] if glitch is None else ["RCIN"])
                     + ([] if command is None else ["MAVC"])
                     + ([] if dropped is None else ["BARO", "ATT"]),
                     samples={"arm_method": float(method)}
@@ -1054,6 +1078,71 @@ class EventsCheck(Check):
                 samples=samples,
             )
         ]
+
+
+def _motor_tests(log: FlightLog) -> list[Finding]:
+    """The motor tests a ground station ran: which output turned, how far, how long and what the battery gave."""
+    from ..snapshot import motor_places, output_channels  # late: snapshot imports from the checks
+
+    asked = [
+        (float(r["timestamp"]), float(r["P4"]))
+        for r in log.get("MAVC")
+        if r.get("Cmd") == CMD_MOTOR_TEST
+        and r.get("Res") == RESULT_ACCEPTED
+        and _is_finite(r.get("timestamp"))
+        and _is_finite(r.get("P4"))
+        and r.get("P3")
+    ]
+    motors = {
+        c: m for m, c in output_channels(log).items() if m.startswith("motor") and c in log.fields("RCOU")
+    }
+    if not asked or not motors:
+        return []
+    places = motor_places(log)
+    t, pwm = log.series_many("RCOU", list(motors))
+    tb, amps = log.series("BAT", "Curr", min(log.instances("BAT"), default=None))
+    ran = []
+    for (at, seconds), after in zip(asked, [a for a, _ in asked[1:]] + [np.inf], strict=True):
+        during = (t > at) & (t < min(at + max(seconds, TEST_LEAST_S) + 0.5, after))
+        before = (t <= at) & (t > at - TEST_BEFORE_S)
+        if not during.any() or not before.any():
+            continue
+        for (channel, motor), out in zip(motors.items(), pwm, strict=True):
+            turning = during & (out > np.min(out[before]) + TEST_RISE_US)
+            if not turning.any():
+                continue
+            start, end = float(t[turning][0]), float(t[turning][-1])
+            drawn = amps[(tb >= start) & (tb <= end)]
+            place = f"{places[motor]}, " if places.get(motor) else ""
+            ran.append(
+                (
+                    start,
+                    end,
+                    f"{motor} ({place}{channel}) at up to {np.max(out[turning]):.0f} us for {end - start:.1f} s from t={start:.1f}s"
+                    + (f", {np.max(drawn):.1f} A at most" if drawn.size and np.max(drawn) > 0 else ""),
+                )
+            )
+    if not ran:
+        return []
+    more = len(ran) - TEST_LINES
+    return [
+        make_finding(
+            EventsCheck.id,
+            Severity.INFO,
+            MOTOR_TEST_TITLE,
+            "A ground station turned motors one by one (MAVC, command 209): "
+            + "; ".join(line for _, _, line in ran[:TEST_LINES])
+            + (f"; and {more} more" if more > 0 else "")
+            + ". The output and the current of the whole craft come from the log; whether the motor turned evenly shows only by eye and "
+            "ear, or in ESC telemetry.",
+            recommendation="Compare the motors at the same output: one that draws far less or more than the others, stutters or starts late "
+            "points at its ESC, wiring, bearings or propeller.",
+            time_start_s=ran[0][0],
+            time_end_s=ran[-1][1],
+            message_types=["MAVC", "RCOU"] + (["BAT"] if amps.size else []),
+            samples={"tests": len(ran)},
+        )
+    ]
 
 
 def _mode_changes(log: FlightLog) -> list[tuple[float | None, str, int | None]]:

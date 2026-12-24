@@ -386,14 +386,17 @@ def list_events(
             res = r.get("Res")
             result = (meta.MAV_RESULTS.get(int(res)) if _finite_number(res) else None) or f"result {res}"
             raw = {k: r[k] for k in ("Cmd", "P1", "P2", "Res", "SS", "SC") if _finite_number(r.get(k))}
+            if r.get("Cmd") == meta.CMD_MOTOR_TEST:
+                raw |= {k: r[k] for k in ("P3", "P4") if _finite_number(r.get(k))}
             name = f"MAVLink command: {meta.mav_command_name(r, log.meta.vehicle_kind)} ({result})"
             events.append(EventRecord(time_s=_rec_time(r), kind="MAVC", name=name, raw=raw))
     if wanted is None or "AUXF" in wanted:
+        switches = meta.FLIGHT_AUX_FUNCTIONS | {k: f for k, (f, _) in meta.DISARMING_AUX.items()}
         for r in log.get("AUXF"):
             function, pos, source = r.get("function"), r.get("pos"), r.get("source")
-            if function not in meta.FLIGHT_AUX_FUNCTIONS or pos not in (0, 1, 2):
+            if function not in switches or pos not in (0, 1, 2):
                 continue
-            name = f"{meta.FLIGHT_AUX_FUNCTIONS[int(function)]} {meta.AUX_POSITIONS[int(pos)]}"
+            name = f"{switches[int(function)]} {meta.AUX_POSITIONS[int(pos)]}"
             name += f" (by {meta.AUXF_SOURCES[int(source)]})" if source in meta.AUXF_SOURCES else ""
             name += "" if r.get("result") else ", refused"
             raw = {k: r[k] for k in ("function", "pos", "source", "result") if _finite_number(r.get(k))}

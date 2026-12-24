@@ -865,6 +865,20 @@ def _motors_cut_out(log: FlightLog) -> tuple[float, float, float] | None:
     return None
 
 
+def _hardly_drawn(log: FlightLog) -> float | None:
+    """The peak current of the attempts to lift off, where it is far too small and the sensor follows the motors all the same."""
+    src = "BAT" if log.has("BAT") else "CURR"
+    t, amps = log.series(src, "Curr", 0 if 0 in log.instances(src) else None)
+    runs = _run_ups(log)
+    tried = np.concatenate([amps[(t >= start) & (t <= iv.end_s)] for start, iv in runs]) if runs else amps[:0]
+    armed = log.armed_mask(t)
+    rest = amps[~armed] if armed is not None else amps[:0]
+    if not tried.size or not rest.size:
+        return None
+    peak, idle = float(np.max(tried)), float(np.median(rest))
+    return peak if abs(idle) <= SENSOR_REST_A and idle + SENSOR_MOVED_A <= peak < NO_LIFT_DRAWN_A else None
+
+
 def pack_gives_way(log: FlightLog) -> bool:
     """Whether the pack fell under NO_LIFT_CELL_V per cell while the copter tried to lift off, with the motors still running."""
     pack = _no_lift_pack(log)
@@ -905,7 +919,7 @@ def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
     if not spans:
         return None
     longest = max(spans, key=lambda iv: iv.duration_s)
-    pack, empty = _no_lift_pack(log), pack_gives_way(log)
+    pack, empty, drawn = _no_lift_pack(log), pack_gives_way(log), _hardly_drawn(log)
     text = (
         f"The copter was asked for full throttle for up to {longest.duration_s:.0f} s ({len(spans)} time"
         f"{'s' if len(spans) > 1 else ''} in this log, CTUN.ThO) and stood on the ground all the while: roll and pitch moved by "
@@ -948,6 +962,11 @@ def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
             "calibrated, or a start-up or low-RPM protection that limits their power), the propellers are off, on upside down or on "
             "motors that turn the other way, or the craft is too heavy for its motors."
         )
+        if drawn is not None:
+            text += (
+                f" The battery gave {drawn:.1f} A at most (BAT.Curr). Motors that turn propellers at full throttle draw several times that, so "
+                "unless the current scale is wrong they were not loaded: no propellers fitted, or ESCs that hold the power back."
+            )
         advice = (
             "With the propellers off, run the motor test and see that each motor speeds up evenly to full output; calibrate the ESCs "
             "and check their low-RPM and start-up power limits. Then check that each propeller blows down, and weigh the craft: "
@@ -962,7 +981,8 @@ def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
         time_start_s=spans[0].start_s,
         time_end_s=spans[-1].end_s,
         message_types=["CTUN", "ATT"],
-        samples={"attempts": len(spans), "longest_s": round(longest.duration_s, 1)}
+        samples=({"current_max_a": round(drawn, 1)} if drawn is not None else {})
+        | {"attempts": len(spans), "longest_s": round(longest.duration_s, 1)}
         | ({"min_volt": round(pack[1], 2)} if pack else {})
         | ({"peak_current_a": round(cut[0], 1), "current_after_a": round(cut[1], 1)} if cut else {}),
     )
@@ -1119,6 +1139,10 @@ NO_LIFT_CELL_V = 3.3
 # of an attempt at full throttle. Of the five forum logs that did not lift off 22273_0 does (124 A, then 0 A); the lowest share of the others
 # is a third.
 CUT_OUT_MIN_A, CUT_OUT_SHARE = 10.0, 0.1
+# The current under which motors at full throttle are not loaded: esc.NO_LIFT_CURRENT_A. Design choice: the sensor is believed when it reads
+# SENSOR_REST_A or less with the motors off and SENSOR_MOVED_A more in the attempts. Of the six forum logs with this finding 134598_0 (6.5 A,
+# ESCs set up for other motors) and 123689_0 (1.7 A, called too heavy) pass; three read 0 A or have no reading, 139328_0 was held by its ESCs too.
+NO_LIFT_DRAWN_A, SENSOR_REST_A, SENSOR_MOVED_A = 10.0, 0.5, 0.5
 UNDERPOWERED_TITLE = "Underpowered: hovers at"
 NO_HEADROOM_TITLE = "No thrust headroom in the hover"
 # The top of ArduPilot's usual hover range (0.2-0.6, "Setting hover throttle"), read from the motor outputs. CTUN.ThO, taken

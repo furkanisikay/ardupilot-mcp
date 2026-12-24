@@ -766,3 +766,24 @@ def test_a_plane_whose_ekf_got_its_yaw_minutes_after_takeoff():
     assert not found(first="EKF3 IMU0 MAG0 initial yaw alignment complete")
     assert not found(first="EKF3 IMU0 initial yaw alignment complete")  # up to 4.0
     assert not found(first="EKF2 IMU0 ext nav yaw alignment complete")
+
+
+def test_a_rejected_height_names_a_barometer_that_stepped_by_itself():
+    # Forum log 123961_0: BARO.Alt up 30 m in half a second.
+    def height(climb):
+        n = 200
+        t = np.arange(n) / 10.0
+        alt = np.where(t < 10.0, 20.0, 32.0)
+        down = np.where((t >= 9.6) & (t < 10.4), -climb, 0.0)
+        sh = [0.2] * 100 + [1.5] * 30 + [0.2] * 70
+        msgs = {
+            "XKF4": build_series(0.0, 10.0, SV=[0.2] * n, SP=[0.2] * n, SH=sh, SM=[0.2] * n),
+            "XKF1": build_series(0.0, 10.0, VD=list(down)),
+            "BARO": build_series(0.0, 10.0, Alt=list(alt)),
+        }
+        (f,) = [f for f in EKFCheck().run(make_flight_log(msgs)) if "(SH)" in f.title]
+        return f
+
+    f = height(0.0)
+    assert f.evidence.samples["barometer_step_m"] == 12.0 and "pressure at the barometer" in f.explanation
+    assert "barometer_step_m" not in height(20.0).evidence.samples  # the EKF climbed as well

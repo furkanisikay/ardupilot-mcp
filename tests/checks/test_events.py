@@ -7,6 +7,7 @@ import pytest
 
 from ardupilot_mcp.checks.events import EventsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
+from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, make_flight_log
 
 
@@ -863,3 +864,71 @@ def test_an_error_code_with_a_known_meaning_says_it():
     assert "ECode 2 (late frame" in said(2.0, 2.0)
     assert "ECode 1 at" in said(6.0, 1.0)  # no name of its own: the number is all there is
     assert "breached" in said(9.0, 1.0) and "breached" not in said(9.0, 16.0)
+
+
+def _motor_test_log(asked=20.0, result=0, turned=1200.0):
+    n = 200
+    out = {f"C{i}": [1000.0] * n for i in range(1, 5)}
+    out["C2"] = [1000.0] * 50 + [turned] * 50 + [1000.0] * 100
+    return make_flight_log(
+        {
+            "MAVC": [
+                {
+                    "TimeUS": 5_000_000,
+                    "timestamp": 4.95,
+                    "Cmd": 209,
+                    "P1": 3,
+                    "P2": 0,
+                    "P3": asked,
+                    "P4": 5.0,
+                    "Res": result,
+                }
+            ],
+            "RCOU": build_series(0.0, 10.0, **out),
+            "BAT": build_series(0.0, 10.0, Volt=[12.0] * n, Curr=[0.2] * 50 + [7.5] * 50 + [0.2] * 100),
+        },
+        params={
+            "FRAME_CLASS": 1.0,
+            "FRAME_TYPE": 1.0,
+            **{f"SERVO{i}_FUNCTION": 32.0 + i for i in range(1, 5)},
+        },
+        vehicle_kind="copter",
+    )
+
+
+def test_a_motor_test_names_the_motor_its_output_time_and_current():
+    # 88454_0: a log with nothing in it but three motor tests.
+    (f,) = [
+        f for f in EventsCheck().run(_motor_test_log()) if f.title == "Motor test from the ground station"
+    ]
+    assert f.severity == Severity.INFO
+    assert "motor2 (rear left, C2) at up to 1200 us for 4.9 s from t=5.0s, 7.5 A at most" in f.explanation
+    assert "Motor test from the ground station: 1 run(s)" in diagnose(_motor_test_log()).summary_text
+
+
+def test_a_motor_test_that_turned_nothing_is_left_out():
+    # A refused command, a stop command (throttle 0) and one that no output followed.
+    for log in (_motor_test_log(result=4), _motor_test_log(asked=0.0), _motor_test_log(turned=1000.0)):
+        assert not [f for f in EventsCheck().run(log) if f.title == "Motor test from the ground station"]
+
+
+def test_a_leap_of_the_arm_switch_channel_with_others_disarmed_the_copter():
+    # 129676_0: damaged frames threw RC7, the arm switch, and the disarm came as it fell back.
+    def found(leap, others=3, option=154.0):
+        log = _aloft_disarm_log()
+        n = 300
+        cols = {f"C{i}": [1500.0] * n for i in range(1, 9)}
+        cols["C7"] = [1000.0] * 185 + [leap] * 15 + [1000.0] * 100
+        for i in range(1, others + 1):
+            cols[f"C{i}"] = [1500.0] * 185 + [1100.0] * 15 + [1500.0] * 100
+        msgs = {k: log.get(k) for k in ("EV", "BARO", "ATT", "ARM")} | {
+            "RCIN": build_series(0.0, 10.0, **cols)
+        }
+        log = make_flight_log(msgs, params={"RC7_OPTION": option}, vehicle_kind="copter")
+        return next(f for f in EventsCheck().run(log) if f.title.startswith("Disarmed in flight"))
+
+    f = found(1500.0)
+    assert f.severity == Severity.CRITICAL and "RCIN" in f.evidence.message_types
+    assert "RC7_OPTION 154" in f.explanation and "with 3 others" in f.explanation
+    for more in ({"others": 0}, {"leap": 0.0}, {"option": 9.0}):  # a hand, no pulse, not the arm switch
+        assert "RCIN" not in found(**{"leap": 1500.0, **more}).evidence.message_types

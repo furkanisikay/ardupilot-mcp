@@ -1171,3 +1171,19 @@ def test_a_low_voltage_says_how_much_of_the_pack_was_counted_and_not_that_it_was
     assert "of the 5000 mAh by then (BATT_CAPACITY)" in said(2000.0, BATT_CAPACITY=5000)
     assert "mAh by then." in said(2000.0, BATT_CAPACITY=3300)  # the default says nothing about the pack
     assert "mAh" not in said(10.0, BATT_CAPACITY=5000)  # no current sensor behind it
+
+
+def test_a_no_lift_with_hardly_any_current_says_the_motors_were_not_loaded():
+    # 134598_0: 6.5 A at full throttle; 108398_1 and 133986_0: a monitor that reads 0.0 A all along.
+    def text(rest, peak):
+        log = _full_throttle_on_the_ground(low_v=12.6)
+        msgs = {m: log.get(m) for m in ("ATT", "BARO", "RCOU", "CTUN")}
+        amps = [peak if r["ThO"] > 0.5 else rest for r in log.get("CTUN")]
+        msgs["BAT"] = build_series(0.0, 10.0, Volt=[12.6] * len(amps), Curr=amps)
+        msgs["EV"] = [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 1_100_000, "Id": 28}]
+        fs = diagnose(make_flight_log(msgs, params={"FRAME_CLASS": 1}, vehicle_kind="copter")).findings
+        return next(f.explanation for f in fs if f.title == "No lift-off at full throttle")
+
+    assert "The battery gave 6.0 A at most" in text(0.1, 6.0)
+    for rest, peak in ((0.0, 0.0), (0.1, 30.0), (3.0, 6.0)):  # dead, loaded, an offset
+        assert "The battery gave" not in text(rest, peak)

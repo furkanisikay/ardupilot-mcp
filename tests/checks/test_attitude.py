@@ -2611,3 +2611,69 @@ def test_a_craft_that_never_moved_since_arming_did_not_lose_its_attitude():
     assert lost(height=5.0) == [Severity.CRITICAL]  # it hung in the air
     assert lost(roll=-6.0) == [Severity.CRITICAL]  # it moved
     assert lost(baro=False) == [Severity.CRITICAL]  # nothing tells its height
+
+
+def test_a_loss_that_began_with_a_far_stick_says_so():
+    # 67656_0: the pitch stick back to two thirds, and the quad went over backwards a second later.
+    def found(stick, *, before=0.0):
+        n, at = 60, 20  # the stick moves at 2.0 s, the error passes 30 deg at 2.6 s
+        pitch = [before] * at + [before + 5.0 * i for i in range(20)] + [100.0 + before] * 20
+        asked = [before] * at + [before + min(20.0, 5.0 * i) for i in range(40)]
+        log = _copter(n, DesPitch=asked, Pitch=pitch)
+        rc = build_series(0.0, 10.0, C1=[1500.0] * n, C2=[1500.0] * at + [stick] * (n - at))
+        log = make_flight_log({"ATT": log.get("ATT"), "RCIN": rc}, vehicle_kind="copter")
+        (f,) = [f for f in AttitudeTrackingCheck().run(log) if f.severity == Severity.CRITICAL]
+        return f
+
+    f = found(1900.0)
+    assert "Just before, the pitch stick had moved" in f.explanation and "nose up (RCIN.C2)" in f.explanation
+    assert f.evidence.samples["stick_share"] == 1.0
+    assert "stick_share" not in found(1600.0).evidence.samples  # a small input
+    assert "stick_share" not in found(1100.0).evidence.samples  # the other way: the pilot fights it
+    assert (
+        "stick_share" not in found(1900.0, before=-20.0).evidence.samples
+    )  # it leaned already: a correction
+
+
+def test_a_plane_too_slow_all_flight_long_says_it_can_stall():
+    # 63860_0: never faster than AIRSPEED_MIN, so the stall finding has no faster flight to compare with.
+    def lost(**kw):
+        log = _stall_log(cruise=kw.get("slow", 7.0), **kw)
+        assert _stalls(log) == []
+        return next(f for f in AttitudeTrackingCheck().run(log) if f.severity == Severity.CRITICAL)
+
+    f = lost(slow=7.0)
+    assert (
+        "began at 7.0 m/s, below AIRSPEED_MIN (9 m/s)" in f.explanation
+        and f.evidence.samples["airspeed_mps"] == 7.0
+    )
+    assert (
+        "ARSP.Airspeed" in f.explanation
+        and "the GPS ground speed" in lost(slow=7.0, sensor=False).explanation
+    )
+    for more in (
+        {"slow": 8.8},
+        {"slow": 0.5},
+        {"mode": 19},
+        {"qtun": 0.4},
+    ):  # near it, a dead sensor, VTOL flight
+        assert "airspeed_mps" not in lost(**more).evidence.samples
+
+
+def test_a_plane_flown_into_the_ground_on_a_full_nose_down_stick(monkeypatch):
+    # 87408_0: a tailsitter in FBWA.
+    monkeypatch.setattr("ardupilot_mcp.timeline.hard_hits", lambda _log: [10.0])
+
+    def found(stick, down=-30.0):
+        n = 110
+        pitch = [0.0] * 80 + list(np.linspace(0.0, down, 20)) + [0.0] * 10
+        zero = [0.0] * n
+        msgs = {
+            "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero, DesPitch=pitch, Pitch=pitch),
+            "RCIN": build_series(0.0, 10.0, C2=[1500.0] * 80 + [stick] * 30),
+        }
+        log = make_flight_log(msgs, vehicle_type="ArduPlane", vehicle_kind="plane")
+        return [f.title for f in AttitudeTrackingCheck().run(log)]
+
+    assert found(1100.0) == ["Flew into the ground with the pitch stick fully nose down"]
+    assert found(1900.0) == found(1400.0) == found(1100.0, down=5.0) == []
