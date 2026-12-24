@@ -218,6 +218,7 @@ EKF_GPS_CHECKS = (
     "horizontal speed",
     "vertical accuracy",
 )
+NO_FIX = "no 3D GPS fix"
 SRC_POSXY_GPS = 3  # EK3_SRC1_POSXY
 NO_POSITION_WINDOW_S = 5.0  # design choice: the records this close before a refusal tell the state it met
 YAW_GSF, YAW_COMPASS = 8, 1  # EK3_SRC1_YAW
@@ -257,7 +258,7 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
     fix, seen = max(fixes)
     if fix < FIX_3D:
         return (
-            "no 3D GPS fix",
+            NO_FIX,
             f"The GPS had no 3D fix then (GPS.Status {fix:.0f}, {seen} satellites).",
             "Wait outdoors with a clear view of the sky for the fix; if none comes, check the antenna and what transmits next to it.",
         )
@@ -293,8 +294,8 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             (
                 " EK3_SRC1_YAW is 8 (GSF): it finds the heading from GPS and IMU only once the vehicle moves, so one that stands "
                 "still never gets it.",
-                "Switch a calibrated compass on (COMPASS_ENABLE 1, COMPASS_USE 1, EK3_SRC1_YAW 1), or arm in a mode without GPS and "
-                "let the heading come in flight.",
+                "Once the GPS has its fix, carry the vehicle around a circle a few metres wide until the EKF reports its yaw alignment, "
+                "or switch a calibrated compass on (COMPASS_ENABLE 1, COMPASS_USE 1, EK3_SRC1_YAW 1).",
             )
             if yaw == YAW_GSF
             else (

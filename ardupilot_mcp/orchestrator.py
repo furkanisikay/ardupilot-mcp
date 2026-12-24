@@ -13,6 +13,7 @@ from __future__ import annotations
 from . import ardupilot_docs as docs
 from .checks.attitude import NOISE_TITLE, AttitudeTrackingCheck, advise_on_named_setting
 from .checks.base import Check, get_checks
+from .checks.gps import NO_FIX
 from .checks.prearm import BLOCKED_TITLE, BLOCKED_TITLES, is_arming_failure
 from .consequences import (
     airspeed_sensor_before_its_limits,
@@ -117,6 +118,7 @@ def _finding_sort_key(
     # QuadPlane's noisy lift-motor output (labelled as the
     # cause on two of the 8 forum logs that have it, against six of 11 copters), after those that stand on their own; then earliest evidence first.
     t = f.evidence.time_start_s if f.evidence.time_start_s is not None else float("inf")
+    # What kept a vehicle that never armed from arming is the answer to its log, except for want of a fix alone, as on every bench.
     # An accelerometer the EKF flew on that averages wrong upsets the height all flight long: it opens the warnings. On the
     # eight forum logs with one the label names the vibration, the accelerometer or its calibration.
     if is_shifted_accelerometer(f):
@@ -125,7 +127,7 @@ def _finding_sort_key(
         (
             f.check_id == "prearm"
             and "Takeoff blocked" not in f.title
-            and not f.title.startswith(BLOCKED_TITLE)
+            and (not f.title.startswith(BLOCKED_TITLE) or f.title.endswith(f"({NO_FIX})"))
         )
         or is_symptom(f)
         or not critical.isdisjoint(f.explained_by)
