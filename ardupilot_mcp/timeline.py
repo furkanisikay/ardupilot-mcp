@@ -134,6 +134,8 @@ END_FALL_LABEL = "log ended falling after a disarm"
 LEFT_GROUND_SPEED_MS = 1.0
 # Design choice: after an impact it took off again when it was in the air for FLOWN_ON_S within which it rose or sank by
 # AGAIN_M. Plane's isFlying also turns on for a wreck that is carried away (126449_1, 2 m) or lies still (102276_0).
+# One that was armed anew needs no such time (87611_0 climbed 16 m in 19 s): of 37 armings after an impact on the forum logs
+# with a barometer, 30 moved it by 2.7 m at most from arming to disarming and the other seven by 7.7 m or more.
 AGAIN_M = 5.0
 GRAVITY = 9.80665
 # A log that ends armed after the vehicle lay still for REST_END_S or more did not stop at the
@@ -520,6 +522,10 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         impact is not None and impact[1].startswith((HIT_LABEL, FALL_LABEL)) and _upset_before(log, impact[0])
     )
     again = flew_again(log, impact_s) if impact_s is not None else None
+    # A later flight begins where it was armed for it, not only where it left the ground.
+    later = again
+    if again is not None and impact_s is not None:
+        later = max((a for a, _ in armed if impact_s < a <= again), default=again)
     armed_total = sum(b - a for a, b in armed) if armed else (log.meta.duration_s or 0.0)
     conditions: list[str] = []
     for f in findings:
@@ -531,7 +537,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         if (
             impact_s is not None
             and t >= impact_s - IMPACT_SLACK_S
-            and (again is None or t < again)
+            and (later is None or t < later)
             and f.check_id != "integrity"
             and not led_to_it
         ):
@@ -891,7 +897,10 @@ def _crash_check_hit(log: FlightLog, t: float, label: str) -> tuple[float, str]:
 
 
 def flew_again(log: FlightLog, impact_s: float) -> float | None:
-    """When the vehicle left the ground again after ``impact_s`` for FLOWN_ON_S or more, with AGAIN_M of height to show for it."""
+    """When the vehicle left the ground again after ``impact_s`` with AGAIN_M of height to show for it.
+
+    In the armed stretch of the impact it also has to stay up for FLOWN_ON_S.
+    """
     t = np.arange(impact_s, log.meta.duration_s or impact_s, 1.0)
     flying = log.flying_mask(t) if t.size else None
     if flying is None or flying.all():
@@ -902,7 +911,8 @@ def flew_again(log: FlightLog, impact_s: float) -> float | None:
     for up in edges[flying[np.minimum(edges, t.size - 1)] & (edges < t.size)]:
         down = edges[edges > up][0]
         inside = alt[(tb >= t[up]) & (tb < t[up] + (down - up))]
-        if down - up >= FLOWN_ON_S and inside.size and np.ptp(inside) >= AGAIN_M:
+        rearmed = any(impact_s < a <= t[up] for a, _ in log.armed_intervals())
+        if (rearmed or down - up >= FLOWN_ON_S) and inside.size and np.ptp(inside) >= AGAIN_M:
             return float(t[up])
     return None
 
