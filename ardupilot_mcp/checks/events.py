@@ -239,7 +239,7 @@ SAME_INSTANT_S = 0.05
 TUNE_LEVEL_DEG, TUNE_LEVEL_DPS, TUNE_LEVEL_YAW_DPS, TUNE_LEVEL_S = 5.0, 10.0, 7.5, 0.5
 # Design choice: one lithium cell is damaged below about 2.5 V, so no pack that runs motors reads less than this.
 NO_PACK_V = 2.0
-TUNE_WFL = re.compile(r"AutoTune: (?:WFL|Leveling) \((\w+\([RPY]\))")
+TUNE_WFL = re.compile(r"AutoTune: (?:WFL|Leveling) \(((?:Angle|Rate)\([RPY]\))")
 TUNE_WFL_NAMES = {
     f"{what}({a[0].upper()})": f"{a} {what.lower()}"
     for what in ("Angle", "Rate")
