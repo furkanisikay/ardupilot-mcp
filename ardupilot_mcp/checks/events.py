@@ -70,8 +70,11 @@ from .attitude import COPTER_AUTOTUNE, GRAVITY_MSS, never_left
 from .base import Check, register_check
 from .calibration import _STICKS, STICK_DZ_DEFAULT
 from .firmware import (
+    ERR_EKF_CHECK,
     LEVEL_CRASH_ADVICE,
     LEVEL_CRASH_TXT,
+    SETTLED_TXT,
+    ekf_settled_on_ground,
     level_at_the_crash_check,
     low_battery_failsafe,
     vtol_climbed,
@@ -687,7 +690,8 @@ class EventsCheck(Check):
             motors_stopped = ts is not None and held(ts)
             crash_check = ts is not None and (subsys, ecode) == (ERR_CRASH_CHECK, 1)
             level = level_at_the_crash_check(log, [ts]) if crash_check and ts is not None else None
-            if disarmed or (subsys == ERR_THRUST_LOSS and motors_stopped):
+            settled = ekf_settled_on_ground(log, ts) if subsys == ERR_EKF_CHECK and ts is not None else None
+            if disarmed or settled or (subsys == ERR_THRUST_LOSS and motors_stopped):
                 sev = Severity.INFO
             elif level is not None:
                 sev = Severity.WARN  # it stood on the ground, as the "Crash: Disarming" message is judged
@@ -745,6 +749,8 @@ class EventsCheck(Check):
                     + (
                         LEVEL_CRASH_TXT.format(*level)
                         if level is not None
+                        else SETTLED_TXT.format(settled)
+                        if settled
                         else " This is a safety-critical failsafe/fault that directly affects flight safety."
                         if critical and not disarmed
                         else ""

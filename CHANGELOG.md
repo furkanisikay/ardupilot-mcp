@@ -1006,6 +1006,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `firmware`, `events`: an **"EKF variance" that cleared before the takeoff** is a note, and no longer opens the report or counts as the onset (forum logs
+  13356, 13607).
 - `attitude`, `thrust_loss`: **a tip-over at takeoff** no longer comes with a critical failed motor of the same moment. Before any correction has worked,
   a dead motor and a wrong motor order look the same, so the order is checked first (forum log 70128).
 - `health`: a single or a coax copter whose throttle closes is no longer told that **its motor outputs froze**: outputs 1 to 4 drive its vanes, and the
