@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `rcin`: **the receiver lost the link and sent its own preset values**: sticks and switches jump together to the same values again and again and
+  stand still there. Critical when the flight ended on them (forum log 13560, which flew away in Stabilize with the throttle at the middle).
+- `rcin`: **armed with the throttle stick up in Stabilize or Acro**; critical when the stick channels never move in the whole log, so that the
+  autopilot flew fixed values and not the pilot's sticks (forum log 65833).
+- `rcin`: **no RC receiver, and a mode that flew the zero stick values** as sticks pushed all the way (forum log 33228).
+- `landing` (Copter): **a landing the firmware did not notice because the craft shook on the ground**, with the acceleration that kept its land
+  detector from the quiet second it needs (forum log 15558).
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
 - The findings of several EKF cores, IMUs or vibration axes that say the same at the same time are one line; the others stand in its
@@ -1437,6 +1444,9 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `rcin`: a switch to Stabilize or Acro with the throttle stick down counts from 2 m of height on, not 3 m (forum log 79294, which fell from 2.9 m).
+- `calibration`: a stick that rests outside its trim deadzone says so when AutoTune took it for the pilot's input ("pilot overrides active") and
+  therefore never tuned (forum log 66109).
 - The leading event is never a symptom: a warning that roll or pitch missed its target with no word on why, circling, an ERR code or a slipped heading.
   Such a roll or pitch warning and circling are now listed after the other warnings too.
 - `motors`: a hover counts as underpowered from 60% of the measured thrust, the top of ArduPilot's usual range (was 62%).

@@ -311,6 +311,30 @@ def test_a_stick_resting_outside_its_trim_deadzone_is_a_warning():
     assert f[0].evidence.samples["roll_rest_outside_share"] == 0.8
 
 
+def test_a_resting_stick_that_autotune_takes_for_the_pilot():
+    # 66109_0: yaw rests 42 us off its trim, and AutoTune says "pilot overrides active" every second.
+    def title(yaw, said):
+        log = make_flight_log(
+            {
+                "RCIN": build_series(
+                    0.0, 10.0, C1=[1500.0] * 200, C2=[1500.0] * 200, C3=[1494.0] * 200, C4=yaw
+                ),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+                "MSG": [
+                    {"TimeUS": int(t * 1e6), "Message": "AUTOTUNE: pilot overrides active"} for t in said
+                ],
+            },
+            params=_TRIMS,
+            vehicle_kind="copter",
+        )
+        return [f.title for f in CalibrationCheck().run(log) if "Stick rests" in f.title]
+
+    plain = "Stick rests outside its trim deadzone (yaw)"
+    assert title([1458.0] * 200, (5, 6, 7, 8)) == [plain + ": AutoTune takes it for the pilot's input"]
+    assert title([1458.0] * 200, (5,)) == [plain]
+    assert title([1458.0] * 100 + [1500.0] * 100, (12, 13, 14, 15)) == [plain]  # another input did it
+
+
 def test_a_short_rest_off_the_trim_counts_from_two_percent():
     # The pilot flew around the centre most of the time; the released stick sat 112 us off the
     # trim for 3% of the samples (143210_0's roll stick: 4.6%).

@@ -1,4 +1,4 @@
-"""Tests for the Plane landing-flare check."""
+"""Tests for the landing check."""
 
 from __future__ import annotations
 
@@ -46,10 +46,47 @@ def test_a_flare_without_a_descent_is_not_judged():
     assert FlareCheck().run(_landing(1.9, flare_text="Flare 24.0m sink=-0.38 speed=15.0 dist=20.0")) == []
 
 
-def test_copter_is_not_judged():
+def test_a_copter_has_no_flare_and_a_rover_no_landing():
     log = _landing(1.9)
     log.meta.vehicle_kind = "copter"
+    assert FlareCheck().run(log) == []
+    log.meta.vehicle_kind = "rover"
     assert FlareCheck().execute(log).status == CheckStatus.SKIPPED
+
+
+def test_a_copter_that_shakes_on_the_ground_is_not_reported_landed():
+    # 15558_0: 10 s at idle after an AUTO landing, with a jolt over 3 m/s^2 at least every 0.4 s.
+    def found(jolt_every=10, mode=3, out=0.0, wanted=-1.5, landed=False, sinks=0.0):
+        n = 1500  # 50 Hz, on the ground from 20 s on
+        air = [0.4] * 1000
+        log = make_flight_log(
+            {
+                "MSG": [],
+                "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+                "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}]
+                + ([{"TimeUS": 21_000_000, "Id": 18}] if landed else []),
+                "CTUN": build_series(
+                    0.0, 50.0, ThO=air + [out] * 500, CRt=[0.0] * n, DCRt=[0.0] * 1000 + [wanted] * 500,
+                    Alt=[5.0] * 1000 + [-sinks * k / 500 for k in range(500)],
+                ),
+                "ATT": build_series(0.0, 50.0, Roll=[0.0] * n, Pitch=[0.0] * n),
+                "IMU": build_series(
+                    0.0, 50.0, AccX=[6.0 if k > 1000 and k % jolt_every == 0 else 0.0 for k in range(n)],
+                    AccY=[0.0] * n, AccZ=[-9.8] * n,
+                ),
+            },
+            vehicle_kind="copter",
+        )  # fmt: skip
+        return FlareCheck().run(log)
+
+    (f,) = found()
+    assert f.title == "Landing not detected: shaking on the ground kept the motors running"
+    assert f.severity == Severity.WARN and f.evidence.time_start_s == 20.0
+    assert f.evidence.samples["peak_accel_mss"] == 6.0 and f.evidence.samples["longest_quiet_s"] == 0.2
+    assert found(jolt_every=100) == []  # 2 s of rest between them: something else held the detector back
+    assert found(landed=True) == []
+    assert found(mode=2) == []  # the pilot's stick, not a landing
+    assert found(out=0.3) == [] and found(wanted=0.0) == [] and found(sinks=6.0) == []
 
 
 def test_the_final_hard_touchdown_is_the_impact():

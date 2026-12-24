@@ -41,6 +41,8 @@ SUSTAINED_S = 0.5
 # A channel pinned at/near zero is a hard no-pulse.
 DEAD_US = 900.0
 
+NO_INPUT_TITLE = "No RC input in this log"
+
 _PRIMARY = ("C1", "C2", "C3", "C4")  # roll, pitch, throttle, yaw
 
 # RCI2.Flags bits (AP_Logger::RCLoggingFlags).
@@ -85,6 +87,12 @@ GLITCH_US, GLITCH_MIN = 900.0, 2
 # faults, two list one as a second cause, one lost its receiver's protocol, one flew a damaged frame decoder (86431_0). Three others do it once or twice.
 JUMP_US, JUMP_BACK_US, JUMP_AWAY_S, JUMP_MIN, JUMP_CHANNELS = 150.0, 40.0, 1.0, 3, 3
 JUMP_TITLE = "RC glitches: channels jump to other values and back"
+# The same jump, only that the channels stay away for longer: a receiver that lost the transmitter and sends its own failsafe
+# values. Design choice: PRESET_MIN times or more in flight JUMP_CHANNELS channels move by PRESET_JUMP_US in one record, two or more of them
+# switches (nobody throws two switches within a tenth of a second again and again), no channel moves more than PRESET_STILL_US from there on,
+# and those switches go back to where they were in one record, or everything stays there to the end of the recording; the same values each time.
+PRESET_TITLE = "RC link lost: the receiver sent its own preset values"
+PRESET_MIN, PRESET_JUMP_US, PRESET_STILL_US, PRESET_HELD_S = 3, 50.0, 4.0, 10.0
 # A receiver that repeats its last frame (62240_0: 69 s, pitch 120 us off centre). Design choice: at least FROZEN_CHANNELS channels
 # logged and all of them unchanged for FROZEN_S to the end of the recording in flight, a steering stick FROZEN_OFF_US off its
 # trim. Untouched digital sticks stand still too, but in the middle.
@@ -95,6 +103,7 @@ FROZEN_CHANNELS, FROZEN_S, FROZEN_OFF_US = 5, 30.0, 60.0
 # every other mode then holds the motors at ground idle (Mode::is_disarmed_or_landed, ArduCopter/mode.cpp). Design choice:
 # reported when all outputs sit at idle for IDLE_S within a second of the switch out of such a mode and the craft falls IDLE_FALL_M.
 MANUAL_THROTTLE_MODES = {0, 1}
+EV_ARMED = 10  # LogEvent::ARMED (AP_Logger.h)
 ACRO, AIR_MODE_SWITCH = 1, 84
 THROTTLE_ZERO_S, IDLE_S, IDLE_FALL_M = 0.35, 0.5, 3.0
 THROTTLE_DZ_DEFAULT = 30  # Copter::default_dead_zones (ArduCopter/radio.cpp)
@@ -106,7 +115,7 @@ THROTTLE_CUT_TITLE = "Throttle input cut off in one step"
 # DROP_HEIGHT_M up or more, and half of that height or more gone DROP_WITHIN_S later. Critical when it came within
 # DROP_GROUND_M of the takeoff height. Of 223 forum copters 104106_0 (7.7 m up, down at 8 m/s), 141295_0 (fell 20 m) and
 # 145881_0 do this, the last one through its RC loss, which is reported instead.
-DROP_STICK, DROP_HEIGHT_M, DROP_WITHIN_S, DROP_GROUND_M = 0.05, 3.0, 4.0, 2.0
+DROP_STICK, DROP_HEIGHT_M, DROP_WITHIN_S, DROP_GROUND_M = 0.05, 2.0, 4.0, 2.0
 DROP_FALL_MS = 3.0  # over half a second; a slower one is a descent
 DROP_HELD_S, DROP_RAISED = 0.5, 0.3  # past DROP_RAISED sooner than this the stick was on its way up
 STICK_TO_MOTOR_MODES = {0, 1}
@@ -120,6 +129,16 @@ DROP_TITLE = "Switched to Stabilize or Acro with the throttle stick at zero"
 LEAP_IDLE, LEAP_STILL_MS, LEAP_CLIMB_MS = 0.05, 0.5, 2.0
 LEAP_BEFORE_S, LEAP_THROTTLE_S, LEAP_WITHIN_S = 0.5, 0.6, 1.5
 HOVER_DEFAULT = 0.35  # AP_MOTORS_THST_HOVER_DEFAULT (AP_MotorsMulticopter.h)
+# AP_Arming_Copter::rc_calibration_checks and arm_checks (ArduCopter/AP_Arming.cpp) refuse to arm in Stabilize or Acro while the throttle
+# stick is above zero ("Throttle too high"), unless the RC check is off or the arming was forced. Design choice: the lowest stick value of
+# the first ARM_UP_S after arming is ARM_UP_STICK or more. Critical when the stick channels never moved in the whole log either.
+ARM_UP_STICK, ARM_UP_S, STILL_US = 0.2, 0.5, 2.0
+ARM_UP_TITLE = "Armed with the throttle stick up"
+# With no receiver RCIN stays at 0 us, and a mode that flies the sticks can take that as sticks pushed all the way. Design choice: it did
+# when such a mode asked for ZERO_LEAN_DEG of lean or more for ZERO_LEAN_S with roll and pitch at zero. Of the nine forum copters flown
+# without RC input only 33228_0 does this (42 deg in POSHOLD).
+ZERO_LEAN_DEG, ZERO_LEAN_S = 15.0, 1.0
+ZERO_TITLE = "No RC input, and the mode flew the sticks at zero"
 LEAP_TITLE = "Leapt off the ground: switched to Stabilize or Acro with the throttle stick up"
 # The receiver decoder says which protocol it reads only when the protocol, or the port it comes in on, changes ("RCInput: decoding
 # %s", severity DEBUG). In flight that is never the transmitter's doing: the decoder took a damaged or noisy signal for another protocol.
@@ -174,6 +193,14 @@ class RCInputCheck(Check):
         jumps = None if protocol else _channel_jumps(log)
         if jumps is not None:
             found = [jumps] + [f for f in found if not f.title.startswith("RC glitches")]
+        if not protocol and not any(f.title in (JUMP_TITLE, "RC signal loss") for f in found):
+            preset = _preset_drops(log)
+            found += [preset] if preset else []
+        zero = _zero_sticks_flown(log)
+        if zero is not None:
+            found = [zero] + [f for f in found if f.title != NO_INPUT_TITLE]
+        up = _armed_with_throttle_up(log)
+        found += [up] if up else []
         frozen = _frozen_sticks(log)
         flutter = None if found or frozen or protocol else _failsafe_flutter(log)
         return found + [f for f in (leap, frozen, flutter) if f] + protocol
@@ -199,7 +226,7 @@ class RCInputCheck(Check):
                 make_finding(
                     self.id,
                     Severity.INFO,
-                    "No RC input in this log",
+                    NO_INPUT_TITLE,
                     "The autopilot never received a valid RC input in this log (RCI2.Flags HAS_VALID_INPUT "
                     "never set). There was no RC link to lose: the vehicle was controlled another way (a "
                     "MAVLink joystick, as ArduSub normally is, a ground station or a companion computer), or "
@@ -282,7 +309,7 @@ class RCInputCheck(Check):
                 make_finding(
                     self.id,
                     Severity.INFO,
-                    "No RC input in this log",
+                    NO_INPUT_TITLE,
                     f"No primary RC channel ever rose above {NO_SIGNAL_US:.0f} us in this log. There was no "
                     "RC link to lose: the vehicle was controlled another way (a MAVLink joystick, a ground "
                     "station or a companion computer), or the receiver was not connected.",
@@ -894,6 +921,167 @@ def _channel_jumps(log: FlightLog) -> Finding | None:
         time_end_s=away[-1][1],
         message_types=["RCIN", "MODE"],
         samples={"jumps": len(away), "mode_changes_with_them": switched},
+    )
+
+
+def _preset_drops(log: FlightLog) -> Finding | None:
+    """Sticks and switches that jump together to values of their own and stand still there: the receiver's failsafe preset."""
+    names = [c for c in (f"C{n}" for n in range(1, 9)) if c in log.fields("RCIN")]
+    t, cols = log.series_many("RCIN", names)
+    if len(names) < FROZEN_CHANNELS or t.size < 3:
+        return None
+    ch = np.vstack(cols)
+    jumped = np.abs(np.diff(ch, axis=1)) > PRESET_JUMP_US
+    flying = log.flying_mask(t)
+    start = (jumped.sum(axis=0) >= JUMP_CHANNELS) & (jumped[4:].sum(axis=0) >= 2)
+    start &= ch[:, 1:].min(axis=0) > 0  # no pulses is no preset
+    if flying is not None:
+        start &= flying[1:]
+    away: list[tuple[float, float]] = []
+    held, preset = False, ch[:, 0]
+    jumps = np.flatnonzero(start).tolist()
+    for n in jumps:
+        if away and t[n + 1] <= away[-1][1]:
+            continue
+        if (np.abs(ch[4:, n + 1] - ch[4:, jumps[0]]) <= JUMP_BACK_US).all():
+            continue  # the way back
+        if away and (np.abs(ch[:, n + 1] - preset) > PRESET_STILL_US).any():
+            continue
+        moved = np.flatnonzero((np.abs(ch[:, n + 1 :] - ch[:, [n + 1]]) > PRESET_STILL_US).any(axis=0))
+        if not moved.size:
+            held = bool(away) and float(t[-1] - t[n + 1]) >= PRESET_HELD_S
+            if held:
+                away.append((float(t[n + 1]), float(t[-1])))
+            break
+        m = n + 1 + int(moved[0])
+        if (np.abs(ch[4:, m] - ch[4:, n])[jumped[4:, n]] <= JUMP_BACK_US).all():
+            preset = preset if away else ch[:, n + 1]
+            away.append((float(t[n + 1]), float(t[m])))
+    if len(away) < PRESET_MIN:
+        return None
+    modes = np.array([float(r["timestamp"]) for r in log.get("MODE") if "timestamp" in r])
+    switched = sum(bool(((modes >= a - 0.1) & (modes <= a + 1.0)).any()) for a, _ in away)
+    last, end = away[-1]
+    i = int(np.searchsorted(t, last if held else away[0][0]))
+    shown = ", ".join(f"{names[c]} {ch[c, i - 1]:.0f} -> {ch[c, i]:.0f}" for c in range(len(names)))
+    throttle = int(log.params.get("RCMAP_THROTTLE", 3))
+    longest = max(b - a for a, b in away)
+    return make_finding(
+        RCInputCheck.id,
+        Severity.CRITICAL if held else Severity.WARN,
+        PRESET_TITLE,
+        f"{len(away)} times in flight, first at t={away[0][0]:.1f}s, three or more RC channels, switches among them, jumped in one record and then no "
+        f"channel moved any more, for up to {longest:.0f} s ({'last' if held else 'first'} time: {shown} us). No pilot moves several switches and the "
+        "sticks within a tenth of a second and then holds them dead still: the receiver had lost the transmitter and sent the "
+        "failsafe values stored in it. The autopilot flies those as the pilot's sticks and switches, and no radio failsafe starts."
+        + (f" The flight mode changed with {switched} of them." if switched else "")
+        + (
+            f" From t={last:.1f}s the link did not come back: the vehicle flew on those values, throttle at "
+            f"{ch[names.index(f'C{throttle}'), -1]:.0f} us, for the {end - last:.0f} s to the end of the recording."
+            if held and f"C{throttle}" in names
+            else ""
+        ),
+        recommendation="Set the receiver's failsafe to 'no pulses', or its throttle preset below FS_THR_VALUE with the radio failsafe on "
+        f"({_failsafe_params(log)[0]}), so that the autopilot notices the loss and returns home. Test it on the ground, propellers removed, by switching the "
+        "transmitter off, and find out why the link drops: range, antennas, the receiver's supply.",
+        time_start_s=last if held else away[0][0],
+        time_end_s=end,
+        message_types=["RCIN", "MODE"],
+        samples={"drops": len(away), "mode_changes_with_them": switched, "longest_s": round(longest, 1)},
+    )
+
+
+def _zero_sticks_flown(log: FlightLog) -> Finding | None:
+    """Copter: a mode that flies the sticks leaned hard while the roll and pitch channels read 0 us."""
+    if log.meta.vehicle_kind != "copter":
+        return None
+    roll, pitch = (int(log.params.get(k, d)) for k, d in (("RCMAP_ROLL", 1), ("RCMAP_PITCH", 2)))
+    t, sticks = log.series_many("RCIN", [f"C{roll}", f"C{pitch}"])
+    ta, (dr, dp) = log.series_many("ATT", ["DesRoll", "DesPitch"])
+    flying = log.flying_mask(ta)
+    if not t.size or not ta.size or flying is None or np.max(sticks) > 0:
+        return None
+    lean = np.hypot(dr, dp)
+    pilot = flying & log.mode_mask(ta, STICK_THROTTLE_MODES)
+    runs = intervals_above(ta, np.where(pilot, lean, 0.0), ZERO_LEAN_DEG, min_duration_s=ZERO_LEAN_S)
+    if not runs:
+        return None
+    a, b = runs[0].start_s, runs[0].end_s
+    flown = [r for r in log.get("MODE") if "timestamp" in r and float(r["timestamp"]) <= a][-1]
+    mode = meta.mode_name(int(flown.get("ModeNum", flown.get("Mode", -1))), "copter")
+    peak = float(lean[(ta >= a) & (ta <= b)].max())
+    return make_finding(
+        RCInputCheck.id,
+        Severity.CRITICAL,
+        f"{ZERO_TITLE} ({mode})",
+        f"No RC receiver was heard in this log: every record has the roll and pitch channels at 0 us (RCIN). At t={a:.1f}s, in flight, {mode} "
+        f"was flying the sticks all the same and asked for up to {peak:.0f} deg of lean for {b - a:.1f} s (ATT DesRoll, DesPitch): it took the zero "
+        "for sticks pushed all the way, so the copter ran off sideways with nobody steering it.",
+        recommendation="Do not switch a copter without an RC receiver to a mode that flies the sticks (Stabilize, AltHold, Loiter, PosHold): use "
+        "GUIDED, AUTO, BRAKE, LAND or RTL. If a joystick flies it, see that the ground station sends the stick values before the switch.",
+        time_start_s=a,
+        time_end_s=b,
+        message_types=["RCIN", "MODE", "ATT"],
+        samples={"lean_demand_deg": round(peak, 1), "roll_pitch_us": 0.0},
+    )
+
+
+def _armed_with_throttle_up(log: FlightLog) -> Finding | None:
+    """Copter: armed in Stabilize or Acro with the throttle stick well above zero."""
+    ch = int(log.params.get("RCMAP_THROTTLE", 3))
+    low, high = log.params.get(f"RC{ch}_MIN"), log.params.get(f"RC{ch}_MAX")
+    t, cols = log.series_many("RCIN", list(_PRIMARY))
+    if (
+        log.meta.vehicle_kind != "copter"
+        or not 1 <= ch <= 4
+        or low is None
+        or high is None
+        or high <= low
+        or not t.size
+    ):
+        return None
+    stick = (cols[ch - 1] - low) / (high - low)
+    if log.params.get(f"RC{ch}_REVERSED") or log.params.get(f"RC{ch}_REV") == -1:  # REV before 3.5
+        stick = 1 - stick
+    armed_at = [float(e["timestamp"]) for e in log.get("EV") if e.get("Id") == EV_ARMED and "timestamp" in e]
+    manual = log.mode_mask(t, MANUAL_THROTTLE_MODES)
+    found: list[tuple[float, float, float]] = []
+    for a in armed_at:
+        first = (t >= a) & (t <= a + ARM_UP_S)
+        if not first.any() or not manual[first].all() or cols[ch - 1][first].min() <= NO_SIGNAL_US - 100:
+            continue
+        if np.min(stick[first]) >= ARM_UP_STICK:
+            found.append((a, float(np.min(stick[first])), float(cols[ch - 1][first][0])))
+    if not found:
+        return None
+    a, up, pwm = found[0]
+    still = bool(np.ptp(np.vstack(cols), axis=1).max() <= STILL_US)
+    end = next((e for s, e in log.armed_intervals() if s - 0.5 <= found[-1][0] <= e), found[-1][0])
+    times = "" if len(found) == 1 else f", {len(found)} times in this log (last at t={found[-1][0]:.1f}s)"
+    return make_finding(
+        RCInputCheck.id,
+        Severity.CRITICAL if still else Severity.WARN,
+        ARM_UP_TITLE + (", on RC channels that never move" if still else ""),
+        f"At t={a:.1f}s{times} the copter was armed in Stabilize or Acro while the throttle channel read {pwm:.0f} us, {up:.0%} of its travel. In those "
+        "modes the stick drives the motors directly, so they run up to that throttle as soon as they have spun up."
+        + (
+            f" Roll, pitch, throttle and yaw (C1-C4) never moved by more than {STILL_US:.0f} us in the whole log: the autopilot was not getting the pilot's "
+            "sticks, but fixed values from a receiver that is not bound, not mapped to the sticks or in its failsafe."
+            if still
+            else ""
+        )
+        + " The firmware refuses to arm like this ('Throttle too high') unless the RC arming check is off or the arming was forced.",
+        recommendation=(
+            "Bind the transmitter and check in the ground station's radio calibration that every stick moves its own bar and that the "
+            "throttle reads its lowest value with the stick down. "
+            if still
+            else "Pull the throttle stick all the way down before arming. "
+        )
+        + "Turn the arming checks back on: they stop exactly this.",
+        time_start_s=a,
+        time_end_s=end,
+        message_types=["EV", "MODE", "RCIN"],
+        samples={"throttle_us": pwm, "throttle_share": round(up, 2), "armings": len(found)},
     )
 
 

@@ -380,7 +380,7 @@ def test_a_switch_to_stabilize_with_the_throttle_down_that_drops_the_copter():
     assert found(fall_to=7.0) == []  # it hardly sank
     assert found(fall_to=float("nan")) == []  # the barometer dropped out
     assert found(stick=1450.0) == []
-    assert found(before=0) == [] and found(after=2) == []  # no switch to the stick
+    assert title not in [t for _, t in found(before=0)] and found(after=2) == []  # no switch to the stick
     assert title not in [t for _, t in found(stick=875.0, others=875.0)]  # the link was lost
 
 
@@ -602,3 +602,110 @@ def test_a_receiver_that_drops_out_again_and_again_on_the_ground():
     assert _flutter([5, 7]) == []
     assert _flutter([5, 9, 13], held_s=2.0) == []  # a transmitter switched off and on
     assert _flutter([5, 7, 9, 12], armed_at=1.0) == []  # the flight has its own rules
+
+
+def test_a_receiver_that_falls_back_to_its_preset_values():
+    from ardupilot_mcp.checks.rcin import PRESET_TITLE
+
+    # Forum log 13560_0: every channel goes to the neutral 1493 us, the mode channel too, and at last it stays there.
+    def found(drops, preset=1493.0, wobble=0.0, switches=3):
+        n = 1000
+        ch = {f"C{i}": [1500.0 + 40 * (i == 2) + 3 * (k // 20 % 2) for k in range(n)] for i in range(1, 5)}
+        ch |= {f"C{i}": [1900.0 if i < 5 + switches else preset] * n for i in range(5, 9)}
+        for a, b in drops:
+            for i, c in enumerate(ch.values()):
+                c[a:b] = [preset + (wobble if i == 0 and k % 5 == 0 else 0.0) for k in range(b - a)]
+        log = make_flight_log(
+            {
+                "RCIN": build_series(0.0, 10.0, **ch),
+                "MODE": [{"TimeUS": 0, "ModeNum": 3}]
+                + [{"TimeUS": int(a * 1e5 + 1e5), "ModeNum": 0} for a, _ in drops],
+            },
+            vehicle_kind="copter",
+        )
+        return [f for f in RCInputCheck().run(log) if f.title == PRESET_TITLE]
+
+    (f,) = found([(100, 130), (200, 250), (300, 340), (500, 1000)])
+    assert f.severity == Severity.CRITICAL and f.evidence.time_start_s == 50.0
+    assert f.evidence.samples["drops"] == 4 and f.evidence.samples["mode_changes_with_them"] == 4
+    assert "did not come back" in f.explanation and "1493 us, for the 50 s" in f.explanation
+    (f,) = found([(100, 130), (200, 250), (300, 340)])  # it came back each time
+    assert f.severity == Severity.WARN and f.evidence.time_start_s == 10.0
+    assert (
+        found([(100, 130), (500, 1000)]) == []
+    )  # too few to tell from a transmitter that switches by itself
+    assert found([(100, 130), (200, 250), (300, 340)], wobble=30.0) == []  # a hand on the stick
+    assert found([(100, 130), (200, 250), (300, 340)], switches=1) == []  # the pilot's mode switch
+
+
+def test_arming_with_the_throttle_stick_up():
+    from ardupilot_mcp.checks.rcin import ARM_UP_TITLE
+
+    def found(throttle=1493.0, mode=0, moves=0.0, kind="copter"):
+        n = 200
+        centre = [1493.0] * 150 + [1493.0 + moves] * 50
+        log = make_flight_log(
+            {
+                "RCIN": build_series(0.0, 10.0, C1=centre, C2=centre, C3=[throttle] * n, C4=centre),
+                "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+                "EV": [{"TimeUS": 5_000_000, "Id": 10}, {"TimeUS": 9_000_000, "Id": 11}, {"TimeUS": 12_000_000, "Id": 10}],
+            },
+            params={"RC3_MIN": 982.0, "RC3_MAX": 2005.0},
+            vehicle_kind=kind,
+        )  # fmt: skip
+        return [f for f in RCInputCheck().run(log) if f.title.startswith(ARM_UP_TITLE)]
+
+    (f,) = found()  # 65833_0: a receiver that sends 1493 us on every stick
+    assert (
+        f.severity == Severity.CRITICAL and "never move" in f.title and "50% of its travel" in f.explanation
+    )
+    assert f.evidence.time_start_s == 5.0 and f.evidence.samples["armings"] == 2
+    (f,) = found(moves=100.0)  # live sticks, the pilot's own mistake
+    assert f.severity == Severity.WARN and "never move" not in f.title
+    assert found(throttle=990.0) == [] and found(throttle=1105.0) == []  # 102748_0 armed at 12%
+    assert found(mode=2) == [] and found(kind="plane") == []  # AltHold with a sprung throttle stick
+    assert found(throttle=0.0) == []
+
+
+def test_no_receiver_and_a_mode_that_flies_the_sticks():
+    from ardupilot_mcp.checks.rcin import NO_INPUT_TITLE, ZERO_TITLE
+
+    def titles(pwm=0.0, mode=16, lean=-30.0):
+        zero, asked = [0.0] * 100, [0.0] * 100 + [lean] * 100
+        sticks = {f"C{i}": [pwm] * 200 for i in (1, 2, 3, 4)}
+        log = make_flight_log(
+            {
+                "RCIN": build_series(0.0, 10.0, **sticks),
+                "ATT": build_series(0.0, 10.0, DesRoll=asked, DesPitch=zero * 2),
+                "MODE": [{"TimeUS": 0, "ModeNum": 3}, {"TimeUS": 9_900_000, "ModeNum": mode}],
+                "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}],
+            },
+            vehicle_kind="copter",
+        )
+        return [(f.title, f.severity) for f in RCInputCheck().run(log)]
+
+    assert titles() == [(f"{ZERO_TITLE} (POSHOLD)", Severity.CRITICAL)]  # 33228_0
+    assert titles(lean=-3.0) == [(NO_INPUT_TITLE, Severity.INFO)]  # it held its place
+    assert titles(mode=4) == [(NO_INPUT_TITLE, Severity.INFO)]  # GUIDED leans for its target
+    assert titles(pwm=1500.0) == []
+
+
+def test_a_drop_from_low_height_counts_too():
+    # 79294_2: RTL had lifted it to 2.9 m when the pilot switched to Stabilize with the stick down.
+    from ardupilot_mcp.checks.rcin import DROP_TITLE
+
+    def found(height):
+        log = make_flight_log(
+            {
+                "RCIN": build_series(0.0, 10.0, C1=[1500.0] * 200, C2=[1500.0] * 200, C3=[982.0] * 200, C4=[1500.0] * 200),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [height] * 93 + [0.2] * 97),
+                "MODE": [{"TimeUS": 0, "ModeNum": 6}, {"TimeUS": 10_000_000, "ModeNum": 0}],
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            params={"RC3_MIN": 982.0, "RC3_MAX": 2006.0},
+            vehicle_kind="copter",
+        )  # fmt: skip
+        return [f.severity for f in RCInputCheck().run(log) if f.title == DROP_TITLE]
+
+    assert found(2.9) == [Severity.CRITICAL]
+    assert found(1.5) == []
