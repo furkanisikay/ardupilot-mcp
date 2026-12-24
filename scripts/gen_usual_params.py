@@ -21,19 +21,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from ardupilot_mcp import param_meta  # noqa: E402
 from ardupilot_mcp.usual_params import CLOSE, UNUSUAL_SHARE, is_usual  # noqa: E402
 
 OUT = ROOT / "ardupilot_mcp/data/usual/params.json.gz"
 MIN_CRAFT = 30  # fewer craft than this say little about what is usual
 MAX_SCATTER = (
-    0.12  # a parameter on which more craft than this are unusual has no usual value (offsets, addresses)
+    0.2  # a parameter on which more craft than this are unusual has no usual value (offsets, addresses)
 )
 # Identities, counters, calibrations, telemetry, payload: they differ from craft to craft or do not change how one flies.
 NOT_FLOWN = re.compile(
     r"_ID\d?$|DEV_?ID|^STAT_|SYSID|^SERIAL|^SR\d|^MAV\d?_|^NTF_|^LOG_|_POS\d?_[XYZ]$|_TOTAL$|^CAM|^MNT|^OSD|^ADSB|^AVD_|TCAL|^RSSI|"
     r"^BRD_|^(RC|SERVO)\d+_(MIN|MAX|TRIM)|^RC\d+_REV|^VTX|^LGR|^SCR_|^NET_|^CAN_|^RALLY|^GPS_CAN|_NODEID|^TELEM|^RELAY|^RPM|^MSP|"
     r"^FRSKY|^BTN|^EFI|^ESC_|^GRIP|^SPRAY|^FLTMODE|^MODE\d|^BARO\d?_|^GND_|_DEC$|_NUM_RESETS|^SIMPLE|^SUPER|^CC_|^AIS|^WINCH|^GEN|"
-    r"^COMPASS_(OFS|DIA|ODI|MOT|SCALE)|^SERVO_(BLH|DSHOT|FTW|VOLZ|SBUS|ROB)|^INS_(ACC|GYR|TEMP|LOG)"
+    r"^COMPASS_(OFS|DIA|ODI|MOT|SCALE)|^SERVO_(BLH|FTW)_(?!POLES)|^SERVO_(DSHOT|VOLZ|SBUS|ROB)|^INS_(TEMP|LOG)|^INS_(ACC|GYR)\d?(OFFS|SCAL|_CAL)"
 )
 
 
@@ -53,7 +54,18 @@ def read(path: str) -> tuple[str, str | None, dict[str, float]]:
     )
 
 
-def usual_ranges(values: dict[str, set[float]]) -> list[list[float]]:
+def codes(kind: str) -> set[str]:
+    """Parameters documented as a list of codes or a bitmask, without a range: 8 is no more like 7 than like 1."""
+    vehicle = param_meta.VERSIONED_VEHICLE.get(kind, "")
+    found: set[str] = set()
+    for version in param_meta.bundled().get(vehicle, []):
+        for name, doc in param_meta._load(vehicle, version).items():
+            if ("v" in doc or "b" in doc) and "r" not in doc:
+                found.add(name)
+    return found
+
+
+def usual_ranges(values: dict[str, set[float]], close: float = CLOSE) -> list[list[float]]:
     """Ranges [low, high] of the values that lie close to one of at least UNUSUAL_SHARE of the craft."""
     need = UNUSUAL_SHARE * len(values)
     out = [[0.0, 0.0]] if sum(0.0 in v for v in values.values()) >= need else []
@@ -62,10 +74,10 @@ def usual_ranges(values: dict[str, set[float]]) -> list[list[float]]:
         for v in values.values():
             own: list[list[float]] = []
             for x in sorted(x * sign for x in v if x * sign > 0):
-                if own and x / CLOSE <= own[-1][1]:
-                    own[-1][1] = x * CLOSE  # a craft with two values close by counts once
+                if own and x / close <= own[-1][1]:
+                    own[-1][1] = x * close  # a craft with two values close by counts once
                 else:
-                    own.append([x / CLOSE, x * CLOSE])
+                    own.append([x / close, x * close])
             edges += [edge for low, high in own for edge in ((low, 0), (high, 1))]
         depth, start = 0, 0.0
         for at, closes in sorted(edges):  # at the same value one opens before another closes
@@ -87,10 +99,11 @@ def table(logs: list[tuple[str, str | None, dict[str, float]]]) -> dict[str, dic
                 seen[kind][name][craft].add(value)
     out: dict[str, dict[str, list]] = {}
     for kind, names in sorted(seen.items()):
+        coded = codes(kind)
         for name, values in sorted(names.items()):
             if len(values) < MIN_CRAFT:
                 continue
-            ranges = usual_ranges(values)
+            ranges = usual_ranges(values, 1.0 if name in coded else CLOSE)
             odd = sum(any(not is_usual(x, ranges) for x in v) for v in values.values())
             if odd <= MAX_SCATTER * len(values):
                 common = Counter(float(f"{x:.4g}") for v in values.values() for x in v).most_common(1)[0][0]
