@@ -931,6 +931,20 @@ def _failsafe_flutter(log: FlightLog) -> Finding | None:
     )
 
 
+def _overridden_steps(log: FlightLog, t: np.ndarray, names: list[str]) -> np.ndarray:
+    """For each channel and step between two RCIN records, whether MAVLink held the channel on either side (RCI2.OMask, 4.1 and later).
+
+    RCIN logs the overriding value, so the steps of a script or a ground station's joystick look like a receiver's glitches.
+    """
+    tm, mask = log.series("RCI2", "OMask")
+    if not tm.size:
+        return np.zeros((len(names), t.size - 1), dtype=bool)
+    # RCI2 is written right after its RCIN (AP_Logger::Write_RCIN).
+    now = mask.astype(int)[np.minimum(np.searchsorted(tm, t), tm.size - 1)]
+    either = now[1:] | now[:-1]
+    return np.vstack([(either & 1 << (int(name[1:]) - 1)) != 0 for name in names])
+
+
 def _channel_jumps(log: FlightLog) -> Finding | None:
     """Several channels that leave for other values and come back at once, again and again: damaged or foreign RC frames."""
     names = [f"C{n}" for n in range(1, 9)]
@@ -938,7 +952,7 @@ def _channel_jumps(log: FlightLog) -> Finding | None:
     if t.size < 3:
         return None
     ch = np.vstack(cols)
-    jumped = np.abs(np.diff(ch, axis=1)) > JUMP_US
+    jumped = (np.abs(np.diff(ch, axis=1)) > JUMP_US) & ~_overridden_steps(log, t, names)
     flying = log.flying_mask(t)
     start = np.flatnonzero((jumped.sum(axis=0) >= JUMP_CHANNELS) & (True if flying is None else flying[1:]))
     away: list[tuple[float, float]] = []
@@ -991,11 +1005,13 @@ def _stick_jumps(log: FlightLog) -> Finding | None:
     ch = np.vstack(cols)
     step = np.abs(np.diff(ch, axis=1))
     moves = np.flatnonzero(step.max(axis=0) > STICK_STILL_US)  # from this record to the next
-    held = (
-        t[np.r_[moves, t.size - 1]] - t[np.r_[0, moves + 1]] >= STICK_HELD_S
-    )  # before, between and after them
+    # How long both stood still before, between and after the moves.
+    held = t[np.r_[moves, t.size - 1]] - t[np.r_[0, moves + 1]] >= STICK_HELD_S
+    commanded = _overridden_steps(log, t, names)[:, moves].any(axis=0)
     far = step[:, moves].min(axis=0) >= STICK_JUMP_US
-    at = moves[far & held[:-1] & held[1:] & flying[moves] & (np.diff(t)[moves] <= STICK_JUMP_GAP_S)]
+    at = moves[
+        far & ~commanded & held[:-1] & held[1:] & flying[moves] & (np.diff(t)[moves] <= STICK_JUMP_GAP_S)
+    ]
     if at.size < STICK_JUMP_MIN:
         return None
     n = int(at[0])
@@ -1041,7 +1057,7 @@ def _preset_drops(log: FlightLog) -> Finding | None:
     if len(names) < FROZEN_CHANNELS or t.size < 3:
         return None
     ch = np.vstack(cols)
-    jumped = np.abs(np.diff(ch, axis=1)) > PRESET_JUMP_US
+    jumped = (np.abs(np.diff(ch, axis=1)) > PRESET_JUMP_US) & ~_overridden_steps(log, t, names)
     flying = log.flying_mask(t)
     start = (jumped.sum(axis=0) >= JUMP_CHANNELS) & (jumped[4:].sum(axis=0) >= 2)
     start &= ch[:, 1:].min(axis=0) > 0  # no pulses is no preset

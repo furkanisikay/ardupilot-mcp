@@ -9,7 +9,8 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 - `baro`: **a barometer that reads half the real air pressure**, an MS5607 taken for an MS5611 as on many Pixhawk clones, which doubles Copter's
   outputs and gains (from 4.6 on only on boards that take the air density from the pressure; 48 of 995 forum logs).
-- `rcin`: **roll and pitch that jump together**, a loose contact in the transmitter's stick (forum log 13799).
+- `rcin`: **roll and pitch that jump together**, a loose contact in the transmitter's stick (forum log 13799). Channels that a
+  script or a ground station overrides over MAVLink no longer count as RC glitches.
 - **Settings that contradict each other**, checked against the ArduPilot source:
   - `config`: **a stick channel calibrated over next to nothing** (forum log 33064: RC2_MIN 1486, RC2_MAX 1487).
   - `calibration`: **an accelerometer calibration that hides a wrong AHRS_ORIENTATION**: an offset over 1 g on every accelerometer in use

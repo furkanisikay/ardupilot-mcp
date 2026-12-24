@@ -577,17 +577,24 @@ def test_channels_that_jump_away_and_back_are_damaged_frames(back, switches, sev
     log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "MODE": modes})
     found = [f for f in RCInputCheck().run(log) if "jump to other values" in f.title]
     assert [f.severity.name for f in found] == ([severity] if severity else [])
+    # The same steps on channels that a script overrides over MAVLink are its commands.
+    rci2 = build_series(0.0, 10.0, OMask=[0b10111] * n)
+    log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "MODE": modes, "RCI2": rci2})
+    assert not [f for f in RCInputCheck().run(log) if "jump to other values" in f.title]
 
 
 def test_roll_and_pitch_thrown_together_by_a_loose_stick_contact():
     # Forum log 13799_0: 1498/1497 -> 1001/2003 us in one record and back, the sticks still before and after.
-    def run(times, ramp=0.0, held=10):
+    def run(times, ramp=0.0, held=10, mask=0):
         ch = {f"C{i}": [1500.0] * 300 for i in range(1, 9)}
         for k in times:
             ch["C1"][k : k + held], ch["C2"][k : k + held] = [1001.0] * held, [2003.0] * held
             ch["C1"][k - 1] -= ramp
         ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 100_000, "Id": 28}]
-        log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "EV": ev}, vehicle_kind="copter")
+        rci2 = build_series(0.0, 10.0, OMask=[mask] * 300)
+        log = make_flight_log(
+            {"RCIN": build_series(0.0, 10.0, **ch), "RCI2": rci2, "EV": ev}, vehicle_kind="copter"
+        )
         return [f for f in RCInputCheck().run(log) if "roll and pitch jump" in f.title]
 
     (f,) = run((100, 200))
@@ -595,6 +602,8 @@ def test_roll_and_pitch_thrown_together_by_a_loose_stick_contact():
     assert run((100,)) == [] and run((100, 200), ramp=100.0) == []  # too few; a stick already on its way
     # 61150_0: a slow link repeats each value for two or three records while the pilot stirs the sticks.
     assert run(range(100, 200, 6), held=3) == []
+    assert run((100, 200), mask=0b11) == []  # a script flies roll and pitch over MAVLink
+    assert len(run((100, 200), mask=0b100)) == 1  # it holds only the throttle
 
 
 def test_channels_that_stand_still_to_the_end_with_a_stick_off_centre_are_a_dead_link():
