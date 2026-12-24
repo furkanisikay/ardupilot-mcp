@@ -479,11 +479,10 @@ MCP spec) on 2026-06-14. Generated from a fan-out verification pass over **198 a
 | `ardupilot_mcp/checks/motors.py` · IMBALANCE_WARN_PWM | Motor output imbalance spread > 150 PWM is a warning |
 | `ardupilot_mcp/checks/motors.py` · IMBALANCE_CRIT_PWM | Motor output imbalance spread > 400 PWM is critical. Design choice: the averages count the flight alone, and the 1036 forum logs leave a gap between 395 and 444 |
 | `ardupilot_mcp/checks/motors.py` · SATURATION_WARN_FRACTION | Motor spending > 20% of flight saturated is a warning |
-| `ardupilot_mcp/checks/motors.py` · SATURATION_CRIT_FRACTION | Motor spending > 50% of its time in the air saturated is critical |
 | `ardupilot_mcp/checks/motors.py` · ACTIVE_MIN_PWM | Motor channel active if mean PWM > 1100 us (real motor vs disarmed noise at ~1000) |
 | `ardupilot_mcp/checks/motors.py` · IMBALANCE_WARN_PWM and IMBALANCE_CRIT_PWM | Motor imbalance spread over the time in the air: >150 PWM is WARN, >400 PWM is CRITICAL |
 | `ardupilot_mcp/checks/motors.py` · SATURATION_PWM | Motor PWM >= 1950 us is near maximum (typical max ~2000) |
-| `ardupilot_mcp/checks/motors.py` · SATURATION_WARN_FRACTION and SATURATION_CRIT_FRACTION | Motor saturation: >20% of the time in the air is WARN, >50% is CRITICAL |
+| `ardupilot_mcp/checks/motors.py` · SATURATION_WARN_FRACTION | Motor saturation: >20% of the time in the air is WARN. Never critical: in the three forum logs over 50% (69170_0, 132839_0, 73859_0) the cause was not too little power |
 | `ardupilot_mcp/checks/param_audit.py` · RATE_P_LOW, RATE_P_HIGH | RATE_P_LOW=0.04 (well below default); RATE_P_HIGH=0.5 (above usual valid range) |
 | `ardupilot_mcp/checks/param_audit.py` · RATE_P_LOW_HOVER | Design choice: a gain under RATE_P_LOW is a warning when the copter hovers at 15% throttle or more, a note below that, where a strong copter needs little gain. Of 14 forum copters under RATE_P_LOW five hover at 0.04 to 0.11 and nine at 0.155 to 0.36: four of the nine are labelled with their tune (69913_0, 113718_0, 132485_0, 90253_0), one with vibration (129577_0), four have no label |
 | `ardupilot_mcp/checks/param_audit.py` · RATE_P_LOW, RATE_P_HIGH | RATE_P_HIGH=0.5 threshold for unusually high rate gain |

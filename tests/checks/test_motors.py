@@ -92,8 +92,8 @@ def test_critical_imbalance():
     assert imb[0].evidence.samples["imbalance_pwm"] >= 400.0
 
 
-def test_critical_saturation_all_pinned():
-    # All four motors pinned at 1990 -> 100% above 1950 -> CRITICAL saturation.
+def test_saturation_with_all_pinned_is_a_warning():
+    # All four motors pinned at 1990 -> 100% above 1950 -> a saturation warning each.
     # (They are balanced with one another, so the only findings are saturation.)
     recs = build_series(
         0.0,
@@ -106,7 +106,7 @@ def test_critical_saturation_all_pinned():
     findings = MotorsCheck().run(_log(recs))
     sat = [f for f in findings if "saturation" in f.title.lower()]
     assert sat, "expected saturation findings"
-    assert all(f.severity == Severity.CRITICAL for f in sat)
+    assert all(f.severity == Severity.WARN for f in sat)
     # One saturation finding per active motor.
     assert len(sat) == 4
     c1 = next(f for f in sat if "C1" in f.title)
@@ -178,7 +178,7 @@ def test_a_motor_held_exactly_at_the_saturation_pwm_counts():
     findings = MotorsCheck().run(
         _log(build_series(0.0, 10.0, C1=[1950.0] * n, C2=[1500.0] * n, C3=[1500.0] * n, C4=[1500.0] * n))
     )
-    assert any(f.title == "Motor saturation (C1)" for f in findings)
+    assert [f.severity for f in findings if f.title == "Motor saturation (C1)"] == [Severity.WARN]
 
 
 def test_tri_tail_servo_is_not_a_motor():

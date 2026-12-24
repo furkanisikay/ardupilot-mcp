@@ -157,7 +157,6 @@ TIP_NO_PROP = 1.2  # design choice
 
 # Fraction of the flight a motor may spend saturated before it is a concern.
 SATURATION_WARN_FRACTION = 0.20
-SATURATION_CRIT_FRACTION = 0.50
 
 
 @register_check
@@ -324,7 +323,6 @@ class MotorsCheck(Check):
             frac = fraction_at_or_above(vals, sat_pwm)
             if frac <= SATURATION_WARN_FRACTION:
                 continue
-            sev = Severity.CRITICAL if frac > SATURATION_CRIT_FRACTION else Severity.WARN
             msg = (
                 f"motor {ch} spent {frac * 100:.0f}% of the flight near maximum "
                 f"(>={sat_pwm:.0f} PWM, 95% of its output range; threshold {SATURATION_WARN_FRACTION * 100:.0f}%) "
@@ -333,7 +331,8 @@ class MotorsCheck(Check):
             out.append(
                 make_finding(
                     self.id,
-                    sev,
+                    # A lost motor, or a climb the EKF ordered, pins one as well (69170_0, 132839_0, 73859_0).
+                    Severity.WARN,
                     f"Motor saturation ({ch})",
                     msg,
                     recommendation=(

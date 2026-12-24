@@ -901,7 +901,7 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 - **Ground time that counted as flight.** Copter's land detector reports no landing for a craft that tips over at idle or lies armed where it crashed.
   `attitude`, `motors`, `thrust_loss`, `events` and `rcin` now leave that time out (forum logs 66455, 65966, 20928, 67240, 55598): no loss of attitude, no
-  "disarmed in flight" and no lost motor from a wreck. Motor averages count the time in the air alone, from 6 s of it on, and are critical past 400 PWM (was 300); the share of time a motor spends at its maximum is taken over the time in the air as well.
+  "disarmed in flight" and no lost motor from a wreck. Motor averages count the time in the air alone, from 6 s of it on, and are critical past 400 PWM (was 300); the share of time a motor spends at its maximum is taken over the time in the air as well, and is a warning at most (was critical past 50%).
 - `timeline`: a copter that climbs away from a bounce was not ended by it (forum log 69639).
 - `thrust_loss`: a motor that reaches its maximum while the copter already tumbles is no longer named as the one that failed (forum log 15871).
 - `attitude`: a loss of attitude is dated from its first swing past the limit, not from the one that lasts a second, which was often the tumble or the
