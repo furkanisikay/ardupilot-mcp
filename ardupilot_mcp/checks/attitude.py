@@ -221,8 +221,9 @@ RATE_DEFAULTS_3_3 = {"P": 0.15, "I": 0.1, "D": 0.004}
 OSC_LOOKBACK_S = 10.0
 # Design choice: a QuadPlane whose attitude stays within STANDING_MAX_DEG for STANDING_MIN_S or more against a demand over
 # WARN_DEG away, and that does not move over the ground, stands on it until it turns: nothing in the air holds that still (140119_0,
-# which never lifted off, has a 25 deg pitch demand at a quarter of the lift throttle).
-STANDING_MIN_S, STANDING_MAX_DEG, STANDING_MAX_MS = 1.0, 2.0, 1.0
+# which never lifted off, has a 25 deg pitch demand at a quarter of the lift throttle). So does a copter or helicopter that has
+# kept the lean and the height it was armed with ever since, whatever its throttle does (25518_0, 80211_0).
+STANDING_MIN_S, STANDING_MAX_DEG, STANDING_MAX_MS, STANDING_MAX_M = 1.0, 2.0, 1.0, 1.0
 # A copter that stands on the ground with a tilt demand is not reported landed: the land detector waits while the demand is over
 # 15 deg or the error over 30 deg (LAND_CHECK_LARGE_ANGLE_CD, LAND_CHECK_ANGLE_ERROR_DEG). The rest of its test is used here:
 # throttle near its minimum and acceleration within LAND_DETECTOR_ACCEL_MAX of gravity for LAND_DETECTOR_TRIGGER_SEC (1 s). A
@@ -699,8 +700,17 @@ class AttitudeTrackingCheck(Check):
     def _resting(
         self, log: FlightLog, times: np.ndarray, roll: np.ndarray, pitch: np.ndarray, lean_err: np.ndarray
     ) -> np.ndarray:
-        """Copter: where a lean error is only a demand the craft could not follow because it stood on the ground."""
+        """Copter, heli: where a lean error is only a demand the craft could not follow because it stood on the ground."""
         resting = np.zeros(times.shape, dtype=bool)
+        as_armed = unmoved_since_arming(log, times, roll, pitch)
+        # Never moved, and still at the height it was armed at: whatever the throttle does, it stands there.
+        for iv in intervals_above(
+            times,
+            np.where(as_armed & _at_takeoff_height(log, times), lean_err, 0.0),
+            WARN_DEG,
+            STANDING_MIN_S,
+        ):
+            resting |= (times >= iv.start_s) & (times <= iv.end_s)
         tc, throttle = log.series("CTUN", "ThO")
         if log.meta.vehicle_kind != "copter" or not tc.size:
             return resting
@@ -708,10 +718,7 @@ class AttitudeTrackingCheck(Check):
         upright = np.cos(np.radians(roll)) * np.cos(np.radians(pitch)) >= math.cos(
             math.radians(RESTING_LEAN_DEG)
         )
-        for armed, _ in log.armed_intervals():
-            tilt = [np.abs(a - np.interp(armed, times, a)) for a in (roll, pitch)]
-            moved = (times >= armed) & (np.hypot(*tilt) > STANDING_MAX_DEG)
-            upright |= (times >= armed) & (np.cumsum(moved) == 0)  # it lies as it was armed
+        upright |= as_armed  # it lies as it was armed
         ti, acc = log.series_many("IMU", ["AccX", "AccY", "AccZ"])
         tb, height = log.series("BARO", "Alt", next(iter(log.instances("BARO")), None))
         for iv in intervals_above(times, lean_err, WARN_DEG, STANDING_MIN_S):
@@ -3187,6 +3194,39 @@ def _wing_drop_deg(log: FlightLog, t0: float) -> float:
         return 0.0
     side = float(np.sign(np.median(des[now])))
     return float(np.max(side * (des[after] - act[after])))
+
+
+def unmoved_since_arming(
+    log: FlightLog, times: np.ndarray, roll: np.ndarray, pitch: np.ndarray
+) -> np.ndarray:
+    """Where the craft still has the lean it was armed with, and never had another since."""
+    as_armed = np.zeros(times.shape, dtype=bool)
+    for armed, _ in log.armed_intervals():
+        tilt = [np.abs(a - np.interp(armed, times, a)) for a in (roll, pitch)]
+        moved = (times >= armed) & (np.hypot(*tilt) > STANDING_MAX_DEG)
+        as_armed |= (times >= armed) & (np.cumsum(moved) == 0)
+    return as_armed
+
+
+def _at_takeoff_height(log: FlightLog, times: np.ndarray) -> np.ndarray:
+    """Where the barometer has the craft within STANDING_MAX_M of the height it armed at; nowhere without one."""
+    height = height_over_takeoff(log, times)
+    if height is None:  # Copter up to 3.2 logs the barometer in CTUN only, zeroed as it arms
+        tb, alt = log.series("CTUN", "BarAlt")
+        height = np.interp(times, tb, alt) if tb.size else np.full(times.shape, np.inf)
+    return np.abs(height) < STANDING_MAX_M
+
+
+def never_left(log: FlightLog, t: float) -> bool:
+    """Whether a copter or helicopter had not moved nor climbed from its arming to ``t``."""
+    times, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    k = int(np.searchsorted(times, t, side="right")) - 1
+    return (
+        log.meta.vehicle_kind in LEAN_KINDS
+        and k >= 0
+        and bool(unmoved_since_arming(log, times, roll, pitch)[k])
+        and bool(_at_takeoff_height(log, times)[k])
+    )
 
 
 def height_over_takeoff(log: FlightLog, t: np.ndarray) -> np.ndarray | None:

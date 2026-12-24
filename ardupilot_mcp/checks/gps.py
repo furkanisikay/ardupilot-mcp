@@ -1291,6 +1291,7 @@ class GpsCheck(Check):
                 "first_fix_time_s": round(first_fix_t, 1) if first_fix_t is not None else 0.0,
                 "min_Status_after_fix": int(min_after),
                 "loss_windows": len(loss_intervals),
+                "lost_from_s": round(t0, 1),
                 "longest_loss_s": round(longest, 1),
                 "fix_3d_threshold": FIX_3D,
             },

@@ -2390,3 +2390,32 @@ def test_a_height_that_swings_with_its_target_and_the_rangefinder():
     assert not found(read=0.0)  # the ground follows, or the sensor looks at something else
     assert not found(speed=4.0) and not found(rate=0.07) and not found(gps=0.0)
     assert not found(height=0.1) and not found(kind="plane")
+
+
+def test_a_craft_that_never_moved_since_arming_did_not_lose_its_attitude():
+    # Forum logs 25518_0 and 80211_0: the demand ran 45 deg away from a craft that still stood where it was armed.
+    def lost(*, height=0.3, roll=0.5, kind="copter", baro=True):
+        n = 300
+        later = [i >= 200 for i in range(n)]
+        zero = [0.0] * n
+        att = build_series(
+            0.0,
+            10.0,
+            DesRoll=[45.0 if x else 0.0 for x in later],
+            Roll=[roll if x else 0.0 for x in later],
+            **dict.fromkeys(("DesPitch", "Pitch", "DesYaw", "Yaw"), zero),
+        )
+        msgs = {
+            "ATT": att,
+            "CTUN": build_series(0.0, 10.0, ThO=[0.6] * n),
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 5_000_000, "Id": 28}],
+        }
+        if baro:
+            msgs["BARO"] = build_series(0.0, 10.0, Alt=[0.0] * 100 + [height] * 200)
+        log = make_flight_log(msgs, vehicle_kind=kind)
+        return [f.severity for f in AttitudeTrackingCheck().run(log) if "tracking failure" in f.title]
+
+    assert lost() == [] and lost(kind="heli") == []
+    assert lost(height=5.0) == [Severity.CRITICAL]  # it hung in the air
+    assert lost(roll=-6.0) == [Severity.CRITICAL]  # it moved
+    assert lost(baro=False) == [Severity.CRITICAL]  # nothing tells its height

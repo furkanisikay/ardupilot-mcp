@@ -1531,6 +1531,14 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `attitude`, `events`: **a copter or helicopter that still stands where it was armed** has not lost its attitude because it does not follow a lean
+  demand, and an EKF failsafe there is a warning (forum logs 25518, 80211, 25282, 41956, 20928).
+- `vibration`: short bursts of clipping that each end a flight are hard landings, not a rising count (forum log 131885), and a flight that was calm
+  until the impact has no critical vibration because of the crash (forum log 121336).
+- `gps`: a fix lost in the tumble is a warning too when a glitch message came just before the attitude went (forum log 105481).
+- More findings name the fault that was under way when they began: a wrong board orientation, an EKF velocity that ran away on the ground, a closed
+  throttle in Stabilize, a throttle jump, a roll or pitch oscillation behind a climb at zero throttle, and critical vibration behind an attitude
+  estimate that jumps or a recording that ends in the air (forum logs 83493, gh29384, 87611, 37840, 49961, 19650, 94668, 28957, 33228).
 - `attitude`, `thrust_loss`: a corner that falls is traced to its motor from 1.5 s after the take-off and from 45 deg/s on (before: 3 s and 60 deg/s).
   A full correction that never turns the craft back still needs 3 s of flight.
 - `gps`: **a fix or satellite count first lost after the attitude was lost** is a warning that says so, not a second critical fault: the antenna of a

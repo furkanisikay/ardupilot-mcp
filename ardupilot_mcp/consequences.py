@@ -37,6 +37,7 @@ from .checks.attitude import (
     flew_on_level,
 )
 from .checks.calibration import (
+    BOARD_WRONG_TITLE,
     COLLECTIVE_REVERSED_TITLE,
     NOSE_FALLS_TITLE,
     NOSE_RISES_TITLE,
@@ -48,7 +49,7 @@ from .checks.calibration import (
 )
 from .checks.compass import HEADING_TITLE, INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
-from .checks.ekf import CRIT_RATIO, EXTNAV_TITLE, LANE_BARO_TITLE, LANE_JUMP_TITLE
+from .checks.ekf import CRIT_RATIO, EXTNAV_TITLE, LANE_BARO_TITLE, LANE_JUMP_TITLE, RUNAWAY_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, ERR_CRASH_CHECK, INTERLOCK_TITLE, MOTOR_STOP_TITLE
 from .checks.firmware import BATTERY_FAILSAFE_TITLE
@@ -94,6 +95,7 @@ from .checks.rcin import (
     PLANE_FAILSAFE_TITLE,
     PROTOCOL_TITLE,
     THROTTLE_CUT_TITLE,
+    ZERO_TITLE,
 )
 from .checks.sensors import (
     AIRSPEED_DEAD_TITLE,
@@ -344,6 +346,68 @@ RUNNING_CAUSES = (
         "after the start of a climb that a closed throttle did not stop (see that finding): stopping the motors was the "
         "only way left to bring it down.",
     ),
+    (
+        ("motors", ZERO_CLIMB_TITLE),
+        ("attitude", "Uncommanded roll"),
+        "into a roll oscillation (see that finding), which adds lift: the mixer raises the average motor output to make room for "
+        "those corrections even with the throttle closed. Quiet the oscillation first.",
+    ),
+    (
+        ("motors", ZERO_CLIMB_TITLE),
+        ("attitude", "Uncommanded pitch"),
+        "into a pitch oscillation (see that finding), which adds lift: the mixer raises the average motor output to make room for "
+        "those corrections even with the throttle closed. Quiet the oscillation first.",
+    ),
+    # A controller that takes down for up drives its motors to the end of their range against the lean it reads.
+    (
+        ("motors", ZERO_CLIMB_TITLE),
+        ("calibration", BOARD_WRONG_TITLE),
+        "after arming with a wrong board orientation (see that finding): the controller read an attitude the craft did not have, and "
+        "its corrections kept the motors up. Set the orientation first.",
+    ),
+    (
+        ("motors", "Yaw spin against the controller"),
+        ("calibration", BOARD_WRONG_TITLE),
+        "after arming with a wrong board orientation (see that finding): turned over, the gyro reads the yaw the other way round, "
+        "so every correction adds to the spin. Set the orientation before looking at a motor.",
+    ),
+    (
+        ("attitude", "Attitude tracking failure"),
+        ("ekf", RUNAWAY_TITLE),
+        "after the vehicle was armed with an EKF velocity that had run away (see that finding): a mode that holds a position leans "
+        "against that velocity while the vehicle still stands on the ground, and tips it over.",
+    ),
+    (
+        ("attitude", "Attitude tracking failure"),
+        ("param_audit", "Attitude lost at zero throttle"),
+        "after the throttle had been closed in Stabilize (see that finding): at the bottom of the stick the motors only idle, and "
+        "nothing holds the attitude.",
+    ),
+    (
+        ("attitude", "Attitude tracking failure"),
+        ("param_audit", "past its slew limit"),
+        "after the throttle had jumped to its maximum in one step (see that finding): full thrust and motor torque at hardly any "
+        "airspeed, where the surfaces cannot hold the plane.",
+    ),
+    # The lane with the shaken accelerometers had tilted its horizon; the switch to another shows by how much.
+    (
+        ("ekf", LANE_JUMP_TITLE),
+        ("vibration", "Elevated Vibe"),
+        "into critical vibration (see that finding): a lane that integrates shaken accelerometers loses the horizon, and the switch "
+        "to another lane shows by how much. Fix the vibration first.",
+    ),
+    (
+        ("integrity", CUT_UNDER_CONTROL_TITLE),
+        ("vibration", "Elevated Vibe"),
+        "into critical vibration that had not stopped (see that finding): shaking like that works loose the parts, the plugs and "
+        "the card. Fix the vibration first, then look at the supply.",
+    ),
+    (
+        ("integrity", CUT_UNDER_CONTROL_TITLE),
+        ("rcin", ZERO_TITLE),
+        "after the mode had begun to fly the sticks at zero, and it still did (see that finding): the craft followed that demand "
+        "away at speed, so it may have hit something. Rule that out before looking for a power loss.",
+    ),
     # Altitude-holding modes fly the EKF height, not the barometer (AC_PosControl).
     (
         ("events", "in flight"),
@@ -353,6 +417,11 @@ RUNNING_CAUSES = (
         "no longer followed the throttle stick. Look at the height estimate first.",
     ),
 )
+# Causes that stay from the moment they are found. Design choice: the runaway velocity acts at the lift-off that follows, 9 s after
+# the arming on gh29384_0; a vehicle that has flown for this long has its velocity back.
+OPEN_ENDED_S = {BOARD_WRONG_TITLE: float("inf"), RUNAWAY_TITLE: 30.0}
+# Design choice: an oscillation is found in windows of a few seconds, so it may be dated this much after what it did.
+OSC_WINDOW_LEAD_S = 0.5
 # What a hard hit knocks out: a plug, an antenna, a receiver. Design choice: 1.5 s, since Copter waits RC_FS_TIMEOUT (1 s
 # by default) before it reports the link lost.
 HIT_LOSS_S = 1.5
@@ -526,7 +595,8 @@ def downgrade_gps_loss_after_loss_of_control(findings: list[Finding], log: Fligh
         (a, b, what) for a, b, what, f in _loss_of_control(findings, log) if f.severity == Severity.CRITICAL
     ]
     for f in findings:
-        t = f.evidence.time_start_s
+        # The firmware's glitch message may have joined it; the loss itself counts.
+        t = f.evidence.samples.get("lost_from_s", f.evidence.time_start_s)
         if f.check_id != "gps" or f.severity != Severity.CRITICAL or t is None or f.explained_by:
             continue
         if not GPS_LOSS_TITLE.fullmatch(f.title) or f.evidence.samples.get("loss_windows", 1.0) > 1.0:
@@ -1460,20 +1530,18 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
                 continue
             for c in findings:
                 c0, c1 = c.evidence.time_start_s, c.evidence.time_end_s
+                if c0 is not None and c1 is None and cause_title in OPEN_ENDED_S:
+                    c1 = c0 + OPEN_ENDED_S[cause_title]
                 if c.check_id != cause_check or cause_title not in c.title or c0 is None or c1 is None:
                     continue
-                if (
-                    c.severity != Severity.CRITICAL
-                    and cause_check != "param_audit"
-                    and "oscillates" not in cause_title
-                ):
+                if c.severity != Severity.CRITICAL and cause_check not in ("param_audit", "attitude"):
                     continue
                 if cause_check == "power" and _battery_held(c):
                     continue
-                lead = SHAKEN_LEAD_S if cause_check == "vibration" else 0.0
+                lead = {"vibration": SHAKEN_LEAD_S, "attitude": -OSC_WINDOW_LEAD_S}.get(cause_check, 0.0)
                 if c0 + lead < t <= c1 + SLACK_S and c.title not in f.explained_by:
                     f.explained_by.append(c.title)
-                    f.explanation += f" It came {t - c0:.1f} s {why}"
+                    f.explanation += f" It came {max(t - c0, 0.0):.1f} s {why}"
                     if (check, cause_check) == (
                         "thrust_loss",
                         "power",
@@ -1986,7 +2054,7 @@ def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Findin
     name the loss."""
     upsets = [a for a, _, _, _ in _loss_of_control(findings)]
     for gps in findings:
-        lost = gps.evidence.time_start_s
+        lost = gps.evidence.samples.get("lost_from_s", gps.evidence.time_start_s)
         if (
             gps.check_id != "gps"
             or "lost 3D fix" not in gps.title
@@ -2207,7 +2275,10 @@ def downgrade_after_impact(
     until = min((a for a, _ in armed if a > impact_s), default=float("inf"))
     for f in findings:
         t = f.evidence.time_start_s
-        if not f.after_impact or f.severity != Severity.CRITICAL or t is None or t >= until:
+        # Vibration that was normal but for one stretch is as late as that stretch, whenever its first peak came.
+        t = f.evidence.samples.get("critical_from_s", t)
+        late = f.after_impact or ("critical_from_s" in f.evidence.samples and t is not None and t > impact_s)
+        if not late or f.severity != Severity.CRITICAL or t is None or t >= until:
             continue
         if "crash" in f.title.lower():
             continue  # the record of the impact itself

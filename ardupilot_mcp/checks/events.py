@@ -64,6 +64,7 @@ from ..ardupilot_meta import (
 )
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
+from .attitude import never_left
 from .base import Check, register_check
 from .firmware import low_battery_failsafe, vtol_climbed
 from .gps import gps_switched_off, why_no_position
@@ -588,7 +589,8 @@ class EventsCheck(Check):
                 sev = Severity.WARN
             elif subsys in (*ERR_EKF, ERR_CPU) and ts is not None and log.flight_state_logged:
                 flying = log.flying_mask(np.array([ts]))
-                if flying is not None and not flying[0]:
+                # The land detector calls it flying as soon as the throttle is up.
+                if (flying is not None and not flying[0]) or never_left(log, ts):
                     sev = Severity.WARN  # armed and still on the ground: nothing flew yet
             kind = "failsafe/critical fault" if critical else "subsystem error"
             out.append(

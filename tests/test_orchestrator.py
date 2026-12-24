@@ -213,3 +213,32 @@ def test_a_note_of_what_was_commanded_does_not_push_a_finding_down():
     ]
     loops = make_finding("timing", Severity.INFO, "Scheduler recorded long loops", "x", time_start_s=58.0)
     assert min([*notes, loops], key=lambda f: _finding_sort_key(f, set())) is loops
+
+
+def test_a_secondary_imu_that_shook_the_flying_lane_explains_its_lost_horizon():
+    # Forum log 94668_0: the vibration becomes critical by the firmware's own test first, and only then can it be a cause.
+    from ardupilot_mcp.checks.ekf import LANE_JUMP_TITLE
+
+    def made(check, severity, title, t0, t1, **samples):
+        return make_finding(check, severity, title, "x", time_start_s=t0, time_end_s=t1, samples=samples)
+
+    class Shaken(Check):
+        id, title, requires = "shaken", "Shaken", set()
+
+        def run(self, log):
+            return [
+                made("vibration", Severity.WARN, "Elevated VibeZ vibration (IMU2)", 11.4, 513.0, imu=2),
+                made(
+                    "ekf",
+                    Severity.CRITICAL,
+                    "EKF velocity variance (SV) (core 2)",
+                    10.6,
+                    470.1,
+                    imu=2,
+                    vibration_trigger_s=220.8,
+                ),
+                made("ekf", Severity.CRITICAL, LANE_JUMP_TITLE, 511.1, 511.2),
+            ]
+
+    found = {f.title: f for f in diagnose(make_flight_log({}), checks=[Shaken()]).findings}
+    assert found[LANE_JUMP_TITLE].explained_by == ["Elevated VibeZ vibration (IMU2)"]
