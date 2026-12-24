@@ -776,6 +776,8 @@ class ConfigSafetyCheck(Check):
             return []
         if float(val) != BATT_MONITOR_NONE:
             return []
+        if any(v for k, v in log.params.items() if re.fullmatch(r"BATT\w_MONITOR", k)):
+            return []  # BATT2_MONITOR and the like: 143530_0 measures its pack with the third one
         return [
             make_finding(
                 self.id,

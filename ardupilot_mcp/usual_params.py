@@ -74,6 +74,7 @@ def unusual_settings(log: FlightLog) -> list[UnusualSetting]:
     for name, value in log.params.items():
         if (
             name not in table
+            or (name == "Q_FRAME_CLASS" and value == 0)  # a quad, as 1 is: see _frame in thrust_loss.py
             or not math.isfinite(value)
             or math.isclose(value, defaults.get(name, math.nan), rel_tol=1e-6)
         ):

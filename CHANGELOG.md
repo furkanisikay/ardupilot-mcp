@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format is based on
   EK3_SRC1_POSXY 0 keeps from the EKF names that one (forum log 133536).
 - `gps`: **the GPS gave no heading while armed, and the EKF takes its heading from it** (EK3_SRC1_YAW 2 or 3, longer than the 10 s EKF3
   waits; forum log 74197). An unhealthy compass that is switched off is no longer sent to repair.
+- `integrity`: a recording that stops in the air under control quotes the board's 5 V supply (forum log 63350: 4.69 V).
+- `config`: "No battery monitor configured" no longer comes when a later monitor (BATT2_MONITOR to BATT9_MONITOR) measures the pack.
+- EKF rejections name two receivers that lost their fix together once, not with the same sentence twice. Q_FRAME_CLASS 0 is a quad and
+  no unusual setting.
 - `param_audit`: **MOT_PWM_MIN far over 1000** (forum log 70128), **a negative MOT_THST_EXPO** (forum log 42348) and **a batch log from before
   the filters**, which cannot show the notch at work (forum log 74340). MOT_SPIN_MIN from 0.20 on is named when a motor sat on it for a
   fifth of the flight (forum log 134455). A rate P ten times the default is a warning (forum log 32272). The notch that does not track is
