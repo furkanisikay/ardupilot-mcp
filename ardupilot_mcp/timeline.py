@@ -321,15 +321,13 @@ def closest_to_impact(findings: list[Finding], timeline: IncidentTimeline) -> Fi
     return None
 
 
-def moment_in_flight(f: Finding, timeline: IncidentTimeline) -> tuple[float | None, float | None]:
-    """(when ``f`` was seen in the flight that crashed, when it first began if that was in an earlier flight)."""
+def seen_again_until(f: Finding, timeline: IncidentTimeline) -> float | None:
+    """When a finding that began in an earlier flight was last seen in the one that crashed, else None."""
     t0, flight = f.evidence.time_start_s, timeline._impact_flight
     if t0 is None or flight is None or t0 >= flight[0]:
-        return t0, None
-    seen = [
-        t for t in (*f._repeats_s, f.evidence.time_end_s) if t is not None and flight[0] <= t <= flight[1]
-    ]
-    return (min(seen), t0) if seen else (t0, None)
+        return None
+    seen = [t for t in (*f._repeats_s, f.evidence.time_end_s) if t is not None and t >= flight[0]]
+    return min(max(seen), flight[1]) if seen else None
 
 
 def split_conditions(

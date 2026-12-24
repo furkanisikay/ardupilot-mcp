@@ -107,7 +107,7 @@ from .timeline import (
     is_setting,
     is_symptom,
     leading_finding,
-    moment_in_flight,
+    seen_again_until,
     split_conditions,
 )
 
@@ -455,15 +455,15 @@ def _build_summary(
                     event += f" (no event that stands on its own began in the last {FLOWN_ON_S:.0f} s)"
             event += "."
         if first:
-            t, began = moment_in_flight(first, incident)
+            t, again = first.evidence.time_start_s, seen_again_until(first, incident)
             when = " (no single moment)" if t is None else f" @ {t:.0f}s{_which_flight(stretches, t)}"
-            if began is not None:
-                when += f", first @ {began:.0f}s{_which_flight(stretches, began)}"
+            if again is not None:
+                when = f", last seen @ {again:.0f}s{_which_flight(stretches, again)}, first{when}"
             behind = f"; the leading event ranks behind it: {event}" if event else "."
             if not event and stretches and is_setting(first, armed):
                 lost = any(x.ended_badly for x in stretches)
                 lines.append(
-                    f"No {'finding shows how the flight went wrong' if lost else 'event while armed stands out'}. The best-ranked finding is a setting or a statistic: {first.title}{when}."
+                    f"No {'finding shows how the flight went wrong' if lost else 'event while armed stands out'}. The best-ranked finding is a setting, a statistic or a state from the start: {first.title}{when}."
                 )
             else:
                 lines.append(f"Leading finding: {first.title}{when}{behind}")

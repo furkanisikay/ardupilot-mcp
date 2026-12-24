@@ -629,4 +629,4 @@ def test_the_summary_dates_a_finding_in_the_flight_that_crashed():
         "firmware", Severity.CRITICAL, "Firmware triggered a battery failsafe", "x.", time_start_s=10.0, time_end_s=65.0
     )  # fmt: skip
     (line,) = [ln for ln in _summary(log, [f]) if ln.startswith("Leading finding")]
-    assert "@ 65s (flight 2), first @ 10s (flight 1)" in line
+    assert "last seen @ 65s (flight 2), first @ 10s (flight 1)" in line

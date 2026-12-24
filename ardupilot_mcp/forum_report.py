@@ -25,7 +25,7 @@ from .flight_log import FlightLog
 from .flights import flight_of_impact
 from .model import CheckStatus, DiagnosisReport, Finding, IncidentTimeline, Severity
 from .profile import build_profile
-from .timeline import closest_to_impact, is_setting, leading_finding, moment_in_flight
+from .timeline import closest_to_impact, is_setting, leading_finding, seen_again_until
 
 # Design choices: how much of the report a forum post can carry.
 MAX_FINDINGS = 6
@@ -226,11 +226,18 @@ def build_forum_report(
         if late := closest_to_impact(report.findings, timeline):
             out.append(f"- **Closest to the impact** at t={late.evidence.time_start_s:.1f}s: {late.title}")
         if first:
-            t, _ = moment_in_flight(first, timeline)
+            t, again = first.evidence.time_start_s, seen_again_until(first, timeline)
+            when = (
+                ""
+                if t is None
+                else f" at t={t:.1f}s"
+                if again is None
+                else f", last seen at t={again:.1f}s, first at t={t:.1f}s"
+            )
             what = "Leading finding"
             if timeline.onset_s is None and is_setting(first, log.armed_intervals()):
-                what = "No event stands out; best-ranked setting or statistic"
-            out.append(f"- **{what}**{f' at t={t:.1f}s' if t is not None else ''}: {first.title}")
+                what = "No event stands out; the best-ranked setting, statistic or state from the start"
+            out.append(f"- **{what}**{when}: {first.title}")
         if timeline.onset_s is not None:
             out.append(f"- **Leading event** at t={timeline.onset_s:.1f}s: {timeline.onset_basis}")
         if timeline.impact_s is not None:
