@@ -165,6 +165,9 @@ TOOK_OFF_M = 1.5  # design choice, as flights.FLEW_M
 # https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Arming/AP_Arming.cpp (AP_Arming::update, ::arm)
 PREARM_PERIOD_S = 30.0
 ROUND_S = 1.0  # design choice: the refusals this close before the last one are of the same round
+# Design choice: a battery refusal while the monitor reads less than an emptied lithium cell (2.5 V) is about a pack that is not plugged
+# in or not measured (forum log 84469_0: 0.66 V), not about a low one.
+NO_PACK_V = 2.5
 GONE_AFTER_S = (
     PREARM_PERIOD_S + 5.0
 )  # design choice: a round that did not come this long after the last one had nothing to say
@@ -518,6 +521,8 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
             else do.split(", or arm in a mode without GPS")[0]
         )
         do = do.replace("BRD_SAFETY_DEFLT", log.param_name("BRD_SAFETY_DEFLT", "BRD_SAFETYENABLE"))
+        if (unread := _no_pack_read(log, body, last)) is not None:
+            means, do = unread
         if root and means == _NEEDS_POSITION:
             names.append(f"{body} ({root[0]})")
             parts.append(f'"{body}": {root[1]}')
@@ -574,6 +579,24 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
         f"prearm: {b}, t={a:.1f}s" + (f" to {t:.1f}s" if t > a else "") for a, t, b in sorted(seen.values())
     ]
     return [finding], notable & {text for _, text in lines}
+
+
+def _no_pack_read(log: FlightLog, body: str, t: float) -> tuple[str, str] | None:
+    """(meaning, what to do) of a battery refusal while the monitor read less than any pack holds, else None."""
+    named = re.match(r"battery (\d+)\b.*(below minimum|low voltage|failsafe)", body, re.IGNORECASE)
+    if named is None:
+        return None
+    src, inst = "BAT" if log.has("BAT") else "CURR", int(named[1]) - 1
+    tb, volts = log.series(src, "Volt", inst if inst in log.instances(src) else None)
+    read = volts[(tb > t - ROUND_S) & (tb <= t + 1.0)]
+    if not read.size or (inst and inst not in log.instances(src)) or float(np.median(read)) >= NO_PACK_V:
+        return None
+    b = "BATT_" if inst == 0 else f"BATT{inst + 1}_"
+    return (
+        f"the monitor reads {float(np.median(read)):.2f} V, which is no pack: it is not plugged in or its voltage is not measured",
+        f"plug the battery in; if it was, check the wire from the power module and {b}MONITOR, {b}VOLT_PIN and {b}VOLT_MULT. On "
+        "USB alone this message is normal",
+    )
 
 
 def _blocks_takeoff(text: str) -> bool:

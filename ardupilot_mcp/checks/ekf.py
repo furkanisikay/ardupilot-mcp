@@ -174,6 +174,8 @@ def _lane_errors(log: FlightLog, old: int, new: int, t: float) -> tuple[float, f
 # NavEKF3_core::controlMagYawReset). Design choice: a velocity or position rejection up to 10 s later follows from it.
 YAW_REALIGNED_RE = re.compile(r"EKF[23] IMU(\d+) .*ground mag anomaly, yaw re-aligned")
 YAW_REALIGNED_S = 10.0
+# Design choice: a heading that moves this far from one ATT record to the next was reset, not flown.
+YAW_STEP_DEG = 20.0
 
 
 FIX_3D = 3
@@ -241,6 +243,27 @@ def _note_wrong_gps(log: FlightLog, f: Finding) -> None:
             if len(receivers) > 1 and inst is not None:
                 f.evidence.samples["gps_receiver"] = inst + 1
             return
+
+
+def _yaw_realigned_text(log: FlightLog, turned: float, onset: float) -> str:
+    """What the EKF did to its heading ``turned`` seconds before ``onset``, and what that does to the other sensors."""
+    text = (
+        f" {turned:.1f} s before, the EKF had turned its heading to a compass that no longer agreed with the gyro "
+        '("ground mag anomaly, yaw re-aligned").'
+    )
+    t, yaw = log.series("ATT", "Yaw")
+    step = np.abs(wrap_180(np.diff(yaw)))
+    # The re-alignment and the reset that completes it (EV 62) come within a second or two of each other.
+    step[(t[1:] < onset - turned - 1.0) | (t[1:] > onset)] = 0.0
+    if step.size and np.nanmax(step) >= YAW_STEP_DEG:
+        k = int(np.nanargmax(step)) + 1
+        text += (
+            f" The heading jumped by {step[k - 1]:.0f} deg at t={t[k]:.1f} s, from one record to the next."
+        )
+    return (
+        text
+        + " With a wrong heading the predicted velocity points the wrong way and the GPS seems to be at fault."
+    )
 
 
 def _yaw_realigned_before(log: FlightLog, core: int, onset: float) -> float | None:
@@ -317,6 +340,9 @@ class EKFCheck(Check):
                     f.evidence.samples["ekf_core"] = core
                 if field != "SM" and f.severity == Severity.CRITICAL:
                     _note_vibration_trigger(log, f, core, shaken)
+                realigned = f.evidence.samples.get("yaw_realigned_s_before")
+                if realigned is not None and f.severity != Severity.INFO:
+                    f.explanation += _yaw_realigned_text(log, realigned, onset)
                 findings.append(f)
         findings.extend(self._lane_switch(log, mtype))
         findings.extend(self._lane_jump(log, mtype))

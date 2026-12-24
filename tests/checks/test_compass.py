@@ -128,6 +128,22 @@ def test_single_glitch_sample_is_not_instability():
     assert CompassCheck().run(_log(recs)) == []
 
 
+def test_single_wrong_readings_are_told_from_interference():
+    # Forum log 47031_0: two readings of 124 at 4754 and 855 mGauss in a field that is steady at 287.
+    def finding(run):
+        mx = [287.0 + 10.0 * (i % 2) for i in range(124)]
+        mx[20 : 20 + run] = [4754.0] * run
+        mx[80] = 855.0
+        recs = build_series(0.0, 10.0, MagX=mx, MagY=[0.0] * 124, MagZ=[0.0] * 124)
+        (f,) = CompassCheck().run(_log(recs))
+        return f
+
+    f = finding(1)
+    assert f.severity == Severity.CRITICAL and "2 single reading(s) of 124" in f.explanation
+    assert "t=2.0, 8.0 s" in f.explanation and "cable" in f.recommendation
+    assert "motor/current interference" in finding(10).explanation  # a second long: no single reading
+
+
 def _turning_craft(added_mgauss, *, kind="copter", current=True, params=None, reach=1.0, backup=False):
     """60 s of yawing in a 300 / 400 mGauss field; ``added_mgauss`` is the body-fixed field at full load."""
     t = np.arange(0.0, 60.0, 0.1)
@@ -207,6 +223,22 @@ def test_an_unstable_backup_compass_the_ekf_never_used_is_a_warning():
     f = [x for x in CompassCheck().run(log) if "compass 2" in x.title]
     assert [x.severity for x in f] == [Severity.WARN]
     assert "never used this compass" in f[0].explanation
+
+
+def test_interference_on_an_unused_compass_explains_no_rejection():
+    from ardupilot_mcp.checks.util import make_finding
+    from ardupilot_mcp.consequences import link_compass_rejection_to_interference
+
+    # Forum log 47031_0: the internal compass is switched off, and the EKF rejects the other one.
+    def names_it(params):
+        (field,) = _turning_craft((0.0, 350.0, 0.0), params=params)
+        reject = make_finding(
+            "ekf", Severity.CRITICAL, "EKF magnetometer variance (SM)", "x", time_start_s=10.0
+        )
+        link_compass_rejection_to_interference([field, reject])
+        return field.title in reject.explained_by
+
+    assert names_it({}) and not names_it({"COMPASS_USE": 0.0})
 
 
 def test_an_unstable_compass_the_ekf_switched_to_stays_critical():

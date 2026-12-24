@@ -497,6 +497,20 @@ def test_a_log_that_never_armed_opens_its_summary_with_the_reason():
     )
 
 
+def test_a_battery_refusal_without_a_pack_does_not_say_to_charge_it():
+    # Forum log 84469_0: the monitor reads 0.66 V on USB power.
+    def advice(volts):
+        text = "PreArm: Battery 1 low voltage failsafe"
+        (f,) = StartupMessagesCheck().run(
+            _bench((60, text), (90, text), BAT=build_series(0.0, 1.0, Volt=[volts] * 120))
+        )
+        return f
+
+    empty = advice(0.66)
+    assert "0.66 V" in empty.explanation and empty.recommendation.startswith("Plug the battery in")
+    assert advice(10.4).recommendation.startswith("Charge the pack")
+
+
 def test_the_missing_fix_explains_only_what_needs_a_position():
     n = 500
     gps = build_series(0.0, 5.0, I=[0] * n, Status=[1] * n, NSats=[0] * n)

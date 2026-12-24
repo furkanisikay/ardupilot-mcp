@@ -30,6 +30,10 @@ from .util import make_finding, safe_max, safe_min, throttle_shares
 # well under 0.1; sustained interference pushes it up.
 WARN_CV = 0.30
 CRIT_CV = 0.60
+# At most LONE_MAX readings in a row more than LONE_SHARE off the median field are single wrong readings. When the field varies by no
+# more than GLITCH_REST_CV without them, they alone made it look unstable: 0.04 in forum log 47031_0; in the 1036 logs every other
+# compass past WARN_CV still varies by 0.24 or more without them.
+LONE_MAX, LONE_SHARE, GLITCH_REST_CV = 2, 0.5, 0.1
 # Peak-to-peak spread (max-min)/mean is reported as evidence only. It is not a trigger:
 # one glitched sample sets it, and on 154 compass instances from 100 forum logs it
 # exceeded 0.60 on 55 (36 %) while CV > 0.30 did so on 10 (6 %); none of the labelled
@@ -99,6 +103,7 @@ class CompassCheck(Check):
                     f.evidence.samples["compass_instance"] = inst
                 if inst < len(_COMPASS_USE) and log.params.get(_COMPASS_USE[inst]) == 0:
                     f.severity = Severity.INFO
+                    f.evidence.samples["ekf_unused"] = 1.0
                     f.explanation += (
                         f" {_COMPASS_USE[inst]} is 0, so the autopilot does not use this compass."
                     )
@@ -230,7 +235,24 @@ class CompassCheck(Check):
         if cv <= WARN_CV:
             return []
 
-        if cv > CRIT_CV:
+        lone = _lone_readings(mag)
+        rest = mag[~lone]
+        glitches = bool(lone.any()) and float(np.std(rest) / np.mean(rest)) <= GLITCH_REST_CV
+        if glitches:
+            sev = Severity.CRITICAL if cv > CRIT_CV else Severity.WARN
+            when = ", ".join(f"{t:.1f}" for t in times[lone][:3])
+            msg = (
+                f"{int(lone.sum())} single reading(s) of {mag.size} are far off (t={when} s, up to {vmax:.0f} mGauss), while "
+                f"the field between them is steady: a mean of {float(np.mean(rest)):.0f} mGauss, varying by "
+                f"{float(np.std(rest) / np.mean(rest)) * 100:.0f}%. Motor current moves a field for as long as it flows; one "
+                "wrong value between two right ones is a reading that went wrong on its way, from a compass, a cable or a bus "
+                "that fails. A single one can make the EKF turn its heading to it."
+            )
+            rec = (
+                "Check the compass cable and its connectors, keep an I2C cable short, and replace the compass module if "
+                "it goes on; until then fly on another compass."
+            )
+        elif cv > CRIT_CV:
             sev = Severity.CRITICAL
             msg = (
                 f"Magnetic field magnitude is very unstable: coefficient of variation "
@@ -275,9 +297,21 @@ class CompassCheck(Check):
                     "min_mag": round(vmin, 1),
                     "max_mag": round(vmax, 1),
                     "range_ratio": round(range_ratio, 3),
+                    **({"lone_readings": int(lone.sum())} if glitches else {}),
                 },
             )
         ]
+
+
+def _lone_readings(mag: np.ndarray) -> np.ndarray:
+    """Which readings stand LONE_SHARE off the median field in runs of LONE_MAX at most."""
+    middle = float(np.median(mag))
+    off = np.abs(mag - middle) > LONE_SHARE * middle
+    edges = np.flatnonzero(np.diff(off.astype(int), prepend=0, append=0))
+    for start, end in edges.reshape(-1, 2):
+        if end - start > LONE_MAX:
+            off[start:end] = False
+    return off
 
 
 def heading_errors(log: FlightLog) -> list[tuple[float, float]]:

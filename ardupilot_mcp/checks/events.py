@@ -1192,11 +1192,15 @@ def _mavlink_disarm(log: FlightLog, t: float) -> dict | None:
 
 def _airborne_at(log: FlightLog, t: float) -> bool:
     """The land detector had the vehicle flying just before ``t``, and it was not settling on the ground."""
+    from ..timeline import lying_after_hits  # late: the timeline reads the checks
+
     if not log.flight_state_logged:
         return False  # without a land detector record, a landing looks like flight
     flying = log.flying_mask(np.array([t - INFLIGHT_LOOKBACK_S]))
     if flying is None or not bool(flying[0]):
         return False
+    if any(hit < t <= end + SAME_INSTANT_S for hit, end in lying_after_hits(log)):
+        return False  # the impact had ended the flight
     # Copter writes LAND_COMPLETE_MAYBE (17) as it settles on the ground, so a disarm
     # right after touchdown (the pilot's switch) still reads "flying" a moment before; a
     # land event in the seconds before it means it was on the ground. Every disarm,

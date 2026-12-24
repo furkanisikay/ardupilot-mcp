@@ -411,7 +411,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         "fault_motor1_hot",
-        {"motor_hot": {"motor": 0, "extra": 320}},
+        {"motor_hot": {"motor": 0, "extra": 420}},
         (Expect("motors", "critical", "imbalance"),),
     ),
     Scenario(

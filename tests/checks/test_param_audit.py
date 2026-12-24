@@ -821,6 +821,23 @@ def test_a_low_battery_reserve_of_most_of_the_pack_is_a_warning():
     assert found(1000.0) == [Severity.WARN] and found(300.0) == [] and found(0.0) == []
 
 
+def test_a_critical_battery_level_set_as_the_charge_used_is_named():
+    # Forum log 141786_0: BATT_CRT_MAH 4500 of 5200 mAh fired after 700 mAh, above BATT_LOW_MAH 3500.
+    def found(low, crt):
+        params = {"BATT_CAPACITY": 5200.0, "BATT_LOW_MAH": low, "BATT_CRT_MAH": crt}
+        log = make_flight_log({}, params=params, vehicle_kind="copter")
+        return next(
+            (f.explanation for f in ParamAuditCheck().run(log) if "most of the pack left" in f.title), ""
+        )
+
+    both = found(3500.0, 4500.0)
+    assert both.startswith("BATT_CRT_MAH=4500") and "after 700 mAh" in both and "BATT_LOW_MAH=3500 is" in both
+    assert "critical-battery failsafe" in found(1000.0, 4500.0) and "BATT_LOW_MAH" not in found(
+        1000.0, 4500.0
+    )
+    assert found(3500.0, 500.0).startswith("BATT_LOW_MAH=3500") and not found(1000.0, 500.0)
+
+
 def test_an_angle_gain_below_the_documented_range_is_a_warning():
     def found(roll):
         log = make_flight_log(

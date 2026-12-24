@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, make_flight_log
@@ -390,3 +392,23 @@ def test_a_radio_failsafe_that_took_no_action_is_a_warning():
     msgs = {**msgs, "MSG": _msgs((40, "Radio Failsafe - Returning to Launch"))}
     (err,) = EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
     assert err.severity == Severity.CRITICAL
+
+
+def test_a_terrain_failsafe_names_the_rangefinder_that_saw_no_ground():
+    # Forum log 47549_0: no valid distance above 15 m, while the terrain database had the height all along.
+    def told(status, last_s=5.0, **params):
+        t = np.arange(0.0, 60.0, 0.1)
+        stat = np.where(t >= 56.0 - last_s, status, 4.0)
+        rfnd = build_series(
+            0.0, 10.0, Dist1=np.where(stat == 4, 9.0, 0.01), Stat1=stat, Orient1=np.full(t.size, 25.0)
+        )
+        modes = [{"TimeUS": 0, "ModeNum": 3, "Rsn": 1}, {"TimeUS": 56_000_000, "ModeNum": 6, "Rsn": 11}]
+        log = make_flight_log({"RFND": rfnd, "MODE": modes}, params=params, vehicle_kind="copter")
+        (f,) = [x for x in FirmwareVerdictsCheck().run(log) if x.title == "Mode changed by terrain failsafe"]
+        assert ("did not see the ground" in f.explanation) is ("terrain database" in f.recommendation)
+        return "did not see the ground" in f.explanation
+
+    assert told(2.0) and told(3.0)
+    assert not told(4.0)  # the sensor saw the ground: the reason lies elsewhere
+    assert not told(2.0, last_s=2.0)
+    assert not told(2.0, WPNAV_RFND_USE=0.0)  # the terrain database gave the height

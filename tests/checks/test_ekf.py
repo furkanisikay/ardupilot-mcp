@@ -476,6 +476,19 @@ def test_a_velocity_rejection_after_the_heading_was_taken_from_the_compass_says_
     assert since("EKF3 IMU0 MAG0 in-flight yaw alignment complete") is None  # every flight does this
 
 
+def test_the_heading_jump_of_a_realignment_is_named_without_measured_interference():
+    # Forum log 47031_0: one wrong reading, then the heading jumped by 80 deg and the craft flew off.
+    def told(jump):
+        sv = build_series(0.0, 10.0, SV=[0.1] * 150 + [1.6] * 50)
+        yaw = build_series(0.0, 10.0, Yaw=[350.0] * 110 + [(350.0 + jump) % 360.0] * 90)
+        msg = [{"TimeUS": 10_000_000, "Message": "EKF3 IMU0 MAG0 ground mag anomaly, yaw re-aligned"}]
+        log = make_flight_log({"XKF4": sv, "ATT": yaw, "MSG": msg})
+        return next(f.explanation for f in EKFCheck().run(log) if "(SV)" in f.title)
+
+    assert "The heading jumped by 80 deg at t=11.0 s" in told(80.0)
+    assert "yaw re-aligned" in told(5.0) and "jumped" not in told(5.0)
+
+
 def _rejected(*, bad=(20.0, 22.0), sp=0.2, end=100.0, err_s=None, extra=None):
     """EKF velocity rejection during ``bad`` in one flight that lasts until ``end``."""
     n = int(end * 10)

@@ -75,11 +75,11 @@ def test_warn_imbalance():
 
 
 def test_critical_imbalance():
-    # C1 mean ~1850 vs others ~1500 -> spread ~350 PWM (>300) -> CRITICAL.
+    # C1 mean ~1950 vs others ~1500 -> spread ~450 PWM (>400) -> CRITICAL.
     recs = build_series(
         0.0,
         10.0,
-        C1=[1850.0] * 50,
+        C1=[1950.0] * 50,
         C2=[1500.0] * 50,
         C3=[1500.0] * 50,
         C4=[1500.0] * 50,
@@ -88,8 +88,8 @@ def test_critical_imbalance():
     imb = [f for f in findings if "imbalance" in f.title.lower()]
     assert imb, "expected an imbalance finding"
     assert imb[0].severity == Severity.CRITICAL
-    assert imb[0].evidence.samples["mean_C1"] == 1850.0
-    assert imb[0].evidence.samples["imbalance_pwm"] >= 300.0
+    assert imb[0].evidence.samples["mean_C1"] == 1950.0
+    assert imb[0].evidence.samples["imbalance_pwm"] >= 400.0
 
 
 def test_critical_saturation_all_pinned():

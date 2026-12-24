@@ -30,7 +30,15 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..profile import HOVER_UNDERPOWERED
-from .attitude import NO_LIFT_DEG, PLANE_Q_MODES, THROTTLE_CARRYING, height_over_takeoff, no_lift_spans
+from .attitude import (
+    NO_LIFT_DEG,
+    PLANE_Q_MODES,
+    RESTING_THROTTLE,
+    THROTTLE_CARRYING,
+    airborne_mask,
+    height_over_takeoff,
+    no_lift_spans,
+)
 from .base import Check, register_check
 from .util import Interval, fraction_at_or_above, intervals_above, make_finding, wrap_180
 
@@ -47,8 +55,13 @@ RCOU_MAX_CHANNEL = 18
 ACTIVE_MIN_PWM = 1100.0
 
 # Imbalance: spread between the hottest and coolest active motor mean (PWM us).
+# Both averages count the flight alone: at idle on the ground the outputs are equal and hide the spread, and a craft that lies where it
+# crashed drives them apart (65966_0). Design choice: critical past 400, in the gap of the 1036 forum logs between 395 and 444.
 IMBALANCE_WARN_PWM = 150.0
-IMBALANCE_CRIT_PWM = 300.0
+IMBALANCE_CRIT_PWM = 400.0
+# Design choice: the averages say something after BALANCE_MIN_S in the air. Shorter flights are takeoffs that flipped (141882_0) or a
+# craft tied down (12968_0): one of the ten forum logs under it that would fire has a motor fault.
+BALANCE_MIN_S = 6.0
 
 # Saturation: a sample at/above this PWM is "near maximum" on the default 1000-2000 range.
 SATURATION_PWM = 1950.0
@@ -202,15 +215,17 @@ class MotorsCheck(Check):
 
         channels, configured = self._motor_channels(log)
         active: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        flown_s = np.inf
         for ch in channels:
             times, vals = log.series("RCOU", ch)
             if vals.size == 0:
                 continue
             if configured:
                 vals = on_motor_range(log, ch, vals)
-            armed = log.armed_mask(times)
-            if armed is not None:
-                times, vals = times[armed], vals[armed]
+            flying = airborne_mask(log, times)
+            if flying is not None:
+                flown_s = float(np.minimum(np.diff(times), 1.0)[flying[:-1]].sum())
+                times, vals = times[flying], vals[flying]
             if vals.size == 0:
                 continue
             if configured or float(np.mean(vals)) > ACTIVE_MIN_PWM:
@@ -222,7 +237,7 @@ class MotorsCheck(Check):
         if log.params.get("FRAME_CLASS") in VANE_FRAME_CLASSES:
             vane = _vane_at_limit_finding(log)
             findings.extend([vane] if vane else [])
-        elif active and not no_lift_spans(log):
+        elif flown_s >= BALANCE_MIN_S and active and not no_lift_spans(log):
             means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
             imbalance = self._imbalance_findings(means)
             findings.extend(imbalance)
@@ -738,7 +753,7 @@ def _no_lift_pack(log: FlightLog) -> tuple[float, float, float | None] | None:
     """(highest voltage of the log, lowest during the attempts to lift off, that per cell), None without a voltage."""
     src = "BAT" if log.has("BAT") else "CURR"
     t, volts = log.series(src, "Volt", 0 if 0 in log.instances(src) else None)
-    held = [volts[(t >= iv.start_s) & (t <= iv.end_s)] for iv in no_lift_spans(log)]
+    held = [volts[(t >= start) & (t <= iv.end_s)] for start, iv in _run_ups(log)]
     held = [v for v in held if v.size]
     if not held:
         return None
@@ -746,10 +761,33 @@ def _no_lift_pack(log: FlightLog) -> tuple[float, float, float | None] | None:
     return peak, low, meta.least_cell_voltage(low, peak, log.params)
 
 
+def _run_ups(log: FlightLog) -> list[tuple[float, Interval]]:
+    """(when the throttle began to rise, the stretch at full throttle) of each attempt to lift off."""
+    t, throttle = log.series("CTUN", "ThO")
+    low = t[throttle <= RESTING_THROTTLE]
+    return [(float(max(low[low < iv.start_s], default=iv.start_s)), iv) for iv in no_lift_spans(log)]
+
+
+def _motors_cut_out(log: FlightLog) -> tuple[float, float, float] | None:
+    """(peak current, what was left of it, when it fell) of an attempt whose current went while the outputs stayed at maximum."""
+    src = "BAT" if log.has("BAT") else "CURR"
+    t, amps = log.series(src, "Curr", 0 if 0 in log.instances(src) else None)
+    for start, iv in _run_ups(log):
+        during = np.flatnonzero((t >= start) & (t <= iv.end_s))
+        if not during.size:
+            continue
+        top = during[np.argmax(amps[during])]
+        after = amps[(t > max(float(t[top]), iv.start_s) + 0.5) & (t <= iv.end_s)]
+        if after.size and amps[top] >= CUT_OUT_MIN_A and np.max(after) <= CUT_OUT_SHARE * amps[top]:
+            return float(amps[top]), float(np.max(after)), float(t[top])
+    return None
+
+
 def pack_gives_way(log: FlightLog) -> bool:
-    """Whether the pack fell under NO_LIFT_CELL_V per cell while the copter tried to lift off."""
+    """Whether the pack fell under NO_LIFT_CELL_V per cell while the copter tried to lift off, with the motors still running."""
     pack = _no_lift_pack(log)
-    return pack is not None and pack[2] is not None and pack[2] < NO_LIFT_CELL_V
+    low = pack is not None and pack[2] is not None and pack[2] < NO_LIFT_CELL_V
+    return low and _motors_cut_out(log) is None
 
 
 def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
@@ -764,7 +802,25 @@ def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
         f"{'s' if len(spans) > 1 else ''} in this log, CTUN.ThO) and stood on the ground all the while: roll and pitch moved by "
         f"less than {NO_LIFT_DEG:.0f} deg and it gained no height. "
     )
-    if pack is not None and empty:
+    cut = _motors_cut_out(log)
+    if cut is not None:
+        text += (
+            f"The current reached {cut[0]:.0f} A at t={cut[2]:.1f}s"
+            + (
+                f", which pulled the pack from {pack[0]:.1f} V down to {pack[1]:.1f} V"
+                + (f" ({pack[2]:.2f} V per cell)" if pack[2] is not None else "")
+                if pack is not None
+                else ""
+            )
+            + f", and then fell to {cut[1]:.0f} A while the outputs stayed at their maximum. Motors that are told to run at full "
+            "speed and draw nothing have been switched off: the ESCs cut out, all of them together, which is their low-voltage or "
+            "over-current protection."
+        )
+        advice = (
+            "Try a freshly charged pack that is rated for this current, and check its plug and wiring for resistance. Then look up the "
+            "low-voltage cut-off (cell count) and the current limit of the ESCs, and raise the throttle slowly on the next try."
+        )
+    elif pack is not None and empty:
         text += (
             f"The pack fell from {pack[0]:.1f} V at rest to {pack[1]:.1f} V under that load, {pack[2]:.2f} V per cell. A pack that sags "
             "so far cannot give the motors the power to lift the craft, whether it is empty, worn or too small for them."
@@ -791,14 +847,15 @@ def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
     return make_finding(
         check_id,
         Severity.CRITICAL,
-        NO_LIFT_PACK_TITLE if empty else NO_LIFT_TITLE,
+        NO_LIFT_CUT_TITLE if cut else NO_LIFT_PACK_TITLE if empty else NO_LIFT_TITLE,
         text,
         recommendation=advice,
         time_start_s=spans[0].start_s,
         time_end_s=spans[-1].end_s,
         message_types=["CTUN", "ATT"],
         samples={"attempts": len(spans), "longest_s": round(longest.duration_s, 1)}
-        | ({"min_volt": round(pack[1], 2)} if pack else {}),
+        | ({"min_volt": round(pack[1], 2)} if pack else {})
+        | ({"peak_current_a": round(cut[0], 1), "current_after_a": round(cut[1], 1)} if cut else {}),
     )
 
 
@@ -945,8 +1002,13 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
 
 NO_LIFT_TITLE = "No lift-off at full throttle"
 NO_LIFT_PACK_TITLE = "No lift-off at full throttle: the battery gives way"
+NO_LIFT_CUT_TITLE = "No lift-off at full throttle: the motors cut out together"
 # Design choice: 25282_0 fell to 2.94 V per cell trying to lift off; the packs of the other logs held 3.5 V or more.
 NO_LIFT_CELL_V = 3.3
+# Design choice: the motors cut out when the current reached CUT_OUT_MIN_A and then stayed under CUT_OUT_SHARE of its peak for the rest
+# of an attempt at full throttle. Of the five forum logs that did not lift off 22273_0 does (124 A, then 0 A); the lowest share of the others
+# is a third.
+CUT_OUT_MIN_A, CUT_OUT_SHARE = 10.0, 0.1
 UNDERPOWERED_TITLE = "Underpowered: hovers at"
 NO_HEADROOM_TITLE = "No thrust headroom in the hover"
 # The top of ArduPilot's usual hover range (0.2-0.6, "Setting hover throttle"), read from the motor outputs. CTUN.ThO, taken

@@ -222,7 +222,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # One on a plane whose airspeed reading was jumping names the sensor.
     findings = link_attitude_loss_to_airspeed_jumps(findings, log)
     # An attitude loss on a vehicle with a dead rate integrator or a reversed rudder names that.
-    findings = link_attitude_loss_to_control_setup(findings)
+    findings = link_attitude_loss_to_control_setup(findings, log)
     # One on a craft whose controller was oscillating until then names the oscillation.
     findings = link_attitude_loss_to_oscillation(findings)
     # An attitude loss after a launch too steep to fly is the stall that launch caused.

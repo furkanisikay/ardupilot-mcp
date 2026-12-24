@@ -36,6 +36,7 @@ from .ardupilot_meta import (
     mode_name,
 )
 from .checks.attitude import (
+    NO_LIFT_FLOWN_M,
     NOISE_TITLE,
     PLANE_NO_TARGET_MODES,
     PLANE_Q_MODES,
@@ -43,6 +44,7 @@ from .checks.attitude import (
     SLUGGISH_TITLE,
     TAILSITTER_FRAME_CLASS,
     flew_on_level,
+    height_over_takeoff,
 )
 from .checks.firmware import FAILSAFE_REASONS, RESTART_TITLE, verdict_for
 from .checks.gps import FIX_3D
@@ -760,9 +762,24 @@ def hard_hits(log: FlightLog) -> list[float]:
     return hits
 
 
+def _climbed_away(log: FlightLog, hit: float) -> bool:
+    """Whether the vehicle was disarmed NO_LIFT_FLOWN_M or more above both the hit and its takeoff point.
+
+    Forum log 69639_0 bounced at 0.6 m, climbed to 12 m within four seconds and was disarmed there.
+    """
+    end = next((b for a, b in log.armed_intervals() if a <= hit <= b), None)
+    if end is None or end <= hit + 1.0:
+        return False
+    over = height_over_takeoff(log, np.arange(hit, end, 0.1))
+    if over is None:
+        return False
+    # Not a failing barometer (143577_0): a craft that climbs away stays above the height of the hit.
+    return bool(np.min(over) > over[0] - 1.0 and np.min(over[-5:]) >= max(over[0], 0.0) + NO_LIFT_FLOWN_M)
+
+
 def _ended_the_flight(log: FlightLog, hit: float) -> bool:
     """Whether the hard hit at ``hit`` was a crash: the craft came out of control or fast into it, or lay on its side after."""
-    if flown_after(log, hit) > HIT_DOWN_S:
+    if flown_after(log, hit) > HIT_DOWN_S or _climbed_away(log, hit):
         return False
     gps = log.instances("GPS")
     t, (vz, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
@@ -871,10 +888,24 @@ def _left_ground(log: FlightLog, start_s: float) -> bool:
     return not alt.size and not spd.size
 
 
+def _flight_ending_hits(log: FlightLog) -> list[float]:
+    """Every hard hit or fall that ended a flight, in order, whatever came later."""
+    return sorted([h for h in hard_hits(log) if _ended_the_flight(log, h)] + _falls_to_rest(log))
+
+
 def crashes(log: FlightLog) -> list[float]:
     """Every hard hit or fall that ended a flight, in order; not the ones the vehicle flew on from."""
-    hits = [h for h in hard_hits(log) if _ended_the_flight(log, h)] + _falls_to_rest(log)
-    return sorted(h for h in hits if flew_again(log, h) is None)
+    return [h for h in _flight_ending_hits(log) if flew_again(log, h) is None]
+
+
+def lying_after_hits(log: FlightLog) -> list[tuple[float, float]]:
+    """(hit, end) of the time the vehicle lay where a hit had ended its flight: to its disarm, or until it flew again."""
+    out = []
+    for hit in _flight_ending_hits(log):
+        end = next((b for a, b in log.armed_intervals() if a <= hit <= b), hit)
+        again = flew_again(log, hit)
+        out.append((hit, end if again is None else min(end, again)))
+    return out
 
 
 def _crash_check_hit(log: FlightLog, t: float, label: str) -> tuple[float, str]:

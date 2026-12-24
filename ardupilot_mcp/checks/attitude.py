@@ -229,6 +229,8 @@ RESTING_ACCEL_MSS, RESTING_LEAN_DEG = 1.0, 15.0
 # Design choice: under half the least hover throttle the firmware uses (AP_MOTORS_THST_HOVER_MIN 0.125, AP_MotorsMulticopter.h) the
 # propellers carry no craft, so one that does not fall stands on something.
 RESTING_THROTTLE = 0.0625
+# Design choice: a craft that tips over with more than this has had its throttle raised, which is a takeoff that went wrong.
+NO_THROTTLE = 0.01
 # A copter that stays on the ground at full throttle: CTUN.ThO at FULL_THROTTLE or more for NO_LIFT_S, roll and pitch within
 # NO_LIFT_DEG, the barometer within NO_LIFT_M and the GPS standing, in a log that never got NO_LIFT_FLOWN_M high (the propellers'
 # wash moves the barometer of 123689_0 by 3 m on the ground). Design choice: in the air no copter holds its attitude that still
@@ -687,60 +689,11 @@ class AttitudeTrackingCheck(Check):
         }
         lean = self._in_flight(log, times, lean)
         heading = self._in_flight(log, times, heading)
-        resting = self._resting(log, times, r, p, lean)
+        resting = standing_mask(log, times)
         if resting.any():
             lean, heading = np.where(resting, 0.0, lean), np.where(resting, 0.0, heading)
             axis_errs = {axis: np.where(resting, 0.0, err) for axis, err in axis_errs.items()}
         return times, lean, heading, axis_errs
-
-    def _resting(
-        self, log: FlightLog, times: np.ndarray, roll: np.ndarray, pitch: np.ndarray, lean_err: np.ndarray
-    ) -> np.ndarray:
-        """Copter: where a lean error is only a demand the craft could not follow because it stood on the ground."""
-        resting = np.zeros(times.shape, dtype=bool)
-        tc, throttle = log.series("CTUN", "ThO")
-        if log.meta.vehicle_kind != "copter" or not tc.size:
-            return resting
-        idle = np.interp(times, tc, throttle) <= RESTING_THROTTLE
-        upright = np.cos(np.radians(roll)) * np.cos(np.radians(pitch)) >= math.cos(
-            math.radians(RESTING_LEAN_DEG)
-        )
-        for armed, _ in log.armed_intervals():
-            tilt = [np.abs(a - np.interp(armed, times, a)) for a in (roll, pitch)]
-            moved = (times >= armed) & (np.hypot(*tilt) > STANDING_MAX_DEG)
-            upright |= (times >= armed) & (np.cumsum(moved) == 0)  # it lies as it was armed
-        ti, acc = log.series_many("IMU", ["AccX", "AccY", "AccZ"])
-        tb, height = log.series("BARO", "Alt", next(iter(log.instances("BARO")), None))
-        for iv in intervals_above(times, lean_err, WARN_DEG, STANDING_MIN_S):
-            at = np.flatnonzero((times >= iv.start_s) & (times <= iv.end_s) & idle & upright)
-            first = 0
-            for k in range(1, at.size + 1):
-                if (
-                    k < at.size
-                    and at[k] == at[k - 1] + 1
-                    and math.hypot(roll[at[k]] - roll[at[first]], pitch[at[k]] - pitch[at[first]])
-                    <= STANDING_MAX_DEG
-                ):
-                    continue
-                still, first = at[first:k], k
-                if times[still[-1]] - times[still[0]] < STANDING_MIN_S:
-                    continue
-                # Falling at a steady speed feels like standing: the land detector asks for under 1 m/s too.
-                ends = times[still[[0, -1]]]
-                if tb.size and abs(np.diff(np.interp(ends, tb, height))[0]) > STANDING_MAX_MS * np.ptp(ends):
-                    continue
-                during = (ti >= times[still[0]]) & (ti <= times[still[-1]])
-                felt = math.sqrt(sum(float(a[during].mean()) ** 2 for a in acc)) if during.any() else None
-                if felt is None or abs(felt - GRAVITY_MSS) <= RESTING_ACCEL_MSS:
-                    resting[still] = True
-        for iv in no_lift_spans(log):
-            resting |= (times >= iv.start_s) & (times <= iv.end_s)
-        # Between two such stretches it rocked or was turned by hand: with that throttle it did not fly in between.
-        for run in np.split(np.arange(times.size), np.flatnonzero(np.diff(idle & upright)) + 1):
-            on_ground = run[resting[run]]
-            if on_ground.size:
-                resting[on_ground[0] : on_ground[-1] + 1] = True
-        return resting
 
     def _in_flight(self, log: FlightLog, times: np.ndarray, abs_err: np.ndarray) -> np.ndarray:
         # Judge flight only: on the ground (before take-off, after landing, a crashed
@@ -857,6 +810,8 @@ class AttitudeTrackingCheck(Check):
         rule "lean": Copter's own loss-of-control rule, LEAN_CRIT_DEG held for LEAN_CRIT_S.
         rule "heading": a multirotor's heading, at most a warning.
         """
+        from ..timeline import lying_after_hits  # late: the timeline reads the checks
+
         peak_err = safe_max(abs_err) or 0.0
         if peak_err <= WARN_DEG:
             return None
@@ -1017,7 +972,9 @@ class AttitudeTrackingCheck(Check):
                     if first - iv.end_s > SWING_GAP_S:
                         break
                     first = iv.start_s
-                if log.mode_mask(np.array([first]), {COPTER_AUTOTUNE})[0]:
+                # So is one that a crash cut short: what the wreck did after the hit says nothing of the loss (55598_0).
+                crashed = first < t0 and any(first < hit <= t0 for hit, _ in lying_after_hits(log))
+                if crashed or log.mode_mask(np.array([first]), {COPTER_AUTOTUNE})[0]:
                     t0 = first
             if axis_errs is not None:
                 begun = (times >= t0) & (times <= t0 + FIRST_AXIS_S)
@@ -1454,6 +1411,7 @@ def _yaw_swing_finding(log: FlightLog, check_id: str, lost: float | None) -> Fin
     flying = log.flying_mask(t)
     if flying is None or t.size < 2:
         return None
+    flying = flying & ~standing_mask(log, t)
     plane = log.meta.vehicle_kind == "plane"
     flying = flying & ~log.mode_mask(t, {PLANE_QAUTOTUNE if plane else COPTER_AUTOTUNE})
     if plane:
@@ -3204,6 +3162,105 @@ def no_lift_spans(log: FlightLog) -> list[Interval]:
         ):
             spans.append(iv)
     return spans
+
+
+def standing_mask(log: FlightLog, times: np.ndarray) -> np.ndarray:
+    """Copter: which of ``times`` it stood on the ground with idle motors or without lifting off, whatever the land detector says."""
+    standing = np.zeros(times.shape, dtype=bool)
+    tc, throttle = log.series("CTUN", "ThO")
+    t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    if log.meta.vehicle_kind != "copter" or not t.size or not tc.size:
+        return standing
+    over = height_over_takeoff(log, t)
+    flew = over is not None and bool((over > NO_LIFT_FLOWN_M).any())
+    if flew and not (throttle > RESTING_THROTTLE).any():
+        return standing  # the throttle is not recorded (10077_0 has 0 through three flights)
+    idle = np.interp(t, tc, throttle) <= RESTING_THROTTLE
+    upright = np.cos(np.radians(roll)) * np.cos(np.radians(pitch)) >= math.cos(math.radians(RESTING_LEAN_DEG))
+    for armed, _ in log.armed_intervals():
+        tilt = [np.abs(a - np.interp(armed, t, a)) for a in (roll, pitch)]
+        moved = (t >= armed) & (np.hypot(*tilt) > STANDING_MAX_DEG)
+        upright |= (t >= armed) & (np.cumsum(moved) == 0)  # it lies as it was armed
+    ti, acc = log.series_many("IMU", ["AccX", "AccY", "AccZ"], min(log.instances("IMU"), default=None))
+    tb, height = log.series("BARO", "Alt", next(iter(log.instances("BARO")), None))
+    armed_now = log.armed_mask(t)
+    stood: list[tuple[float, float]] = []
+    for run in np.split(np.arange(t.size), np.flatnonzero(np.diff(idle)) + 1):
+        if not idle[run[0]] or t[run[-1]] - t[run[0]] < STANDING_MIN_S:
+            continue
+        if armed_now is not None and not armed_now[run].any():
+            continue
+        first = next(
+            (
+                float(t[i])
+                for i in _still_starts(t[run], roll[run], pitch[run], upright[run]) + run[0]
+                if _carried_by_the_ground(float(t[i]), ti, acc, tb, height)
+            ),
+            None,
+        )
+        if first is not None:
+            # From there it does not fly without throttle, whatever turns it over; tipping with some is a takeoff (69283_1).
+            tips = run[(t[run] > first) & ~upright[run] & (np.interp(t[run], tc, throttle) > NO_THROTTLE)]
+            stood.append((first, float(t[tips[0] - 1] if tips.size else t[run[-1]])))
+    spans = sorted(stood + [(iv.start_s, iv.end_s) for iv in no_lift_spans(log)])
+    for (_, down), (up, _) in list(itertools.pairwise(spans)):
+        gap = (t >= down) & (t <= up)
+        moved = max(np.ptp(roll[gap]), np.ptp(pitch[gap])) > NO_LIFT_DEG if gap.any() else True
+        if not moved and over is not None and np.ptp(over[gap]) <= NO_LIFT_M:
+            spans.append((down, up))  # it never left the ground in between
+    for start, end in spans:
+        standing |= (times >= start) & (times <= end)
+    return standing
+
+
+def _still_starts(t: np.ndarray, roll: np.ndarray, pitch: np.ndarray, upright: np.ndarray) -> np.ndarray:
+    """Indices from which roll and pitch keep within STANDING_MAX_DEG, upright, for STANDING_MIN_S."""
+    end = np.searchsorted(t, t + STANDING_MIN_S)
+    out = []
+    i = 0
+    while i < t.size and end[i] < t.size:
+        w = slice(i, end[i] + 1)
+        off = np.flatnonzero(
+            (np.hypot(roll[w] - roll[i], pitch[w] - pitch[i]) > STANDING_MAX_DEG) | ~upright[w]
+        )
+        if not off.size:
+            out.append(i)
+            i = int(end[i])
+        else:
+            i += max(int(off[0]) // 2, 1)
+    return np.array(out, dtype=int)
+
+
+def _carried_by_the_ground(
+    start: float, ti: np.ndarray, acc: list[np.ndarray], tb: np.ndarray, height: np.ndarray
+) -> bool:
+    """Whether the craft felt its own weight for STANDING_MIN_S from ``start`` without sinking."""
+    ends = np.array([start, start + STANDING_MIN_S])
+    # Falling at a steady speed feels like standing: the land detector asks for under 1 m/s too.
+    if tb.size and abs(np.diff(np.interp(ends, tb, height))[0]) > STANDING_MAX_MS * STANDING_MIN_S:
+        return False
+    during = (ti >= ends[0]) & (ti <= ends[1])
+    return (
+        not during.any()
+        or abs(math.sqrt(sum(float(a[during].mean()) ** 2 for a in acc)) - GRAVITY_MSS) <= RESTING_ACCEL_MSS
+    )
+
+
+# Design choice: a 10 Hz record this close to the hit still shows the flight (136727_0: a motor 0.5 s at its maximum, to the hit).
+HIT_RECORD_S = 0.1
+
+
+def airborne_mask(log: FlightLog, times: np.ndarray) -> np.ndarray | None:
+    """``flying_mask`` without what its records miss: a copter that stands with idle motors, and any craft lying where it crashed."""
+    from ..timeline import lying_after_hits  # late: the timeline reads the checks
+
+    flying = log.flying_mask(times)
+    if flying is None:
+        return None
+    flying = flying & ~standing_mask(log, times)
+    for hit, end in lying_after_hits(log):
+        flying &= (times <= hit + HIT_RECORD_S) | (times > end)
+    return flying
 
 
 def _aloft(log: FlightLog, at: float) -> bool:

@@ -899,6 +899,20 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- **Ground time that counted as flight.** Copter's land detector reports no landing for a craft that tips over at idle or lies armed where it crashed.
+  `attitude`, `motors`, `thrust_loss`, `events` and `rcin` now leave that time out (forum logs 66455, 65966, 20928, 67240, 55598): no loss of attitude, no
+  "disarmed in flight" and no lost motor from a wreck. Motor averages count the time in the air alone, from 6 s of it on, and are critical past 400 PWM (was 300).
+- `timeline`: a copter that climbs away from a bounce was not ended by it (forum log 69639).
+- `thrust_loss`: a motor that reaches its maximum while the copter already tumbles is no longer named as the one that failed (forum log 15871).
+- `attitude`: a loss of attitude that the crash cut short is dated from before the hit (forum log 55598).
+- `firmware`: "Crash: Disarming" on a craft that stood level is a warning that says so (forum log 20928).
+- `motors`, `power`: **no lift-off because the motors cut out together** is told from a weak battery (forum log 22273).
+- `param_audit`: BATT_CRT_MAH set as the charge used is named as BATT_LOW_MAH was (forum log 141786).
+- `prearm`: a battery refusal while the monitor reads no pack no longer asks to charge it (forum logs 84469, 89333).
+- `compass`: single wrong readings are told from motor interference; interference on a compass the EKF does not use no longer explains a rejection. `ekf`: a
+  velocity or position rejection after "yaw re-aligned" says so and names the jump of the heading, with or without interference (forum log 47031).
+- `firmware`: a terrain failsafe says so when it was the rangefinder that did not see the ground (forum log 47549).
+- A switched-off rate integrator no longer explains a loss of attitude after an earlier flight that went well with it (forum log 98276).
 - QuadPlanes up to Plane 4.1 drive their lift motors between Q_THR_MIN_PWM and Q_THR_MAX_PWM. The checks on a lift motor at its maximum skipped
   them, and the others read RC3_MIN and RC3_MAX, on which a motor at 86% could pass for one at its maximum (forum logs 20763, 45313).
 - `events`: a disarm counts as a drop from the air only when the GPS, where it has a fix, shows that height too; a failing barometer alone no longer makes

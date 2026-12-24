@@ -54,6 +54,17 @@ VTOL_CLIMBED_TXT = (
 )
 
 
+CRASH_TITLE = "Firmware detected a crash and disarmed"
+# ArduCopter/crash_check.cpp: the attitude is compared with its target for CRASH_CHECK_TRIGGER_SEC. Newer firmware (Copter-4.6.3)
+# skips a craft within CRASH_CHECK_ANGLE_MIN_DEG of level; Copter 3.5 has no such test (20928_0).
+CRASH_CHECK_S, LEVEL_CRASH_DEG = 2.0, 15.0
+LEVEL_CRASH_TXT = (
+    " Here the craft had not tipped over: it stood on the ground within {0:.0f} deg of level while the flight controller asked for a "
+    "lean of {1:.0f} deg. A copter that stands there with the motors idle and a mode that goes on steering ends so (a trial on the "
+    "bench, or a landing the firmware did not notice), and that is no crash."
+)
+
+
 @dataclass(frozen=True)
 class Verdict:
     pattern: re.Pattern[str]
@@ -104,9 +115,9 @@ VERDICTS: tuple[Verdict, ...] = (
     Verdict(
         re.compile(r"Crash: Disarming"),
         Severity.CRITICAL,
-        "Firmware detected a crash and disarmed",
-        "the crash check found a large attitude error with almost no acceleration, i.e. the vehicle was "
-        "on the ground in the wrong attitude, and cut the motors",
+        CRASH_TITLE,
+        "the crash check found the attitude far off its target with almost no acceleration, takes that for a craft that "
+        "lies on the ground, and cut the motors",
     ),
     Verdict(
         re.compile(r"EKF Failsafe: changed to"),
@@ -446,6 +457,10 @@ class FirmwareVerdictsCheck(Check):
                 if v.title.startswith("Firmware switched on vibration")
                 else ""
             )
+            level = _level_at_the_crash_check(log, times) if v.title == CRASH_TITLE else None
+            if level is not None:
+                sev = Severity.WARN
+                samples["lean_deg"], samples["demand_deg"] = (round(x) for x in level)
             meaning = v.meaning.replace("AIRSPEED_MIN", log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN"))
             if (
                 log.meta.vehicle_kind == "plane"
@@ -468,6 +483,7 @@ class FirmwareVerdictsCheck(Check):
                     + (" It came on the ground, where the firmware answers with a disarm." if stood else "")
                     + (PLANNED_LOW_TXT if planned else "")
                     + (VTOL_CLIMBED_TXT if climbed else "")
+                    + (LEVEL_CRASH_TXT.format(*level) if level is not None else "")
                     + note,
                     recommendation=NOT_VIBRATION_ADVICE
                     if NOT_VIBRATION in note
@@ -512,6 +528,7 @@ class FirmwareVerdictsCheck(Check):
             standing = bool(times) and not any(log.was_armed_at(t) for t in times)
             if standing:
                 sev = Severity.INFO
+            blind = next((b for t in times if (b := _blind_rangefinder(log, t))), "") if rsn == 11 else ""
             out.append(
                 make_finding(
                     self.id,
@@ -520,9 +537,14 @@ class FirmwareVerdictsCheck(Check):
                     f"The {label} took control of the flight mode {len(events)} time(s)"
                     + (f", first at t={min(times):.1f}s" if times else "")
                     + f" (to {', '.join(modes)}). MODE.Rsn records that the firmware, not the pilot, "
-                    "made this change." + (" The vehicle was disarmed each time." if standing else ""),
-                    recommendation="Find what triggered the failsafe at that time (link, battery, EKF, fence) "
-                    "before the next flight.",
+                    "made this change."
+                    + (" The vehicle was disarmed each time." if standing else "")
+                    + blind,
+                    recommendation="Fly lower, within the range the sensor reached over this ground, or set "
+                    f"{log.param_name('WP_RFND_USE', 'WPNAV_RFND_USE')} to 0 so that terrain following takes the terrain "
+                    "database."
+                    if blind
+                    else "Find what triggered the failsafe at that time (link, battery, EKF, fence) before the next flight.",
                     time_start_s=min(times) if times else None,
                     time_end_s=max(times) if times else None,
                     message_types=["MODE"],
@@ -530,6 +552,34 @@ class FirmwareVerdictsCheck(Check):
                 )
             )
         return out
+
+
+# FS_TERRAIN_TIMEOUT_MS: Copter's terrain failsafe comes after 5 s without a height above the terrain. With a rangefinder and
+# WPNAV_RFND_USE it takes that height from the rangefinder alone and never from the terrain database
+# (AC_WPNav::get_terrain_offset). Design choice: BLIND_SHARE of the readings of those 5 s are not good.
+FS_TERRAIN_TIMEOUT_S, BLIND_SHARE = 5.0, 0.9
+
+
+def _blind_rangefinder(log: FlightLog, t: float) -> str:
+    """What to say of a terrain failsafe at ``t`` that the rangefinder brought on by not seeing the ground, else ""."""
+    from .attitude import height_over_takeoff  # late: attitude imports this module
+    from .sensors import RFND_GOOD, _rangefinder_readings
+
+    use = log.param_name("WP_RFND_USE", "WPNAV_RFND_USE")
+    if log.meta.vehicle_kind not in ("copter", "heli") or log.params.get(use, 1.0) == 0:
+        return ""
+    for _, times, dist, status in _rangefinder_readings(log):
+        before = (times >= t - FS_TERRAIN_TIMEOUT_S) & (times < t)
+        good = (status == RFND_GOOD) & (dist > 0)
+        if before.any() and float(np.mean(~good[before])) >= BLIND_SHARE:
+            up = height_over_takeoff(log, np.array([t]))
+            where = f" at {up[0]:.0f} m over the takeoff point" if up is not None else ""
+            return (
+                f" In the {FS_TERRAIN_TIMEOUT_S:.0f} s before, the rangefinder had no valid distance (RFND){where}. With {use} on, "
+                "Copter follows the terrain by the rangefinder alone and does not fall back on the terrain database, so "
+                '"Terrain data missing" means here that the sensor did not see the ground.'
+            )
+    return ""
 
 
 # AP_BattMonitor::check_failsafes: "Battery %d is %s %.2fV used %.0f mAh", %s "low" or "critical",
@@ -544,6 +594,21 @@ LOW_LEVEL_TXT = (
     " It came from the low-battery level, or from a critical level set too high for a pack that was still healthy "
     "and with no action chosen, so it is not an emergency by itself."
 )
+
+
+def _level_at_the_crash_check(log: FlightLog, times: list[float]) -> tuple[float, float] | None:
+    """(the craft's lean, the lean asked for) at the crash check of a copter that stood on the ground, within LEVEL_CRASH_DEG of level."""
+    from .attitude import standing_mask  # late: attitude imports this module
+
+    if log.meta.vehicle_kind != "copter" or not times:
+        return None
+    t, (roll, want_roll, pitch, want_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    last = (t > times[0] - CRASH_CHECK_S) & (t <= times[0])
+    if not last.any() or not standing_mask(log, t)[last].all():
+        return None
+    lean = float(np.max(np.hypot(roll, pitch)[last]))
+    asked = float(np.max(np.hypot(want_roll, want_pitch)[last]))
+    return (lean, asked) if lean <= LEVEL_CRASH_DEG < asked else None
 
 
 def _asked_low(log: FlightLog, t: float) -> bool:

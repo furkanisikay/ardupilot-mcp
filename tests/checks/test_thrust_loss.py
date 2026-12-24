@@ -281,6 +281,19 @@ def test_a_copter_spinning_before_the_motor_pinned_is_not_under_control():
     assert ThrustLossCheck().run(_flight(thr_in=0.4, thr_out=0.4, climb=0.0, extra={"ATT": att})) == []
 
 
+def test_a_tumble_that_passes_level_before_the_motor_pinned_is_not_under_control():
+    # Forum log 15871_0: motor 4 let go, and motor 1 reached its maximum 4 s later while the copter tumbled.
+    def named(level_s):
+        n = int(level_s * 20)
+        roll = [0.2] * (180 - n) + [-60.0] * 20 + [0.2] * n + [40.0 * 0.2] * 5 + [-60.0] * 55
+        flat = [0.1] * 260
+        att = build_series(0.0, 20.0, DesRoll=[0.2] * 260, Roll=roll, DesPitch=flat, Pitch=flat)
+        return bool(ThrustLossCheck().run(_flight(thr_in=0.4, thr_out=0.4, climb=0.0, extra={"ATT": att})))
+
+    assert not named(1.0)
+    assert named(4.0)
+
+
 def test_a_pinned_motor_at_low_throttle_under_control_is_not_reported():
     # A copter with power to spare holds one motor high in a manoeuvre: not a loss on its own.
     assert ThrustLossCheck().run(_flight(thr_in=0.5, thr_out=0.4)) == []

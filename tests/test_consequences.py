@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from ardupilot_mcp.checks.ekf import LANE_JUMP_TITLE
@@ -671,6 +672,16 @@ def test_the_first_attitude_loss_names_a_switched_off_integrator():
     failed = _att(374.4, 376.0)
     failed.explained_by.append(motor.title)
     link_attitude_loss_to_control_setup([failed, dead, motor])
+    # Forum log 98276_0: five flights on the same setting, then the loss.
+    events = [{"TimeUS": int(s * 1e6), "Id": i} for s, i in ((0, 10), (40, 11), (50, 10), (90, 11))]
+    t = np.arange(0.0, 90.0, 0.5)
+    # 142017_0 was armed before as well, but had never left the ground: there the setting is the reason.
+    for height, start, linked in ((8.0, 60.0, False), (8.0, 30.0, True), (0.5, 60.0, True)):
+        up = np.where((t > 5.0) & (t < 35.0), height, 0.0)
+        log = make_flight_log({"EV": events, "BARO": build_series(0.0, 2.0, Alt=up)}, vehicle_kind="copter")
+        loss = _att(start, start + 5.0)
+        link_attitude_loss_to_control_setup([dead, loss], log)
+        assert bool(loss.explained_by) is linked
     assert failed.explained_by == [motor.title]
 
 

@@ -565,6 +565,8 @@ def _failsafe_params(log: FlightLog) -> tuple[str, str]:
 
 def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Finding | None:
     """Copter: the throttle channel alone fell to its floor at once in flight and never came back."""
+    from .attitude import airborne_mask
+
     ch = int(log.params.get("RCMAP_THROTTLE", 3))
     low, high = log.params.get(f"RC{ch}_MIN", 1000.0), log.params.get(f"RC{ch}_MAX", 2000.0)
     armed = log.armed_intervals()
@@ -580,7 +582,7 @@ def _throttle_cut(log: FlightLog, times: np.ndarray, stack: np.ndarray) -> Findi
     if log.params.get(f"RC{ch}_REVERSED") or log.params.get(f"RC{ch}_REV") == -1:  # REV before 3.5
         stick = 1 - stick
     others = np.delete(stack, ch - 1, axis=0)
-    flying = log.flying_mask(times)
+    flying = airborne_mask(log, times)
     step = (np.diff(stick) < -THROTTLE_CUT_STEP) & (stick[1:] < THROTTLE_CUT_LOW)
     step &= (np.diff(times) < THROTTLE_CUT_GAP_S) & log.mode_mask(times[1:], STICK_THROTTLE_MODES)
     if flying is not None:
