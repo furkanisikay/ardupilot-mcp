@@ -275,10 +275,10 @@ def test_a_reversed_frame_spins_in_every_flight():
     assert _spin(_spin_log([1.0, 3.5], two)) == []  # the second flight took off cleanly
 
 
-def _hover_log(out, tho=0.4, lean=0.0, height=5.0, **params):
+def _hover_log(out, tho=0.4, lean=0.0, height=5.0, width=1, **params):
     """20 s in the air at ``out`` of the output range on every motor."""
     n = 200
-    pwm = [1000.0 + 1000.0 * out] * n
+    pwm = [(1000.0 + 1000.0 * out) / width] * n
     return make_flight_log(
         {
             "RCOU": build_series(0.0, 10.0, C1=pwm, C2=pwm, C3=pwm, C4=pwm),
@@ -305,6 +305,8 @@ def test_a_hover_that_takes_most_of_the_thrust_is_underpowered_whatever_the_para
     assert f.severity == Severity.WARN and f.title == "Underpowered: hovers at 71% of its thrust"
     assert f.evidence.samples["hover_throttle"] == 0.71 and "CTUN.ThO reads 0.52" in f.explanation
     assert "MOT_THST_HOVER 0.35: the firmware takes both before it raises the outputs" in f.explanation
+    (oneshot,) = _under(_hover_log(0.80, tho=0.52, width=8, **CURVE))  # 47139_1: pulses of 125 to 250 us
+    assert oneshot.title == f.title
     assert (
         _under(_hover_log(0.80, tho=0.52, **CURVE | {"FRAME_CLASS": 8})) == []
     )  # its motors 1 to 4 are vanes

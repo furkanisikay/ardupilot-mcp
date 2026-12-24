@@ -46,8 +46,8 @@ NEVER_FLEW_MS = 5.0
 # they have to be at the value that stops them, and the barometer must not run more than LOST_DISARM_STILL_M meanwhile.
 LOST_DISARM_GAP_S, LOST_DISARM_GAP_FACTOR, LOST_DISARM_RECORDS = 0.5, 10.0, 10
 LOST_DISARM_STILL_M, LOST_DISARM_STILL_S = 5.0, 5.0
-# With OneShot125 the logged outputs are pulses of 125 to 250 us, an eighth of the usual width (53229_0).
-ONESHOT125_MAX, ONESHOT125_DIVIDER = 500.0, 8.0
+# With OneShot125 the firmware up to Copter 4.0 logs pulses of 125 to 250 us, an eighth of the usual width (53229_0, 47139_1).
+ONESHOT125_MIN, ONESHOT125_MAX, ONESHOT125_DIVIDER = 100.0, 500.0, 8.0
 MOTOR_FUNCTIONS = {*range(33, 41), *range(82, 86)}  # SERVOn_FUNCTION of motors 1 to 12
 ARM_RESUME_GAP_S, ARM_MODE_TOL_S = 0.5, 0.3  # Copter: a pause that ends at the MODE record written on arming
 
@@ -296,6 +296,7 @@ class FlightLog:
         self._scale_centidegree_rates()
         self._modernise_old_copter_fields()
         self._modernise_old_plane_fields()
+        self._widen_oneshot_pulses()
         self._join_high_outputs()
         self._rebase_times()
 
@@ -408,6 +409,16 @@ class FlightLog:
         thr = self._numeric(qtun.cols["ThrOut"]) if qtun is not None and "ThrOut" in qtun.cols else None
         if qtun is not None and thr is not None and np.nanmax(thr, initial=0.0) <= 2.0:
             qtun.rename(OLD_PLANE_QTUN)
+
+    def _widen_oneshot_pulses(self) -> None:
+        """Give OneShot125 outputs the usual width, so that every check reads them on MOT_PWM_MIN to MOT_PWM_MAX."""
+        table = self._tables.get("RCOU")
+        if table is None:
+            return
+        for name in [k for k in table.cols if re.fullmatch(r"C\d+", k)]:
+            highest = float(np.nanmax(self._numeric(table.cols[name]), initial=0.0))
+            if ONESHOT125_MIN < highest < ONESHOT125_MAX:
+                table.scale(name, ONESHOT125_DIVIDER)
 
     def _join_high_outputs(self) -> None:
         """Give RCOU, which ends at output 14, the outputs 15 to 18 that the firmware writes right after it as RCO2."""
@@ -871,8 +882,6 @@ class FlightLog:
         hole = dt[k] > max(LOST_DISARM_GAP_S, LOST_DISARM_GAP_FACTOR * float(np.median(dt)))
         # SHUT_DOWN writes the lowest pulse, idling is above it (AP_MotorsMulticopter::output_to_pwm, Copter-4.6.3).
         lowest = self.params.get("MOT_PWM_MIN") or self.params.get("RC3_MIN") or 1000.0
-        if max(float(o.max()) for o in outs) < ONESHOT125_MAX:
-            lowest /= ONESHOT125_DIVIDER
         stopped = all(o[k + 1] <= lowest for o in outs)
         tb, alt = self.series("BARO", "Alt")
         alt = alt[(tb >= t[k + 1]) & (tb <= t[k + 1] + LOST_DISARM_STILL_S)]

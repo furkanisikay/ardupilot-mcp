@@ -11,7 +11,7 @@ import re
 
 import numpy as np
 
-from ..flight_log import ONESHOT125_DIVIDER, ONESHOT125_MAX, FlightLog
+from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..param_meta import ParamCatalog, catalog_for, oldest_catalog
 from .plane_settings import since
@@ -584,8 +584,6 @@ def attitude_lost_at_zero_throttle(log: FlightLog) -> list[Finding]:
     asked = np.maximum(np.abs(rout), np.abs(pout))
     to, pwm = log.series_many("RCOU", chans)
     low, high = pwm_range(log)
-    if float(np.max(pwm)) < ONESHOT125_MAX:
-        pwm = [v * ONESHOT125_DIVIDER for v in pwm]
     driven = np.max(
         [(on_motor_range(log, c, v) - low) / (high - low) for c, v in zip(chans, pwm, strict=True)], axis=0
     )

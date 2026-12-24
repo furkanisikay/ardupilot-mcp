@@ -785,6 +785,10 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- **OneShot125 outputs** (logged at an eighth of the usual width up to Copter 4.0) are read on the usual range, so the checks of motor outputs work on
+  those logs too (forum log 47139 hovers at 56% of its thrust, not at 28%).
+- `thrust_loss`: a hovering QuadPlane whose airspeed sensor reads far too high is still a hovering one (forum log 63807: motor 4), and a
+  fall straight at one motor is recognised out of a hover with small swings too (forum logs 40649: motor 3, 68351: motor 1).
 - `events`: a disarm, a motor stop or a motor interlock switched off is not "in flight" when the accelerometer felt the vehicle's full weight as the motors stopped, the barometer and the GPS
   saw no movement and the vehicle was near its arming height: the land detector lags the landing (forum logs 144054, 109568, 141495).
 - `esc`: no **loss of motor power** is reported for a craft that is still in the air half a minute later: a current that reads zero for a

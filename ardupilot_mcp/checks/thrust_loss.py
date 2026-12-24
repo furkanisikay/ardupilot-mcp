@@ -133,11 +133,11 @@ BALANCED, SLOWING_MS, ROOM_LEFT, STANDS_RPM = 1.25, 2.0, 0.8, 0.25
 # Design choice: a fall out of a calm hover straight at one motor (CALM_COS), whose output had risen by CALM_RISE to
 # CALM_FULL while the rate controller pushed the other way (CALM_OUT), when CALM_FROM_S to CALM_TO_S before the tilt
 # error passed CALM_TILT_DEG it was under CALM_ERR_DEG and the rate output moved by CALM_SWING at most. It is for the
-# falls too fast for the corner pattern at 10 Hz logging (42527_0). Of the 227 forum logs seven pass, each labelled
-# with a failed motor or ESC. An eighth, 140808_0, hit a tree: its motor stopped the turn (CORNER_SLOWED) before the
+# falls too fast for the corner pattern at 10 Hz logging (42527_0). Of the forum logs that pass each is labelled with a
+# failed motor or ESC; two of them were less calm before (40649_0, 68351_2: up to 2.6 deg and 0.16). Another, 140808_0, hit a tree: its motor stopped the turn (CORNER_SLOWED) before the
 # craft was over CALM_OVER_DEG.
 CALM_COS, CALM_FULL, CALM_RISE, CALM_OUT = 0.85, 0.9, 0.25, 0.35
-CALM_TILT_DEG, CALM_ERR_DEG, CALM_SWING, CALM_OVER_DEG = 25.0, 2.0, 0.1, 60.0
+CALM_TILT_DEG, CALM_ERR_DEG, CALM_SWING, CALM_OVER_DEG = 25.0, 4.0, 0.3, 60.0
 CALM_FROM_S, CALM_TO_S, CALM_AFTER_S = 4.0, 1.2, 0.5
 # A correction that never took hold: one motor at maximum and its opposite UNANSWERED_LEAD of the output range lower
 # turn a healthy craft at once, whatever tilted it. Design choice: when that holds for UNANSWERED_S (the motor at
@@ -179,6 +179,8 @@ CARRIED_FULL, CARRIED_LEAD, CARRIED_S = 0.75, 0.2, 3.0
 # QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
 # quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
 HOVER_SPEED_SHARE = 0.5
+# Design choice: from 3 s to 0.5 s before, no faster than 1.5 m/s over the ground and leaning 5 deg or less.
+STANDING_S, STANDING_MS, STANDING_LEAN_DEG = (3.0, 0.5), 1.5, 5.0
 # Design choice: an output-signature episode corroborates the firmware's detection when it
 # overlaps the detection time within this slack (the firmware fires after 1 s of the pattern).
 DETECTION_SLACK_S = 2.0
@@ -200,14 +202,27 @@ def _hold(src_t: np.ndarray, src_v: np.ndarray, t: np.ndarray) -> np.ndarray:
 
 
 def _hovering(log: FlightLog, t: float) -> bool:
-    """A QuadPlane slow enough at ``t`` that its motors, not its wing, hold it up and level."""
+    """A QuadPlane slow enough at ``t`` that its motors, not its wing, hold it up and level.
+
+    An airspeed sensor can read far too high (63807_0: 20 m/s, climbing straight up). A craft that stands over the ground
+    and level has no such wind against it.
+    """
     times, speed = log.series("CTUN", "As")
     if not times.size:  # Plane 3.8 and older log it in ARSP only
         times, speed = log.series("ARSP", "Airspeed")
     vmin = log.param("AIRSPEED_MIN", "ARSPD_FBW_MIN")
-    if not times.size or not vmin:
-        return False
-    return float(np.interp(t, times, speed)) <= HOVER_SPEED_SHARE * vmin
+    if times.size and vmin and float(np.interp(t, times, speed)) <= HOVER_SPEED_SHARE * vmin:
+        return True
+    tg, over_ground = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    calm = (tg >= t - STANDING_S[0]) & (tg <= t - STANDING_S[1])
+    level = (ta >= t - STANDING_S[0]) & (ta <= t - STANDING_S[1])
+    return bool(
+        calm.sum() >= 3
+        and level.any()
+        and over_ground[calm].max() <= STANDING_MS
+        and float(np.median(np.hypot(roll, pitch)[level])) <= STANDING_LEAN_DEG
+    )
 
 
 def _onset(detected: float | None, sig: dict | None) -> float | None:

@@ -341,11 +341,13 @@ def test_motor_output_not_logged_skips_the_pattern():
 
 def test_a_hovering_quadplane_tipped_over_by_a_pinned_motor():
     # Forum logs 140907_0 (motor 4) and 144100_0 (motor 3).
-    def titles(speed, airspeed=("CTUN", "As"), **extra):
+    def titles(speed, airspeed=("CTUN", "As"), ground=None, **extra):
         copter = _flight(thr_in=0.4, thr_out=0.4, roll=-60.0)
         n = len(copter.get("RCOU"))
         messages = {k: copter.get(k) for k in ("RCOU", "ATT", "EV")}
         messages[airspeed[0]] = build_series(0.0, 20.0, **{airspeed[1]: [speed] * n})
+        if ground is not None:
+            messages["GPS"] = build_series(0.0, 20.0, Spd=[ground] * n, Status=[3] * n)
         params = {"Q_ENABLE": 1, "Q_FRAME_CLASS": 1, "Q_FRAME_TYPE": 0, "AIRSPEED_MIN": 14.0, **extra}
         log = make_flight_log(messages, params=params, vehicle_kind="plane")
         return [f.title for f in ThrustLossCheck().run(log)]
@@ -355,6 +357,9 @@ def test_a_hovering_quadplane_tipped_over_by_a_pinned_motor():
     # Plane 3.8 has no CTUN.As (21768_0).
     assert titles(4.0, ("ARSP", "Airspeed")) == ["Thrust loss on motor 2"]
     assert titles(12.0, ("ARSP", "Airspeed")) == []
+    # An airspeed sensor that reads 20 m/s while the craft stands level over one point (63807_0).
+    assert titles(20.0, ground=0.3) == ["Thrust loss on motor 2"]
+    assert titles(20.0, ground=15.0) == []
     assert titles(4.0, Q_TILT_MASK=3) == []
     assert titles(4.0, Q_ENABLE=0) == []
 
@@ -466,7 +471,7 @@ def test_a_calm_hover_that_falls_straight_at_a_motor_names_it():
     (f,) = ThrustLossCheck().run(_calm_fall())
     assert (f.severity, f.title) == (Severity.CRITICAL, "Thrust loss on motor 1")
     assert f.evidence.samples["fall_direction_cos"] > 0.95 and "out of a calm hover" in f.explanation
-    assert ThrustLossCheck().run(_calm_fall(hover_err=4.0)) == []  # not calm
+    assert ThrustLossCheck().run(_calm_fall(hover_err=6.0)) == []  # not calm
     assert ThrustLossCheck().run(_calm_fall(peak=1800.0)) == []  # the motor was not driven to full output
     # Forum log 140808_0 hit a tree: the motor stopped the turn before the craft was over.
     hit = _calm_fall(roll=(10.0, 25.0, 38.0, 40.0), rate=(130.0, 200.0, 60.0, 20.0))

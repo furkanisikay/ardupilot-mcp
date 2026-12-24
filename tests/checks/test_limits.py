@@ -209,10 +209,11 @@ def test_motors_stopped_by_a_switch_are_not_lost_to_the_stick():
 
 
 def test_oneshot125_outputs_are_read_at_full_width():
-    (f,) = _titles(_stick_down(0.0, 1100.0), "zero throttle")
     log = _stick_down(0.0, 1100.0)
+    (f,) = _titles(log, "zero throttle")
     for name in ("C1", "C2", "C3", "C4"):
         log._tables["RCOU"].cols[name] = log._tables["RCOU"].cols[name] / 8.0
+    log._widen_oneshot_pulses()
     (g,) = _titles(log, "zero throttle")
     assert g.evidence.samples["motor_max_share"] == f.evidence.samples["motor_max_share"]
 
