@@ -507,19 +507,36 @@ class PowerCheck(Check):
             return None
         rest, load = float(np.median(volts[before])), float(np.median(volts[flight]))
         idle, drawn = float(np.median(curr[before])), float(np.median(curr[flight]))
-        if load - rest < max(RISE_V, RISE_SHARE * rest) or rest < PLAUSIBLE_MIN_V or drawn - idle < RISE_A:
+        if load - rest < max(RISE_V, RISE_SHARE * rest) or rest < PLAUSIBLE_MIN_V:
             return None
         both = before | flight
-        if np.corrcoef(volts[both], curr[both])[0, 1] < RISE_CORRELATION:
+        # A current that does not answer to the motors is dead too: their outputs tell the load then (32115_0).
+        dead = drawn - idle < RISE_A
+        drive = curr
+        if dead:
+            from .motors import MotorsCheck
+
+            motors, _ = MotorsCheck._motor_channels(log)
+            to, outputs = log.series_many("RCOU", [m for m in motors if m in log.fields("RCOU")])
+            if to.size < 2 or float(np.max(curr[both])) >= FLIGHT_CURRENT_A:
+                return None
+            drive = np.interp(t, to, np.mean(outputs, axis=0))
+        if np.ptp(drive[both]) <= 0 or np.corrcoef(volts[both], drive[both])[0, 1] < RISE_CORRELATION:
             return None
         prefix = "BATT_" if inst == 0 else f"BATT{inst + 1}_"
         return make_finding(
             self.id,
             Severity.WARN,
-            RISING_VOLTAGE_TITLE,
-            f"Before the take-off the battery read {rest:.1f} V at {idle:.1f} A, in flight {load:.1f} V at {drawn:.1f} A. A pack's voltage falls "
-            "when current is drawn, it never rises, so the power module's voltage and current signals disturb each other or its ground is "
-            f"poor. The logged voltage ({src}.Volt) says nothing about the pack and is not judged here; the voltage failsafe and the voltage "
+            RISING_VOLTAGE_TITLE.replace("current", "motor outputs") if dead else RISING_VOLTAGE_TITLE,
+            f"Before the take-off the battery read {rest:.1f} V at {idle:.1f} A, in flight {load:.1f} V at {drawn:.1f} A"
+            + (", and it went up and down with the motor outputs" if dead else "")
+            + ". A pack's voltage falls when current is drawn, it never rises, so "
+            + (
+                "the voltage input does not measure the pack; swapped voltage and current wires or pins do this."
+                if dead
+                else "the power module's voltage and current signals disturb each other or its ground is poor."
+            )
+            + f" The logged voltage ({src}.Volt) says nothing about the pack and is not judged here; the voltage failsafe and the voltage "
             "compensation of the motor output work from the same number.",
             recommendation=f"Replace the power module or its cable and check the ground connection{_and_params(log, prefix, *VOLT_PARAMS)}, then compare "
             "the reading with a multimeter on the pack, standing and with the motors running.",
