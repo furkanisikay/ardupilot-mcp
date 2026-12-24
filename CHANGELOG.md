@@ -36,6 +36,7 @@ All notable changes to this project are documented here. The format is based on
   told with its frequency.
 - `rcin`: **a stick that never gives its full calibrated travel**, as with dual rates in the transmitter, with the bank FBWA can still ask for
   (forum log 63452).
+- `prearm`: a message that came once the last flight was over, with the vehicle still armed, is an "After-flight" and no "Startup" one (forum log 53229).
 - `prearm`: "radio min too high" and "radio max too low" name the RCx value and the bound of the firmware. `timing`: the pause while a ground
   station downloads a log is no longer a stalled main loop. A Copter 3 log recorded while disarmed that holds no arming is a log that never
   armed, so its EKF on the bench is not judged as in flight (forum log 44928).

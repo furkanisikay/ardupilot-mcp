@@ -369,6 +369,12 @@ class StartupMessagesCheck(Check):
 
         total = len(notable)
         armed = log.armed_intervals()
+        over = armed[-1][1] if armed else 0.0  # the end of the last flight, or of the last time it was armed
+        if armed and log.flight_state_logged:
+            seconds = np.arange(armed[0][0], over, 1.0)
+            flying = log.flying_mask(seconds)
+            if flying is not None and flying.any():
+                over = float(seconds[flying][-1])
         # A long list of startup lines must not push out what the firmware gave up in the air.
         up = [_in_flight(log, text, ts) for text, ts, _ in notable]
         gave_up = [i for i, (text, _, _) in enumerate(notable) if up[i] and _gives_up(text.lower())]
@@ -425,7 +431,7 @@ class StartupMessagesCheck(Check):
                     "(an anomaly it auto-corrected, a reset, or an info-level event)."
                 )
             )
-            landed = not in_flight and ts is not None and bool(armed) and ts > armed[-1][1]
+            landed = not in_flight and ts is not None and bool(armed) and ts > over
             samples: dict[str, float] = {"notable_messages": total}
             is_last = idx == len(capped) - 1
             if is_last and total > len(capped):

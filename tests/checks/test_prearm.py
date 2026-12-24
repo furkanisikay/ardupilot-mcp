@@ -270,6 +270,20 @@ def _in_flight_titles(*lines, at=30, **messages):
     return [f.title for f in StartupMessagesCheck().run(make_flight_log(msgs, vehicle_kind="plane"))]
 
 
+def test_a_message_after_the_last_flight_is_no_startup_note_while_still_armed():
+    # Forum log 53229_0: it lay on the ground, still armed, when SmartRTL gave up.
+    msgs = {
+        "MSG": [{"TimeUS": 30_000_000, "Message": "SmartRTL deactivated: bad position"}],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * 250 + [0] * 350),
+    }
+    (f,) = StartupMessagesCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+    assert f.title == "After-flight warning: SmartRTL deactivated: bad position"
+    msgs["STAT"] = build_series(0.0, 10.0, isFlying=[0] * 350 + [1] * 250)
+    (f,) = StartupMessagesCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+    assert f.title.startswith("Startup")
+
+
 def test_an_autotune_that_gave_up_is_no_pre_arm_message():
     # Forum log 137245_0.
     def said(text):
