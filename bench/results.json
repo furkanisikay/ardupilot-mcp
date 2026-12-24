@@ -2,7 +2,7 @@
  "summary": {
   "logs": 937,
   "scored": 781,
-  "top1_hits": 496,
+  "top1_hits": 497,
   "top3_hits": 601,
   "logs_with_false_critical": 211,
   "false_criticals_total": 275,
@@ -23,11 +23,11 @@
   "false_criticals_before_impact": 275,
   "false_criticals_explained": 164,
   "cause_scored": 826,
-  "cause_top1": 507,
-  "cause_top3": 599,
+  "cause_top1": 508,
+  "cause_top3": 600,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "4c47a18"
+   "revision": "f41a14e"
   },
   "unavailable": [
    "144203_1",
@@ -9776,13 +9776,13 @@
    ],
    "top_check": "gps",
    "hit": false,
-   "top3": true,
+   "top3": false,
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": true
+   "cause_top3": false
   },
   {
    "id": "144054_0",
@@ -14588,7 +14588,7 @@
    "top_check": "calibration",
    "hit": true,
    "top3": true,
-   "onset_check": "firmware",
+   "onset_check": "events",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -16093,8 +16093,8 @@
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "55942_0",
@@ -16382,7 +16382,7 @@
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "133803_0",
@@ -16597,9 +16597,9 @@
    "expected": [
     "power"
    ],
-   "top_check": "prearm",
-   "hit": false,
-   "top3": false,
+   "top_check": "power",
+   "hit": true,
+   "top3": true,
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
