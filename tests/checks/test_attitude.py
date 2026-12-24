@@ -985,11 +985,11 @@ def test_a_craft_whose_target_jumps_onto_it_went_over_and_did_not_come_back():
         return AttitudeTrackingCheck().run(make_flight_log(messages, params=params, vehicle_kind="copter"))
 
     (f,) = found()  # forum log 17584_2: 0.1 s past 30 deg, and it lay on the ground
-    assert (f.severity, f.title) == (Severity.WARN, "The craft went over (roll)")
+    assert (f.severity, f.title) == (Severity.CRITICAL, "The craft went over toward motor 4 (roll)")
     assert "It fell toward motor 4" in f.explanation and "usually a gust" not in f.explanation
     assert (f.recommendation or "").startswith("Check motor 4 first")
     (f,) = found(opposite=1600.0)  # another motor ran lowest: that is no correction against this fall
-    assert f.severity == Severity.WARN and "It fell toward" not in f.explanation
+    assert f.title == "The craft went over (roll)" and "It fell toward" not in f.explanation
     (f,) = found(target_follows=False)  # it came back to its target
     assert (f.severity, f.title) == (Severity.INFO, "Brief attitude tracking spike (roll)")
 

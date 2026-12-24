@@ -1170,8 +1170,8 @@ class AttitudeTrackingCheck(Check):
             if axis_errs is not None and worst is not None:
                 axis = _dominant_axis(times, axis_errs, worst)
             fell = _went_over_note(log, worst) if rule == "lean" and worst is not None else None
-            sev = Severity.WARN if fell else Severity.INFO
-            title = f"{WENT_OVER_TITLE if fell else 'Brief attitude tracking spike'} ({axis})"
+            sev = Severity.CRITICAL if fell else Severity.INFO
+            title = f"{WENT_OVER_TITLE + fell[2] if fell else 'Brief attitude tracking spike'} ({axis})"
             dur = worst.duration_s if worst else 0.0
             msg = (
                 f"{axis.capitalize()} tracking error briefly spiked to {peak_err:.0f} deg "
@@ -3247,8 +3247,8 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
     return text, samples, name
 
 
-def _went_over_note(log: FlightLog, spike: Interval) -> tuple[str, str] | None:
-    """(text, advice) when an attitude error ended because the target jumped to the leaning craft, and not because it came back."""
+def _went_over_note(log: FlightLog, spike: Interval) -> tuple[str, str, str] | None:
+    """(text, advice, end of the title) when an attitude error ended because the target jumped to the leaning craft, and not because it came back."""
     from .thrust_loss import frame_geometry, motor_channel, on_motor_range, opposite_side
 
     t, (roll, des_roll, pitch, des_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
@@ -3263,7 +3263,7 @@ def _went_over_note(log: FlightLog, spike: Interval) -> tuple[str, str] | None:
         f"The craft did not come back: it leaned {lean:.0f} deg when the target jumped to its own attitude, as the firmware sets it once "
         "the motors are shut down (ATT). So it went over, and the error only looks short."
     )
-    advice = "Look at the motor outputs in the second before this moment."
+    advice, toward_motor = "Look at the motor outputs in the second before this moment.", ""
     geo = frame_geometry(log)
     chans = [motor_channel(log, k + 1) for k in range(len(geo))] if geo else []
     if geo and set(chans) <= set(log.fields("RCOU")):
@@ -3278,6 +3278,7 @@ def _went_over_note(log: FlightLog, spike: Interval) -> tuple[str, str] | None:
                 np.dot(geo[high], err[:, first]) / (np.hypot(*geo[high]) * np.hypot(*err[:, first]))
             )
             if low in opposite_side(geo, high) and toward >= WENT_OVER_COS:
+                toward_motor = f" toward motor {high + 1}"
                 text += (
                     f" It fell toward motor {high + 1}, which was driven hardest of all as it began to lean, with motor "
                     f"{low + 1} opposite it lowest (RCOU): the controller pushed against the fall and that corner went down all the same."
@@ -3286,7 +3287,7 @@ def _went_over_note(log: FlightLog, spike: Interval) -> tuple[str, str] | None:
                     f"Check motor {high + 1} first: its propeller, its three phase wires, connectors and solder joints, and its ESC. "
                     "Something that held that corner down, such as a leg caught on the ground, looks the same."
                 )
-    return text, advice
+    return text, advice, toward_motor
 
 
 def _body_axes(roll: np.ndarray, pitch: np.ndarray, yaw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

@@ -253,6 +253,11 @@ TRANSITION_FAILED_TITLE = "QuadPlane transition to forward flight failed"
 # ((check, title part), (cause's check, title part), what the finding says about it). Severity stays.
 RUNNING_CAUSES = (
     (
+        ("attitude", "The craft went over"),
+        ("motors", "Tipped over at takeoff"),
+        "into the tip-over at takeoff (see that finding): the same fall, not a second one.",
+    ),
+    (
         ("attitude", "Attitude tracking failure"),
         ("ekf", LANE_JUMP_TITLE),
         "after the attitude estimate had jumped at an EKF lane switch (see that finding): the controller answered a turn that "
@@ -2023,7 +2028,7 @@ def link_attitude_loss_to_oscillation(findings: list[Finding]) -> list[Finding]:
         and (f.evidence.time_start_s is None or f.evidence.time_start_s <= t)
         for f in findings
     )
-    if first.explained_by or other or "lost thrust" in first.title:
+    if first.explained_by or other or "lost thrust" in first.title or "toward motor" in first.title:
         return findings
     first.explained_by = [f.title for f in swings]
     first.explanation += (
