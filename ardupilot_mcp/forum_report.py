@@ -71,7 +71,7 @@ def _series_for(log: FlightLog, f: Finding) -> list[tuple[str, str, int | None, 
         src = "BAT" if log.has("BAT") else "CURR"
         return [(src, "Volt", inst, np.min), (src, "Curr", inst, np.max)]
     if cid == "rcin":
-        return [("RCIN", "C3", None, np.min)]
+        return [("RCIN", f"C{int(log.params.get('RCMAP_THROTTLE', 3))}", None, np.min)]
     if cid == "gps":
         return [("GPS", "NSats", inst, np.min), ("GPS", "HDop", inst, np.max)]
     if cid == "ekf":
@@ -139,6 +139,8 @@ def _plot(log: FlightLog, f: Finding) -> list[str]:
     for mtype, name, inst, agg in _series_for(log, f):
         # A multi-instance stream is never read as one series: an instance the log
         # lacks gets no plot rather than every instance interleaved.
+        if inst is None and len(log.instances(mtype)) > 1:
+            inst = log.instances(mtype)[0]
         if inst is not None and inst not in log.instances(mtype):
             continue
         times, vals = log.series(mtype, name, inst)
@@ -198,6 +200,8 @@ def _when(f: Finding) -> str:
     t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
     if t0 is None:
         return ""
+    if f._repeats_s:
+        return f" (t={t0:.1f}s, again until t={f._repeats_s[-1]:.1f}s)"
     if t1 is not None and t1 - t0 >= 0.5:
         return f" (t={t0:.1f}–{t1:.1f}s)"
     return f" (t={t0:.1f}s)"
@@ -212,7 +216,7 @@ def build_forum_report(
     name = os.path.basename(log.path) if log.path else "log"
     out = [f"### Log review: `{name}`", "", f"**Vehicle:** {_vehicle_line(log)}"]
     if log.meta.flight_modes:
-        out.append(f"**Modes:** {' → '.join(log.meta.flight_modes)}")
+        out.append(f"**Modes used:** {', '.join(log.meta.flight_modes)}")
     out.append("")
 
     out.append("#### What went wrong first")

@@ -414,6 +414,9 @@ def _fold_repeats(events: list[_E], key: Callable[[_E], tuple | None]) -> list[_
         if key(e) is not None and len(same) >= _SAME_EVENTS:
             same[-1].more += 1
             same[-1].last_s = e.time_s
+            last = same[-1]
+            if isinstance(e, EventRecord) and isinstance(last, EventRecord) and e.name != last.name:
+                last.last_name = e.name
             continue
         same.append(e)
         shown.append(e)
@@ -442,6 +445,9 @@ def event_snapshot(
         raise ToolError("before_s and after_s must be 0 or more seconds")
     if not before_s + after_s:
         raise ToolError("before_s and after_s are both 0: there is nothing to show")
+    end = entry.log.meta.duration_s
+    if time_s + after_s <= 0 or (end is not None and time_s - before_s >= end):
+        raise ToolError(f"nothing was logged there: the log runs from 0 to {end or 0:.1f} s")
     table = moment(entry.log, time_s, before_s, after_s)
     table.path, table.basis = path, basis
     table.events = list_events(path, start_s=time_s - before_s, end_s=time_s + after_s).events
@@ -479,7 +485,8 @@ def query_timeseries(
     Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BAT per
     battery, XKF* per EKF core) are returned one instance at a time: pass ``instance``
     (default: the first one; see ``available_instances``). Values are aligned with
-    ``times_s`` by index. Downsamples (decimates) to at most ``max_points`` points; one answer never
+    ``times_s`` by index, in the units of current firmware whatever the log's own scale (m, m/s, deg, deg/s, V, A,
+    CTUN.ThO 0 to 1 on a copter and percent on a plane). Downsamples (decimates) to at most ``max_points`` points; one answer never
     holds more than 5000 numbers, so narrow ``start_s``/``end_s`` to see every sample.
     """
     log = _load(path)
@@ -537,6 +544,10 @@ def query_timeseries(
         notes.append(
             f"decimated by {stride}x ({n} -> {sel_t.size} points); narrow start_s/end_s for every sample"
         )
+    if not n:
+        notes.append(f"no record in that window; the log runs from 0 to {log.meta.duration_s or 0:.1f} s")
+    elif empty := [f for f in fields if f in present and all(v is None for v in series[f])]:
+        notes.append(f"field(s) {empty} hold no number there (text, or a sensor that measures nothing)")
     return TimeseriesResult(
         path=path,
         message_type=message_type,

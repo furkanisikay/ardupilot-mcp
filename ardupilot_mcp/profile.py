@@ -48,7 +48,8 @@ def _hover_throttle(log: FlightLog) -> tuple[float | None, bool]:
     if log.meta.vehicle_kind == "heli":
         return None, False  # its throttle output is collective pitch, no share of the available thrust
     h = log.params.get("MOT_THST_HOVER")
-    if h is not None and 0.0 < float(h) <= 1.0:
+    # AP_MOTORS_THST_HOVER_MIN (AP_MotorsMulticopter.h): the firmware uses no less, a lower value was typed in.
+    if h is not None and 0.125 <= float(h) <= 1.0:
         return float(h), False
     # Fallback: median throttle-out while clearly flying (rough). Only a multirotor hovers:
     # a plane's cruise throttle is no hover throttle, and its CTUN.ThO is a percentage.
@@ -66,7 +67,9 @@ def _hover_throttle(log: FlightLog) -> tuple[float | None, bool]:
 def build_profile(log: FlightLog) -> VehicleProfile:
     params = log.params
     kind = log.meta.vehicle_kind
-    fc, ft = log.frame()
+    from .checks.thrust_loss import _frame
+
+    fc, ft = _frame(log)  # a QuadPlane's is in Q_FRAME_CLASS
 
     max_v = _max_voltage(log)
     cells = meta.estimate_cells(max_v, params)
@@ -105,7 +108,7 @@ def build_profile(log: FlightLog) -> VehicleProfile:
         src = (
             f" (measured from the {'motor outputs' if outputs else 'throttle, CTUN.ThO,'} in level hover)"
             if measured
-            else " (estimated from throttle, no MOT_THST_HOVER)"
+            else " (estimated from throttle, no usable MOT_THST_HOVER)"
             if hover_estimated
             else " (MOT_THST_HOVER; this log has no level hover to check it)"
         )

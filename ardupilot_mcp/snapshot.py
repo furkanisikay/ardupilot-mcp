@@ -45,11 +45,37 @@ OUTPUTS: dict[int, str] = {
 
 def output_channels(log: FlightLog) -> dict[str, str]:
     """{what an output drives: its RCOU channel}, by SERVOn_FUNCTION (RCn_FUNCTION on old firmware), motors first."""
+    from .checks.thrust_loss import _frame
+
     found: dict[str, str] = {}
     for n in range(1, 33):
         what = OUTPUTS.get(int(log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION") or 0))
         if what:
             found[what if what not in found else f"{what}_c{n}"] = f"C{n}"
+    if log.meta.vehicle_kind == "heli" and log.frame()[0] in (None, 6):
+        # AP_MotorsHeli_Single: k_motor1 to 3 (and 5) tilt the swashplate, k_motor4 is the tail.
+        servo = {
+            "motor1": "swash1",
+            "motor2": "swash2",
+            "motor3": "swash3",
+            "motor5": "swash4",
+            "motor4": "tail",
+        }
+        found = {servo.get(w, w): c for w, c in found.items()}
+    if "motor7" in found and _frame(log)[0] == 7:
+        found["tail_servo"] = found.pop("motor7")  # AP_MotorsTri: AP_MOTORS_CH_TRI_YAW is k_motor7
+    if log.meta.vehicle_kind == "plane" and "SERVO1_FUNCTION" not in log.params:
+        # Plane before 3.8 drives the surfaces on the stick channels, without a function parameter.
+        mixed = log.params.get("ELEVON_MIXING") or log.params.get("ELEVON_OUTPUT")
+        tail = log.params.get("VTAIL_OUTPUT")
+        old = {
+            "ROLL": "elevon_1" if mixed else "aileron",
+            "PITCH": "elevon_2" if mixed else "vtail_1" if tail else "elevator",
+            "THROTTLE": "throttle_out",
+            "YAW": "vtail_2" if tail else "rudder",
+        }
+        for n, (axis, what) in enumerate(old.items(), 1):
+            found.setdefault(what, f"C{int(log.params.get(f'RCMAP_{axis}', n))}")
     if not any(w.startswith("motor") for w in found) and log.meta.vehicle_kind == "copter":
         # Copter before 3.5 has no function for a motor: output n drives motor n.
         found |= {f"motor{n}": f"C{n}" for n in range(1, (motor_count_for_frame(log.frame()[0]) or 0) + 1)}
@@ -76,24 +102,43 @@ def motor_places(log: FlightLog) -> dict[str, str]:
 
 def moment(log: FlightLog, time_s: float, before_s: float, after_s: float) -> MomentTable:
     """The table of [time_s - before_s, time_s + after_s]."""
-    edges = np.linspace(time_s - before_s, time_s + after_s, ROWS + 1)
+    end = log.meta.duration_s
+    # No row after the last record: a held value or the mode there would look like flight.
+    stop = time_s + after_s if end is None else min(time_s + after_s, end + 0.001)
+    edges = np.linspace(time_s - before_s, stop, ROWS + 1)
     first: dict[str, int] = {
-        m: log.instances(m)[0]
-        for m in ("BARO", "GPS", "BAT", "CURR", "ARSP", "IMU")
-        if log.instance_field(m) is not None
+        m: log.instances(m)[0] for m in ("BARO", "GPS", "ARSP", "IMU") if log.instance_field(m) is not None
     }
     columns: dict[str, list[float | str | None]] = {"t_s": [round(float(t), 2) for t in edges[:-1]]}
     sources: dict[str, str] = {}
 
     def add(
-        name: str, choices: list[tuple[str, str]], unit: str, digits: int = 1, scale: float = 1.0
+        name: str,
+        choices: list[tuple[str, str]],
+        unit: str,
+        digits: int = 1,
+        angle: bool = False,
+        unset: bool = False,
+        inst: int | None = None,
     ) -> None:
         for mtype, field in choices:
-            t, v = log.series(mtype, field, first.get(mtype))
-            cells = _cells(t, v * scale, edges)
+            t, v = log.series(mtype, field, first.get(mtype) if inst is None else inst)
+            in_use = False
+            if mtype == "GPS" and "U" in log.fields("GPS"):
+                t_used, (v_used, used) = log.series_many("GPS", [field, "U"])
+                flown = (used == 1) & (t_used >= edges[0] - HOLD_S) & (t_used < edges[-1])
+                if flown.any():  # the receiver the autopilot flew on, not the first one
+                    t, v, in_use = t_used[flown], v_used[flown], True
+            if unset:  # the firmware writes 0 where the mode asks for nothing
+                v = np.where(v == 0, np.nan, v)
+            cells = [None if c is None or np.isnan(c) else c for c in _cells(t, v, edges, angle=angle)]
+            if angle and field.endswith("Yaw"):
+                cells = [None if c is None else c % 360 for c in cells]
             if any(c is not None for c in cells):
                 columns[name] = [None if c is None else round(c, digits) for c in cells]
                 sources[name] = f"{mtype}.{field}{f' ({unit})' if unit else ''}"
+                if mtype == "GPS" and len(log.instances("GPS")) > 1:
+                    sources[name] += ", receiver in use" if in_use else f", receiver {first['GPS'] + 1}"
                 return
 
     modes = [
@@ -107,23 +152,34 @@ def moment(log: FlightLog, time_s: float, before_s: float, after_s: float) -> Mo
         ]
         sources["mode"] = "MODE"
     add("baro_alt", [("BARO", "Alt")], "m")
-    add("ekf_alt", [("CTUN", "Alt"), ("QTUN", "Alt"), ("POS", "RelHomeAlt")], "m")
-    add("asked_alt", [("CTUN", "DAlt"), ("QTUN", "DAlt"), ("TECS", "hdem")], "m")
+    add("ekf_alt", [("CTUN", "Alt"), ("POS", "RelHomeAlt")], "m")
+    add("asked_alt", [("CTUN", "DAlt"), ("TECS", "hdem")], "m", unset=True)
+    # The VTOL controllers' own heights, from the EKF origin, not from home: 13 m apart in 107073_0.
+    add("vtol_alt", [("QTUN", "Alt")], "m above the EKF origin")
+    add("vtol_asked_alt", [("QTUN", "DAlt")], "m above the EKF origin", unset=True)
     add("sink", [("GPS", "VZ")], "m/s, down positive")
     add("ground_speed", [("GPS", "Spd")], "m/s")
     add("airspeed", [("ARSP", "Airspeed"), ("CTUN", "As")], "m/s")
     for axis in ("Roll", "Pitch", "Yaw"):
-        add(f"asked_{axis.lower()}", [("ATT", f"Des{axis}")], "deg", 0)
-        add(axis.lower(), [("ATT", axis)], "deg", 0)
+        # Log.cpp of ArduPlane: "Plane does not have the concept of navyaw. This is a placeholder."
+        none = axis == "Yaw" and log.meta.vehicle_kind in ("plane", "rover")
+        add(f"asked_{axis.lower()}", [("ATT", f"Des{axis}")], "deg", 0, angle=True, unset=none)
+        add(axis.lower(), [("ATT", axis)], "deg", 0, angle=True)
     for axis, default in (("roll", 1), ("pitch", 2), ("throttle", 3), ("yaw", 4)):
         stick = int(log.params.get(f"RCMAP_{axis.upper()}", default))
         add(f"stick_{axis}", [("RCIN", f"C{stick}")], "us", 0)
-    add("throttle", [("CTUN", "ThO"), ("QTUN", "ThO")], "as logged", 2)
+    unit = {"plane": "forward motor, percent", "heli": "collective, 0 to 1"}.get(
+        log.meta.vehicle_kind or "", "0 to 1"
+    )
+    add("throttle", [("CTUN", "ThO")], unit, 2)
+    add("vtol_throttle", [("QTUN", "ThO")], "lift motors, 0 to 1", 2)
     places = motor_places(log)
     for what, channel in output_channels(log).items():
         add(what, [("RCOU", channel)], f"us, {places[what]}" if places.get(what) else "us", 0)
-    add("volts", [("BAT", "Volt"), ("CURR", "Volt")], "V", 2)
-    add("amps", [("BAT", "Curr"), ("CURR", "Curr")], "A")
+    pack = "BAT" if log.has("BAT") else "CURR"
+    for i, inst in enumerate(log.instances(pack)):
+        add(f"volts{i + 1 if i else ''}", [(pack, "Volt")], f"V, battery {inst + 1}", 2, inst=inst)
+        add(f"amps{i + 1 if i else ''}", [(pack, "Curr")], f"A, battery {inst + 1}", inst=inst)
     t, axes = log.series_many("IMU", ["AccX", "AccY", "AccZ"], first.get("IMU"))
     if t.size:
         off = np.abs(np.linalg.norm(axes, axis=0) - GRAVITY)
@@ -141,7 +197,9 @@ def moment(log: FlightLog, time_s: float, before_s: float, after_s: float) -> Mo
     )
 
 
-def _cells(t: np.ndarray, v: np.ndarray, edges: np.ndarray, peak: bool = False) -> list[float | None]:
+def _cells(
+    t: np.ndarray, v: np.ndarray, edges: np.ndarray, peak: bool = False, angle: bool = False
+) -> list[float | None]:
     """One value per row: the median (or the peak) of the samples in it, else the last one if HOLD_S old at most."""
     order = np.argsort(t, kind="stable")
     t, v = t[order], v[order]
@@ -149,7 +207,10 @@ def _cells(t: np.ndarray, v: np.ndarray, edges: np.ndarray, peak: bool = False) 
     out: list[float | None] = []
     for i, (a, b) in enumerate(zip(at[:-1], at[1:], strict=True)):
         if b > a:
-            out.append(float(np.max(v[a:b]) if peak else np.median(v[a:b])))
+            # 359 and 1 deg are 2 apart: their plain median, 180, points the other way.
+            row = np.unwrap(v[a:b], period=360.0) if angle else v[a:b]
+            mid = float(np.max(row) if peak else np.median(row))
+            out.append((mid + 180.0) % 360.0 - 180.0 if angle else mid)
         else:
             out.append(float(v[a - 1]) if not peak and a and edges[i] - t[a - 1] <= HOLD_S else None)
     return out

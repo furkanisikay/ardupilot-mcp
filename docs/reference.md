@@ -90,7 +90,7 @@ Without ``time_s`` it takes the impact, else a disarm in the air, else the first
 
 Numeric time series for a message type and fields, for drilling into a finding.
 
-Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BAT per battery, XKF* per EKF core) are returned one instance at a time: pass ``instance`` (default: the first one; see ``available_instances``). Values are aligned with ``times_s`` by index. Downsamples (decimates) to at most ``max_points`` points; one answer never holds more than 5000 numbers, so narrow ``start_s``/``end_s`` to see every sample.
+Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BAT per battery, XKF* per EKF core) are returned one instance at a time: pass ``instance`` (default: the first one; see ``available_instances``). Values are aligned with ``times_s`` by index, in the units of current firmware whatever the log's own scale (m, m/s, deg, deg/s, V, A, CTUN.ThO 0 to 1 on a copter and percent on a plane). Downsamples (decimates) to at most ``max_points`` points; one answer never holds more than 5000 numbers, so narrow ``start_s``/``end_s`` to see every sample.
 
 | Argument | Type | Default |
 |---|---|---|

@@ -279,7 +279,12 @@ def join_repeats(findings: list[Finding]) -> list[Finding]:
         lines = [
             line
             for f in repeats
-            for line in (f"{f.check_id}: {f.title} at t={f.evidence.time_start_s:.1f}s", *f.related)
+            # Another gap or dip has its own size: its first sentence says it.
+            for line in (
+                f"{f.check_id}: {f.title} at t={f.evidence.time_start_s:.1f}s"
+                + ("" if f.check_id in ("events", "prearm") else f" ({f.explanation.split('. ', 1)[0]})"),
+                *f.related,
+            )
         ]
         host.related += lines[:MAX_REPEATS_LISTED]
         if len(lines) > MAX_REPEATS_LISTED:

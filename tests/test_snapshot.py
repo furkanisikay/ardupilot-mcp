@@ -60,3 +60,47 @@ def test_the_profile_names_the_outputs(monkeypatch):
         "motor1 (front right)": "RCOU.C1",
         "motor3 (front left)": "RCOU.C9",
     }
+
+
+def _column(table, name):
+    return [r[table.columns.index(name)] for r in table.rows]
+
+
+def test_an_upside_down_craft_and_a_heading_past_north_are_not_averaged_the_other_way(monkeypatch):
+    att = build_series(0.0, 10.0, DesRoll=[0.0] * 200, Roll=[-170.0, 170.0] * 100, Yaw=[359.0, 3.0] * 100)
+    _use(monkeypatch, {**FLIGHT, "ATT": att})  # forum log 9118_3 read level when it was on its back
+    table = event_snapshot("x.bin", 10.0, 4.0, 4.0)
+    assert all(abs(v) >= 170.0 for v in _column(table, "roll"))
+    assert all(v <= 3.0 or v >= 359.0 for v in _column(table, "yaw"))
+
+
+def test_the_receiver_in_use_every_battery_and_no_zero_for_a_target_that_is_not_set(monkeypatch):
+    def rows(**per_instance):
+        n = 100
+        return [
+            {"TimeUS": int(k * 1e5) + i, "I": i, "Inst": i, **{f: v[i] for f, v in per_instance.items()}}
+            for k in range(n)
+            for i in (0, 1)
+        ]
+
+    msgs = {
+        **FLIGHT,
+        "GPS": rows(Spd=[1.8, 10.5], U=[0, 1]),  # forum log 9711_0
+        "BAT": rows(Volt=[12.0, 44.5], Curr=[0.1, 13.8]),  # forum log 48108_0
+        "CTUN": build_series(0.0, 10.0, Alt=[4.1] * 100, DAlt=[0.0] * 100),  # Stabilize asks for no height
+    }
+    _use(monkeypatch, msgs)
+    table = event_snapshot("x.bin", 5.0, 2.0, 2.0)
+    assert set(_column(table, "ground_speed")) == {10.5} and table.sources["ground_speed"].endswith(
+        "receiver in use"
+    )
+    assert (_column(table, "amps")[0], _column(table, "amps2")[0]) == (0.1, 13.8)
+    assert "asked_alt" not in table.columns and _column(table, "ekf_alt")[0] == 4.1
+
+
+def test_no_row_after_the_last_record(monkeypatch):
+    log = _use(monkeypatch, FLIGHT, PARAMS)
+    end = log.meta.duration_s
+    assert event_snapshot("x.bin", end, 2.0, 5.0).rows[-1][0] <= end
+    with pytest.raises(ToolError, match="nothing was logged there"):
+        event_snapshot("x.bin", end + 50.0, 2.0, 2.0)

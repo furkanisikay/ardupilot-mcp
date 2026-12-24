@@ -272,6 +272,7 @@ class EventRecord(BaseModel):
         description="How many later records say the same (numbers in the text aside) and were left out.",
     )
     last_s: float | None = Field(default=None, description="When the last of those left out was logged.")
+    last_name: str | None = Field(default=None, description="Its text, when the numbers in it differ.")
 
 
 class EventTimeline(BaseModel):

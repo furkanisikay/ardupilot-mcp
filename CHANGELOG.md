@@ -44,6 +44,7 @@ All notable changes to this project are documented here. The format is based on
 - **`event_snapshot`**, a new tool: the seconds around one moment in a table of 20 rows, with the mode, altitude, asked and actual attitude,
   sticks, every motor and control surface by name, battery and shake, and the events of the same seconds. Without a time it takes the
   impact, else a disarm in the air, else the first critical finding, else the onset.
+  It reads the GPS receiver in use, shows every battery, and leaves a target the mode does not set empty instead of 0.
 - `list_events` shows three records that say the same and counts the rest (one forum log went from 3346 records to 162), filters by text
   (`contains`) and says what an error code means, such as which fence was breached.
 - `vehicle_profile` names what each output drives and where each lift motor sits, QuadPlanes included.
