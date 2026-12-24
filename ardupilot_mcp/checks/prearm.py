@@ -108,12 +108,14 @@ ROUTINE_TOKENS: tuple[str, ...] = (
 )
 
 # Refusals that report what the operator set on the ground: the safety button, the stop and disarm switches, the
-# transmitter or ground station switched off, a mode the vehicle cannot arm in. AP_Arming runs its checks only while
+# transmitter or ground station switched off, the motor interlock, a compass calibration, a mode or a mission the vehicle cannot arm
+# with, and a pack the flight has used up. Of the 37 forum logs with one of the last five 13 are healthy flights. AP_Arming runs its checks only while
 # disarmed, so one that first comes after the last flight tells how the vehicle was put away and nothing about that flight.
 # https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Arming/AP_Arming.cpp
 _PUT_AWAY = re.compile(
     r"arm: *(hardware safety switch|motors? emergency stopped|disarm switch on|(radio|gcs) failsafe on|"
-    r"throttle below failsafe|.*mode not armable)",
+    r"throttle below failsafe|.*mode not armable|motor interlock enabled|compass calibrat|in landing sequence|auto (missing|not in)|"
+    r"(prearm: *)?battery (failsafe|\d+ (below minimum|low voltage|low capacity|voltage )))",
     re.IGNORECASE,
 )
 
@@ -233,7 +235,7 @@ class StartupMessagesCheck(Check):
                 ", and the firmware arms only once every check it runs "
                 "passes, so the condition had cleared; it says nothing about the flight that followed."
                 if cleared is not None
-                else "It first came after the last flight in this log and reports a switch, a link or a mode as the vehicle "
+                else "It first came after the last flight in this log and reports a switch, a link, a mode or the used pack as the vehicle "
                 "stood on the ground. If that switch or failsafe ended the flight, look at the finding about it."
                 if put_away
                 else "It came in flight: look at what the vehicle did then."

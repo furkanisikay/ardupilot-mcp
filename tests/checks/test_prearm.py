@@ -219,7 +219,7 @@ def test_an_arming_refusal_before_a_forced_arm_stays_a_warning():
 
 
 def test_an_arming_refusal_after_the_last_arm_stays_a_warning():
-    log = _armed_after([(9_000_000, "PreArm: Battery 1 below minimum arming voltage")], 5_000_000)
+    log = _armed_after([(9_000_000, "PreArm: Compasses inconsistent")], 5_000_000)
     (f,) = StartupMessagesCheck().run(log)
     assert f.severity == Severity.WARN
 
@@ -230,6 +230,13 @@ def test_how_the_vehicle_was_put_away_after_the_flight_is_a_note():
         "PreArm: Motors Emergency Stopped",
         "PreArm: Radio failsafe on",
         "Arm: RTL mode not armable",
+        "PreArm: Motor Interlock Enabled",
+        "PreArm: Compass calibrated requires reboot",
+        "PreArm: In landing sequence",
+        "PreArm: AUTO missing takeoff waypoint",
+        "Arm: Battery failsafe",
+        "PreArm: Battery 1 below minimum arming voltage",
+        "PreArm: PreArm: Battery 1 voltage 10.8 below minimum 11.0",
     )
     for text in lines:
         (f,) = StartupMessagesCheck().run(_armed_after([(9_000_000, text)], 5_000_000))
