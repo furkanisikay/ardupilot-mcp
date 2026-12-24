@@ -141,6 +141,10 @@ def test_a_main_loop_far_slower_than_configured_is_a_warning():
     assert title == "Scheduler recorded long loops" and severity == Severity.INFO and "ran at 374 Hz" in told
     assert "ran at" not in found(10.0)[2]
     assert found(20.0, armed=(180.0, 195.0))[1] == Severity.INFO  # on the ground
+    # Two windows of seven: told with their own rate, as the median is what was set.
+    title, severity, told = found(14.0, slow=3)
+    assert severity == Severity.WARN and "2 PM windows while armed the main loop ran at 286 Hz" in told
+    assert found(20.0, slow=3)[1] == Severity.INFO  # exactly twice as long: a record is missing
 
 
 def test_pm_a_few_long_loops_are_normal():

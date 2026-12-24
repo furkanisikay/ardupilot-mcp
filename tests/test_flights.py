@@ -306,6 +306,21 @@ def test_a_hard_touchdown_is_no_plain_landing(sink, jolt, ended, bad):
     assert (flight.ended, flight.ended_badly) == (ended, bad)
 
 
+def test_a_flare_is_no_hard_touchdown():
+    # Forum log 80380_0: 2.4 m/s down a second before the ground, 1.2 as it touched.
+    from ardupilot_mcp.flights import _hard_touchdown
+
+    acc = [-9.8 - (60.0 if i == 150 else 0.01 * (i % 2)) for i in range(200)]
+    imu = build_series(0.0, 10.0, AccX=[0.0] * 200, AccY=[0.0] * 200, AccZ=acc)
+
+    def touched(last):
+        sink = [0.0] * 60 + [2.4] * 12 + [last] * 48
+        return _hard_touchdown(_log(UP[:75] + [0.0] * 45, sink, [0.0] * 120, IMU=imu), 16.0, 0.0)
+
+    assert touched(1.2) is None
+    assert touched(2.4) == (15.0, 2.4)
+
+
 def test_a_recording_that_stops_on_the_ground_while_armed():
     # Forum log 45751_0: "never left the ground", but the file ends with the throttle on its way up.
     def ended(throttle, disarm_s=None):

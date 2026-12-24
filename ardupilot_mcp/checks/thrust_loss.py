@@ -451,7 +451,7 @@ def spin_pairs_at_limit(log: FlightLog, times: list[float]) -> list[tuple[int, i
 
 
 def _as_high_as(log: FlightLog, times: list[float], motor: int) -> list[int]:
-    """The other 1-based motors that ran within EQUAL_SHARE of ``motor`` in the second before every one of ``times``."""
+    """The other 1-based motors that ran as high as ``motor``, within EQUAL_SHARE, or higher in the second before every one of ``times``."""
     geo = frame_geometry(log)
     if geo is None or not times or motor > len(geo):
         return []
@@ -1330,7 +1330,7 @@ class ThrustLossCheck(Check):
         if equal:
             explanation += (
                 f" Motor{'s' if len(equal) > 1 else ''} {' and '.join(str(m) for m in equal)} ran as high then "
-                f"(within {EQUAL_SHARE:.0%} of the output range, RCOU): the message names only the highest output, so check "
+                "as the motor named, or higher (RCOU): the message names a single motor, so check "
                 f"{'them' if len(equal) > 1 else 'it'} too, and what loads that side."
             )
         samples: dict[str, float] = {

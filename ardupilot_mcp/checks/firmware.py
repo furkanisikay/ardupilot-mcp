@@ -97,8 +97,8 @@ VERDICTS: tuple[Verdict, ...] = (
         re.compile(r"Potential Thrust Loss \((\d+)\)"),
         Severity.CRITICAL,
         "Firmware detected thrust loss",
-        "the crash check saw a motor at full output while the vehicle still could not hold attitude "
-        "or altitude; the number is the motor the firmware suspects (motor index + 1)",
+        "the thrust-loss check saw the vehicle sink for a second with its throttle at the limit, while its "
+        "attitude was still under control; the number is the motor the firmware suspects (motor index + 1)",
         reported_by="thrust_loss",
     ),
     Verdict(
@@ -631,7 +631,7 @@ def _recommendation(v: Verdict, log: FlightLog) -> str:
     if "thrust loss" in t:
         return (
             "Inspect the motors, ESCs and propellers (the VTOL lift motors on a QuadPlane) and check the power "
-            "margin: a motor held at full output was not producing the thrust asked of it."
+            "margin: at that throttle the motors together gave less lift than was asked for."
         )
     if "yaw imbalance" in t:
         return "Check motor mounts are straight and props are on the right motors and the right way up."

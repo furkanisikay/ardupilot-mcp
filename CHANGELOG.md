@@ -9,6 +9,11 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
+- `param_audit`: a fence limit of 0 is reported as what it is, a limit at 0 m that is breached from the start, and only when FENCE_TYPE switches
+  that limit on. The advice to leave MOT_PWM_MIN and MOT_PWM_MAX at 0 is gone: since Copter 4.2 that refuses to arm.
+- `gps`: a GPS height that left the EKF origin is reported only when the height above home is wrong too (forum log 128873 armed with a new home).
+- `timing`: two lost PM records no longer read as a slow main loop, and the warning always tells the measured rate.
+- The end of a flight tells the sink rate of the touchdown itself, not the one before the flare (forum logs 80380, 108252).
 - An attitude loss toward a motor that had lost its thrust earlier in the flight names that motor; a yaw imbalance is no longer given as its cause.
 - `thrust_loss`: a hexacopter or octocopter that spins without the torque of one motor names that motor, also right after takeoff, where it
   used to read as motors turning the wrong way (forum log 32965).

@@ -297,8 +297,9 @@ RTK_FLOAT_SHARE = 0.5
 NO_POSITION_MODES = {0, 1, 2, 13, 14, 20, 25, 26}
 POSZ_GPS = 3  # AP_NavEKF_Source::SourceZ::GPS
 # With GPS as the EKF's height source (EK3_SRC1_POSZ 3) its height is the receiver's altitude less that of the EKF origin (ORGN). Design
-# choice: ORIGIN_OFF_M or more apart as the vehicle is armed, the barometer's own height taken off. Of 933 forum logs only 142294_0 (56 m)
-# passes 8 m with that source.
+# choice: ORIGIN_OFF_M or more apart as the vehicle is armed, the barometer's own height taken off. A home that is not locked moves to
+# the vehicle at each arming (AP_Arming.cpp), and then heights above home are right: 128873_2 stands 26 m from its origin and 0 m from
+# home, 142294_0 56 m from both. So the height above home (POS.RelHomeAlt) must be as wrong.
 ORIGIN_OFF_M = 20.0
 ORIGIN_TITLE = "GPS altitude moved away from the EKF origin before takeoff"
 EK2_ALT_GPS = 2  # EK2_ALT_SOURCE: 0 Baro, 1 rangefinder, 2 GPS
@@ -415,6 +416,7 @@ class GpsCheck(Check):
         ]
         t, (alt, status) = log.series_many("GPS", ["Alt", "Status"], inst)
         tb, baro = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+        th, rel_home = log.series("POS", "RelHomeAlt")
         if not t.size or not tb.size:
             return None
         for armed_at, _ in log.armed_intervals():
@@ -425,7 +427,12 @@ class GpsCheck(Check):
                 continue
             seen = float(np.interp(armed_at, tb, baro))
             off = float(alt[k]) - origin - seen
-            if abs(off) < ORIGIN_OFF_M:
+            above_home = rel_home[(th >= armed_at) & (th <= armed_at + 1.0)]
+            if (
+                abs(off) < ORIGIN_OFF_M
+                or not above_home.size
+                or abs(float(np.median(above_home))) < ORIGIN_OFF_M
+            ):
                 continue
             way = "below" if off < 0 else "above"
             return make_finding(

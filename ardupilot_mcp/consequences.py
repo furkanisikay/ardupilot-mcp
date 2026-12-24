@@ -1036,7 +1036,7 @@ def link_attitude_loss_to_yaw_imbalance(
 
     A constant yaw correction is a mechanical fault (twisted mounts, mismatched motors) that was
     there before the attitude was lost, and it had already used up part of the yaw headroom.
-    A motor that lost its thrust in that flight before the attitude went is the nearer cause.
+    A motor that lost its thrust within THRUST_LOSS_HELD_S before the attitude went is the nearer cause.
     """
     failed = [
         f.evidence.time_start_s
@@ -1061,7 +1061,10 @@ def link_attitude_loss_to_yaw_imbalance(
             if m0 is None or m1 is None or not m0 < t <= m1 + SLACK_S or m.title in f.explained_by:
                 continue
             if any(
-                s is not None and s <= t + SLACK_S and (log is None or _one_flight(log, s, t)) for s in failed
+                s is not None
+                and t - THRUST_LOSS_HELD_S <= s <= t + SLACK_S
+                and (log is None or _one_flight(log, s, t))
+                for s in failed
             ):
                 continue
             f.explained_by.append(m.title)
@@ -1138,14 +1141,14 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding], log: FlightLog | 
                 and t1 is not None
                 and m.severity == Severity.CRITICAL
                 and m.title.startswith("Thrust loss on motor")
-                and m0 < t
+                and 0 < t - m0 <= THRUST_LOSS_HELD_S
                 and _one_flight(log, m0, t)
                 and _fell_toward(log, int(motor), t, t1)
             ):
                 f.explained_by.append(m.title)
                 f.explanation += (
-                    f" It fell toward motor {motor:.0f}, which had lost its thrust {t - m0:.1f} s before (see that finding): the "
-                    "controller had held the craft on the other motors until then. Check that motor first."
+                    f" It fell toward motor {motor:.0f}, which had lost its thrust {t - m0:.1f} s before (see that finding): "
+                    "the craft was held against the weak motor until then. Check that motor first."
                 )
                 continue
             if (

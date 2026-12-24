@@ -854,13 +854,14 @@ def test_no_fix_is_reported_without_a_flight_when_arming_waits_for_it():
 def test_a_gps_height_that_left_the_origin_before_takeoff():
     from ardupilot_mcp.checks.gps import ORIGIN_TITLE
 
-    def found(alt, baro=3.0, source=3.0, origin=148.0):
+    def found(alt, baro=3.0, source=3.0, origin=148.0, home=-56.0):
         log = make_flight_log(
             {
                 "GPS": build_series(
                     0.0, 5.0, Status=[6] * 200, NSats=[25] * 200, HDop=[0.6] * 200, Alt=[alt] * 200
                 ),
                 "BARO": build_series(0.0, 10.0, Alt=[baro] * 400),
+                "POS": build_series(0.0, 10.0, RelHomeAlt=[home] * 400),
                 "ORGN": [
                     {"TimeUS": 200_000, "Type": 0, "Alt": origin},
                     {"TimeUS": 200_004, "Type": 1, "Alt": 0.0},
@@ -874,5 +875,8 @@ def test_a_gps_height_that_left_the_origin_before_takeoff():
     (f,) = found(92.0)  # 142294_0: the RTK base sent a wrong height
     assert "too high" in f.explanation and f.evidence.samples["height_error_m"] == -59.0
     assert found(145.0) == []
+    assert (
+        found(92.0, home=0.0) == []
+    )  # 128873_2: home moved to the vehicle as it was armed, so heights above it are right
     assert found(92.0, source=1.0) == []  # the barometer has the height, whatever the receiver says
     assert found(178.0, baro=30.0) == []  # armed on a roof: both say so

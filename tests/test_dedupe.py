@@ -297,3 +297,11 @@ def test_a_folded_repeat_names_the_largest():
 
     (host,) = join_repeats([prearm(5.0, 610), prearm(9.0, 905)])
     assert "The largest came at t=9.0s" in host.explanation and "(905)" in host.explanation
+
+    # An instance number or a voltage is no size.
+    for said in ("Gyro {} not healthy", "Battery {} low voltage failsafe"):
+        titles = [f"Startup warning: PreArm: {said.format(n)}" for n in (1, 2)]
+        (host,) = join_repeats(
+            [_f("prearm", Severity.WARN, x, t) for x, t in zip(titles, (5.0, 9.0), strict=True)]
+        )
+        assert "largest" not in host.explanation

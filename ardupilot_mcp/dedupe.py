@@ -316,9 +316,18 @@ MAX_REPEATS_LISTED = 10  # design choice: the forum report prints every line
 
 
 def _repeat_size(f: Finding) -> float:
-    """How large a repeat is: the largest number a startup message names, or the length of a logging gap; 0 for an ERR record."""
+    """How large a repeat is: the angle, distance or difference a startup message names, or the length of a logging gap; else 0.
+
+    Any other number in a message is an instance, a limit or a value that is worse when it is small (a voltage).
+    """
     if f.check_id == "prearm":
-        return max((float(n) for n in re.findall(r"\d+(?:\.\d+)?", f.title)), default=0.0)
+        return max(
+            (
+                float(a or b)
+                for a, b in re.findall(r"(\d+(?:\.\d+)?) ?(?:deg|m)\b|(?:diff:|too high \()(\d+)", f.title)
+            ),
+            default=0.0,
+        )
     return f.evidence.samples.get("gap_s", 0.0)
 
 

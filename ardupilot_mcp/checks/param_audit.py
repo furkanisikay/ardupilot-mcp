@@ -66,6 +66,7 @@ HEIGHT_SOURCE_BLIND_TITLE = "The rangefinder is the EKF's height source and read
 # EK3_SRC1_POSZ 2 one does (137641_0: 0.05 m at 4.3 m). 119838_0 reads 0.9 m at a barometric 5.7 m indoors, without a GPS to tell
 # which of the two is wrong; the next highest share is 0.3% (96600_0).
 RANGE_CHECK_M, RANGE_CHECK_S, RANGE_LOW, RANGE_LOW_SHARE = 3.0, 5.0, 0.25, 0.9
+RANGE_CLIMB_M, RANGE_MIN_M = 2.0, 0.2  # RNGFND1_MIN_CM defaults to 20
 LOW_MAH_TITLE = "Low-battery failsafe fires with most of the pack left"
 RATE_P_HIGH = 0.5  # above the usual valid range -> unusually high
 _MULTIROTOR = {"copter", "heli", None}
@@ -82,9 +83,12 @@ AIRSPEED_OVER_MAX_FRACTION = 0.20
 # many times AIRSPEED_MAX. Of 23 forum planes over it for a fifth of the flight five stay at 1.03 to 1.08, none labelled with its
 # airspeed parameters; the lowest that is has 1.104 (142491_1).
 AIRSPEED_FAR_OVER = 1.1
-# Without a sensor the airspeed is an estimate. Design choice: one of more than twice the GPS speed at the same time is wrong; no wind
-# does that in every direction. Of the 21 forum logs over the maximum one has it (91518_0, 41 against 14 m/s); the others have 0.77 to 1.2.
+# Without a sensor the airspeed is an estimate. Design choice: one of more than twice the GPS speed at the same time is wrong
+# unless the plane flies into a strong wind. That wind is a tailwind on the opposite course, so there the estimate has to stay
+# under the GPS speed by half as much (AIRSPEED_WIND_BACK), or it is wrong. Of the 30 forum logs over the maximum one has it
+# (91518_0, 41 against 14 m/s, and 4 less than the GPS speed on the way back); the others without a sensor in use have 0.73 or more.
 AIRSPEED_GUESS_WRONG = 0.5
+AIRSPEED_WIND_BACK = 0.5
 AIRSPEED_GUESS_TITLE = "The airspeed estimate runs far above the speed flown"
 # At twice SCALING_SPEED the speed scaler is at 0.5, the firmware's own lower limit unless AIRSPEED_MAX is above SCALING_SPEED
 # (Plane::calc_speed_scaler, Plane-4.6.2). Median airspeed at or above AIRSPEED_MIN over SCALING_SPEED in 376 forum
@@ -1646,11 +1650,16 @@ class ParamAuditCheck(Check):
                         Severity.WARN,
                         "Motor PWM range inverted",
                         f"MOT_PWM_MIN={pmin:.0f} >= MOT_PWM_MAX={pmax:.0f}: the motor output range is empty/inverted.",
-                        recommendation="Set MOT_PWM_MIN below MOT_PWM_MAX (typically ~1000 and ~2000), or leave both 0 to use the RC range.",
+                        recommendation="Set MOT_PWM_MIN below MOT_PWM_MAX (typically 1000 and 2000).",
                         samples={"mot_pwm_min": round(pmin, 0), "mot_pwm_max": round(pmax, 0)},
                     )
                 )
-        if _p(p, "INS_HNTCH_ENABLE") and (_p(p, "INS_HNTCH_FREQ") or 0.0) <= 0.0:
+        # From mode 2 on (RPM, ESC telemetry, FFT) the frequency is only the lower limit of a measured one.
+        if (
+            _p(p, "INS_HNTCH_ENABLE")
+            and (_p(p, "INS_HNTCH_FREQ") or 0.0) <= 0.0
+            and (_p(p, "INS_HNTCH_MODE") or 0.0) < 2
+        ):
             out.append(
                 make_finding(
                     self.id,
@@ -1663,24 +1672,30 @@ class ParamAuditCheck(Check):
                 )
             )
         if _p(p, "FENCE_ENABLE"):
-            amax = _p(p, "FENCE_ALT_MAX")
-            rad = _p(p, "FENCE_RADIUS")
-            if amax is not None and amax == 0.0 and (rad is None or rad == 0.0):
+            # AC_Fence compares with >=, so a limit of 0 is breached on the ground (Copter 4.0 to 4.6). FENCE_TYPE: 1 altitude, 2 circle.
+            kinds = int(_p(p, "FENCE_TYPE") or 0)
+            zero = [
+                name
+                for name, bit in (("FENCE_ALT_MAX", 1), ("FENCE_RADIUS", 2))
+                if kinds & bit and _p(p, name) == 0.0
+            ]
+            if zero:
+                told, one = " and ".join(zero), len(zero) == 1
                 out.append(
                     make_finding(
                         self.id,
                         Severity.WARN,
-                        "Geofence enabled with no boundary",
-                        "FENCE_ENABLE=1 but the altitude limit and radius are both 0 — the geofence has no actual "
-                        "boundary configured.",
-                        recommendation="Set FENCE_ALT_MAX and/or FENCE_RADIUS, or disable the fence.",
-                        samples={"fence_alt_max": 0.0},
+                        "Geofence limit of 0 m",
+                        f"FENCE_ENABLE is 1, FENCE_TYPE ({kinds}) switches the limit on, and {told} {'is' if one else 'are'} 0. "
+                        "That is a limit at 0 m, not no limit: the fence counts as breached from the start.",
+                        recommendation=f"Set {told} to the real limit, or clear {'its bit' if one else 'their bits'} in FENCE_TYPE.",
+                        samples={"fence_type": kinds},
                     )
                 )
         return out
 
 
-# AP_RollController and AP_PitchController keep the old integrator while the airspeed is at or below AIRSPEED_MIN (4.0.5 to 4.6.3).
+# AP_RollController keeps the old integrator while the airspeed is at or below AIRSPEED_MIN, AP_PitchController at half of it (4.0.5 to 4.6.3).
 # Design choice: BELOW_MIN_SHARE of at least BELOW_MIN_S on the wing at or below it, with a median of at least BELOW_MIN_REAL of it (an
 # estimate near 0 is no speed). Of 130 forum planes 56689_0 (named as the fault) and 107732_0 have it, at 0.68 and 0.71; the
 # next has 0.52.
@@ -1696,7 +1711,7 @@ def _inflight_airspeed(log: FlightLog) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _flown_below_airspeed_min(log: FlightLog) -> list[Finding]:
-    """Plane: AIRSPEED_MIN lies above the speed the plane flies at, so its rate integrators stand still."""
+    """Plane: AIRSPEED_MIN lies above the speed the plane flies at, so its roll integrator stands still."""
     from .attitude import vtol_motors_on
 
     name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
@@ -1718,8 +1733,8 @@ def _flown_below_airspeed_min(log: FlightLog) -> list[Finding]:
             Severity.WARN,
             f"{name} above the speed flown",
             f"The plane flew {share:.0%} of {seconds:.0f} s on the wing at or below {name} ({vmin:.0f} m/s), at a median airspeed of "
-            f"{speed:.1f} m/s (CTUN.As). At or below that speed ArduPlane locks the integrators of the roll and pitch rate "
-            "controllers. Whatever only they can trim out then stays: a twisted wing or a lopsided load keeps the plane from "
+            f"{speed:.1f} m/s (CTUN.As). At or below that speed ArduPlane locks the integrator of the roll rate "
+            "controller, at half of it that of the pitch one too. Whatever only it can trim out then stays: a twisted wing or a lopsided load keeps the plane from "
             "reaching its bank, and it turns too wide or not at all. The parameter sets the slowest speed the autopilot may fly, "
             "not the one it does fly.",
             recommendation=f"Find the real stall speed and set {name} about 20-30% above it, and AIRSPEED_CRUISE (TRIM_ARSPD_CM before 4.5) "
@@ -1756,6 +1771,15 @@ def _rangefinder_far_too_low(log: FlightLog) -> tuple[float, float, float] | Non
         seconds = float(np.minimum(np.diff(t, append=t[-1]), 0.5)[high].sum())
         if seconds < RANGE_CHECK_S or float(np.mean(dist[high] < RANGE_LOW * up[high])) < RANGE_LOW_SHARE:
             return None
+        # Over a hill or a roof a sensor reads the ground below it, not the height above the takeoff: only one that stays put
+        # while the craft climbs and sinks, or that sits at its lower limit, is wrong.
+        climbs, moves = (float(np.ptp(np.percentile(x[high], (5, 95)))) for x in (up, dist))
+        k = inst + 1
+        nearest = log.params.get(
+            f"RNGFND{k}_MIN", log.params.get(f"RNGFND{k}_MIN_CM", 100 * RANGE_MIN_M) / 100
+        )
+        if np.median(dist[high]) > nearest and (climbs < RANGE_CLIMB_M or moves > RANGE_LOW * climbs):
+            return None
         found = seconds, float(np.median(up[high])), float(np.median(dist[high]))
     return found
 
@@ -1766,12 +1790,21 @@ def _airspeed_guessed_wrong(log: FlightLog) -> tuple[float, float, np.ndarray, n
     The estimate is then the GPS velocity less the wind the EKF works out (AP_AHRS::airspeed_estimate), and a wrong wind makes it.
     """
     vmax = log.param("AIRSPEED_MAX", "ARSPD_FBW_MAX")
-    if not vmax or (log.params.get("ARSPD_TYPE", 1) != 0 and log.params.get("ARSPD_USE", 1) != 0):
+    sensors = (("ARSPD_TYPE", 1), ("ARSPD_USE", 1)), (("ARSPD2_TYPE", 0), ("ARSPD2_USE", 0))
+    if not vmax or any(all(log.params.get(name, usual) != 0 for name, usual in s) for s in sensors):
         return None
     times, aspd = _inflight_airspeed(log)
-    tg, (ground, fix) = log.series_many("GPS", ["Spd", "Status"], min(log.instances("GPS"), default=None))
-    tg, ground, over = tg[fix >= 3], ground[fix >= 3], aspd > vmax
-    if tg.size < 2 or float(np.mean(over) if over.size else 0.0) < AIRSPEED_OVER_MAX_FRACTION:
+    tg, (ground, course, fix) = log.series_many(
+        "GPS", ["Spd", "GCrs", "Status"], min(log.instances("GPS"), default=None)
+    )
+    tg, ground, course, over = tg[fix >= 3], ground[fix >= 3], course[fix >= 3], aspd > vmax
+    if tg.size < 2 or over.sum() < 20 or float(np.mean(over)) < AIRSPEED_OVER_MAX_FRACTION:
+        return None
+    # A real headwind of that size is a tailwind on the way back: the estimate must fail to show that on the opposite course.
+    ahead = aspd - np.interp(times, tg, ground)
+    way = np.exp(1j * np.interp(times, tg, np.unwrap(np.radians(course))))
+    back = np.real(way * np.conj(way[over].mean())) < -np.cos(np.pi / 4) * abs(way[over].mean())
+    if back.sum() < 20 or np.median(ahead[back]) < -AIRSPEED_WIND_BACK * np.median(ahead[over]):
         return None
     guess, real = float(np.median(aspd[over])), float(np.median(np.interp(times[over], tg, ground)))
     return (guess, real, times[over], aspd[over]) if real < AIRSPEED_GUESS_WRONG * guess else None

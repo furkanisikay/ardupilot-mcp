@@ -819,6 +819,36 @@ def _frozen_sticks(log: FlightLog) -> Finding | None:
     )
 
 
+# AP_Arming_Copter::pilot_throttle_checks / rc_throttle_failsafe_checks (Copter 4.0 to 4.6)
+RADIO_REFUSAL_RE = re.compile(
+    r"^(PreArm|Arm): .*(radio failsafe|(throttle|collective) below failsafe)", re.IGNORECASE
+)
+
+
+def radio_kept_disarmed(log: FlightLog, ts: float | None) -> str:
+    """The firmware's own word, after ``ts``, that the radio failsafe is why it would not arm; "" without one.
+
+    After a flight it only says that the pilot switched the transmitter off.
+    """
+    if any(start < min(end, ts or 0.0) for start, end in log.armed_intervals()):
+        return ""
+    said = next(
+        (
+            r
+            for r in log.get("MSG")
+            if RADIO_REFUSAL_RE.match(str(r.get("Message", "")))
+            and float(r.get("timestamp") or 0.0) >= (ts or 0.0)
+        ),
+        None,
+    )
+    if said is None:
+        return ""
+    return (
+        f' But it kept the vehicle from arming: "{str(said["Message"]).strip()}" at t={float(said["timestamp"]):.0f}s. '
+        "Look at the RC link before the other arming messages."
+    )
+
+
 def _failsafe_flutter(log: FlightLog) -> Finding | None:
     """On the ground: the RC input is lost and back within a moment, again and again (FLUTTER_*)."""
     err = [
@@ -850,7 +880,8 @@ def _failsafe_flutter(log: FlightLog) -> Finding | None:
         f"While disarmed, the radio failsafe was set and cleared {len(short)} times within {FLUTTER_S:.0f} s each (ERR FAILSAFE_RADIO), first at "
         f"t={short[0][0]:.1f}s and last at t={short[-1][0]:.1f}s.{read} A transmitter that is switched off or on "
         "does this once. An input that comes and goes this fast is a receiver, its supply, its wiring or the way two receivers "
-        "are joined. In flight each drop would set off the failsafe action.",
+        "are joined. In flight each drop would set off the failsafe action."
+        + radio_kept_disarmed(log, short[0][0]),
         recommendation="Do not fly before the RC input is steady. Watch the channels in the ground station while you move the "
         "receiver's wires; test with one receiver connected directly, and check its supply voltage and its failsafe output.",
         time_start_s=short[0][0],

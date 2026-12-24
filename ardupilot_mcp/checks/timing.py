@@ -58,6 +58,7 @@ PM_SLOW_PCT = 6.0
 # (4.5 %) blames the processor; 122250_0 alone runs far slower, at 40 %. One window alone can be the arming itself.
 SLOW_LOOP_SHARE = 0.9
 USUAL_LOOP_SHARE = 0.96
+LOST_RECORD_FIT = 0.05
 SLOW_LOOP_TITLE = "Main loop far slower than SCHED_LOOP_RATE"
 
 
@@ -206,6 +207,11 @@ class TimingCheck(Check):
         rate_txt = ""
         if set_hz and rate.size and median_hz < USUAL_LOOP_SHARE * set_hz:
             rate_txt = f" The main loop ran at {median_hz:.0f} Hz while armed (median), SCHED_LOOP_RATE asks for {set_hz:.0f}."
+        elif overloaded:
+            rate_txt = (
+                f" In {slow.size} PM windows while armed the main loop ran at {float(rate.min()):.0f} Hz or a little more, "
+                f"SCHED_LOOP_RATE asks for {set_hz:.0f}."
+            )
         _, extra = log.series("PM", "Ex")
         max_ex = float(np.max(extra)) if extra.size else 0.0
         ex_txt = (
@@ -254,15 +260,17 @@ class TimingCheck(Check):
 
     @staticmethod
     def _loop_rate(log: FlightLog, times: np.ndarray, loops: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """(end, main loops a second) of each PM window inside an armed stretch; a lost record does not make one longer."""
+        """(end, main loops a second) of each PM window inside an armed stretch; a window made longer by a lost record is left out."""
         if times.size < 3:
             return times[:0], loops[:0]
         spans = np.diff(times)
-        spans = np.minimum(spans, 1.2 * float(np.median(spans)))
         flown = np.zeros(spans.size, dtype=bool)
         for a, b in log.armed_intervals():
             flown |= (times[:-1] > a) & (times[1:] < b)
-        flown &= spans > 0
+        # Without the record between them two windows are one of twice the usual length; an overload seldom hits that exactly.
+        ratio = spans / float(np.median(spans)) if np.median(spans) > 0 else spans
+        lost = (ratio > 1.5) & (np.abs(ratio - np.round(ratio)) < LOST_RECORD_FIT)
+        flown &= (spans > 0) & ~lost
         return times[1:][flown], loops[1:][flown] / spans[flown]
 
     @staticmethod

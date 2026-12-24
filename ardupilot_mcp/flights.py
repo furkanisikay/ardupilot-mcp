@@ -94,8 +94,9 @@ def _hard_touchdown(log: FlightLog, landed: float, start: float) -> tuple[float,
     at = float(t[near][int(np.argmax(jolt[near]))])
     gps = log.instances("GPS")
     tg, (sink, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
-    before = (tg >= at - 1.0) & (tg <= at) & (fix >= FIX_3D)
-    pace = float(np.max(sink[before])) if before.any() else 0.0
+    # The last records only: a second before, a craft that flares still sinks faster (80380_0).
+    before = (tg >= at - 0.5) & (tg <= at) & (fix >= FIX_3D)
+    pace = float(np.median(sink[before])) if before.any() else 0.0
     return (at, pace) if pace >= HARD_LANDING_MS else None
 
 

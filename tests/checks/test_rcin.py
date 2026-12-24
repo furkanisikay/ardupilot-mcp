@@ -598,7 +598,7 @@ def test_channels_that_stand_still_to_the_end_with_a_stick_off_centre_are_a_dead
     assert run(still_from=400) == []  # 20 s
 
 
-def _flutter(times, held_s=0.3, armed_at=None, **params):
+def _flutter(times, held_s=0.3, armed_at=None, said=None, **params):
     n = 300
     err = [
         {"TimeUS": int((t + d) * 1e6), "Subsys": 5, "ECode": c}
@@ -611,6 +611,8 @@ def _flutter(times, held_s=0.3, armed_at=None, **params):
     msgs["ARM"] = [{"TimeUS": 0, "ArmState": 0}] + (
         [{"TimeUS": int(armed_at * 1e6), "ArmState": 1}] if armed_at is not None else []
     )
+    if said:
+        msgs["MSG"] = [{"TimeUS": 20_000_000, "Message": said}]
     log = make_flight_log(msgs, params={"FS_THR_VALUE": 925.0, **params})
     return [f for f in RCInputCheck().run(log) if "again and again" in f.title]
 
@@ -619,6 +621,10 @@ def test_a_receiver_that_drops_out_again_and_again_on_the_ground():
     [f] = _flutter([5, 7, 9, 12])  # 54620_0
     assert f.severity == Severity.WARN and f.evidence.samples["short_drops"] == 4
     assert "874" in f.explanation and "FS_THR_VALUE" in f.explanation
+    assert "from arming" not in f.explanation
+    for said in ("PreArm: Radio failsafe on", "Arm: Collective below failsafe"):
+        [f] = _flutter([5, 7, 9, 12], said=said)
+        assert f'kept the vehicle from arming: "{said}"' in f.explanation
     assert _flutter([5, 7]) == []
     assert _flutter([5, 9, 13], held_s=2.0) == []  # a transmitter switched off and on
     assert _flutter([5, 7, 9, 12], armed_at=1.0) == []  # the flight has its own rules
