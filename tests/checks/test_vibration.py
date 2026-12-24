@@ -485,3 +485,16 @@ def test_the_stretch_that_makes_vibration_critical_is_dated():
     vz = [12.0] * 1000 + [80.0] * 40 + [12.0] * 200
     (f,) = [x for x in VibrationCheck().run(_log(_modern({"VibeZ": vz}, {}, n=1240))) if "VibeZ" in x.title]
     assert f.severity == Severity.CRITICAL and f.evidence.samples["critical_from_s"] == 100.0
+
+
+def test_a_helicopter_that_only_shakes_sideways_gets_a_note():
+    # Forum logs 145022_0 and 145269_0, two healthy helicopters: VibeY over 30 for half of the flight, 46 at most.
+    def severities(kind, y, z=8.0):
+        recs = build_series(0.0, 10.0, VibeX=[8.0] * 100, VibeY=[y] * 100, VibeZ=[z] * 100)
+        log = make_flight_log({"VIBE": recs}, vehicle_kind=kind)
+        return {f.title: f.severity for f in VibrationCheck().run(log)}
+
+    assert severities("heli", 45.0) == {"Elevated VibeY vibration": Severity.INFO}
+    assert severities("copter", 45.0) == {"Elevated VibeY vibration": Severity.WARN}
+    assert severities("heli", 45.0, z=40.0)["Elevated VibeY vibration"] == Severity.WARN
+    assert severities("heli", 70.0) == {"Elevated VibeY vibration": Severity.CRITICAL}

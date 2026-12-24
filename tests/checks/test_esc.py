@@ -160,7 +160,16 @@ def test_plane_without_vtol_motors_is_not_judged_for_a_power_cut():
 
 
 def _forward_log(
-    *, cut_a=5.0, throttle=90.0, volt_after=15.0, alt_end=100.0, before_a=50.0, mode=10, qtun=None, again_a=()
+    *,
+    cut_a=5.0,
+    throttle=90.0,
+    volt_after=15.0,
+    alt_end=100.0,
+    before_a=50.0,
+    mode=10,
+    qtun=None,
+    again_a=(),
+    eased_from=90.0,
 ):
     """60 s of powered flight, then 40 s with the throttle open and ``cut_a`` amps (forum log 99302_0)."""
     n, on = 1000, 600
@@ -175,7 +184,7 @@ def _forward_log(
                 Volt=[15.0] * on + [volt_after] * off,
                 Curr=[before_a] * on + [cut_a] * (off - len(again_a)) + list(again_a),
             ),
-            "CTUN": build_series(0.0, 10.0, ThO=[90.0] * on + [throttle] * off),
+            "CTUN": build_series(0.0, 10.0, ThO=[90.0] * (on - 30) + [eased_from] * 30 + [throttle] * off),
             "BARO": build_series(0.0, 10.0, Alt=[200.0] * on + sink),
             "GPS": build_series(0.0, 10.0, Spd=[18.0] * n),
             "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
@@ -200,6 +209,14 @@ def test_a_forward_motor_that_drew_its_current_again_had_not_failed():
     for short in ([45.0] * 20, [8.0] * 100):  # 2 s of it, or far less than before: the motor stayed gone
         (f,) = EscCheck().run(_forward_log(again_a=short))
         assert f.severity == Severity.CRITICAL and "drew its current again" not in f.explanation
+
+
+def test_a_current_that_fell_as_the_throttle_came_down_is_a_note():
+    # Forum logs 42576_0 and 109650_0, both good flights: the air turns the propeller for a while.
+    (f,) = EscCheck().run(_forward_log(again_a=[45.0] * 100, throttle=82.0, eased_from=95.0))
+    assert f.severity == Severity.INFO and "had just come down" in f.explanation
+    (f,) = EscCheck().run(_forward_log(throttle=82.0, eased_from=95.0))  # it stayed gone
+    assert f.severity == Severity.CRITICAL
 
 
 def test_a_motor_that_came_back_once_and_then_stopped_for_good_is_critical():

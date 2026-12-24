@@ -65,6 +65,30 @@ def test_warn_moderate_variation():
     assert f.evidence.time_start_s == 0.0
 
 
+def test_a_constant_offset_is_a_missing_calibration_and_not_the_motors():
+    # Forum logs 108827_0 and 109650_0: 550 mGauss of offset; without it the field is steady while the plane banks.
+    def found(noise):
+        angle = np.linspace(0.0, 6 * np.pi, 200)
+        recs = build_series(
+            0.0,
+            10.0,
+            MagX=list(np.sqrt(500**2 - (200 * np.sin(angle / 2)) ** 2) * np.cos(angle) + 500),
+            MagY=list(
+                np.sqrt(500**2 - (200 * np.sin(angle / 2)) ** 2) * np.sin(angle) + noise * np.sin(7 * angle)
+            ),
+            MagZ=list(200 * np.sin(angle / 2) + 100),
+        )
+        (f,) = CompassCheck().run(_log(recs))
+        return f
+
+    f = found(0.0)
+    assert f.severity == Severity.WARN and "One constant offset" in f.explanation
+    assert abs(f.evidence.samples["fixed_offset_mgauss"] - (500**2 + 100**2) ** 0.5) < 1.0
+    assert "motor/current" not in f.explanation and "Calibrate" in f.recommendation
+    f = found(300.0)  # what is left still swings
+    assert "motor/current" in f.explanation and "fixed_offset_mgauss" not in f.evidence.samples
+
+
 def test_critical_large_variation():
     # Magnitude swings 200 <-> 1000 -> very high CV (>0.60).
     n = 50

@@ -312,6 +312,23 @@ def test_a_stick_resting_outside_its_trim_deadzone_is_a_warning():
     assert f[0].evidence.samples["roll_rest_outside_share"] == 0.8
 
 
+def test_a_pitch_stick_trimmed_on_the_transmitter_is_a_note_on_a_plane_or_helicopter():
+    def severity(kind, **off):
+        cols = {c: [off.get(c, 1500.0)] * 100 for c in ("C1", "C2", "C3", "C4")}
+        log = make_flight_log(
+            {"RCIN": build_series(0.0, 10.0, **cols), "EV": [{"TimeUS": 0, "Id": 10}]},
+            params=_TRIMS,
+            vehicle_kind=kind,
+        )
+        return [f.severity for f in CalibrationCheck().run(log) if "Stick rests" in f.title]
+
+    assert severity("heli", C2=1440.0) == [Severity.INFO]  # 80211_0, a good flight
+    assert severity("plane", C2=1400.0) == [Severity.INFO]  # 80380_0, another
+    assert severity("copter", C2=1440.0) == [Severity.WARN]
+    assert severity("heli", C4=1440.0) == [Severity.WARN]  # 46004_0: the tail turned by itself
+    assert severity("plane", C1=1600.0, C2=1590.0) == [Severity.WARN]  # 70227_0 flew off its course
+
+
 def test_a_resting_stick_that_autotune_takes_for_the_pilot():
     # 66109_0: yaw rests 42 us off its trim, and AutoTune says "pilot overrides active" every second.
     def title(yaw, said):

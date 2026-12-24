@@ -105,6 +105,14 @@ def yaw_error_cap(log: FlightLog) -> float:
     return YAW_ERROR_CAP_DEG
 
 
+# With an external gyro (H_TAIL_TYPE 1) ACRO passes the rudder stick straight to the tail (mode_acro_heli.cpp,
+# supports_yaw_passthrough), so ATT.DesYaw is no target there. Design choice: a helicopter's heading that ran off for less than
+# HELI_YAW_WARN_S with the tail under HELI_TAIL_FULL of its range lagged a turn and is a note. Of the 22 forum helicopters with a
+# lost heading that leaves 13; the nine others are not labelled with the tail, four of them are healthy flights.
+HELI_EXTERNAL_GYRO, HELI_ACRO = 1, 1
+HELI_YAW_WARN_S, HELI_TAIL_FULL = 3.0, 0.95
+
+
 # Vehicles judged by that rule (Copter's crash_check runs for multirotors and helis alike).
 LEAN_KINDS = {"copter", "heli"}
 # Design choice: the airspeed note uses the last CTUN sample at most this old at the onset.
@@ -346,8 +354,10 @@ SWAY_MIN_HZ, SWAY_DEG, SWAY_SHARE, SWAY_FLOOR_HZ = 0.75, 0.7, 0.7, 0.4
 # A wing damps and gusts excite its own slow pitch and roll, and turns break a run, so the fixed-wing controller is judged on
 # windows anywhere in the flight, WING_WINDOWS of them, at WING_MIN_HZ or faster with WING_OUTPUT of full deflection (2.3 deg
 # rms: a surface seen to flutter). Design choices: 73403_0 (its owner's twitching surfaces) has 26 in pitch and 23 in roll,
-# 73868_0 5 and 6, 82892_0 5 in roll; the next forum plane has 2.
+# 73868_0 5 and 6, 82892_0 5 in roll; the next forum plane has 2. Under WING_WARN_DPS rms it is a note: of the 13 labelled planes
+# only the two at 71.6 and 25.6 deg/s name an oscillation, the eight at 7.9 to 22.4 (three healthy flights) name something else.
 WING_WINDOWS, WING_MIN_HZ, WING_SHARE, WING_OUTPUT = 5, 2.0, 0.5, 0.05
+WING_WARN_DPS = 25.0
 # A lean target that swings this fast in a mode that holds a position comes from the velocity loop: pilots and paths move it
 # slowly (the angle target passes ATC_INPUT_TC and the acceleration limits), and the attitude loop only follows. Design choice:
 # in LEAN_TARGET_WINDOWS windows in a row one frequency of LEAN_TARGET_MIN_HZ or more holds TONE_SHARE of the target's motion, at
@@ -536,6 +546,10 @@ RECOVERED_SINK_MS = 5.0
 RECOVERED_FLIGHT_S = 10.0
 RECOVERED_LEVEL_S = 3.0
 RECOVERED_LEAN_DEG = 30.0
+# A plane that flew on this long after its last loss did not come down from it, however the flight ended. Design choice: five forum
+# logs do that recovered_at leaves out (89891_0, 99973_0, 16438_0, 146571_0, 132168_1: 69 s and more); none of the four with a label
+# is labelled with a crash from that loss.
+RECOVERED_LONG_S = 60.0
 
 # (desired field, actual field, axis label, is-yaw-circular).
 _AXES = (
@@ -582,27 +596,39 @@ class AttitudeTrackingCheck(Check):
                     findings.append(rolled)
         return findings
 
-    def recovered_at(self, log: FlightLog) -> float | None:
-        """When the last critical excursion ended, if the vehicle then flew on and came down level; else None."""
+    def _last_loss(self, log: FlightLog, *, lags: bool = True) -> tuple[float, float, float] | None:
+        """(when the last critical excursion ended, the height there, when that flight ended); None without one.
+
+        ``lags`` False leaves out a Plane controller's lag behind a step in the demand.
+        """
         if log.meta.vehicle_kind in LEAN_KINDS:
             lean = self._lean_heading_error(log)
             if lean is None:
                 return None
-            times, err = lean[0], lean[1]
+            times, errs = lean[0], [("", lean[1])]
         else:
-            axes = [self._axis_error(log, d, a, is_yaw=False) for d, a, _, is_yaw in _AXES if not is_yaw]
-            if any(e is None for e in axes):
+            axes = {ax: self._axis_error(log, d, a, is_yaw=False) for d, a, ax, is_yaw in _AXES if not is_yaw}
+            if any(e is None for e in axes.values()):
                 return None
-            times, err = axes[0][0], np.maximum(axes[0][1], axes[1][1])  # type: ignore[index]
-        losses = [
-            iv
-            for iv in intervals_above(times, err, WARN_DEG, min_duration_s=SUSTAINED_S)
-            if iv.peak > CRIT_DEG
-        ]
+            times = log.series("ATT", "Roll")[0]
+            errs = [(ax, e[1]) for ax, e in axes.items() if e is not None]
+            if lags:
+                errs = [("", np.maximum(errs[0][1], errs[1][1]))]
+        losses = []
+        for axis, err in errs:
+            demand = None
+            if axis:
+                td, (dv, av) = log.series_many("ATT", [f"Des{axis.capitalize()}", axis.capitalize()])
+                demand = td, dv, av
+            losses += [
+                iv
+                for iv in intervals_above(times, err, WARN_DEG, min_duration_s=SUSTAINED_S)
+                if iv.peak > CRIT_DEG and (demand is None or _demand_step(log, demand, iv, axis) is None)
+            ]
         flying = log.flying_mask(times)
         if not losses or flying is None or not log.has("BARO") or not flying.any():
             return None
-        end = losses[-1].end_s
+        end = max(iv.end_s for iv in losses)
         # That flight's own landing: a later flight in the log says nothing about how this one ended.
         over = next((b for a, b in log.armed_intervals() if a <= end <= b), float(times[-1]))
         flying &= times <= over
@@ -610,6 +636,30 @@ class AttitudeTrackingCheck(Check):
             return None
         landed = float(times[flying][-1])
         height = _held(log, "BARO", "Alt", np.array([end]), min(log.instances("BARO"), default=None))[0]
+        return end, float(height), landed
+
+    def flew_on_for(self, log: FlightLog, impact_s: float | None) -> tuple[float, float] | None:
+        """Plane: (when the last critical excursion ended, seconds flown after it) when it flew on for long, however that ended.
+
+        Not when the pilot ended it by taking over in a mode without an attitude target (137589_0).
+        """
+        loss = self._last_loss(log, lags=False) if log.meta.vehicle_kind == "plane" else None
+        if loss is None or log.mode_mask(np.array([loss[0] + 0.5]), PLANE_NO_TARGET_MODES)[0]:
+            return None
+        end, height, landed = loss
+        flown = min(landed, landed if impact_s is None else impact_s) - end
+        return (end, flown) if height >= STALL_MIN_HEIGHT_M and flown >= RECOVERED_LONG_S else None
+
+    def recovered_at(self, log: FlightLog) -> float | None:
+        """When the last critical excursion ended, if the vehicle then flew on and came down level; else None."""
+        loss = self._last_loss(log)
+        if loss is None:
+            return None
+        end, height, landed = loss
+        times = log.series("ATT", "Roll")[0]
+        flying = log.flying_mask(times)
+        assert flying is not None  # _last_loss needs it
+        flying &= times <= landed
         roll, pitch = (_held(log, "ATT", f, times) for f in ("Roll", "Pitch"))
         last = flying & (times > landed - RECOVERED_LEVEL_S)
         level = np.nanmax(np.hypot(roll, pitch)[last]) <= RECOVERED_LEAN_DEG
@@ -698,6 +748,8 @@ class AttitudeTrackingCheck(Check):
             )
         )
         heading = np.where(lean > THRUST_ERROR_YAW_LIMIT_DEG, 0.0, heading)
+        if log.meta.vehicle_kind == "heli" and log.params.get("H_TAIL_TYPE") == HELI_EXTERNAL_GYRO:
+            heading = np.where(log.mode_mask(times, {HELI_ACRO}), 0.0, heading)
         axis_errs = {
             "roll": self._in_flight(log, times, np.abs(wrap_180(r - dr))),
             "pitch": self._in_flight(log, times, np.abs(p - dp)),
@@ -859,6 +911,11 @@ class AttitudeTrackingCheck(Check):
             sev = Severity.WARN
             title = "Heading not held (yaw)"
             cap = yaw_error_cap(log)
+            heli = log.meta.vehicle_kind == "heli"
+            tr, yout = log.series("RATE", "YOut")
+            tail = safe_max(np.abs(yout[(tr >= worst.start_s) & (tr <= worst.end_s)])) if heli else None
+            if tail is not None and tail < HELI_TAIL_FULL and worst.duration_s < HELI_YAW_WARN_S:
+                sev = Severity.INFO
             msg = (
                 f"Yaw failed to track the demand for {worst.duration_s:.1f} s, error up to "
                 f"{worst.peak:.0f} deg"
@@ -868,13 +925,31 @@ class AttitudeTrackingCheck(Check):
                     if worst.peak >= cap - 1.0
                     else ""
                 )
-                + ". A multirotor gives heading the lowest priority: the motor "
-                "mixer fits yaw into whatever room roll and pitch leave, so heading is the first "
-                "thing given up when the motors saturate or one of them fails, and the firmware's "
-                "crash check does not count it. On its own this is not a loss of control."
+                + (
+                    "."
+                    + (
+                        f" The yaw controller asked for up to {tail:.0%} of the tail."
+                        if tail is not None
+                        else ""
+                    )
+                    + (
+                        " The tail was at its limit: it had no more thrust to give against the torque of the main rotor. "
+                        if tail is not None and tail >= HELI_TAIL_FULL
+                        else " The tail had room left, so the heading lagged behind a turn or a change of the main rotor's torque. "
+                    )
+                    + "The firmware's crash check does not count heading."
+                    if heli
+                    else ". A multirotor gives heading the lowest priority: the motor "
+                    "mixer fits yaw into whatever room roll and pitch leave, so heading is the first "
+                    "thing given up when the motors saturate or one of them fails, and the firmware's "
+                    "crash check does not count it. On its own this is not a loss of control."
+                )
             )
             rec = (
-                "Look at the motor outputs over the same window: one motor pinned high or low while "
+                "Check the tail first: its linkage, servo or motor, blade pitch range and direction, and that the rotor held its speed. "
+                "If it is in order, tune the yaw rate loop, the feed-forward (ATC_RAT_YAW_FF) before P and I."
+                if heli
+                else "Look at the motor outputs over the same window: one motor pinned high or low while "
                 "the heading drifts points at a failing motor or ESC, a damaged prop or a twisted arm; "
                 "all of them high points at an underpowered or overweight craft."
             )
@@ -2026,7 +2101,7 @@ def _tone_report(
         )
     return make_finding(
         check_id,
-        Severity.WARN,
+        Severity.INFO if wing and size < WING_WARN_DPS else Severity.WARN,
         TONE_TITLE.format(axis),
         text,
         recommendation=(

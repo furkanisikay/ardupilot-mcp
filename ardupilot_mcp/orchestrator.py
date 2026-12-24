@@ -21,6 +21,7 @@ from .consequences import (
     downgrade_critical_battery_flown_out,
     downgrade_flown_out,
     downgrade_gps_loss_after_loss_of_control,
+    downgrade_loss_flown_on_after,
     downgrade_losses_after_hit,
     downgrade_manual_throttle_drop_after_failure,
     downgrade_rc_loss_after_loss_of_control,
@@ -272,10 +273,14 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
         findings, log.armed_intervals(), timeline.impact_s, log, hits
     )
     # An attitude loss the vehicle recovered from and landed after did not bring it down.
-    if timeline.impact_s is None and any(
-        f.check_id == "attitude" and f.severity == Severity.CRITICAL for f in findings
-    ):
-        findings = downgrade_recovered_attitude_loss(findings, AttitudeTrackingCheck().recovered_at(log))
+    if any(f.check_id == "attitude" and f.severity == Severity.CRITICAL for f in findings):
+        attitude = AttitudeTrackingCheck()
+        recovered = attitude.recovered_at(log) if timeline.impact_s is None else None
+        findings = (
+            downgrade_recovered_attitude_loss(findings, recovered)
+            if recovered is not None
+            else downgrade_loss_flown_on_after(findings, attitude.flew_on_for(log, timeline.impact_s))
+        )
     # The same warning over and over is one line with its times.
     findings = join_repeats(findings)
     critical = {f.title for f in findings if f.severity == Severity.CRITICAL}

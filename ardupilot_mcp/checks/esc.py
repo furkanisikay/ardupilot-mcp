@@ -100,6 +100,11 @@ FORWARD_CUT_S = 5.0
 FORWARD_REFERENCE_S = 5.0
 FORWARD_ENERGY_LOST_M = 5.0
 FORWARD_GRID_S = 0.5
+# Design choice: a current that came back later and had fallen as the throttle came down by more than FORWARD_SAME_THROTTLE from
+# its highest in the FORWARD_EASED_S before is taken for a propeller that the air turns. 109650_0, 42576_0 and 98734_0 do (28, 11
+# and 26 points), none labelled with the motor. The throttle alone does not tell: it had come down 14 points in 140979_1 too, whose
+# motor did cut out. That one stays critical because its current did not come back for long.
+FORWARD_EASED_S = 5.0
 # Without a current sensor the energy alone shows it. Design choice: over GLIDE_S with the throttle at GLIDE_THROTTLE or
 # more on average, asked to hold or raise the nose and never banked past GLIDE_BANK_DEG, the plane lost height plus
 # speed^2/2g at GLIDE_LOSS_MS or more, by the ground speed and by the airspeed, though GLIDE_REFERENCE_S of windows with
@@ -743,9 +748,11 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
         later = (t > t1) & (t <= landing) & fly & (np.abs(thr - np.median(thr[run])) <= FORWARD_SAME_THROTTLE)
         back = later & (curr > FORWARD_CUT_SHARE * drew)
         came_back = np.count_nonzero(back) * FORWARD_GRID_S >= FORWARD_REFERENCE_S
+        before = thr[max(0, start - round(FORWARD_EASED_S / FORWARD_GRID_S)) : start + 1]
+        eased = came_back and float(before.max() - np.median(thr[run])) > FORWARD_SAME_THROTTLE
         finding = make_finding(
             "esc",
-            Severity.WARN if came_back else Severity.CRITICAL,
+            Severity.INFO if eased else Severity.WARN if came_back else Severity.CRITICAL,
             FORWARD_POWER_LOSS_TITLE,
             f"From {t0:.1f} s, for {t1 - t0:.0f} s, the throttle was at {np.median(thr[run]):.0f}% but the battery gave only "
             f"{now:.1f} A; the same throttle had drawn {drew:.0f} A earlier in this flight. The voltage held ({v_before:.1f} V "
@@ -755,6 +762,11 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
                 "Later in the same flight the motor drew its current again at that throttle, so it had not failed for good. A "
                 "propeller that turns with little load (the throttle just closed, or a dive) draws as little; a contact or an "
                 "ESC that cuts out for a moment does too."
+                + (
+                    " The throttle had just come down here, so it is most likely the propeller."
+                    if eased
+                    else ""
+                )
                 if came_back
                 else "That is an ESC that shut down or limited itself (heat, low-voltage or another protection, a desync), its "
                 "power lead or signal, or the motor."

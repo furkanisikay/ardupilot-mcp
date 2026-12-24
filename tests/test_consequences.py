@@ -15,6 +15,7 @@ from ardupilot_mcp.consequences import (
     downgrade_after_impact,
     downgrade_critical_battery_flown_out,
     downgrade_flown_out,
+    downgrade_loss_flown_on_after,
     downgrade_losses_after_hit,
     downgrade_rc_loss_after_loss_of_control,
     downgrade_recovered_attitude_loss,
@@ -1102,6 +1103,15 @@ def test_an_attitude_loss_the_vehicle_recovered_from_is_a_warning():
     assert lost.severity == Severity.CRITICAL
     downgrade_recovered_attitude_loss([lost, _ekf(11.0)], 12.0)
     assert lost.severity == Severity.WARN and "came down level" in lost.explanation
+
+
+def test_a_loss_the_plane_flew_on_after_is_a_warning_and_a_later_one_is_not():
+    lost, later = _att(10.0, 12.0), _att(130.0, 132.0)
+    assert downgrade_loss_flown_on_after([lost], None)[0].severity == Severity.CRITICAL
+    downgrade_loss_flown_on_after([lost, later], (12.0, 157.0))
+    assert lost.severity == Severity.WARN and "another 157 s" in lost.explanation
+    assert "came down level" not in lost.explanation  # that flight may have ended in a crash
+    assert later.severity == Severity.CRITICAL
 
 
 def test_rejections_as_the_gps_fix_is_lost_name_the_gps():

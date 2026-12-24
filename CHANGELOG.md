@@ -1585,6 +1585,19 @@ All notable changes to this project are documented here. The format is based on
 - More findings name the fault that was under way when they began: a wrong board orientation, an EKF velocity that ran away on the ground, a closed
   throttle in Stabilize, a throttle jump, a roll or pitch oscillation behind a climb at zero throttle, and critical vibration behind an attitude
   estimate that jumps or a recording that ends in the air (forum logs 83493, gh29384, 87611, 37840, 49961, 19650, 94668, 28957, 33228).
+- **Planes and helicopters are no longer judged by multirotor habits** (measured on 341 forum logs of planes, QuadPlanes, tailsitters and helicopters):
+  - `attitude`: a loss of attitude that a plane flew on from for a minute or more is a warning, however that flight ended (forum logs 99973, 89891).
+    One that the pilot ended by going to MANUAL stays critical.
+  - `attitude`: a helicopter's lost heading is explained by its tail and no longer by a motor mixer. It is a note when it lasted under 3 s with the
+    tail short of its limit, and is not judged in ACRO with an external gyro, which has no heading target.
+  - `attitude`: a weak roll or pitch oscillation of a wing (under 25 deg/s rms) is a note; three healthy planes do that (forum logs 115620, 80380, gh16166).
+  - `esc`: a forward motor's current that fell as the throttle came down and came back later is a note: the air turned the propeller (forum logs
+    42576, 109650).
+  - `calibration`: a pitch stick alone that rests off its trim is a note on a plane or helicopter, where it may be a trim set on the transmitter
+    (forum logs 80211, 80380).
+  - `vibration`: a helicopter that shakes only sideways, and never over 60 m/s^2, gets a note (forum logs 145022, 145269).
+  - `compass`: a field strength that swings because the craft banks with an uncalibrated compass is no longer blamed on the motors: the finding
+    gives the constant offset that explains it and asks for a calibration (forum logs 108827, 109650).
 - `attitude`, `thrust_loss`: a corner that falls is traced to its motor from 1.5 s after the take-off and from 45 deg/s on (before: 3 s and 60 deg/s).
   A full correction that never turns the craft back still needs 3 s of flight.
 - `gps`: **a fix or satellite count first lost after the attitude was lost** is a warning that says so, not a second critical fault: the antenna of a

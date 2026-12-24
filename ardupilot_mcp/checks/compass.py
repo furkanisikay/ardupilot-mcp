@@ -38,6 +38,12 @@ LONE_MAX, LONE_SHARE, GLITCH_REST_CV = 2, 0.5, 0.1
 # one glitched sample sets it, and on 154 compass instances from 100 forum logs it
 # exceeded 0.60 on 55 (36 %) while CV > 0.30 did so on 10 (6 %); none of the labelled
 # flights among the 55 was a compass fault (bench/real_crashes.json).
+# Design choice: the swing is a missing calibration, not the motors, when one constant offset taken out of the field leaves a strength
+# steady to FIXED_OFFSET_CV and within the 185-875 mGauss the firmware arms with. The fit needs a craft that banked: the field spread
+# over FIXED_OFFSET_SPREAD of that strength in its narrowest direction too. Four forum logs, all of wings (0.16 to 0.37), leave
+# 0.010 to 0.017; the next one that banked as much leaves 0.058. Copters that stay near level reach 0.07 at most with a good fit.
+FIXED_OFFSET_CV, FIXED_OFFSET_SPREAD = 0.04, 0.1
+FIELD_MIN_MGAUSS, FIELD_MAX_MGAUSS = 185.0, 875.0
 # Need a meaningful number of samples before the statistics mean anything.
 MIN_SAMPLES = 10
 
@@ -219,7 +225,7 @@ class CompassCheck(Check):
         # metal, or powered up; none of that is in-flight compass behaviour.
         flying = log.flying_mask(times)
         if flying is not None:
-            times, mag = times[flying], mag[flying]
+            times, mag, mx, my, mz = times[flying], mag[flying], mx[flying], my[flying], mz[flying]
             if mag.size < MIN_SAMPLES:
                 return []
         mean = float(np.mean(mag))
@@ -232,7 +238,7 @@ class CompassCheck(Check):
         cv = std / mean
         range_ratio = (vmax - vmin) / mean
 
-        if cv <= WARN_CV:
+        if not cv > WARN_CV:  # NaN too
             return []
 
         lone = _lone_readings(mag)
@@ -278,6 +284,21 @@ class CompassCheck(Check):
                 "calibration or an external compass."
             )
 
+        samples: dict[str, float] = {}
+        fixed = None if glitches else _fixed_offset(np.column_stack([mx, my, mz]))
+        if fixed is not None:
+            offset, left = fixed
+            samples = {"fixed_offset_mgauss": round(offset, 1), "cv_without_offset": round(left, 3)}
+            msg = (
+                f"Magnetic field magnitude swings between {vmin:.0f} and {vmax:.0f} mGauss (coefficient of variation {cv:.2f}) as "
+                f"the craft turns and leans. One constant offset of {offset:.0f} mGauss explains it: without it the variation is "
+                f"{left:.2f}. A magnet, steel part or steady current near the compass does that, or a missing calibration; "
+                "the changing motor current does not."
+            )
+            rec = (
+                "Calibrate the compass on the finished craft, away from metal. If the offset comes back too large, move the "
+                "compass away from the battery wiring, magnets and steel parts."
+            )
         t0 = float(times[0]) if times.size else None
         t1 = float(times[-1]) if times.size else None
         return [
@@ -298,6 +319,7 @@ class CompassCheck(Check):
                     "max_mag": round(vmax, 1),
                     "range_ratio": round(range_ratio, 3),
                     **({"lone_readings": int(lone.sum())} if glitches else {}),
+                    **samples,
                 },
             )
         ]
@@ -312,6 +334,24 @@ def _lone_readings(mag: np.ndarray) -> np.ndarray:
         if end - start > LONE_MAX:
             off[start:end] = False
     return off
+
+
+def _fixed_offset(field: np.ndarray) -> tuple[float, float] | None:
+    """(length of the constant offset in the field, variation of its strength without it) when that offset explains the swing."""
+    # A sphere: |field|^2 = 2 * field . offset + const.
+    fit = np.linalg.lstsq(
+        np.column_stack([2 * field, np.ones(len(field))]), (field**2).sum(axis=1), rcond=None
+    )[0]
+    strength = np.linalg.norm(field - fit[:3], axis=1)
+    mean, left = float(strength.mean()), float(strength.std() / strength.mean())
+    spread = float(np.linalg.svd(field - field.mean(axis=0), compute_uv=False)[2]) / len(field) ** 0.5
+    if (
+        left > FIXED_OFFSET_CV
+        or not FIELD_MIN_MGAUSS <= mean <= FIELD_MAX_MGAUSS
+        or spread < FIXED_OFFSET_SPREAD * mean
+    ):
+        return None
+    return float(np.linalg.norm(fit[:3])), left
 
 
 def heading_errors(log: FlightLog) -> list[tuple[float, float]]:

@@ -491,6 +491,38 @@ def test_copter_heading_divergence_is_at_most_a_warning():
     assert "heading ran further off than this" in f[0].explanation  # at or past the 45 deg cap
 
 
+def _heli(lost_s, *, tail=0.4, mode=5, **params):
+    n, lost = 80, int(lost_s * 10)
+    cols = {k: [0.0] * n for k in ("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw")}
+    messages = {
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        "ATT": build_series(0.0, 10.0, Yaw=[0.0] * 10 + [60.0] * lost + [0.0] * (n - 10 - lost), **cols),
+        "RATE": build_series(0.0, 10.0, YOut=[tail] * n),
+    }
+    log = make_flight_log(messages, params=params, vehicle_kind="heli")
+    return [f for f in AttitudeTrackingCheck().run(log) if f.title == "Heading not held (yaw)"]
+
+
+def test_a_helicopter_that_loses_its_heading_is_told_about_its_tail():
+    (f,) = _heli(5.0, tail=1.0)
+    assert f.severity == Severity.WARN and "The tail was at its limit" in f.explanation
+    assert "motor mixer" not in f.explanation and "linkage" in f.recommendation
+    (f,) = _heli(5.0)
+    assert f.severity == Severity.WARN and "up to 40% of the tail" in f.explanation
+
+
+def test_a_helicopter_heading_that_lagged_for_a_moment_is_a_note():
+    # Forum logs 118575_0, 145269_0 and 15982_1, healthy flights: 1.1 to 2.1 s with the tail short of its limit.
+    assert [f.severity for f in _heli(2.0)] == [Severity.INFO]
+    assert [f.severity for f in _heli(2.0, tail=1.0)] == [Severity.WARN]
+
+
+def test_acro_with_an_external_gyro_has_no_heading_target():
+    # Forum log 30493_0: the stick goes straight to the gyro, so DesYaw is no demand.
+    assert not _heli(5.0, mode=1, H_TAIL_TYPE=1.0)
+    assert _heli(5.0, mode=5, H_TAIL_TYPE=1.0) and _heli(5.0, mode=1, H_TAIL_TYPE=0.0)
+
+
 def test_a_heading_error_under_the_firmware_cap_is_quoted_as_it_is():
     f = AttitudeTrackingCheck().run(_copter(50, Yaw=[0.0] * 10 + [38.0] * 30 + [0.0] * 10))
     assert "error up to 38 deg." in f[0].explanation
@@ -1283,6 +1315,7 @@ def _stall_log(
     params=None,
     lost_roll=110.0,
     after=0,
+    turn_at=None,
 ):
     """60 s of level flight, 5 s at ``slow`` m/s, then the plane rolls off its target for 3 s (forum log 82892_0)."""
     fast, slow_n, lost = 600, 50, 30
@@ -1290,6 +1323,9 @@ def _stall_log(
     speed = [cruise] * fast + [slow] * (slow_n + lost) + [cruise] * after
     roll = [0.0] * fast + [bank] * slow_n + [lost_roll] * lost + [0.0] * after
     zero, des = [0.0] * n, [0.0] * fast + [bank] * (slow_n + lost) + [0.0] * after
+    if turn_at is not None:  # a turn asked for at once, that the plane rolls into over 2 s
+        des[turn_at:] = [55.0] * (n - turn_at)
+        roll[turn_at:] = [min(55.0, 2.75 * i) for i in range(n - turn_at)]
     messages = {
         "MODE": [{"TimeUS": 0, "ModeNum": mode}],
         "ATT": build_series(
@@ -1393,6 +1429,29 @@ def test_a_loss_the_plane_flew_out_of_is_dated_as_recovered():
     assert check.recovered_at(_stall_log(after=50)) is None  # the flight ended 5 s later
     assert check.recovered_at(_stall_log()) is None
     assert check.recovered_at(_stall_log(after=200, alt=2.0)) is None  # it was down
+
+
+def test_a_plane_that_flew_on_for_a_minute_did_not_come_down_from_the_loss():
+    # Forum log 99973_0: it hit a hillside in its landing, 154 s after the loss.
+    check = AttitudeTrackingCheck()
+    long = _stall_log(after=900)
+    assert check.flew_on_for(long, None) == pytest.approx((68.0, 89.9), abs=0.2)
+    assert check.flew_on_for(long, 140.0) == pytest.approx((68.0, 72.0), abs=0.2)
+    assert check.flew_on_for(long, 100.0) is None  # it hit something 32 s later
+    assert check.flew_on_for(_stall_log(after=300), None) is None
+    assert check.flew_on_for(_stall_log(after=900, alt=2.0), None) is None
+    long.get("MODE").append({"TimeUS": 68_000_000, "timestamp": 68.0, "ModeNum": 0})
+    assert check.flew_on_for(long, None) is None  # the pilot had to take over in MANUAL (137589_0)
+
+
+def test_a_lag_behind_a_turn_reversal_is_not_the_last_loss():
+    # Forum log 89891_0: the turns of its RTL, minutes after the loss, hid that it had flown on.
+    check, turn = AttitudeTrackingCheck(), 1500  # 150 s
+    log = _stall_log(after=900, turn_at=turn)
+    assert "Attitude lagged a step in the demand (roll)" in {
+        f.title for f in check.run(_stall_log(slow=14.0, bank=0.0, lost_roll=0.0, after=900, turn_at=turn))
+    }
+    assert check.flew_on_for(log, None) == pytest.approx((68.0, 89.9), abs=0.2)
 
 
 def _vtol_swing(peaks, *, lag_s=0.3, mode=19, half_s=0.8, **params):
@@ -2058,7 +2117,7 @@ def test_a_collective_that_swings_while_the_height_is_held_names_the_vertical_ga
     assert found(kind="copter") == []
 
 
-def _wing_log(hz=3.4, size=15.0, out=8.0, windows=6, mode=5, **params):
+def _wing_log(hz=3.4, size=45.0, out=8.0, windows=6, mode=5, **params):
     n = 60 * 25
     wave = [math.sin(2 * math.pi * hz * i / 25) if i / 25 < windows * 5 else 0.0 for i in range(n)]
     zero = [0.0] * n
@@ -2091,6 +2150,10 @@ def test_a_plane_whose_elevator_flutters_names_the_fixed_wing_gain():
         f.title == "Uncommanded pitch oscillation"
         and "PTCH_RATE_P is the first gain to lower" in f.explanation
     )
+    assert f.severity == Severity.WARN
+    assert [x.severity for x in _wing_log(size=20.0)] == [
+        Severity.INFO
+    ]  # 14 deg/s rms: healthy planes do that
     assert _wing_log(hz=1.0) == [] and _wing_log(out=1.0) == [] and _wing_log(windows=3) == []
     assert _wing_log(mode=0) == []  # MANUAL: the rate controller does not drive the surfaces
     (f,) = _wing_log(PTCH2SRV_P=1.2)  # up to Plane 4.0, where P is the feed-forward on the demanded rate
