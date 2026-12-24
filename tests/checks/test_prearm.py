@@ -270,6 +270,26 @@ def _in_flight_titles(*lines, at=30, **messages):
     return [f.title for f in StartupMessagesCheck().run(make_flight_log(msgs, vehicle_kind="plane"))]
 
 
+def test_an_autotune_that_gave_up_is_no_pre_arm_message():
+    # Forum log 137245_0.
+    def said(text):
+        log = make_flight_log(
+            {
+                "MSG": [{"TimeUS": 30_000_000, "Message": text}],
+                "EV": [{"TimeUS": 0, "Id": 10}],
+                "STAT": build_series(0.0, 10.0, isFlying=[0] * 100 + [1] * 500),
+            },
+            vehicle_kind="copter",
+        )
+        (f,) = StartupMessagesCheck().run(log)
+        return f.explanation
+
+    twitch = said("AutoTune: Twitch Size Determination Failed")
+    assert "reached the lean limit of the test" in twitch and "pre-arm" not in twitch
+    assert "AutoTune gave up. It put the gains from before the tune back" in said("AutoTune: Failed")
+    assert "AutoTune" not in said("SmartRTL deactivated: bad position").replace("SmartRTL", "")
+
+
 def test_what_the_firmware_gives_up_in_flight_is_told():
     text = "PrecLand: Target Lost"
     assert _in_flight_titles((30, text)) == [f"In-flight note: {text}"]

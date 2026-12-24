@@ -988,3 +988,56 @@ def test_a_leap_of_the_arm_switch_channel_with_others_disarmed_the_copter():
     # A hand, no pulse, not the arm switch, and a pilot who threw every switch in the fall (100868_0, 109349_0): they stay there.
     for more in ({"others": 0}, {"leap": 0.0}, {"option": 9.0}, {"back": 0}):
         assert "RCIN" not in found(**{"leap": 1500.0, **more}).evidence.message_types
+
+
+def _autotune(rate=2.0, stick=1500.0, twitches=0, dz=20.0, hz=10.0, **messages):
+    """100 s of AutoTune in the air; the roll turns at ``rate`` deg/s and changes side with every record."""
+    n = int(100 * hz)
+    shake = [rate * (-1) ** i for i in range(n)]
+    flat = [0.0] * n
+    return _flight(
+        ((0, 2, 1), (10, 15, 1)),
+        disarm=110.0,
+        params={"RC1_TRIM": 1500.0, "RC1_DZ": dz},
+        RATE=build_series(5.0, hz, R=shake, P=flat, Y=flat),
+        ATT=build_series(
+            5.0, hz, **dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), flat)
+        ),
+        RCIN=build_series(5.0, hz, C1=[stick] * n, C2=[1500.0] * n, C4=[1500.0] * n),
+        ATUN=[_at(12 + i, Axis=0, TuneStep=0, Targ=90.0, Max=80.0, SP=4.5) for i in range(twitches)],
+        **messages,
+    )
+
+
+def test_an_autotune_that_waited_says_what_it_waited_for():
+    def found(**kw):
+        return next(
+            (f for f in EventsCheck().run(_autotune(**kw)) if f.title.startswith("AutoTune waited")), None
+        )
+
+    shaken = found(rate=30.0)  # forum logs 131743_0 and 146483_0
+    assert shaken.severity == Severity.WARN and "did not come to rest" in shaken.explanation
+    assert "0 tests in" in shaken.title and "2 tests in" in found(rate=30.0, twitches=2).title
+    assert "the roll stick, at 1560 us" in found(stick=1560.0).explanation
+    # Forum log 17593_0: calm at 10 Hz, sticks centred, RCn_DZ 10.
+    assert "RC1_DZ 10" in found(dz=10.0).explanation and "RC1_DZ" not in found().explanation
+    # The firmware's own word for it (forum log 96277_0).
+    said = [_at(30, Message="AutoTune: failing to level, please tune manually")]
+    assert "the firmware said so" in found(MSG=said).explanation
+    assert found(rate=30.0, twitches=20) is None  # it was tuning
+
+
+def test_an_angle_p_that_autotune_cut_to_a_part_is_a_warning():
+    def found(low, peaks=(104.0, 87.0), axis=0):
+        gains = [8.4 * (low / 8.4) ** (i / 19) for i in range(20)]
+        rows = [
+            _at(12 + i, Axis=axis, TuneStep=3, Targ=100.0, Max=peaks[i % 2], SP=g)
+            for i, g in enumerate(gains)
+        ]
+        return [f for f in EventsCheck().run(_flight(ATUN=rows)) if f.title.startswith("AutoTune cut")]
+
+    (f,) = found(1.8)  # forum log 18457_0
+    assert f.title == "AutoTune cut the roll angle P from 8.4 to 1.8" and "Loiter or PosHold" in f.explanation
+    assert "to one side" not in found(1.8, peaks=(104.0, 103.0))[0].explanation
+    assert "ATC_ANG_PIT_P" in found(1.8, axis=1)[0].explanation
+    assert not found(5.0) and not found(1.8, axis=2)

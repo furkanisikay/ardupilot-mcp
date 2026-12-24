@@ -66,8 +66,9 @@ from ..ardupilot_meta import (
 )
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
-from .attitude import never_left
+from .attitude import COPTER_AUTOTUNE, never_left
 from .base import Check, register_check
+from .calibration import _STICKS, STICK_DZ_DEFAULT
 from .firmware import (
     LEVEL_CRASH_ADVICE,
     LEVEL_CRASH_TXT,
@@ -87,7 +88,7 @@ from .rcin import (
     radio_kept_disarmed,
 )
 from .thrust_loss import H_RSC_RUNUP_DEFAULT_S
-from .util import make_finding
+from .util import make_finding, wrap_180
 from .vibration import trigger_note
 
 # LogErrorSubsystem::FAILSAFE_VIBE (AP_Logger.h): the vibration compensation switching on.
@@ -225,6 +226,17 @@ INTERLOCK_AUX = {32: "Motor Interlock"}  # RC_Channel::AUX_FUNC::MOTOR_INTERLOCK
 GPS_CONFIRMS = 0.5
 # Records written by the disarm itself share its timestamp to within a scheduler tick.
 SAME_INSTANT_S = 0.05
+# AC_AutoTune starts a twitch once the copter was within 5 deg of its targets and under 10 deg/s in roll and pitch and
+# 7.5 deg/s in yaw (AUTOTUNE_LEVEL_*) for 0.5 s (AUTOTUNE_REQUIRED_LEVEL_TIME_MS; 0.25 s in 4.6), and never while a stick
+# is outside its dead zone. Design choice: a minute with fewer than one twitch (ATUN) in 15 s is waiting; the
+# copters of the forum logs whose tune ran took 1.4 to 5.5 s for each.
+TUNE_LEVEL_DEG, TUNE_LEVEL_DPS, TUNE_LEVEL_YAW_DPS, TUNE_LEVEL_S = 5.0, 10.0, 7.5, 0.5
+TUNE_WAIT_S, TUNE_TWITCH_S = 60.0, 15.0
+# Design choice: an angle P that AutoTune cut to half within one run of twitches; it takes 5% off for each that
+# passes its target angle (updating_angle_p_down).
+TUNE_ANGLE_P_CUT = 0.5
+# Design choice: twitches to one side that reach a tenth of the target angle more than those to the other were pushed.
+TUNE_ONE_SIDED = 0.1
 
 
 def _lean_limit(log: FlightLog) -> float:
@@ -330,6 +342,8 @@ class EventsCheck(Check):
         findings.extend(self._forced_arming(log))
         findings.extend(self._invalid_mission(log))
         findings.extend(self._autotune_not_saved(log))
+        findings.extend(self._autotune_waited(log))
+        findings.extend(self._autotune_angle_p(log))
         findings.extend(self._event_finding(log))
         findings.extend(self._inflight_disarms(log))
         findings.extend(self._inflight_motor_stops(log))
@@ -1124,6 +1138,139 @@ class EventsCheck(Check):
                 )
             ]
         return []
+
+    def _autotune_waited(self, log: FlightLog) -> list[Finding]:
+        """Copter: AutoTune flew for a minute or more and hardly gave a twitch, with what it waited for."""
+        t, (roll, pitch, yaw) = log.series_many("RATE", ["R", "P", "Y"])
+        ta, (des_r, r, des_p, p, des_y, y) = log.series_many(
+            "ATT", ["DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"]
+        )
+        flying = log.flying_mask(t)
+        if log.meta.vehicle_kind != "copter" or flying is None or t.size < 2 or not ta.size:
+            return []
+        on = flying & log.mode_mask(t, {COPTER_AUTOTUNE})
+        spent = float(np.minimum(np.diff(t), 1.0)[on[1:]].sum())
+        twitches = int(log.mode_mask(log.times("ATUN"), {COPTER_AUTOTUNE}).sum())
+        if spent < TUNE_WAIT_S or twitches * TUNE_TWITCH_S > spent:
+            return []
+        off = np.interp(
+            t,
+            ta,
+            np.max([np.abs(wrap_180(r - des_r)), np.abs(p - des_p), np.abs(wrap_180(y - des_y))], axis=0),
+        )
+        still = (off <= TUNE_LEVEL_DEG) & (np.maximum(np.abs(roll), np.abs(pitch)) <= TUNE_LEVEL_DPS)
+        still &= np.abs(yaw) <= TUNE_LEVEL_YAW_DPS
+        away: dict[str, tuple[float, str]] = {}
+        narrow = []
+        held = np.zeros(t.size, dtype=bool)
+        for axis, rcmap, default_ch in _STICKS:
+            ch = int(log.params.get(rcmap, default_ch))
+            trim, dz = (
+                log.params.get(f"RC{ch}_TRIM", 1500.0),
+                log.params.get(f"RC{ch}_DZ", STICK_DZ_DEFAULT[axis]),
+            )
+            tr, v = log.series("RCIN", f"C{ch}")
+            if dz < STICK_DZ_DEFAULT[axis]:
+                narrow.append(f"RC{ch}_DZ {dz:.0f}")
+            if tr.size:
+                lay = np.interp(t, tr, v)
+                out = np.abs(lay - trim) > dz
+                held |= out
+                away[axis] = (
+                    float(out[on].mean()),
+                    f"the {axis} stick, at {np.median(lay[on]):.0f} us (RC{ch}_TRIM {trim:.0f}, RC{ch}_DZ {dz:.0f})",
+                )
+        stick, name = max(away.values(), default=(0.0, ""))
+        said = any("failing to level" in str(r.get("Message", "")).lower() for r in log.get("MSG"))
+        ready = np.flatnonzero(np.diff(np.concatenate(([0], (on & still & ~held).astype(int), [0]))))
+        waits = sum(t[b - 1] - t[a] >= TUNE_LEVEL_S for a, b in zip(ready[::2], ready[1::2], strict=True))
+        if stick >= 0.5:
+            why = f"A stick held it back: {name}, was outside its dead zone {stick:.0%} of that time, which counts as the pilot flying."
+            advice = "Centre the sticks and their trims (RC calibration), or widen that dead zone, so that a released stick reads as centred."
+        elif waits <= twitches or said:
+            why = (
+                f"The copter did not come to rest: it moved too fast or was too far off its target in {1 - still[on].mean():.0%} of the "
+                "records" + (', and the firmware said so ("failing to level").' if said else ".")
+            )
+            advice = (
+                "AutoTune needs a copter that already hovers calmly. Find what shakes it first: an oscillation from the gains it "
+                "started with, vibration, a loose frame or wind."
+            )
+        else:
+            why = (
+                f"The log shows it calm for {TUNE_LEVEL_S:.1f} s or more {waits} times with the sticks in their dead zones. So a shake too "
+                "fast for the record held it back, or a stick that jitters out of its dead zone, which counts as the pilot flying."
+                + (f" The dead zone is narrow: {', '.join(narrow)}, and the default is 20." if narrow else "")
+            )
+            advice = (
+                ("Set RCn_DZ of the roll, pitch and yaw channels to 20 or more. " if narrow else "")
+                + "Release the sticks while it tunes, with the throttle stick in the middle, and check the gyro for a fast oscillation."
+            )
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                f"AutoTune waited instead of tuning: {twitches} test{'' if twitches == 1 else 's'} in {spent:.0f} s",
+                f"AutoTune gave {twitches or 'no'} test twitch{'' if twitches == 1 else 'es'} in {spent:.0f} s of flight (ATUN); a tune that runs gives "
+                f"one every few seconds. It starts one only after the copter has kept still ({TUNE_LEVEL_DEG:.0f} deg from its target and "
+                f"{TUNE_LEVEL_DPS:.0f} deg/s at most) with the sticks released. {why}",
+                recommendation=advice,
+                time_start_s=float(t[on][0]),
+                time_end_s=float(t[on][-1]),
+                message_types=["ATUN", "RATE", "ATT", "RCIN"],
+                samples={
+                    "tests": float(twitches),
+                    "autotune_s": round(spent, 1),
+                    "stick_share": round(stick, 2),
+                },
+            )
+        ]
+
+    def _autotune_angle_p(self, log: FlightLog) -> list[Finding]:
+        """AutoTune kept lowering an angle P: the twitches passed their target angle again and again."""
+        t, (axis, step, target, peak, gain) = log.series_many(
+            "ATUN", ["Axis", "TuneStep", "Targ", "Max", "SP"]
+        )
+        out = []
+        starts = np.flatnonzero(np.diff(axis) + 10 * np.diff(step)) + 1
+        for run in np.split(np.arange(t.size), starts):
+            # The twitches go to one side and to the other in turn.
+            sides = [
+                np.median(peak[k] / target[k]) for k in (run[::2], run[1::2]) if k.size and target[k].all()
+            ]
+            low = float(gain[run].min(initial=np.inf))
+            if (
+                len(sides) < 2
+                or gain[run[0]] <= 0
+                or low > TUNE_ANGLE_P_CUT * gain[run[0]]
+                or axis[run[0]] > 1
+            ):
+                continue
+            name, code = (("roll", "RLL"), ("pitch", "PIT"))[int(axis[run[0]])]
+            uneven = min(sides) < 1.0 <= max(sides) and max(sides) - min(sides) >= TUNE_ONE_SIDED
+            out.append(
+                make_finding(
+                    self.id,
+                    Severity.WARN,
+                    f"AutoTune cut the {name} angle P from {gain[run[0]]:.1f} to {low:.1f}",
+                    f"In {run.size} twitches AutoTune lowered ATC_ANG_{code}_P from {gain[run[0]]:.2f} to {low:.2f} (ATUN.SP). It takes 5% off each "
+                    "time a twitch passes its target angle. An angle P that low makes the copter slow to follow the sticks. "
+                    + (
+                        f"The twitches to one side reached {max(sides):.0%} of the target and those to the other {min(sides):.0%}: something "
+                        "pushed the copter to one side, so the measurement and not the copter asked for the cut. Wind does that, a weight "
+                        "off the middle, or the lean that holds the position when AutoTune is started from Loiter or PosHold."
+                        if uneven
+                        else "Wind, a flexing frame or rate gains that still overshoot do that."
+                    ),
+                    recommendation="Do not keep that angle P. Repeat the tune in calm air, started from AltHold, one axis at a time "
+                    "(AUTOTUNE_AXES), with the weight in the middle.",
+                    time_start_s=float(t[run[0]]),
+                    time_end_s=float(t[run[-1]]),
+                    message_types=["ATUN"],
+                    samples={"angle_p_start": round(float(gain[run[0]]), 2), "angle_p_low": round(low, 2)},
+                )
+            )
+        return out
 
     # -- EV: one INFO finding counting key lifecycle events -------------------
 
