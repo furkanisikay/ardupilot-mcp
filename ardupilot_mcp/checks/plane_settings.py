@@ -99,7 +99,7 @@ ENTRY_THROTTLE_PCT, ENTRY_FROM_S, ENTRY_TO_S, ENTRY_FAST, ENTRY_LEFT_S = 30.0, 0
 # QHOVER and QLOITER: the throttle stick below its middle asks for a descent at up to Q_PILOT_SPD_DN. In 4.7
 # QuadPlane::get_pilot_velocity_z_max_dn_m returns that speed (now in m/s) as a whole number, so 0.7 m/s becomes 0
 # (quadplane.cpp, branch ArduPilot-4.7; a float again in master). Design choice: the stick in its lowest STICK_LOW for STICK_LOW_S in all
-# while the height target (QTUN.DAlt) went down by less than STICK_SINK_MS. gh35736_0 (labelled so) has 120 s of it.
+# while the height target (QTUN.DAlt) went down by less than STICK_SINK_MS. gh35736_0 (labelled so) has 236 s of it.
 Q_STICK_CLIMB, Q_SPEED_WHOLE = {18, 19}, (4, 7)
 STICK_LOW, STICK_LOW_S, STICK_SINK_MS = 0.25, 5.0, 0.05
 
@@ -671,6 +671,8 @@ def _power_limit_holds_throttle(log: FlightLog) -> list[Finding]:
 def _slew_limit_passed(log: FlightLog) -> list[Finding]:
     """Plane: a motor output rose far faster than the slew limits allow, in a mode that sets the throttle itself."""
     p, worst = log.params, None
+    if p.get("Q_ENABLE"):
+        return []  # a tailsitter hovers on these outputs, where they must answer at once
     fields = log.fields("RCOU")
     for name, function in p.items():
         m = re.fullmatch(r"SERVO(\d+)_FUNCTION", name)

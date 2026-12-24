@@ -336,6 +336,7 @@ def test_a_throttle_within_its_slew_limit_or_without_one():
     assert _launch(THR_SLEWRATE=0.0) == []  # no limit
     assert _launch(TKOFF_THR_SLEW=-1.0) == []  # 35048_2, 89643_0
     assert _launch(function=33) == []  # a lift motor
+    assert _launch(Q_ENABLE=1.0) == []  # may be a tailsitter that hovers
 
 
 def _handover(aspd=22.0, before=74.0, after=0.0, stays_s=10, old=FBWA, **params):
