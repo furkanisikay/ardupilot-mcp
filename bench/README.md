@@ -129,7 +129,7 @@ on 21, where the list of findings has 9 and 11; 11 of the 35 verdicts were close
 
 Of the 67 flights, 15 labels are weak; the 52 others score 17 / 44, 23 / 44, 11 / 49, 15 / 49 and 23 false criticals. The 67 also scored `da257ab` with
 19 / 53, 27 / 53, 13 / 60, 19 / 60 and 28 false criticals, and `ab41ec4` with 16 / 53, 23 / 53, 11 / 60, 16 / 60 and 40. The work between `da257ab` and
-`924d369` brought 12 more first causes on the logs already in the benchmark and none here. Of the 15 faults by a setting and the seven by
+`924d369` brought more first causes on the logs already in the benchmark and none here. Of the 15 faults by a setting and the seven by
 tuning, the list names the category of two first.
 
 Two language models read the 67 flights with nothing but the tools' answers, one with those of `da257ab` and one with those of `924d369` (at most eight
