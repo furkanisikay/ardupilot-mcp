@@ -10,8 +10,8 @@ All notable changes to this project are documented here. The format is based on
 - `prearm`: **why the vehicle would not arm, in one finding.** The refusals of the last round, what each asks for and what to do; those that had
   gone by then are only named. They used to be listed one by one, the first ones first. A log without any arming opens its summary with it
   (forum logs 81954, 89788, 110673, 138125, 89664).
-- "Need Position Estimate", a refused Loiter and the like name what the EKF lacked: no GPS data, no 3D fix, its own GPS checks (which ones) or
-  a heading (forum log 138132: heading source GSF on a copter that stands still).
+- "Need Position Estimate", a refused Loiter and the like name what the EKF lacked: no GPS data, no 3D fix, its own GPS checks (which ones), the start
+  on the GPS (forum log 71545) or a heading (forum log 138132: heading source GSF on a copter that stands still).
 - The flight list tells why an armed copter stayed on the ground when the log shows it: motor interlock off, emergency stop on, or a throttle
   stick that never asked for a climb (forum log 34703).
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the

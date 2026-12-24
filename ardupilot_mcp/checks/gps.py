@@ -205,6 +205,7 @@ NO_FIX_MIN_S = 20.0
 # XKF4/NKF4.SS bits (nav_filter_status) and .GPS bits (nav_gps_status), AP_Nav_Common.h, Copter-4.6.3.
 SS_PRED_POS_ABS_BIT = 9
 SS_GPS_QUALITY_GOOD_BIT = 15
+SS_CONST_POS_BIT = 7
 EKF_GPS_CHECKS = (
     "speed accuracy",
     "horizontal accuracy",
@@ -273,7 +274,8 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
     if not words or words & (1 << SS_HORIZ_POS_ABS_BIT | 1 << SS_PRED_POS_ABS_BIT):
         return None  # nothing logged, or it did have a position
     names = [name for bit, name in enumerate(EKF_GPS_CHECKS) if failed >> bit & 1]
-    if names:
+    passed = bool(words >> SS_GPS_QUALITY_GOOD_BIT & 1)
+    if names and not passed:
         return (
             "the EKF does not trust the GPS yet",
             f"The GPS had a 3D fix, but the EKF's own checks still failed it ({ekf}.GPS: {', '.join(names)}).",
@@ -284,7 +286,7 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
     if (
         any("tilt alignment complete" in m for m in said)
         and not any(_YAW_ALIGNED.search(m) for m in said)
-        and words >> SS_GPS_QUALITY_GOOD_BIT & 1
+        and passed
     ):
         yaw = p.get("EK3_SRC1_YAW")
         off = p.get("COMPASS_ENABLE") == 0 or (
@@ -310,6 +312,13 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             f"The GPS was good ({seen} satellites, the EKF's own checks passed), but no EKF core reported a yaw alignment, and "
             f"without a heading the EKF does not use the GPS.{why}",
             do,
+        )
+    if passed and words >> SS_CONST_POS_BIT & 1:
+        return (
+            "the EKF had not started on the GPS",
+            f"The GPS was good ({seen} satellites, the EKF's own checks passed), but the EKF had not started to use it "
+            f"({ekf}.SS: constant position mode). It also needs a heading and a learned gyro bias, which take time after power-up.",
+            "Wait until the EKF reports that it is using the GPS.",
         )
     return None
 

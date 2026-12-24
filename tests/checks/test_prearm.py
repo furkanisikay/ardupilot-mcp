@@ -426,9 +426,10 @@ def test_a_missing_position_names_what_the_ekf_lacked():
     # Forum log 138132_1: no compass and the heading from GSF, which needs motion.
     gsf = _position(3, good, params={"EK3_SRC1_YAW": 8, "COMPASS_ENABLE": 0})
     assert gsf.title.endswith("(the EKF has no heading)") and "stands still" in gsf.explanation
-    # With a heading, with a position, or with another source of position nothing is guessed.
+    # With a position, or with another source of position nothing is guessed.
     plain = "Would not arm: Need Position Estimate"
-    assert _position(3, good, said=[(3, "EKF3 IMU0 MAG0 initial yaw alignment complete")]).title == plain
+    waits = _position(3, good, said=[(3, "EKF3 IMU0 MAG0 initial yaw alignment complete")])
+    assert waits.title.endswith("(the EKF had not started on the GPS)") and "gyro bias" in waits.explanation
     assert _position(3, good | 1 << 9).title == plain
     assert _position(1, none, params={"EK3_SRC1_POSXY": 6}).title == plain
 

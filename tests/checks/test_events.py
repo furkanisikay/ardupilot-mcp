@@ -778,3 +778,18 @@ def test_a_radio_failsafe_before_arming_says_what_it_kept():
     assert "kept the vehicle" not in told(
         "PreArm: Radio failsafe on", armed=20
     )  # switched off after the flight
+
+
+def test_a_refused_mode_tells_what_the_position_lacked():
+    # Forum log 71545_0: Loiter was asked for before the EKF had started on a good GPS.
+    n = 100
+    word = 1 | 1 << 2 | 1 << 5 | 1 << 7 | 1 << 15
+    msgs = {
+        "MSG": [{"TimeUS": 10_000_000, "Message": "Mode change to LOITER failed: requires position"}],
+        "ERR": [{"TimeUS": 10_000_000, "Subsys": 10, "ECode": 5}],
+        "GPS": build_series(0.0, 5.0, I=[0] * n, Status=[3] * n, NSats=[16] * n),
+        "NKF4": build_series(0.0, 5.0, C=[0] * n, SS=[word] * n, GPS=[0] * n),
+    }
+    (f,) = [x for x in EventsCheck().run(make_flight_log(msgs)) if x.title.startswith("Mode refused")]
+    assert f.title.endswith("it needs a position estimate (GPS)")
+    assert "had not started to use it (NKF4.SS" in f.explanation
