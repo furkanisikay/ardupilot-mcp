@@ -84,6 +84,7 @@ only then did it join the benchmark. These rows are never re-measured.
 | 78 forum flights, 12 of them without a fault, December 2026 | `b9eb05d` | 23 / 60 | 33 / 60 | 19 / 66 | 30 / 66 | 47 |
 | 74 flights from the forum and the issue tracker, 11 of them without a fault, December 2026 | `542c801` | 19 / 55 | 29 / 55 | 15 / 63 | 25 / 63 | 28 |
 | 68 flights from the forum and the issue tracker, 12 of them without a fault, December 2026 | `542c801` | 17 / 52 | 25 / 52 | 14 / 53 | 18 / 53 | 21 |
+| 61 flights from the forum and the issue tracker, 5 of them without a fault, December 2026 | `43e288b` | 16 / 50 | 25 / 50 | 11 / 56 | 16 / 56 | 22 |
 
 Of the 76 flights, 21 labels are weak (a guess in the thread, or one its owner doubted). Those flights did not join the benchmark; the 55
 others score 17 / 49, 31 / 49, 14 / 51, 22 / 51 and 18 false criticals. Of the 72 flights, 16 labels are weak and stay out too; the 56 others score
@@ -107,7 +108,17 @@ has 14 and 18. Of the 12 flights without a fault it called 5 sound, left 4 open 
 judged by hand, not by the pattern that scores the findings, so the two counts compare only roughly. The findings are the smaller part of what
 the tools can show: on 15 of the 30 the list has the cause nowhere in its first three.
 
-A setting that causes the fault is what the tool misses most on new flights: of the 63 such causes in the last five batches it states five first.
+Of the 61 flights, 16 labels are weak; the 45 others score 12 / 37, 18 / 37, 10 / 42, 13 / 42 and 18 false criticals. Four of the five flights
+without a fault were drawn on top of the random ones; none of the four has a critical finding. The 61 also scored `542c801` with 17 / 50, 23 / 50,
+10 / 56, 15 / 56 and 21 false criticals, `a56fd88` with 17 / 50, 21 / 50, 10 / 56, 15 / 56 and 22, and `ab41ec4` with 13 / 50, 18 / 50, 6 / 56, 12 / 56
+and 23. The work between `542c801` and `43e288b`, most of it on logs already in the benchmark, brought one more first cause here.
+
+The language model with nothing but the tools' answers (about fifteen calls a flight) named the labelled cause of these flights first on 23 of
+the 56 and among its first three on 31, where the list of findings has 11 and 16. A second reader, who saw only its causes and the labels, judged
+the match; 15 of the 56 verdicts were close. Of the 20 faults by a setting the list names none and the model 7. Of the five flights without a
+fault it called two sound and left three open.
+
+A setting that causes the fault is what the tool misses most on new flights: of the 83 such causes in the last six batches it states five first.
 
 Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
 
