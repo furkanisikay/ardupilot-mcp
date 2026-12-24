@@ -23,6 +23,8 @@ Three things the forum's crash threads keep finding and the other checks do not:
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from ..flight_log import FlightLog
@@ -131,6 +133,8 @@ ESC_TEMP_FULL_BYTE, ESC_TEMP_FULL_SHARE = 255.0, 0.01
 TEMP_MIN_DURATION_S = 5.0
 
 
+SILENT_ESC_TITLE = "Some motors send no speed over bidirectional DShot"
+NOTCH_BY_ESC = 3  # INS_HNTCH_MODE: ESC telemetry (HarmonicNotchDynamicMode::UpdateBLHeli)
 POWER_LOSS_TITLE = "Motors lost power while still commanded"
 
 
@@ -159,6 +163,7 @@ class EscCheck(Check):
             if forward is not None:
                 findings.append(forward)
         findings.extend(self._temperatures(log))
+        findings.extend(_silent_escs(log))
         return findings
 
     # -- the motors lost power while commanded ---------------------------------
@@ -898,3 +903,47 @@ def _forward_motor_glide(log: FlightLog) -> Finding | None:
             },
         )
     return None
+
+
+def _silent_escs(log: FlightLog) -> list[Finding]:
+    """Motors that bidirectional DShot is asked of and that never sent their speed, while others do."""
+    from ..snapshot import output_channels  # late: the snapshot reads the checks
+
+    asked = int(log.params.get("SERVO_BLH_BDMASK", 0))
+    speaking = set(log.instances("ESC"))
+    motors = {
+        what: int(ch[1:])
+        for what, ch in output_channels(log).items()
+        if re.fullmatch(r"motor\d+(_c\d+)?", what)
+    }
+    wanted = {what: out for what, out in motors.items() if asked >> (out - 1) & 1}
+    # An ESC record carries its output's number. Older builds and boards count from their second group of outputs: none matches then.
+    silent = {what: out for what, out in wanted.items() if out - 1 not in speaking}
+    if not silent or len(silent) == len(wanted):
+        return []
+    names = ", ".join(f"{re.sub('_.*', '', what)} (output {out})" for what, out in silent.items())
+    notch = [
+        p
+        for p in ("INS_HNTCH", "INS_HNTC2")
+        if log.params.get(f"{p}_ENABLE") and log.params.get(f"{p}_MODE") == NOTCH_BY_ESC
+    ]
+    return [
+        make_finding(
+            EscCheck.id,
+            Severity.WARN if notch else Severity.INFO,
+            SILENT_ESC_TITLE,
+            f"SERVO_BLH_BDMASK {asked} asks for bidirectional DShot on {len(wanted)} motor outputs, and {names} never sent a speed in this log, while the "
+            "others did. On many boards only some of the outputs can read the answer of the ESC back; else the ESC or its firmware does not send it."
+            + (
+                f" {' and '.join(p + '_MODE' for p in notch)} 3 sets the notch by these speeds, so the noise of the silent motors is not filtered."
+                if notch
+                else ""
+            ),
+            recommendation="Look up in the board's documentation which outputs do bidirectional DShot, and put the motors on those (SERVOn_FUNCTION). If the "
+            "output can, check the firmware of that ESC. "
+            + ("Until all motors report, let the notch follow the throttle (mode 1)." if notch else ""),
+            # A property of the setup, not an event: no time.
+            message_types=["ESC", "PARM"],
+            samples={"motors_asked": len(wanted), "motors_silent": len(silent)},
+        )
+    ]

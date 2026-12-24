@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ardupilot_mcp.checks.esc import EscCheck
+from ardupilot_mcp.checks.esc import SILENT_ESC_TITLE, EscCheck
 from ardupilot_mcp.model import Severity
 from tests.helpers import build_series, interleave_instances, make_flight_log
 
@@ -493,3 +493,31 @@ def test_a_forward_motor_that_stops_while_the_throttle_dips_and_the_lift_motors_
     assert down.severity == Severity.CRITICAL
     assert not run(60.0)  # the lift motors are on this sensor: 4 s on the wing are too short
     assert not run(60.0, dip_a=0.5)
+
+
+def test_motors_that_send_no_speed_over_bidirectional_dshot():
+    # Forum log 137549_0: an octocopter on a board whose outputs 5 to 8 cannot read the ESCs back.
+    def found(speaking, mask=255.0, mode=3.0):
+        params = {f"SERVO{n}_FUNCTION": 32.0 + n for n in range(1, 9)}
+        params |= {
+            "SERVO_BLH_BDMASK": mask,
+            "INS_HNTCH_ENABLE": 1.0,
+            "INS_HNTCH_MODE": mode,
+            "FRAME_CLASS": 3.0,
+            "FRAME_TYPE": 1.0,
+        }
+        esc = interleave_instances(
+            "Instance", {i: build_series(0.0, 10.0, RPM=[9000.0] * 20) for i in speaking}
+        )
+        log = make_flight_log({"ESC": esc}, params=params, vehicle_kind="copter")
+        return [f for f in EscCheck().run(log) if f.title == SILENT_ESC_TITLE]
+
+    (f,) = found(range(4))
+    assert (
+        f.severity == Severity.WARN and "motor5 (output 5)" in f.explanation and "motor4" not in f.explanation
+    )
+    assert f.evidence.samples == {"motors_asked": 8, "motors_silent": 4}
+    (f,) = found(range(4), mode=1.0)  # 118077_0: the notch follows the throttle
+    assert f.severity == Severity.INFO
+    assert not found(range(8)) and not found(range(4), mask=15.0)
+    assert not found(range(8, 12), mask=15.0)  # an older build that counts the outputs differently
