@@ -365,6 +365,25 @@ def test_a_hover_over_the_usual_range_or_with_motors_at_their_maximum_has_little
     assert f.severity == Severity.WARN and f.evidence.samples["at_max_share"] >= 0.1
     assert little(0.70, 0) == [] and little(0.70, 4) == []  # a short correction
     assert little(0.55, 30) == []  # thrust to spare: that one motor is the question, not the weight
+    (f,) = little(0.715, 2)  # 141765_0: at 57% a moment at the maximum is enough
+    assert f.evidence.samples["at_max_share"] == 0.01 and "and for 1.0% of the flight" in f.explanation
+    assert little(0.715, 0) == []  # 62426_0: at 55% and never at a maximum
+
+
+def test_an_uncalibrated_esc_range_leaves_out_the_hover_share(monkeypatch):
+    # Forum log 115162_0: ESCs that sleep up to 49% give another thrust than the outputs say.
+    from ardupilot_mcp.checks import motors
+    from ardupilot_mcp.checks.util import make_finding
+
+    asleep = make_finding("motors", Severity.WARN, "Motors stand still", "", message_types=["RCOU"])
+    assert len(_under(_hover_log(0.80, **CURVE))) == 1
+    monkeypatch.setattr(motors, "_esc_range_finding", lambda log, channels: asleep)
+    found = MotorsCheck().run(
+        _hover_log(
+            0.80, SERVO1_FUNCTION=33, SERVO2_FUNCTION=34, SERVO3_FUNCTION=35, SERVO4_FUNCTION=36, **CURVE
+        )
+    )
+    assert asleep in found and not [f for f in found if "hovers at" in f.title]
 
 
 def test_a_motor_function_on_a_second_output_counts_once():

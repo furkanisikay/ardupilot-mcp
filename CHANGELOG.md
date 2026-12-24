@@ -81,7 +81,9 @@ All notable changes to this project are documented here. The format is based on
   that the leading event ranks behind it. Before, the line fell to a lower-ranked event (forum logs 57160, 90489).
 - `ekf`: **EKF velocity ran away on the ground before arming**: an estimator core flies off at 5 m/s or more while the GPS stands still (critical when
   that core then flew the vehicle, forum log gh29384).
-- `motors` (Copter): **little thrust headroom**: a hover at half of the thrust or more with a motor at its maximum for 5% of the flight (forum log 55480).
+- `motors` (Copter): **little thrust headroom**: a hover at half of the thrust or more with a motor at its maximum for 5% of the flight (forum log 55480),
+  or at 55% of the thrust or more with a motor at its maximum for 0.5% of it (forum logs 141765, 47139, 50541). An uncalibrated ESC range
+  leaves the hover share out (forum log 115162).
 - `ekf`: **the attitude estimate jumped at an EKF lane switch** (critical): the new core held another attitude, so the craft was steered against a turn
   that never happened (forum logs 38764, 138886, 33955).
 - `firmware` (QuadPlane): a transition that starts over again and again because the airspeed estimate jumps between two values.
