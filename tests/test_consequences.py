@@ -1778,6 +1778,12 @@ def test_a_cut_battery_feed_explains_the_attitude_and_the_thrust_that_went():
     link_to_running_cause([cut, thrust])
     link_attitude_loss_to_running_fault([cut, loss])
     assert title in loss.explained_by and title in thrust.explained_by
+    # 112596_0: the board's supply is logged a moment before the pack
+    board = _crit(
+        "power", "Flight-controller board voltage (Vcc) low, then the log stopped in flight", 59.4999, 60.0
+    )
+    link_to_running_cause([cut, board])
+    assert board.explained_by == [title] and not cut.explained_by
     rolls = _crit("calibration", "Rolls away against its ailerons", 58.0, 59.0)
     hit = _att(60.3, 62.0)
     link_attitude_loss_to_running_fault([cut, hit, rolls])  # 123223_0: the pack came off in the crash

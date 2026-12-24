@@ -165,6 +165,7 @@ MOTORS_NAMED_MIN = 3
 # Design choice: a pack cut off this soon after a motor's thrust was lost went as the craft came down. Three forum logs have the two
 # within 3.1 s (103707_1, 129529_0, 134401_0), each with a jolt or a hard hit at the cut.
 FEED_CUT_FALL_S = 10.0
+SAME_RECORD_S = 0.1  # BAT and POWR are written at 10 Hz
 # The firmware reports a lost RC link RC_FS_TIMEOUT (1 s) after the last good frame.
 RC_REPORT_S = 1.0
 # The motors findings in which the craft is already turning over or spinning.
@@ -253,6 +254,11 @@ TRANSITION_FAILED_TITLE = "QuadPlane transition to forward flight failed"
 # Findings that begin while another is under way (or up to SLACK_S after it) and follow from it:
 # ((check, title part), (cause's check, title part), what the finding says about it). Severity stays.
 RUNNING_CAUSES = (
+    (
+        ("power", "board voltage (Vcc) low"),
+        ("power", FEED_CUT_TITLE),
+        "after the battery feed was cut (see that finding): the board ran on until the capacitors behind the break were empty.",
+    ),
     (
         ("attitude", "The craft went over"),
         ("motors", "Tipped over at takeoff"),
@@ -1627,6 +1633,8 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
                 if cause_check == "power" and _battery_held(c):
                     continue
                 lead = {"vibration": SHAKEN_LEAD_S, "attitude": -OSC_WINDOW_LEAD_S}.get(cause_check, 0.0)
+                if check == cause_check == "power":
+                    lead = -SAME_RECORD_S  # the board and the pack are logged in the same round
                 if c0 + lead < t <= c1 + SLACK_S and c.title not in f.explained_by:
                     f.explained_by.append(c.title)
                     f.explanation += f" It came {max(t - c0, 0.0):.1f} s {why}"
