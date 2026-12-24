@@ -278,8 +278,10 @@ def test_what_the_firmware_gives_up_in_flight_is_told():
 
 
 def test_what_ends_the_flight_is_a_warning_and_a_change_of_estimator_a_note():
+    # Forum log 28155_0: Plane calls it a crash once it is armed and does not fly any more.
+    down = build_series(0.0, 10.0, isFlying=[1] * 250 + [0] * 350)
+    assert _in_flight_titles((30, "Crash detected"), STAT=down) == ["In-flight warning: Crash detected"]
     for text in (
-        "Crash detected",
         "Terminating due to fence breach",
         "Uncommanded engine stop",
         "Governor Fault: Rotor Overspeed",
@@ -309,6 +311,8 @@ def test_a_part_of_the_firmware_that_failed_is_told_whenever_it_says_so():
     ):
         assert _in_flight_titles((3, text)) == [f"Startup warning: {text}"]
     assert _in_flight_titles((3, "EKF3 IMU0 initialised"), (4, "Mission storage OK")) == []
+    # Forum log gh20710_0: another MAVLink system's line.
+    assert _in_flight_titles((3, "SRC=254/190:2128 MM Failed to initialize Arduino")) == []
 
 
 def test_a_long_list_of_startup_lines_does_not_hide_one_in_flight():

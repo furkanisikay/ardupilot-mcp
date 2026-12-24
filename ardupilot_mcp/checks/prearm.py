@@ -51,7 +51,8 @@ NOTABLE_TOKENS: tuple[str, ...] = (
     "not enough memory",
     "insufficent memory",  # spelled so in lua_scripts.cpp
     "fence corrupt",
-    "unable to setup",
+    "unable to setup motor",
+    "unable to setup yaw",
     "stuck thread",
     "io thread died",
     "no io thread heartbeat",
@@ -59,7 +60,7 @@ NOTABLE_TOKENS: tuple[str, ...] = (
     "exceeded time limit",
     "not healthy",
     "s failure",  # "ILAB: Gyros failure"
-    "sensor failure",
+    "r failure",  # "ILAB: GNSS receiver failure", not "Airspeed sensor 1 failure", which the sensors check counts
     " critical!",  # "Internal pressure critical!"
 )
 
@@ -170,7 +171,8 @@ def _is_routine(low: str) -> bool:
         # routine tokens below would otherwise swallow a refusal to arm.
         return False
     # "RCInput: Failed to initialise RC function", "Failed to initialize DSP engine": not the "initialised" of a normal boot.
-    if "failed to initiali" in low:
+    # A line that starts with SRC= was relayed from another MAVLink system (gh20710_0).
+    if "failed to initiali" in low and not low.startswith("src="):
         return False
     for tok in ROUTINE_TOKENS:
         if tok in low:
@@ -190,6 +192,9 @@ def _is_routine(low: str) -> bool:
 
 
 def _in_flight(log: FlightLog, text: str, ts: float | None) -> bool:
+    # Plane::crash_detection_update asks for "armed and no longer flying" itself, so at that line the flying state is always off.
+    if ts is not None and text.strip().lower().startswith(("crash detected", "hard landing detected")):
+        return log.was_armed_at(ts)
     # Without a take-off record every armed moment would count as flight (forum log 65562_0 never took off).
     airborne = log.flying_mask(np.array([ts])) if ts is not None and log.flight_state_logged else None
     return airborne is not None and bool(airborne[0]) and not _is_arming_failure(text.strip().lower())
@@ -241,7 +246,8 @@ class StartupMessagesCheck(Check):
         # A long list of startup lines must not push out what the firmware gave up in the air.
         up = [_in_flight(log, text, ts) for text, ts, _ in notable]
         gave_up = [i for i, (text, _, _) in enumerate(notable) if up[i] and _gives_up(text.lower())]
-        kept = {*range(total)[:MAX_FINDINGS], *gave_up[:MAX_FINDINGS]}
+        others = [i for i in range(total) if i not in gave_up]
+        kept = {*others[:MAX_FINDINGS], *gave_up[:MAX_FINDINGS]}
         capped = [(*notable[i], up[i]) for i in sorted(kept)]
         findings: list[Finding] = []
         arms = _arm_times(log)
