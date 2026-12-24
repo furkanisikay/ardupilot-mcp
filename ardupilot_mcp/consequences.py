@@ -73,7 +73,7 @@ from .checks.param_audit import (
     WEAK_PITCH_TITLE,
     WEAK_ROLL_TITLE,
 )
-from .checks.power import DROP_TILT_DEG, FEED_CUT_TITLE, PER_CELL_CRIT_V
+from .checks.power import CELL_EMPTY_V, DROP_TILT_DEG, FEED_CUT_TITLE, LEVEL_NEVER_READ_TITLE, PER_CELL_CRIT_V
 from .checks.rcin import (
     DROP_TITLE,
     FLEW_ON_S,
@@ -1217,7 +1217,6 @@ BATTERY_COLLAPSED = 0.9
 THROTTLE_CUT_LEAN_DEG = (
     10.0  # design choice: off target by more than this before the cut, control was going already
 )
-CELL_EMPTY_V = 2.8
 
 
 def _battery_held(f: Finding, by_cells: bool = False) -> bool:
@@ -1929,6 +1928,11 @@ def downgrade_critical_battery_flown_out(
 
     The level asks for a landing at once; the pack still held the vehicle up until it was down.
     """
+    for f in findings:
+        if f.check_id == "power" and f.title.startswith(LEVEL_NEVER_READ_TITLE):
+            f.severity = (
+                Severity.WARN
+            )  # the failsafe it is merged with fired on a level that says nothing about the pack
     if log is not None and (log.is_telemetry or not log.has_all("ATT", "RCOU")):
         return findings  # it cannot tell what the pack did to the flight, or how the flight ended
     lost = [

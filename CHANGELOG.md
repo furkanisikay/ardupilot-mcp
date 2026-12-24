@@ -211,6 +211,13 @@ All notable changes to this project are documented here. The format is based on
 - `power`: **a battery feed that was cut** is told apart from an empty pack: voltage and current fall together, while an empty pack recovers
   when its load goes (forum log 97012, a burnt switch). A vehicle that flew on lost only its monitor or a pack it could spare (WARN).
   The attitude or thrust that went after the cut names it.
+- `power`: **a battery failsafe voltage too low for the pack**, such as the default 10.5 V on four cells or more: a note that the failsafe
+  cannot act before the pack is empty, with the levels for this pack. A warning when the pack flew below 3.0 V per cell for BATT_LOW_TIMER
+  meanwhile (forum logs 56883, 123680).
+- `power`: **a battery failsafe voltage above anything the pack ever read** is a warning about the voltage scale or the settings, not an
+  empty pack (forum logs 100269, 142218).
+- `power` (multirotor): **a battery current that does not rise when the motors fly the vehicle**, from a stuck, reversed or dead sensor. A
+  warning when a capacity failsafe, the current limit or the compass compensation relies on it, else a note (forum log 94629).
 - `power`: a pack held **below MOT_BAT_VOLT_MIN** is critical although the battery failsafe is set lower: the firmware no longer makes up
   for the falling voltage, by the resting voltage the mixer uses. A thrust loss that begins then names it (forum log 103338).
 - `ekf`: **one core's height that ran away from the barometer** while another core still agreed with it: a warning when the autopilot
