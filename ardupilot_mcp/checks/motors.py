@@ -41,6 +41,7 @@ from .attitude import (
     airborne_mask,
     carried,
     height_over_takeoff,
+    lost_spells,
     no_lift_spans,
 )
 from .base import Check, register_check
@@ -256,7 +257,7 @@ class MotorsCheck(Check):
             vane = _vane_at_limit_finding(log)
             findings.extend([vane] if vane else [])
         elif flown_s >= BALANCE_MIN_S and active and not no_lift_spans(log):
-            means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
+            means = _means_under_control(log, active)
             names = _motor_names(log)
             imbalance = self._imbalance_findings(means, names)
             findings.extend(imbalance)
@@ -664,6 +665,22 @@ def _tip_at(
             began = t[near][np.flatnonzero(rate < TIP_RATE_DPS / 3)[-1:]]
             return float(began[0]) if began.size else at, at, axis, float(np.max(rate)), float(-out[-1])
     return None
+
+
+def _means_under_control(
+    log: FlightLog, active: dict[str, tuple[np.ndarray, np.ndarray]]
+) -> dict[str, float]:
+    """Each motor's average output while the attitude was held: in a tumble the controller drives them apart (40664_0)."""
+    t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    spells = lost_spells(t, np.hypot(wrap_180(r - dr), p - dp))
+    means = {}
+    for ch, (times, vals) in active.items():
+        held = np.ones(times.shape, dtype=bool)
+        for start, end in spells:
+            held &= (times < start) | (times > end)
+        if not spells or float(np.minimum(np.diff(times), 1.0)[held[:-1]].sum()) >= BALANCE_MIN_S:
+            means[ch] = float(np.mean(vals[held]))
+    return means
 
 
 def _tip_over_finding(log: FlightLog) -> Finding | None:

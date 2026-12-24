@@ -117,7 +117,13 @@ from .checks.sensors import (
     GYRO_TITLE,
     airspeed_jumps_in,
 )
-from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG, DROPPED_CORNER_TITLE, corner_geometry
+from .checks.thrust_loss import (
+    CRASH_CHECK_ANGLE_DEVIATION_DEG,
+    DROPPED_CORNER_TITLE,
+    THRUST_LOSS_CHECK_MINIMUM_THROTTLE,
+    THRUST_LOSS_CHECK_TRIGGER_SEC,
+    corner_geometry,
+)
 from .checks.util import flown_after, wrap_180
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
 from .flight_log import FlightLog
@@ -168,6 +174,8 @@ RC_REPORT_S = 1.0
 TUMBLE_TITLES = ("Tipped over at takeoff", "Yaw spin against the controller")
 # Design choice: a released stick that demands this lean or more on the axis that was lost explains the loss.
 TRIM_LEAN_DEG = 10.0
+# The findings that say a pack was low, the clearest first.
+LOW_PACK_TITLES = ("critical voltage", BATTERY_FAILSAFE_TITLE, "FAILSAFE_BATT", "low-voltage threshold")
 # A loss of attitude that names no cause, and the firmware's word on it.
 BARE_LOSS = re.compile(r"Attitude tracking failure \((roll|pitch|roll and pitch)\)")
 CORNER_SUFFIX = re.compile(r" as motor (\d+) lost thrust$")
@@ -1178,6 +1186,40 @@ def link_attitude_loss_to_airspeed_jumps(findings: list[Finding], log: FlightLog
                 f" In the {AIRSPEED_JUMPS_S:.0f} s before it the airspeed sensor's reading had jumped {n} times (see that finding). The "
                 "autopilot scales every surface command by that reading and flies its speed by it, so check the sensor first."
             )
+    return findings
+
+
+def link_attitude_loss_to_spent_pack(findings: list[Finding], log: FlightLog) -> list[Finding]:
+    """An unexplained attitude CRITICAL of a copter that already sank at full throttle on a low pack names the pack.
+
+    The firmware's thrust-loss check takes the same for lost thrust: THRUST_LOSS_CHECK_MINIMUM_THROTTLE and a descent for a second.
+    """
+    t, (out, climb) = log.series_many("CTUN", ["ThO", "CRt"])
+    if log.meta.vehicle_kind != "copter" or not t.size:
+        return findings
+    for f in findings:
+        lost = f.evidence.time_start_s
+        if f.check_id != "attitude" or f.severity != Severity.CRITICAL or f.explained_by or lost is None:
+            continue
+        held = t[(t < lost) & ~((out >= THRUST_LOSS_CHECK_MINIMUM_THROTTLE) & (climb < 0))]
+        sank = lost - float(held[-1] if held.size else t[0])
+        low = [
+            m
+            for title in LOW_PACK_TITLES
+            for m in findings
+            if title in m.title
+            and m.severity != Severity.INFO
+            and m.evidence.time_start_s is not None
+            and m.evidence.time_start_s < lost
+            and _one_flight(log, m.evidence.time_start_s, lost)
+        ]
+        if not low or sank < THRUST_LOSS_CHECK_TRIGGER_SEC:
+            continue
+        f.explained_by.append(low[0].title)
+        f.explanation += (
+            f" The copter had been sinking at full throttle for {sank:.1f} s by then (CTUN.ThO, CTUN.CRt), at "
+            f"{-float(climb[t < lost][-1]):.1f} m/s, on a low battery (see that finding): the thrust ran out before the attitude did."
+        )
     return findings
 
 

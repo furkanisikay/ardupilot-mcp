@@ -45,6 +45,7 @@ from .consequences import (
     link_attitude_loss_to_oscillation,
     link_attitude_loss_to_plane_failsafe,
     link_attitude_loss_to_running_fault,
+    link_attitude_loss_to_spent_pack,
     link_attitude_loss_to_steep_launch,
     link_attitude_loss_to_throttle_cut,
     link_attitude_loss_to_thrust_loss,
@@ -255,6 +256,8 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_loss_to_blind_flight(findings, log)
     # An attitude loss while the throttle input is cut off names the cut.
     findings = link_attitude_loss_to_throttle_cut(findings)
+    # One of a copter that already sank at full throttle names its low battery.
+    findings = link_attitude_loss_to_spent_pack(findings, log)
     # A loss that none of these explains names a tune never made for this airframe.
     findings = link_attitude_loss_to_missing_tune(findings)
     # Advice about the minimum airspeed waits for a sensor that reads too low.

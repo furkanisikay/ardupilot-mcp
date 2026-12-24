@@ -1192,10 +1192,13 @@ class AttitudeTrackingCheck(Check):
         # Worst-interval window for the evidence timestamps.
         t0 = worst.start_s if worst is not None else None
         if sev == Severity.CRITICAL and t0 is not None:
-            for iv in reversed([iv for iv in sustained_crit if iv.end_s < t0]):
-                if t0 - iv.end_s > EPISODE_GAP_S:
+            spells = [(iv.start_s, iv.end_s) for iv in sustained_crit]
+            if rule == "lean":
+                spells = lost_spells(times, abs_err)
+            for begun_s, ended_s in reversed([s for s in spells if s[0] < t0]):
+                if t0 - ended_s > EPISODE_GAP_S:
                     break
-                t0 = iv.start_s
+                t0 = begun_s
             if rule == "lean":
                 # A craft that swings through its target restarts the 1 s clock at every pass, and a crash may cut the first
                 # swing short, so that only the wreck holds it: the loss is dated from its first swing (55598_0, 19550_0).
@@ -1340,6 +1343,25 @@ class AttitudeTrackingCheck(Check):
             if vals.size and float(np.mean(vals)) >= MOTOR_SATURATION_US:
                 return True
         return False
+
+
+def lost_spells(times: np.ndarray, lean_err: np.ndarray) -> list[tuple[float, float]]:
+    """(first and last moment over LEAN_CRIT_DEG) of each loss of control as the firmware counts it.
+
+    Copter::parachute_check counts up while the error is over 30 deg, up to a second, and down while it is not. A craft that swings
+    through its target has lost control as well, from its first swing on.
+    """
+    dt = float(np.median(np.diff(times))) if times.size > 1 else 0.0
+    out: list[tuple[float, float]] = []
+    count, start, last = 0.0, 0.0, -np.inf
+    for iv in intervals_above(times, lean_err, LEAN_CRIT_DEG):
+        count = max(count - (iv.start_s - last - dt), 0.0)
+        start = start if count > 0 else iv.start_s
+        last = iv.end_s
+        count = min(count + iv.duration_s + dt, LEAN_CRIT_S)
+        if round(count, 6) >= LEAN_CRIT_S:
+            out = [s for s in out if s[0] != start] + [(start, last)]
+    return out
 
 
 def _throttle_closed_before(log: FlightLog, lost: float) -> float | None:

@@ -74,6 +74,26 @@ def test_warn_imbalance():
     assert 190.0 <= imb[0].evidence.samples["imbalance_pwm"] <= 210.0
 
 
+def test_a_tumble_says_nothing_of_the_balance():
+    # Forum log 40664_0: the outputs stand apart only from the loss of attitude on.
+    def titles(roll):
+        n = 200
+        zero = [0.0] * n
+        apart = [1500.0] * 100 + [1900.0] * 100
+        log = make_flight_log(
+            {
+                "RCOU": build_series(0.0, 10.0, C1=apart, C2=[1500.0] * n, C3=[1500.0] * n, C4=[1500.0] * n),
+                "ATT": build_series(
+                    0.0, 10.0, DesRoll=zero, Roll=zero[:100] + [roll] * 100, DesPitch=zero, Pitch=zero
+                ),
+            }
+        )
+        return [f.title for f in MotorsCheck().run(log)]
+
+    assert "Motor output imbalance" in titles(5.0)
+    assert "Motor output imbalance" not in titles(90.0)
+
+
 def test_critical_imbalance():
     # C1 mean ~1950 vs others ~1500 -> spread ~450 PWM (>400) -> CRITICAL.
     recs = build_series(

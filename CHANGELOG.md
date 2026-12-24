@@ -1004,6 +1004,10 @@ All notable changes to this project are documented here. The format is based on
   attitude or land either (forum log 50653: 2% throttle and 2 A).
 - flights, `attitude`: a copter that **lay on its side as the land detector saw it down** did not land, also when somebody set it upright before the end. A
   loss of attitude in STABILIZE says so when the throttle had been closed before it (forum log 14218).
+- `attitude`: a loss of control **begins with the first swing** past 30 deg, counted as the firmware's parachute check counts it. One that swung through its
+  target was dated after the impact (forum log 88407).
+- `motors`: the **motor output imbalance** no longer averages over a tumble, where the controller drives the motors apart (forum log 40664).
+- A copter that lost its attitude after it had been **sinking at full throttle on a low battery** names the battery (forum log 66804).
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).
