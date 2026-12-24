@@ -16,6 +16,7 @@ from . import ardupilot_meta as meta
 from .flight_log import FlightLog
 from .model import VehicleProfile
 from .snapshot import motor_places, output_channels
+from .usual_params import unusual_settings
 
 PLAUSIBLE_MIN_V = 4.0
 PLAUSIBLE_MAX_V = 70.0
@@ -157,6 +158,7 @@ def build_profile(log: FlightLog) -> VehicleProfile:
         power_margin_pct=round(power_margin, 1) if power_margin is not None else None,
         thrust_to_weight_estimate=round(t2w, 2) if t2w is not None else None,
         assessment=assessment,
+        unusual_settings=unusual_settings(log),
         notes=notes,
         references=docs.baseline_references(kind),
     )

@@ -446,6 +446,17 @@ class CheckCatalog(BaseModel):
     total: int = 0
 
 
+class UnusualSetting(BaseModel):
+    """A parameter value that few other craft of the same kind fly with."""
+
+    name: str
+    value: float
+    most_common: float = Field(description="The value most craft of this kind have.")
+    usual_ranges: list[list[float]] = Field(
+        description="[low, high] ranges in which at least 3% of the craft have a value close by."
+    )
+
+
 class VehicleProfile(BaseModel):
     """Physical / architecture profile of the aircraft, inferred from the log.
 
@@ -482,6 +493,11 @@ class VehicleProfile(BaseModel):
     )
     assessment: list[str] = Field(
         default_factory=list, description="Plain-language physical observations (e.g. 'underpowered')."
+    )
+    unusual_settings: list[UnusualSetting] = Field(
+        default_factory=list,
+        description="Parameters set to a value few of several hundred other craft of this kind have. Not wrong for that: "
+        "check those that bear on what the user saw. Empty for rovers, boats and subs, which have no table.",
     )
     notes: list[str] = Field(default_factory=list)
     references: list[Reference] = Field(default_factory=list)

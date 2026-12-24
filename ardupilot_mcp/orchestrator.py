@@ -93,7 +93,7 @@ _GUIDANCE = (
     "Ground your explanation in the cited references and the firmware version in log_summary "
     "(behaviour and parameter meanings can differ by version). Call the vehicle_profile tool for "
     "the airframe's physical configuration (frame, motor count, battery cells, hover throttle, power "
-    "margin) and weave in any real-world details the user gives (weight, prop/motor size, wind). "
+    "margin) and for its `unusual_settings`, and weave in any real-world details the user gives (weight, prop/motor size, wind). "
     "Report only what the deterministic findings show; cite the doc links rather than inventing causes. "
     "Start from how each flight ended (`flights`): a landing is not a crash, whatever the findings say. "
     "When `incident` has an impact, read back from it. Its onset is where the best-ranked finding of that flight "

@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
+  usual ranges. It is no finding, only where to look when a setting may be the cause.
 - The findings of several EKF cores, IMUs or vibration axes that say the same at the same time are one line; the others stand in its
   `related` list and in the timeline (forum logs 133051, 103180).
 - `motors`: **a yaw imbalance on a craft that hovers on little throttle**: a constant yaw output is weighed against the throttle too, because 0.07 is

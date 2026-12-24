@@ -61,7 +61,7 @@ Every tool is read-only.
 | `compare_logs` | Shows the parameters, firmware and metrics that changed between two flights. |
 | `event_snapshot` | The seconds around one moment in a single table: asked and actual attitude, altitude, sticks, every motor, battery. |
 | `log_summary` | Vehicle, firmware, duration, flight modes and log integrity. |
-| `vehicle_profile` | Frame, motor count, what each output drives, battery, hover throttle and power margin. |
+| `vehicle_profile` | Frame, motor count, what each output drives, battery, hover throttle, power margin and the settings few other craft fly with. |
 | `list_events` | Timeline of the errors, modes, events, messages and the commands that changed the flight, with who gave them (`ERR`, `MODE`, `EV`, `MSG`, `ARM`, `MAVC`, `AUXF`). Repeats are counted and folded, and a text filter narrows it. |
 | `query_timeseries` | The raw series behind a finding, one instance at a time for multi-sensor messages. |
 | `get_params` | The log's parameters with the range, units and values documented for its firmware release, and which ones were changed from the default. |

@@ -55,7 +55,7 @@ Cheap orientation: vehicle, firmware, duration, message counts, flight modes, ma
 
 Physical / architecture profile of the aircraft inferred from the log.
 
-Frame class & type, motor count, battery cells/capacity, and — the key physical insight — the hover throttle and resulting power margin / thrust-to-weight. Use this to reason about the craft physically and to combine with real-world details the user gives (weight, prop diameter, motor KV, wind).
+Frame class & type, motor count, battery cells/capacity, and — the key physical insight — the hover throttle and resulting power margin / thrust-to-weight. `unusual_settings` lists the parameters set to a value that few of several hundred other craft of this kind have. Most are meant that way: look for one that bears on what the user saw, and check it with `get_params` and the flight. Use this to reason about the craft physically and to combine with real-world details the user gives (weight, prop diameter, motor KV, wind).
 
 | Argument | Type | Default |
 |---|---|---|

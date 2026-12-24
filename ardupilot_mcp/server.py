@@ -81,7 +81,8 @@ Start with analyze_log: its findings come from deterministic checks and carry of
 doc links, so ground every claim in them. Its flights say how each one ended. If the user has not said
 what they saw or want to know, ask: a log without a fault does not tell why it was sent. For a crash,
 incident_timeline puts every event in order around the impact. vehicle_profile gives the airframe's
-power margin. query_timeseries, list_events and get_params drill into a finding; recommend_tuning is
+power margin and `unusual_settings`, the parameters few other craft fly with: a wrong setting is the cause
+the findings miss most. query_timeseries, list_events and get_params drill into a finding; recommend_tuning is
 advice only and is never applied. The findings do not name every cause. When none explains what the
 user saw, read the seconds before it (event_snapshot for attitude, altitude, sticks, motor outputs and
 battery in one table, list_events for commands, switches and messages) and say plainly that the
@@ -286,6 +287,9 @@ def vehicle_profile(path: str) -> VehicleProfile:
 
     Frame class & type, motor count, battery cells/capacity, and — the key physical
     insight — the hover throttle and resulting power margin / thrust-to-weight.
+    `unusual_settings` lists the parameters set to a value that few of several hundred
+    other craft of this kind have. Most are meant that way: look for one that bears on
+    what the user saw, and check it with `get_params` and the flight.
     Use this to reason about the craft physically and to combine with real-world
     details the user gives (weight, prop diameter, motor KV, wind).
     """
