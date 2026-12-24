@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ardupilot_mcp.checks.integrity import IntegrityCheck
-from ardupilot_mcp.checks.power import PowerCheck
+from ardupilot_mcp.checks.power import SERVO_RAIL_TITLE, PowerCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -1082,3 +1082,26 @@ def test_a_corrupt_vcc_record_is_not_a_board_voltage():
 
     assert vcc(655.34) == []
     assert vcc(*[6.2] * 20)  # too high for the board, but a voltage
+
+
+def test_a_servo_rail_that_collapses_under_load():
+    def found(dip=4.5, usual=6.7, dips=3, kind="heli"):
+        n = 1000
+        rail = [dip if i % 100 < 5 and i // 100 < dips else usual for i in range(n)]
+        log = make_flight_log(
+            {
+                "POWR": build_series(0.0, 10.0, Vcc=[5.2] * n, VServo=rail),
+                "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 0, "Id": 28}],
+            },
+            vehicle_kind=kind,
+        )
+        return [f for f in PowerCheck().run(log) if f.title == SERVO_RAIL_TITLE]
+
+    (f,) = found()  # 117790_0
+    assert f.severity == Severity.WARN and f.evidence.samples["min_vservo"] == 4.5
+    assert found(kind="plane")
+    assert not found(dip=5.5)  # 82%: 58380_0 and 108942_1
+    assert not found(dips=1)
+    assert not found(dip=0.16)  # switched off or unplugged: 143710_0
+    assert not found(usual=0.2, dip=0.1)  # nothing feeds the rail
+    assert not found(kind="copter")  # no servo to starve

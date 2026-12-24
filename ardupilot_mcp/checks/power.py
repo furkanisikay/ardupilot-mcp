@@ -132,6 +132,15 @@ VCC_CORRUPT_V = (
     10.0  # design choice: of 815 forum logs one has a reading past 7 V, 655 V in a single corrupt record
 )
 
+# The servo rail (POWR.VServo) of a plane or helicopter in flight. Design choices: it gives way when it stands more than a
+# quarter under its median for at least 1% of the flight, two dips or more. Of 166 forum logs of planes and helis with such a rail two do, 107073_0 (61%
+# of the median, no label) and 117790_0 (70%, labelled so); the next stand at 82% (58380_0, 108942_1). A median under 4 V
+# is not a servo supply that gives way but one that is not there (46015_0, 48108_0: 3.1 and 3.3 V, wandering); under 1 V nothing
+# feeds the rail (29310_0, 143710_0), which is a switch or a plug and not a load.
+SERVO_RAIL_MIN_V, SERVO_RAIL_OFF_V = 4.0, 1.0
+SERVO_RAIL_LOW_RATIO, SERVO_RAIL_LOW_PCT = 0.75, 1.0
+SERVO_RAIL_TITLE = "Servo rail voltage (VServo) collapses under load"
+
 # Plausible pack-voltage range (V). Outside this the log has no real battery
 # monitor or an odd scale (e.g. raw ADC reading thousands), and any "drop" is
 # noise — skip power analysis rather than emit nonsense.
@@ -262,6 +271,7 @@ class PowerCheck(Check):
             others = ", ".join(str(int(f.evidence.samples["battery_instance"]) + 1) for f in notes[1:])
             notes[0].explanation += f" The same goes for battery {others}."
         findings.extend(self._vcc_findings(log))
+        findings.extend(_servo_rail_findings(log))
         return findings
 
     # -- a monitor that does not read the flight pack --------------------------
@@ -1100,6 +1110,48 @@ class PowerCheck(Check):
                 },
             )
         ]
+
+
+def _servo_rail_findings(log: FlightLog) -> list[Finding]:
+    """Plane, heli: the supply of the servos gives way each time they work."""
+    if log.meta.vehicle_kind not in ("plane", "heli"):
+        return []
+    t, rail = log.series("POWR", "VServo")
+    flying = log.flying_mask(t)
+    if flying is None:
+        return []
+    fed = flying & (rail > SERVO_RAIL_OFF_V)
+    t, rail = t[fed], rail[fed]
+    if t.size < 100:
+        return []
+    usual, least = float(np.median(rail)), float(np.percentile(rail, SERVO_RAIL_LOW_PCT))
+    low = rail < SERVO_RAIL_LOW_RATIO * usual
+    dips = int(np.count_nonzero(np.diff(low.astype(int), prepend=0) == 1))
+    if usual < SERVO_RAIL_MIN_V or least >= SERVO_RAIL_LOW_RATIO * usual or dips < 2:
+        return []
+    return [
+        make_finding(
+            "power",
+            Severity.WARN,
+            SERVO_RAIL_TITLE,
+            f"The supply of the servos (POWR.VServo) stands at {usual:.1f} V in flight and fell more than "
+            f"{(1 - SERVO_RAIL_LOW_RATIO) * 100:.0f}% under that {dips} times, to {rail.min():.1f} V at the lowest and under "
+            f"{least:.1f} V for {SERVO_RAIL_LOW_PCT:.0f}% of the flight. A servo on such a rail loses force and speed just when it "
+            "is asked to work, so the control surface or the swashplate lags or does not hold.",
+            recommendation="Feed the servos from a regulator (BEC) rated for the stall current of all of them together, with short, thick "
+            "wires and a capacitor at the rail; look for a servo that binds and draws too much. Then watch POWR.VServo on the ground "
+            "while you move all sticks at once.",
+            time_start_s=float(t[low][0]),
+            time_end_s=float(t[low][-1]),
+            message_types=["POWR"],
+            samples={
+                "median_vservo": round(usual, 2),
+                "min_vservo": round(float(rail.min()), 2),
+                "low_vservo": round(least, 2),
+                "dips": dips,
+            },
+        )
+    ]
 
 
 def _feed_cuts(log: FlightLog, src: str, inst: int) -> list[tuple[float, float]]:
