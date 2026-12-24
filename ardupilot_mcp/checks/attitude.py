@@ -3470,7 +3470,7 @@ def _plane_integrator_note(
         f" For {frac * 100:.0f}% of its first {INTEGRATOR_WINDOW_S:.1f} s the {axis} rate controller's integrator "
         f"held the {surface} against the demanded rotation ({pid}.I, median {i_deg:.0f} deg of {surface}), more than "
         f"the P, D and FF terms pushed toward it (median {rest_deg:.0f} deg), so the {surface} did not move the way "
-        f"the demand asked. Look at the tune of this axis ({pre}_RATE_P, _FF, _I and _IMAX) and at the trim."
+        f"the demand asked. Look at the tune of this axis ({pre}_RATE_FF, {pre}_RATE_P, {pre}_RATE_I and {pre}_RATE_IMAX) and at the trim."
     )
     return text, {
         "integrator_against_deg": round(i_deg, 1),

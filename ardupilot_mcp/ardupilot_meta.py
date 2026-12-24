@@ -872,16 +872,15 @@ NAMES_IN_ADVICE: dict[str, str] = {
     "EK3_IMU_MASK": "EK2_IMU_MASK",
     "MOT_BAT_VOLT_MAX": "Q_M_BAT_VOLT_MAX",
     "MOT_BAT_VOLT_MIN": "Q_M_BAT_VOLT_MIN",
-    "PTCH_RATE_D": "PTCH2SRV_D",
-    "PTCH_RATE_FF": "PTCH2SRV_FF",
+    # Plane 4.1 turned the old D into today's P and most of the old P into the feed-forward (AP_RollController::convert_pid); today's D is new.
+    "PTCH_RATE_FF": "PTCH2SRV_P",
     "PTCH_RATE_I": "PTCH2SRV_I",
     "PTCH_RATE_IMAX": "PTCH2SRV_IMAX",
-    "PTCH_RATE_P": "PTCH2SRV_P",
-    "RLL_RATE_D": "RLL2SRV_D",
-    "RLL_RATE_FF": "RLL2SRV_FF",
+    "PTCH_RATE_P": "PTCH2SRV_D",
+    "RLL_RATE_FF": "RLL2SRV_P",
     "RLL_RATE_I": "RLL2SRV_I",
     "RLL_RATE_IMAX": "RLL2SRV_IMAX",
-    "RLL_RATE_P": "RLL2SRV_P",
+    "RLL_RATE_P": "RLL2SRV_D",
     "RNGFND1_TYPE": "RNGFND_TYPE",
 }
 

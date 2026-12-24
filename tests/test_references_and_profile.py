@@ -9,6 +9,7 @@ from ardupilot_mcp.ardupilot_meta import (
     estimate_cells,
     frame_class_name,
     motor_count_for_frame,
+    names_in_log,
 )
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.profile import build_profile
@@ -281,3 +282,10 @@ def test_a_throttle_margin_does_not_speak_for_a_collapsing_pack():
 
     assert "down to 9.2 V (3.1 V a cell)" in told(9.2) and "Healthy" not in told(9.2)
     assert "says nothing about the battery" not in told(11.1)
+
+
+def test_advice_names_a_planes_gains_as_firmware_before_4_1_did():
+    # AP_RollController::convert_pid: the old D is today's P, and today's feed-forward is made of the old P.
+    text = "raise PTCH_RATE_FF and PTCH_RATE_P"
+    assert names_in_log(text, {"PTCH2SRV_P": 1.0, "PTCH2SRV_D": 0.1}) == "raise PTCH2SRV_P and PTCH2SRV_D"
+    assert names_in_log(text, {"PTCH_RATE_P": 0.1, "PTCH_RATE_FF": 0.4}) == text

@@ -992,6 +992,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- **The advice names the right gains of a plane before 4.1.** That release turned the old D into P and most of the old P into the feed-forward, so RLL_RATE_P
+  is called RLL2SRV_D there, not RLL2SRV_P (PTCH the same). `recommend_tuning` names the feed-forward and P of a plane instead of P and D, and all gains AutoTune sets.
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).
