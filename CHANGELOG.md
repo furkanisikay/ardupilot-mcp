@@ -28,6 +28,9 @@ All notable changes to this project are documented here. The format is based on
   detector from the quiet second it needs (forum log 15558).
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
+  It lists 15 at most, those furthest from the usual first and switches, wiring and failsafe choices last; a code counts as usual only when it is the same
+  (frame class 7 is not close to 6), and the gyro and accelerometer filters and the motor pole count are looked at too. On flights without a settings
+  fault the list is shorter (9 parameters instead of 11 on average), and it holds the blamed setting about as often as before.
 - `param_audit`: a fence limit of 0 is reported as what it is, a limit at 0 m that is breached from the start, and only when FENCE_TYPE switches
   that limit on. The advice to leave MOT_PWM_MIN and MOT_PWM_MAX at 0 is gone: since Copter 4.2 that refuses to arm.
 - Advice checked against the ArduPilot source and wiki: what Q_TRANS_FAIL_ACT does after a failed transition, how far MOT_SPIN_ARM and MOT_SPIN_MIN go

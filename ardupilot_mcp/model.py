@@ -453,7 +453,7 @@ class UnusualSetting(BaseModel):
     value: float
     most_common: float = Field(description="The value most craft of this kind have.")
     usual_ranges: list[list[float]] = Field(
-        description="[low, high] ranges in which at least 3% of the craft have a value close by."
+        description="[low, high] ranges in which at least 5% of the craft have a value close by; low equals high for a code."
     )
 
 
@@ -496,8 +496,9 @@ class VehicleProfile(BaseModel):
     )
     unusual_settings: list[UnusualSetting] = Field(
         default_factory=list,
-        description="Parameters set to a value few of several hundred other craft of this kind have. Not wrong for that: "
-        "check those that bear on what the user saw. Empty for rovers, boats and subs, which have no table.",
+        description="Parameters set to a value few of several hundred other craft of this kind have, the most telling "
+        "first and 15 at most. Not wrong for that: check those that bear on what the user saw. Empty for rovers, boats and "
+        "subs, which have no table.",
     )
     notes: list[str] = Field(default_factory=list)
     references: list[Reference] = Field(default_factory=list)
