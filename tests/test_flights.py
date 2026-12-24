@@ -13,6 +13,7 @@ from ardupilot_mcp.timeline import (
     END_DIVE_LABEL,
     HIT_LABEL,
     build_timeline,
+    hard_hits,
 )
 from tests.helpers import build_series, make_flight_log
 
@@ -121,6 +122,18 @@ def test_a_hard_hit_ends_the_flight_when_the_craft_was_upset_before_it_or_lay_ov
     )
     log = _log(UP + [0.0] * 30, [0.5] * 120, [1.0] * 120, IMU=_imu(12.0, 60.0, 0.0, 1200), ATT=att)
     assert (build_timeline(log, []).impact_basis == HIT_LABEL) is found
+
+
+@pytest.mark.parametrize(
+    ("mode", "seen", "hits"), [(18, 12.5, [14.0]), (18, 16.0, [12.0]), (0, 12.5, [12.0])]
+)
+def test_the_push_of_the_hand_in_throw_mode_is_no_hit(mode, seen, hits):
+    # Forum log 22556_0: thrown at 240.3 s, seen at 240.8 s. The hit after it counts, also within the calm that a hit needs before it.
+    imu = _imu(12.0, 60.0, 0.0, 1200)
+    imu[int(14.0 * 50)]["AccZ"] = -70.0
+    ev = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in ((0, 10), (seen, 28))]
+    log = _log(UP, [0.0] * 90, [1.0] * 90, IMU=imu, EV=ev, MODE=[{"TimeUS": 0, "ModeNum": mode}])
+    assert hard_hits(log) == pytest.approx(hits)
 
 
 def test_a_copter_log_that_stops_in_a_fall_ends_in_an_impact():

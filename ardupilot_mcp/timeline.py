@@ -83,6 +83,9 @@ STOP_WINDOW_S = 2.5
 STOP_JOLT_MS2 = 40.0
 # Design choice: a jolt that size is a hit, not vibration, when the 2 s before it stayed under half of it.
 HIT_CALM_S = 2.0
+# Copter's THROW mode confirms a throw within 0.5 s of the first free fall (ModeThrow::throw_detected, ArduCopter 3.6 mode_throw.cpp). Design
+# choice: the push of the hand before that takes no longer.
+THROW_MODE, THROW_SEEN_S = 18, 1.0
 LAUNCH_S = 0.5  # design choice: a plane that the firmware called flying (STAT.isFlying) this long before is not being launched
 STOP_SINK_MS = 4.0
 STOP_SINK_LOOKBACK_S = 3.0
@@ -974,6 +977,11 @@ def hard_hits(log: FlightLog) -> list[float]:
     if t.size < 2 or armed is None:
         return []
     shaken = np.flatnonzero(jolt >= STOP_JOLT_MS2 / 2)
+    if log.meta.vehicle_kind == "copter":
+        # Copter calls itself flying once it has seen the throw it waited for: the jolt before that is the hand (22556_0).
+        seen = [r["timestamp"] for r in log.get("EV") if r.get("Id") == EV_NOT_LANDED]
+        for at in np.array(seen)[log.mode_mask(np.array(seen), {THROW_MODE})] if seen else ():
+            shaken = shaken[(t[shaken] < at - THROW_SEEN_S) | (t[shaken] > at)]
     if not shaken.size:
         return []
     calm = np.diff(t[shaken], prepend=t[0]) > HIT_CALM_S
