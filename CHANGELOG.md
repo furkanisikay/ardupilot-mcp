@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- **What the log shows and no finding said**:
+  - `baro`: a barometer that rises by metres as the motors stop under a craft that stands still (forum log 121399). The check now runs without a GPS
+    too, for the parts that need none.
+  - `ekf`: a rejected height names a barometer that stepped by itself at that moment (forum log 123961: 30 m in half a second).
+  - `attitude`: a loss of control says when a stick had just gone far out from level flight and the craft went that way (forum logs 67656, 106039);
+    a heading behind a yaw stick that stood at its end is a note, not a warning (forum log 99712); a plane flown into the ground on a full nose-down stick
+    is reported (forum log 87408); and a loss below AIRSPEED_MIN says that the plane can stall when the whole flight was that slow (forum log 63860).
+  - `rcin`, `events`: RC glitches say how often the mode and arm switches jumped with them, and a disarm in the air that such a jump of the arm switch
+    made is critical and says so (forum log 129676).
+  - `events`: motor tests from a ground station, with the motor, its output, the time and the current, also in the summary (forum log 88454).
+  - `motors`: a copter that does not lift off at full throttle and hardly draws current says that its motors were not loaded, when the current
+    sensor can be believed (forum logs 123689, 134598).
 - `thrust_loss`: **a fall toward the hardest-driven motor close to the ground, or with the opposite motor cut but not to idle**, is a warning: the
   rule for a weakening motor started at 2 m and wanted that motor at idle (forum logs 50593, 55598).
 - `motors`: **a QuadPlane that hovers on more than half of its lift and touches a motor's maximum** gets the warning a copter gets, with the same

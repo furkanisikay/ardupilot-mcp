@@ -88,6 +88,9 @@ GLITCH_US, GLITCH_MIN = 900.0, 2
 # where they were in under JUMP_AWAY_S. Of 783 forum logs, six do it JUMP_MIN times or more: two of them were labelled as receiver
 # faults, two list one as a second cause, one lost its receiver's protocol, one flew a damaged frame decoder (86431_0). Three others do it once or twice.
 JUMP_US, JUMP_BACK_US, JUMP_AWAY_S, JUMP_MIN, JUMP_CHANNELS = 150.0, 40.0, 1.0, 3, 3
+# Design choice: a leap of the arm switch's channel this long before a disarm by the switch made it. 129676_0: 2.0 s; the firmware takes a
+# switch position after it stood for 0.2 s (SWITCH_DEBOUNCE_TIME_MS, RC_Channel.cpp) and disarms as the value comes back.
+SWITCH_GLITCH_S = 3.0
 JUMP_TITLE = "RC glitches: channels jump to other values and back"
 # Roll and pitch come from one stick gimbal, and a loose contact in it throws both at once (13799_0: 1498/1497 to 1001/2003 us and
 # back). Design choice: STICK_JUMP_MIN times or more in flight both move by STICK_JUMP_US in one record, and by no more than STICK_STILL_US
@@ -947,6 +950,34 @@ def _overridden_steps(log: FlightLog, t: np.ndarray, names: list[str]) -> np.nda
     return np.vstack([(either & 1 << (int(name[1:]) - 1)) != 0 for name in names])
 
 
+def _switch_channels(log: FlightLog) -> list[tuple[str, int]]:
+    """("mode" or "arm", RC channel) of the switches that change the mode and arm or disarm."""
+    mode = log.params.get("FLTMODE_CH") or (5 if log.meta.vehicle_kind == "copter" else None)
+    arm = [("arm", n) for n in range(1, 17) if log.params.get(f"RC{n}_OPTION") in meta.DISARMING_AUX]
+    return ([("mode", int(mode))] if mode else []) + arm
+
+
+def arm_switch_glitch(log: FlightLog, disarmed: float) -> tuple[int, float, float, float, int] | None:
+    """(channel, when, from us, to us, other channels) when the arm switch's channel had leapt with others just before a disarm."""
+    names = [f"C{n}" for n in range(1, 17) if f"C{n}" in log.fields("RCIN")]
+    t, cols = log.series_many("RCIN", names)
+    if t.size < 2:
+        return None
+    step = np.abs(np.diff(np.vstack(cols), axis=1)) > JUMP_US
+    step &= ~_overridden_steps(log, t, names)
+    near = (t[1:] > disarmed - SWITCH_GLITCH_S) & (t[1:] <= disarmed)
+    for what, n in _switch_channels(log):
+        if what != "arm" or f"C{n}" not in names:
+            continue
+        row = names.index(f"C{n}")
+        for i in np.flatnonzero(step[row] & near & (step.sum(axis=0) >= JUMP_CHANNELS)).tolist():
+            old, new = float(cols[row][i]), float(cols[row][i + 1])
+            # The firmware takes no switch position from a channel without a pulse.
+            if min(old, new) > DEAD_US:
+                return n, float(t[i + 1]), old, new, int(step[:, i].sum()) - 1
+    return None
+
+
 def _channel_jumps(log: FlightLog) -> Finding | None:
     """Several channels that leave for other values and come back at once, again and again: damaged or foreign RC frames."""
     names = [f"C{n}" for n in range(1, 9)]
@@ -971,6 +1002,12 @@ def _channel_jumps(log: FlightLog) -> Finding | None:
     modes = np.array([float(r["timestamp"]) for r in log.get("MODE") if "timestamp" in r])
     switched = sum(bool(((modes >= a - 0.1) & (modes <= b + 0.5)).any()) for a, b in away)
     first = int(np.searchsorted(t, away[0][0]))
+    switches = []
+    for what, number in _switch_channels(log):
+        if f"C{number}" in names and ch[names.index(f"C{number}")].max() > 0:
+            row = jumped[names.index(f"C{number}")]
+            left = sum(bool(row[(t[1:] >= a) & (t[1:] <= b)].any()) for a, b in away)
+            switches.append(f"the {what} switch (RC{number}) in {left}")
     example = ", ".join(
         f"{names[c]} {ch[c, first - 1]:.0f} -> {ch[c, first]:.0f}"
         for c in np.flatnonzero(jumped[:, first - 1])[:3]
@@ -986,7 +1023,8 @@ def _channel_jumps(log: FlightLog) -> Finding | None:
             f" The flight mode changed with {switched} of the jumps, because the mode channel jumped too."
             if switched
             else ""
-        ),
+        )
+        + (f" Of these jumps, {' and '.join(switches)} moved too." if switches else ""),
         recommendation="Do not fly before the RC input is clean. Check the receiver's signal wire, its supply and its firmware, that "
         "only one receiver or RC source is connected, and keep the receiver away from video and telemetry transmitters. Where "
         "the firmware has RC_PROTOCOLS, set it to the one protocol the receiver sends.",

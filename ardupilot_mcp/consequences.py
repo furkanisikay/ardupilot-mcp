@@ -94,6 +94,7 @@ from .checks.rcin import (
     DROP_TITLE,
     FLEW_ON_S,
     IDLE_IN_AIR_TITLE,
+    JUMP_TITLE,
     PLANE_FAILSAFE_TITLE,
     PROTOCOL_TITLE,
     THROTTLE_CUT_TITLE,
@@ -2060,6 +2061,15 @@ def link_disarm_to_stick_switch(findings: list[Finding]) -> list[Finding]:
             setup.explanation += f" In this flight it did: the vehicle was disarmed in the air at t={t:.1f}s."
             setup.evidence.time_start_s = setup.evidence.time_end_s = t
         f.explained_by.append(STICK_ARM_TITLE)
+    return findings
+
+
+def link_disarm_to_rc_glitches(findings: list[Finding]) -> list[Finding]:
+    """The disarm that a leap of the arm switch's channel made names the finding on the RC glitches."""
+    glitches = next((f for f in findings if f.check_id == "rcin" and f.title == JUMP_TITLE), None)
+    for f in findings:
+        if glitches and f.title.startswith(DISARMED_TITLE) and "RCIN" in f.evidence.message_types:
+            f.explained_by.append(glitches.title)
     return findings
 
 

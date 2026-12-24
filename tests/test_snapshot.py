@@ -104,3 +104,23 @@ def test_no_row_after_the_last_record(monkeypatch):
     assert event_snapshot("x.bin", end, 2.0, 5.0).rows[-1][0] <= end
     with pytest.raises(ToolError, match="nothing was logged there"):
         event_snapshot("x.bin", end + 50.0, 2.0, 2.0)
+
+
+def test_the_airspeed_says_when_the_autopilot_does_not_use_the_sensor(monkeypatch):
+    # 109568_0: the sensor read 2-7 m/s at 18-26 m/s over the ground, with ARSPD_USE 0.
+    msgs = {
+        **FLIGHT,
+        "ARSP": build_series(0.0, 10.0, Airspeed=[4.0] * 200),
+        "CTUN": build_series(0.0, 10.0, As=[20.0] * 200),
+    }
+
+    def airspeed(messages, use):
+        _use(monkeypatch, messages, {**PARAMS, "ARSPD_USE": use})
+        table = event_snapshot("x.bin", 10.0)
+        return table.rows[0][table.columns.index("airspeed")], table.sources["airspeed"]
+
+    assert airspeed(msgs, 1.0) == (4.0, "ARSP.Airspeed (m/s)")
+    value, source = airspeed(msgs, 0.0)
+    assert value == 20.0 and source.startswith("CTUN.As") and "ARSPD_USE is 0" in source
+    value, source = airspeed({k: v for k, v in msgs.items() if k != "CTUN"}, 0.0)
+    assert value == 4.0 and "does not use (ARSPD_USE 0)" in source

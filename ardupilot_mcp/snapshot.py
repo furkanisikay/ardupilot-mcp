@@ -160,7 +160,16 @@ def moment(log: FlightLog, time_s: float, before_s: float, after_s: float) -> Mo
     add("vtol_asked_alt", [("QTUN", "DAlt")], "m above the EKF origin", unset=True)
     add("sink", [("GPS", "VZ")], "m/s, down positive")
     add("ground_speed", [("GPS", "Spd")], "m/s")
-    add("airspeed", [("ARSP", "Airspeed"), ("CTUN", "As")], "m/s")
+    # A sensor the autopilot does not fly on (ARSPD_USE 0) can read anything: 2-7 m/s at 18-26 m/s over the ground in 109568_0.
+    unused = log.params.get("ARSPD_USE") == 0
+    speeds = [("ARSP", "Airspeed"), ("CTUN", "As")]
+    add("airspeed", speeds[::-1] if unused else speeds, "m/s")
+    if unused and "airspeed" in sources:
+        sources["airspeed"] += (
+            ", from a sensor the autopilot does not use (ARSPD_USE 0)"
+            if sources["airspeed"].startswith("ARSP")
+            else ", the autopilot's estimate: ARSPD_USE is 0, so it does not use the sensor"
+        )
     for axis in ("Roll", "Pitch", "Yaw"):
         # Log.cpp of ArduPlane: "Plane does not have the concept of navyaw. This is a placeholder."
         none = axis == "Yaw" and log.meta.vehicle_kind in ("plane", "rover")

@@ -13,6 +13,7 @@ from __future__ import annotations
 from . import ardupilot_docs as docs
 from .checks.attitude import NOISE_TITLE, AttitudeTrackingCheck, advise_on_named_setting
 from .checks.base import Check, get_checks
+from .checks.events import MOTOR_TEST_TITLE
 from .checks.gps import NO_FIX
 from .checks.prearm import BLOCKED_TITLE, BLOCKED_TITLES, is_arming_failure
 from .consequences import (
@@ -49,6 +50,7 @@ from .consequences import (
     link_attitude_loss_to_yaw_imbalance,
     link_compass_rejection_to_interference,
     link_disarm_to_battery_failsafe,
+    link_disarm_to_rc_glitches,
     link_disarm_to_rc_return,
     link_disarm_to_stick_switch,
     link_faults_to_stopped_unit,
@@ -245,6 +247,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = advise_on_named_setting(findings)
     # One made by a flight stick names the switch on that stick's channel.
     findings = link_disarm_to_stick_switch(findings)
+    findings = link_disarm_to_rc_glitches(findings)
     # An RC loss the failsafe flew through until that disarm did not bring the vehicle down.
     findings = downgrade_rc_loss_before_return_disarm(findings)
     # A recording that ended armed at the end of a loss of control names it.
@@ -404,6 +407,11 @@ def _build_summary(
         is_arming_failure(str(r.get("Message") or "").lower()) for r in log.get("MSG")
     ):
         lines.append("Never armed in this log, and the firmware named no reason against it.")
+    if not stretches and (test := next((f for f in findings if f.title == MOTOR_TEST_TITLE), None)):
+        lines.append(
+            f"{test.title}: {test.evidence.samples['tests']:.0f} run(s) from {test.evidence.time_start_s:.0f} s to "
+            f"{test.evidence.time_end_s:.0f} s (see that finding)."
+        )
     if len(stretches) > 3:
         lines.append(f"{len(stretches)} armed stretches, all in `flights`; the last ones:")
     crashed = flight_of_impact(stretches, incident.impact_s if incident else None) + 1

@@ -519,6 +519,9 @@ def mode_name(mode_num: int | str, vehicle_kind: str | None = None) -> str:
 
 # MAV_CMD_COMPONENT_ARM_DISARM, the P2 values that force it (GCS.h: 21196 both ways, 2989 arming only), and MAV_CMD_DO_SET_MODE, whose P2 is the mode.
 CMD_ARM_DISARM, FORCE_DISARM, FORCE_ARM, CMD_SET_MODE = 400, 21196, 2989, 176
+CMD_MOTOR_TEST = (
+    209  # MAV_CMD_DO_MOTOR_TEST: P1 place in the test order, P2 throttle type, P3 throttle, P4 seconds
+)
 # MAV_RESULT, https://mavlink.io/en/messages/common.html#MAV_RESULT
 MAV_RESULTS = {
     0: "done",
