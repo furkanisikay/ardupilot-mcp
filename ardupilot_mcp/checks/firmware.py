@@ -297,7 +297,7 @@ def ekf_settled_on_ground(log: FlightLog, t: float) -> float | None:
         (
             float(r["timestamp"])
             for r in log.get("ERR")
-            if (r.get("Subsys"), r.get("ECode")) == (ERR_EKF_CHECK, 0) and r.get("timestamp", t) > t
+            if (r.get("Subsys"), r.get("ECode")) == (ERR_EKF_CHECK, 0) and float(r.get("timestamp", t)) > t
         ),
         default=None,
     )
