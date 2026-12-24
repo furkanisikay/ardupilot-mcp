@@ -842,6 +842,32 @@ def test_a_diagonal_that_works_harder_is_a_yaw_torque_and_takes_in_the_firmware_
     assert run(1502, 1210, 1218, 1456) == ["Motor output imbalance", "Firmware reported a yaw imbalance"]
 
 
+def test_the_spin_directions_of_six_and_eight_motors_are_told_apart():
+    from ardupilot_mcp.checks.motors import YAW_PAIR_TITLE
+
+    def run(frame, *outs):
+        rcou = build_series(0.0, 10.0, **{f"C{i + 1}": [v] * 100 for i, v in enumerate(outs)})
+        params = {"FRAME_CLASS": frame[0], "FRAME_TYPE": frame[1]}
+        log = make_flight_log({"RCOU": rcou}, params=params, vehicle_kind="copter")
+        (f,) = (f for f in MotorsCheck().run(log) if f.title.startswith("Motor output imbalance"))
+        return f
+
+    hexa = run((2, 1), 1619, 1363, 1614, 1371, 1372, 1614)  # forum log 99459_0
+    assert hexa.title == YAW_PAIR_TITLE and "(motor 1, motor 3 and motor 6)" in hexa.explanation
+    assert run((2, 0), 1281, 1568, 1340, 1547, 1557, 1327).title == YAW_PAIR_TITLE  # 53951_0
+    assert run((3, 0), 1227, 1257, 1375, 1391, 1359, 1375, 1226, 1258).title == YAW_PAIR_TITLE  # 53229_0
+    # A yaw torque and a weight off the middle: two motors work as hard, so none is blamed (60077_0).
+    both = run((4, 1), 1591, 1690, 1520, 1597, 1609, 1676, 1499, 1613)
+    assert both.title == "Motor output imbalance" and "motor 6 runs almost as hard" in both.explanation
+    assert "89 PWM lies between the two spin directions" in both.explanation
+    assert "102 PWM lies across the craft" in both.explanation and "single hot" not in both.recommendation
+    # Motor 1 makes too little thrust: the mixer asks two thirds of what is missing from it, and takes a third from its opposite.
+    weak = run((2, 1), 1700, 1400, 1550, 1550, 1550, 1550)
+    assert (
+        weak.title == "Motor output imbalance" and "a single hot motor, here motor 1" in weak.recommendation
+    )
+
+
 def test_motors_that_stand_still_until_half_output_have_an_uncalibrated_esc():
     """Forum log 115162_0: motors commanded from 7 to 50% with the vibration at rest, then all start at once."""
 

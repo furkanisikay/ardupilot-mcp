@@ -85,6 +85,11 @@ TRI_MOTOR_CHANNELS = ("C1", "C2", "C4")
 # mechanical yaw bias (128873_2, 141734_0) hold 0.24 and 0.22; on the other 31 Copter logs the
 # same percentile stays within 0.07 of zero. 144503_0, motor axes out of vertical, passes 0.12 in 98% of its samples.
 YAW_BIAS_OUT = 0.12
+# A motor that gives too little thrust makes the controller ask for lift, a tilt and a turn at once, and on a frame with more than
+# four motors the mixer spreads those over the others: that motor stands above the next by a half of the spread on a hexacopter,
+# 0.37 of it on an octocopter and a third on an octaquad (the projection of one motor on the mixer's factors). Design choice:
+# under a fifth it is not one motor. shortcut: an octocopter in V or H shape can give less, take the frame's own share if one shows up.
+SINGLE_HOT_SHARE = 0.2
 YAW_PAIR_TITLE = "Motor output imbalance: one spin direction works harder"
 YAW_BIAS_SHARE = 0.90
 # A strong one shows although gusts and heading changes swing the output across the middle: a median of YAW_BIAS_STRONG and
@@ -259,15 +264,17 @@ class MotorsCheck(Check):
             names = _motor_names(log)
             imbalance = self._imbalance_findings(means, names)
             findings.extend(imbalance)
-            pair = _harder_diagonal(log, means) if imbalance else None
-            if pair:
-                _name_the_yaw_torque(imbalance[0], [names.get(c, c) for c in pair])
+            harder = _harder_direction(log, means) if imbalance else None
+            if harder:
+                _name_the_yaw_torque(imbalance[0], [names.get(c, c) for c in harder])
                 if (
                     _yaw_bias_finding(log) is None
                 ):  # then this one measured what the firmware's message reports
                     flown = next(iter(active.values()))[0]
                     imbalance[0].evidence.time_start_s = float(flown[0])
                     imbalance[0].evidence.time_end_s = float(flown[-1])
+            elif imbalance:
+                _tell_the_shares(log, imbalance[0], means, names)
             findings.extend(self._saturation_findings(active, self._saturation_pwm(log), names))
         esc_range = _esc_range_finding(log, channels) if configured else None
         for extra in (
@@ -378,27 +385,27 @@ def _motor_names(log: FlightLog) -> dict[str, str]:
     return {ch: f"motor {n}" + (f" (output {ch})" if ch != f"C{n}" else "") for ch, n in motors.items()}
 
 
-def _harder_diagonal(log: FlightLog, means: dict[str, float]) -> list[str] | None:
-    """A quad's two motors of one spin direction (a diagonal) when both average above both of the other.
+def _harder_direction(log: FlightLog, means: dict[str, float]) -> list[str] | None:
+    """The motors of one spin direction when all of them average above all of the other direction.
 
-    A yaw torque loads the two of a diagonal alike. Where the motors of one diagonal differ by more than the diagonals do, one motor
-    stands out by itself.
+    A yaw torque loads the motors of one direction alike. Where they differ among themselves by more than the directions do,
+    one motor or one side stands out.
     """
-    from .thrust_loss import frame_geometry, motor_channel, opposite_side
+    from .thrust_loss import frame_yaw, motor_channel
 
-    geo = frame_geometry(log)
-    if geo is None or len(geo) != 4 or not yaws_by_torque(log):
+    turns = frame_yaw(log)
+    if turns is None or not yaws_by_torque(log):
         return None
-    for k in range(4):
-        pair = [motor_channel(log, m + 1) for m in (k, *opposite_side(geo, k))]
-        rest = [v for ch, v in means.items() if ch not in pair]
-        if (
-            len(pair) == len(rest) == 2
-            and set(pair) <= set(means)
-            and min(means[c] for c in pair) - max(rest)
-            > max(abs(means[pair[0]] - means[pair[1]]), abs(rest[0] - rest[1]))
-        ):
-            return sorted(pair)
+    out = {ch: means.get(ch) for ch in (motor_channel(log, m + 1) for m in range(len(turns)))}
+    if None in out.values() or set(out) != set(means):
+        return None
+    ccw, cw = ([ch for ch, turn in zip(out, turns, strict=True) if turn * way > 0] for way in (1, -1))
+    if len(ccw) + len(cw) != len(turns) or not ccw or not cw:
+        return None  # motors without a yaw factor (V-tail, tail-sitter)
+    for up, down in ((ccw, cw), (cw, ccw)):
+        high, low = [means[c] for c in up], [means[c] for c in down]
+        if min(high) - max(low) > max(np.ptp(high), np.ptp(low)):
+            return up
     return None
 
 
@@ -406,15 +413,41 @@ def _name_the_yaw_torque(f: Finding, names: list[str]) -> None:
     f.title = YAW_PAIR_TITLE
     f.explanation = f.explanation.replace(
         "possible CG/frame/mechanical issue.",
-        f"both motors on one diagonal ({' and '.join(names)}) work harder than both on the other. The diagonals of a quad "
-        "turn opposite ways, so this is a constant yaw torque the controller has to cancel, and not a matter of balance: a "
-        "centre of gravity off the middle loads one side. Twisted motor mounts, or a motor or propeller that makes more "
-        "torque, do this.",
+        f"all motors that turn one way ({', '.join(names[:-1])} and {names[-1]}) work harder than all that turn the other way. "
+        "This is a constant yaw torque the controller has to cancel, and not a matter of balance: a centre of gravity off the "
+        "middle loads one side. Twisted motor mounts, or a motor or propeller that makes more torque, do this.",
     )
     f.recommendation = (
         "Check that every motor is mounted straight (a few degrees of twist is enough), the props match, and the ESCs "
         "are calibrated."
     )
+
+
+def _tell_the_shares(log: FlightLog, f: Finding, means: dict[str, float], names: dict[str, str]) -> None:
+    """More than four motors with two about as hard at work: no single motor is hot, so say what the spread is made of."""
+    from .thrust_loss import frame_geometry, frame_yaw, motor_channel
+
+    geo, turns = frame_geometry(log), frame_yaw(log)
+    if geo is None or turns is None or len(geo) <= 4 or not yaws_by_torque(log):
+        return
+    out = [means.get(motor_channel(log, m + 1)) for m in range(len(geo))]
+    hot, second, *_ = sorted(means, key=means.__getitem__, reverse=True)
+    if None in out or len(means) != len(geo):
+        return
+    if means[hot] - means[second] >= SINGLE_HOT_SHARE * (means[hot] - min(means.values())):
+        return
+    sides, torque = np.array(geo), np.array(turns)[:, None]
+    parts = np.column_stack([np.ones(len(geo)), sides, torque])
+    if np.linalg.matrix_rank(parts) < 4:
+        return
+    fit = np.linalg.lstsq(parts, np.array(out, dtype=float), rcond=None)[0]
+    f.explanation = f.explanation.replace(
+        "possible CG/frame/mechanical issue.",
+        f"{names.get(second, second)} runs almost as hard, so on average no single motor stands out. {np.ptp(torque @ fit[3:]):.0f} PWM lies "
+        "between the two spin directions: a yaw torque, as twisted motor mounts make it. "
+        f"{np.ptp(sides @ fit[1:3]):.0f} PWM lies across the craft: a centre of gravity off the middle loads one side.",
+    )
+    f.recommendation = "Check the level and the centre of gravity, that every motor is mounted straight, that the props match and the ESC calibration."
 
 
 def _slow_vtol(log: FlightLog, t: np.ndarray) -> np.ndarray:

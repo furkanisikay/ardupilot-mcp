@@ -24,7 +24,7 @@ from ardupilot_mcp.checks.thrust_loss import (
     spin_pairs_at_limit,
 )
 from ardupilot_mcp.model import Severity
-from ardupilot_mcp.motor_geometry import FRAME_GEOMETRY
+from ardupilot_mcp.motor_geometry import FRAME_GEOMETRY, FRAME_YAW
 from ardupilot_mcp.timeline import build_timeline
 from tests.helpers import build_series, make_flight_log
 
@@ -76,6 +76,13 @@ def _flight(
 def test_geometry_table_covers_the_common_frames():
     for key, count in {(1, 0): 4, (1, 1): 4, (2, 1): 6, (3, 1): 8, (14, 1): 10}.items():
         assert len(FRAME_GEOMETRY[key]) == count
+
+
+def test_yaw_table_goes_with_the_geometry():
+    assert set(FRAME_YAW) == set(FRAME_GEOMETRY)
+    assert all(len(FRAME_YAW[k]) == len(FRAME_GEOMETRY[k]) for k in FRAME_GEOMETRY)
+    assert FRAME_YAW[(1, 1)] == (1.0, 1.0, -1.0, -1.0)  # quad X: 1 and 2 turn counter-clockwise
+    assert FRAME_YAW[(2, 1)] == (-1.0, 1.0, -1.0, 1.0, 1.0, -1.0)  # hexa X: 2, 4 and 5 do
 
 
 def test_opposite_motor_follows_the_frame():

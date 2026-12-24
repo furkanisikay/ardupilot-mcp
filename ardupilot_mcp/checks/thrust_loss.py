@@ -51,7 +51,7 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
-from ..motor_geometry import FRAME_DEFAULT, FRAME_GEOMETRY
+from ..motor_geometry import FRAME_DEFAULT, FRAME_GEOMETRY, FRAME_YAW, FRAME_YAW_DEFAULT
 from .attitude import airborne_mask
 from .base import Check, register_check
 from .firmware import VERDICTS
@@ -289,6 +289,14 @@ def frame_geometry(log: FlightLog) -> tuple[tuple[float, float], ...] | None:
         return None
     geo = FRAME_GEOMETRY.get((int(fc), int(ft if ft is not None else 1)))
     return geo if geo is not None else FRAME_DEFAULT.get(int(fc))
+
+
+def frame_yaw(log: FlightLog) -> tuple[float, ...] | None:
+    """Per-motor yaw factors for this frame (above 0: turns counter-clockwise), or None if it is not a known matrix."""
+    fc, ft = _frame(log)
+    if fc is None:
+        return None
+    return FRAME_YAW.get((int(fc), int(ft if ft is not None else 1)), FRAME_YAW_DEFAULT.get(int(fc)))
 
 
 def corner_geometry(log: FlightLog) -> tuple[tuple[float, float], ...] | None:
