@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format is based on
   (forum log 13784, labelled with its TECS settings).
 - `motors`: an imbalance is put down to **one spin direction** only when the diagonals lie further apart than the two motors of either one. One hot
   motor is called that, and no longer contradicts the yaw-spin finding that names it (forum log 83731).
+- `attitude`: **a QuadPlane thrown over by turn-rate swings that grow** is reported as a growing oscillation also when it went too fast for four swings
+  of the angle. The motor that stood at its maximum at the last peak is then a warning that names the swing, and its ESC, not a failed motor for certain
+  (forum log 138573, fixed-wing ESCs on the lift motors).
 - **What the log shows and no finding said**:
   - `baro`: a barometer that rises by metres as the motors stop under a craft that stands still (forum log 121399). The check now runs without a GPS
     too, for the parts that need none.
