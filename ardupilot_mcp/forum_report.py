@@ -234,9 +234,13 @@ def build_forum_report(
     else:
         out.append("- No start of a fault and no crash was found in this log.")
     if report.flights:
-        n = flight_of_impact(report.flights, timeline.impact_s if timeline else None)
-        which = "Last flight" if n == len(report.flights) - 1 else f"Flight {n + 1} of {len(report.flights)}"
-        out.append(f"- **{which}:** {report.flights[n].ended}")
+        last = len(report.flights) - 1
+        told = {flight_of_impact(report.flights, timeline.impact_s if timeline else None)}
+        if report.flights[last].ended_badly:  # a later flight that went wrong too
+            told.add(last)
+        for n in sorted(told):
+            which = "Last flight" if n == last else f"Flight {n + 1} of {len(report.flights)}"
+            out.append(f"- **{which}:** {report.flights[n].ended}")
     out.append("")
 
     ranked = [f for f in report.findings if f.severity != Severity.INFO and not f.after_impact]

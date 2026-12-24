@@ -2,6 +2,7 @@ import pytest
 
 from ardupilot_mcp import server
 from ardupilot_mcp.flights import flight_of_impact, flights
+from ardupilot_mcp.forum_report import build_forum_report
 from ardupilot_mcp.model import Evidence, Finding, Flight, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.timeline import END_ARMED_LABEL, END_DIVE_LABEL, HIT_LABEL, build_timeline
@@ -174,6 +175,29 @@ def test_a_later_flight_in_the_same_armed_stretch_is_no_consequence_of_the_impac
     assert late.after_impact is (again is None)
     ended = flights(log, timeline.impact_s, timeline.impact_basis)[0].ended
     assert ("took off again" in ended) is (again is not None)
+
+
+@pytest.mark.parametrize(("rise", "after"), [(20.0, [True, False, False]), (2.0, [True, True, True])])
+def test_a_short_flight_armed_anew_is_no_consequence_of_the_impact(rise, after):
+    # Hit at 5 s, disarmed at 6 s; armed again at 20 s and in the air for 8 s only. A wreck that is armed again stays down.
+    ev = [(0, 10), (0.5, 28), (5.5, 18), (6, 11), (20, 10), (22, 28), (30, 18), (31, 11)]
+    log = _log(
+        [20.0] * 25 + [0.0] * 90 + [rise] * 35 + [0.0] * 50,
+        [5.0] * 30 + [0.0] * 170,
+        [1.0] * 200,
+        EV=[{"TimeUS": int(t * 1e6), "Id": i} for t, i in ev],
+        IMU=_imu(5.0, 60.0, 0.0, 2000),
+    )
+    found = [
+        Finding(
+            check_id="ekf", title=str(t), severity=Severity.CRITICAL, explanation="", evidence=Evidence(time_start_s=t)
+        )
+        for t in (6.5, 21.0, 25.0)  # the wreck, armed again but not yet up, in the air
+    ]  # fmt: skip
+    timeline = build_timeline(log, found)
+    assert timeline.impact_s == pytest.approx(5.0, abs=0.1)
+    assert [f.after_impact for f in found] == after
+    assert any("took off again" in c for c in timeline.caveats) is not after[1]
 
 
 @pytest.mark.parametrize(
@@ -377,3 +401,21 @@ def test_why_an_armed_copter_stayed_on_the_ground():
     assert "motor interlock stayed off" in _on_the_ground(1700, ev=held, params={"RC7_OPTION": 32})
     assert "emergency stop switch" in _on_the_ground(1700, ev=[*held, (1.0, 54)])
     assert "emergency stop" not in _on_the_ground(1700, ev=[*held, (1.0, 54), (1.5, 55), (2.0, 57)])
+
+
+def test_the_reports_tell_the_flight_of_the_impact_and_a_later_one_that_went_wrong():
+    # Hit at 5 s, disarmed at 6 s; the second flight is disarmed 20 m up and falls (87611_0).
+    ev = [(0, 10), (0.5, 28), (5.5, 18), (6, 11), (20, 10), (22, 28), (30, 11)]
+    log = _log(
+        [20.0] * 25 + [0.0] * 85 + [20.0] * 45 + [0.0] * 45,
+        [5.0] * 30 + [0.0] * 120 + [9.0] * 10 + [0.0] * 40,
+        [1.0] * 200,
+        EV=[{"TimeUS": int(t * 1e6), "Id": i} for t, i in ev],
+        IMU=_imu(5.0, 60.0, 0.0, 2000),
+    )
+    report = diagnose(log)
+    assert "@ 5s (flight 1)" in next(
+        line for line in report.summary_text.split("\n") if line.startswith("Impact:")
+    )
+    text = build_forum_report(log, report)
+    assert "**Flight 1 of 2:** hit" in text and "**Last flight:** disarmed in the air and fell" in text

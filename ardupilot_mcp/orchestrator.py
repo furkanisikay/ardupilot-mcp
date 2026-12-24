@@ -78,7 +78,7 @@ from .consequences import (
 )
 from .dedupe import join_repeats, join_twins, merge_duplicates
 from .flight_log import FlightLog
-from .flights import flight_of_impact, flights
+from .flights import DROP_S, flight_of_impact, flights
 from .logging_advice import logging_advice
 from .model import (
     CheckStatus,
@@ -350,6 +350,14 @@ def _dedupe_refs(refs: list[Reference]) -> list[Reference]:
     return out
 
 
+def _which_flight(stretches: list[Flight], t: float | None, after_s: float = 0.0) -> str:
+    """ " (flight 2)" for a moment in one of several flights, or up to ``after_s`` past its disarm."""
+    if t is None or len(stretches) < 2:
+        return ""
+    n = next((n for n, x in enumerate(stretches, 1) if x.armed_s - 0.1 <= t <= x.disarmed_s + after_s), None)
+    return f" (flight {n})" if n else ""
+
+
 def _build_summary(
     log: FlightLog,
     findings: list[Finding],
@@ -396,10 +404,12 @@ def _build_summary(
 
     if incident is not None:
         first = leading_finding(findings, incident)
-        event = f"{incident.onset_basis} @ {incident.onset_s:.0f}s." if incident.onset_s is not None else ""
+        event = ""
+        if incident.onset_s is not None:
+            event = f"{incident.onset_basis} @ {incident.onset_s:.0f}s{_which_flight(stretches, incident.onset_s)}."
         if first:
             t = first.evidence.time_start_s
-            when = " (no single moment)" if t is None else f" @ {t:.0f}s"
+            when = " (no single moment)" if t is None else f" @ {t:.0f}s{_which_flight(stretches, t)}"
             behind = f"; the leading event ranks behind it: {event}" if event else "."
             lines.append(f"Leading finding: {first.title}{when}{behind}")
         elif event:
@@ -416,7 +426,8 @@ def _build_summary(
         if incident.impact_s is not None:
             n_after = sum(1 for f in findings if f.after_impact)
             tail = f"; {n_after} finding(s) start after it and are listed last" if n_after else ""
-            lines.append(f"Impact: {incident.impact_basis} @ {incident.impact_s:.0f}s{tail}.")
+            which = _which_flight(stretches, incident.impact_s, DROP_S)
+            lines.append(f"Impact: {incident.impact_basis} @ {incident.impact_s:.0f}s{which}{tail}.")
 
     if not findings:
         lines.append("No issues detected by the deterministic checks.")
@@ -425,16 +436,7 @@ def _build_summary(
         top = findings[: min(3, len(findings))]
         for f in top:
             when = f" @ {f.evidence.time_start_s:.0f}s" if f.evidence.time_start_s is not None else ""
-            flight = next(
-                (
-                    n
-                    for n, x in enumerate(stretches, 1)
-                    if x.armed_s - 0.1 <= (f.evidence.time_start_s or -1.0) <= x.disarmed_s
-                ),
-                None,
-            )
-            if flight and len(stretches) > 1:
-                when += f" (flight {flight})"
+            when += _which_flight(stretches, f.evidence.time_start_s)
             lines.append(f"- [{f.severity.value}] {f.title}{when}")
 
     ran = sum(1 for r in results if r.status == CheckStatus.RAN)

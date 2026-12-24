@@ -891,7 +891,10 @@ All notable changes to this project are documented here. The format is based on
 - **How a flight ended is told as measured** (`flights`): a touchdown with a hard jolt and 2 m/s or more of sink is "came down hard at ..., still sinking at ...", not
   a plain landing, and one at 4 m/s or more "hit the ground"; a recording that stops on the ground while armed says so, with the throttle at that moment (forum
   logs 94432, 54786, 45751).
-- The summary names the flight of each leading finding when the log holds several, so a battery finding of the next flight does not read as the crash (forum log 9874).
+- **A later flight is no consequence of an earlier crash, however short it was**: one that was armed anew after the impact and left the ground counts from
+  its arming; it used to need 30 s in the air, so the fence breach that the second flight ended on stood last (forum log 87611).
+- The summary names the flight of each leading finding, of the leading event and of the impact when the log holds several, so a battery finding of the
+  next flight does not read as the crash (forum logs 9874, 9118). The forum report also tells how the last flight ended when it went wrong after a crash.
 - Copter 3.2 logs in which the disarm is missing are split into their flights where the record paused (forum logs 25282, 44767, 143010).
 - `param_audit`: "Flew far above" the airspeed maximum is not said when the plane has no airspeed sensor in use and the GPS shows less than half the estimate:
   the estimate is what is wrong (forum log 91518).
