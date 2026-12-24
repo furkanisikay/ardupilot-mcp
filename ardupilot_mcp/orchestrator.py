@@ -90,17 +90,18 @@ from .model import (
     Severity,
     SkippedCheck,
 )
+from .setup_lines import setup_lines
 from .timeline import REPORTS, build_timeline, hard_hits, is_symptom, leading_finding
 
 _GUIDANCE = (
     "Ground your explanation in the cited references and the firmware version in log_summary "
-    "(behaviour and parameter meanings can differ by version). Call the vehicle_profile tool for "
-    "the airframe's physical configuration (frame, motor count, battery cells, hover throttle, power "
-    "margin) and for its `unusual_settings`, and weave in any real-world details the user gives (weight, prop/motor size, wind). "
+    "(behaviour and parameter meanings can differ by version). Compare `setup` with what the user saw: a wrong setting "
+    "is the cause the findings miss most. Call the vehicle_profile tool for "
+    "the airframe's physical configuration (frame, motor count, battery cells, hover throttle, power margin), and weave in any real-world details the user gives (weight, prop/motor size, wind). "
     "Report only what the deterministic findings show; cite the doc links rather than inventing causes. "
     "Start from how each flight ended (`flights`): a landing is not a crash, whatever the findings say. "
     "When `incident` has an impact, read back from it. Its onset is where the best-ranked finding of that flight "
-    "that is an event began; the vehicle may have flown on from it for minutes. Findings flagged after_impact are consequences of the crash; say what "
+    "that is an event began; the vehicle may have flown on from it for minutes. Findings flagged after_impact are consequences of the crash, unless they began in a later flight; say what "
     "preceded what, not what caused what. "
     "A finding's `related` list names the other log records of the same event (ERR, failsafe mode "
     "change, firmware message): they corroborate it, they are not separate problems."
@@ -322,6 +323,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     return DiagnosisReport(
         log_summary=log.summary(),
         findings=findings,
+        setup=setup_lines(log, timeline.impact_s),
         results=results,
         checks_skipped=skipped,
         critical_count=crit,

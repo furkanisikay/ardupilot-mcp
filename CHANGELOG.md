@@ -12,8 +12,7 @@ All notable changes to this project are documented here. The format is based on
     (forum log 83493).
   - `events`, `param_audit`: **a mode refused because the position rests on optical flow without a rangefinder** no longer reads as a GPS problem
     (forum log 101885).
-  - `param_audit`: **a copter that waits for a heading on the ground** because its yaw source is the GPS course, GSF (forum log 138132), and
-    **a GPS heading that firmware before 4.1 does not read** without EKx_MAG_CAL 5 (forum log 127737).
+  - `param_audit`: **a GPS heading that firmware before 4.1 does not read** without EKx_MAG_CAL 5 (forum log 127737).
   - `param_audit`: the note on a height source other than the barometer also reads EK2_ALT_SOURCE and EK3_ALT_SOURCE, and says why the rangefinder
     does not fit a flight on GPS (forum log 38145).
   - `config`: **a gimbal that nothing drives**: a firmware without gimbal support, a driver without a serial port, or a gimbal left to a script that
@@ -35,9 +34,12 @@ All notable changes to this project are documented here. The format is based on
   gone by then are only named. They used to be listed one by one, the first ones first. A log without any arming opens its summary with it
   (forum logs 81954, 89788, 110673, 138125, 89664).
 - "Need Position Estimate", a refused Loiter and the like name what the EKF lacked: no GPS data, no 3D fix, its own GPS checks (which ones), the start
-  on the GPS (forum log 71545) or a heading (forum log 138132: heading source GSF on a copter that stands still).
+  on the GPS (forum log 71545) or a heading (forum log 138132: heading source GSF, which works in flight only).
 - The flight list tells why an armed copter stayed on the ground when the log shows it: motor interlock off, emergency stop on, or, in
   AltHold, Loiter and PosHold, a throttle stick that never asked for a climb (forum log 34703).
+- `analyze_log`: **`setup`**, a few lines on what the estimator takes height and heading from, which compasses are on, the gains, the settings few
+  other craft have, and the largest speed, lean, current and lowest voltage of the flight with their times. Facts to compare with what the user
+  saw, no findings. The answer is a tenth shorter all the same: `results` now lists only the checks that failed to run.
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
 - `param_audit`: a fence limit of 0 is reported as what it is, a limit at 0 m that is breached from the start, and only when FENCE_TYPE switches
