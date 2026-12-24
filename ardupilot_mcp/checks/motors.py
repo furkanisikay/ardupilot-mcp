@@ -893,7 +893,7 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     from .thrust_loss import ThrustLossCheck  # late: it imports this module
 
     if any(
-        f.severity == Severity.CRITICAL and f.evidence.time_start_s <= spins[0][1].end_s
+        f.severity == Severity.CRITICAL and (f.evidence.time_start_s or 0.0) <= spins[0][1].end_s
         for f in ThrustLossCheck()._carried_motor_findings(log)
     ):
         return (
