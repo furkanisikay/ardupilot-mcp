@@ -43,6 +43,7 @@ VTOL_HOVER_DEFAULT = 0.35
 # SLT_Transition::update (ArduPlane/quadplane.cpp, Plane-4.4.1) prints its airspeed estimate when it starts to assist and when it
 # stops. Design choice: 20 starts within 10 s; of 933 logs gh25290_1 has 224, the next 6.
 RESTARTS, RESTART_WINDOW_S = 20, 10.0
+MODE_RESTATED_S = 0.5  # the startup messages at the head of a log repeat the current mode (Log_Write_Vehicle_Startup_Messages)
 RESTART_TITLE = "VTOL transition starts over again and again: the airspeed estimate jumps between two values"
 _TRANSITION = re.compile(r"Transition (started airspeed|airspeed reached) (-?[\d.]+)")
 VTOL_CLIMBED_TXT = (
@@ -469,8 +470,11 @@ class FirmwareVerdictsCheck(Check):
 
     def _failsafe_modes(self, log: FlightLog) -> list[Finding]:
         by_reason: dict[int, list[tuple[float | None, str]]] = {}
-        for rec in log.get("MODE"):
+        for k, rec in enumerate(log.get("MODE")):
             rsn = log.mode_reason(rec)
+            at = rec.get("timestamp")
+            if k == 0 and isinstance(at, (int, float)) and at < MODE_RESTATED_S:
+                continue  # the mode the log opens in, with the reason it had from before
             if rsn not in FAILSAFE_REASONS:
                 continue
             num = rec.get("ModeNum", rec.get("Mode"))
@@ -488,6 +492,9 @@ class FirmwareVerdictsCheck(Check):
             times = [t for t, _ in events if t is not None]
             modes = list(dict.fromkeys(m for _, m in events))
             sev = Severity.CRITICAL if rsn in (6, 19) else Severity.WARN
+            standing = bool(times) and not any(log.was_armed_at(t) for t in times)
+            if standing:
+                sev = Severity.INFO
             out.append(
                 make_finding(
                     self.id,
@@ -496,7 +503,7 @@ class FirmwareVerdictsCheck(Check):
                     f"The {label} took control of the flight mode {len(events)} time(s)"
                     + (f", first at t={min(times):.1f}s" if times else "")
                     + f" (to {', '.join(modes)}). MODE.Rsn records that the firmware, not the pilot, "
-                    "made this change.",
+                    "made this change." + (" The vehicle was disarmed each time." if standing else ""),
                     recommendation="Find what triggered the failsafe at that time (link, battery, EKF, fence) "
                     "before the next flight.",
                     time_start_s=min(times) if times else None,

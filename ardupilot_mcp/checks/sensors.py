@@ -114,6 +114,7 @@ RFND_GOOD, RFND_UP_M, RFND_ZERO_S = 4, 3.0, 2.0
 RFND_CLIMB_M, RFND_TARGET_MODES = 10.0, {3, 6, 9}  # AUTO, RTL, LAND
 # RangeFinder::Status OutOfRangeLow; EK3_SRC1_VELXY 5 is optical flow. Design choice: every reading of 5 s armed or more.
 RFND_TOO_LOW, SRC_OPTFLOW, RFND_LOW_S = 2, 5, 5.0
+SRC_GPS = 3  # AP_NavEKF_Source::SourceXY
 # Airspeed: 40 m/s^2 along the flight path. Of the forum planes 32941_0 does it 92 times on the wing and 143068_0 39 times, every
 # other one fewer than five times.
 ARSPD_JUMP_MS, ARSPD_GROUND_MS, ARSPD_JUMPS = 10.0, 5.0, 5
@@ -212,6 +213,9 @@ class SensorsCheck(Check):
             return []  # configured and logged data -> healthy
         if logging_disabled(log, GPS_MESSAGE):
             return []  # LOG_BITMASK does not log GPS: no data says nothing (logging advice names the bit)
+        sources = [v for k, v in log.params.items() if re.fullmatch(r"EK3_SRC1_(POSXY|VELXY)", k)]
+        if sources and SRC_GPS not in sources and log.params.get("AHRS_EKF_TYPE") == 3:
+            return []  # flown on optical flow or an external position: it needs no GPS (115549_1, 146149_0)
         t = int(gps_type)
         # GPS1_TYPE defaults to 1 (AUTO), so on a craft that never had a GPS the
         # parameter is "configured" by default. Only an explicitly chosen receiver

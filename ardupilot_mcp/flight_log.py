@@ -39,6 +39,8 @@ ARM_PERSIST_GAP_S = 5.0
 IS_FLYING_LAG_S, GPS_MOVING_MS = 3.0, 1.5
 # Events the firmware writes in one step (EV 54 or 11 with 56) carry timestamps this close.
 SAME_EVENT_S = 0.5
+# Design choice: timestamps far from the rest are garbage below this share of a stream, and a stretch after a long break from it on.
+STRETCH_SHARE = 0.05
 # Design choice: a fixed-wing that never reached this GPS speed while the flag read 1 was carried or taxied.
 NEVER_FLEW_MS = 5.0
 # Design choice: a stretch without servo records longer than both of these (the gap `timing` reports), after which no output
@@ -509,7 +511,8 @@ class FlightLog:
             if iqr > 0:
                 fence = 5.0 * iqr  # far enough that clean data is never trimmed
                 kept = ts[(ts >= q1 - fence) & (ts <= q3 + fence)]
-                if kept.size:
+                # A stretch recorded after a long break is no garbage: it holds many records (77440_0, a second flight).
+                if kept.size and kept.size > (1 - STRETCH_SHARE) * ts.size:
                     inliers = kept
             lo, hi = float(inliers.min()), float(inliers.max())
             if hi - lo > best_span:

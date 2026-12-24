@@ -698,3 +698,11 @@ def test_a_rangefinder_under_its_minimum_leaves_optical_flow_without_a_height():
     assert not found(status=4)  # it read a distance it may use
     assert not found(seconds=3)
     assert not found(EK3_SRC1_VELXY=3.0)  # GPS gives the speed
+
+
+def test_a_craft_flown_without_gps_sources_needs_no_gps_data():
+    def found(**params):
+        return [f.title for f in _run({}, params={"GPS_TYPE": 2.0, "AHRS_EKF_TYPE": 3.0} | params)]
+
+    assert found() == found(EK3_SRC1_POSXY=3.0, EK3_SRC1_VELXY=3.0) == ["GPS configured but no data logged"]
+    assert found(EK3_SRC1_POSXY=0.0, EK3_SRC1_VELXY=5.0) == []  # 115549_1: optical flow

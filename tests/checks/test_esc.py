@@ -415,3 +415,12 @@ def test_free_fall_with_the_outputs_up_is_a_loss_of_all_motors():
     assert _fall(before=-3.0) == []  # nor in a steady descent
     assert _fall(second_imu=0.1) == lost and _fall(second_imu=1.0) == []  # they disagree
     assert _fall(second_imu="stuck") == lost and _fall(second_imu=0.4) == lost  # dead, or a little off
+
+
+def test_a_full_telemetry_byte_is_no_temperature():
+    # 124711_0: two ESCs report 0 and 255, the others steps of nothing.
+    hot = [30.0] * 100 + [110.0] * (N - 100)
+    assert any(f.title == "Hot ESCs" for f in EscCheck().run(_temp_log({0: hot})))
+    assert not any(
+        f.title == "Hot ESCs" for f in EscCheck().run(_temp_log({0: hot, 1: [0.0, 255.0] * (N // 2)}))
+    )

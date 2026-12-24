@@ -348,3 +348,19 @@ def test_a_transition_that_starts_over_again_and_again_has_a_jumping_airspeed():
     (f,) = found(40)  # gh25290_1
     assert f.severity == Severity.WARN and f.evidence.samples == {"starts": 40, "low_ms": 2.6, "high_ms": 9.2}
     assert not found(6)  # gusts around the minimum airspeed
+
+
+def test_a_failsafe_mode_on_the_ground_or_repeated_at_the_head_of_a_log_is_no_event():
+    def found(at, first=1):
+        modes = [
+            {"TimeUS": int(0.03e6), "Mode": 0, "ModeNum": 0, "Rsn": first},
+            {"TimeUS": int(at * 1e6), "Mode": 6, "ModeNum": 6, "Rsn": 3},
+        ]
+        ev = [{"TimeUS": int(20e6), "Id": 10}, {"TimeUS": int(90e6), "Id": 11}]
+        log = make_flight_log({"MODE": modes, "EV": ev}, vehicle_kind="copter")
+        return [f for f in FirmwareVerdictsCheck().run(log) if f.title == "Mode changed by radio failsafe"]
+
+    assert found(50)[0].severity == Severity.WARN
+    (ground,) = found(5)  # 146414_0: the transmitter was still off
+    assert ground.severity == Severity.INFO and "disarmed each time" in ground.explanation
+    assert found(50, first=3)[0].evidence.samples["occurrences"] == 1  # 71030_0

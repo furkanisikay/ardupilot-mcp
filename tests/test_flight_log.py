@@ -93,6 +93,13 @@ def test_duration_anchored_to_reference_clock():
     assert log.meta.duration_s is not None and log.meta.duration_s < 20.0
 
 
+def test_a_second_flight_after_a_long_break_counts_into_the_duration():
+    # 77440_0: two flights in eight minutes, and a third half an hour later.
+    first = build_series(0.0, 10.0, Roll=[1.0] * 400)
+    later = build_series(2400.0, 10.0, Roll=[1.0] * 40)
+    assert make_flight_log({"ATT": first + later}).meta.duration_s == pytest.approx(2403.9)
+
+
 def test_corrupt_outlier_timestamp_does_not_inflate_duration():
     # A single garbage ATT timestamp (a multi-day value, as seen in some old logs)
     # must not define the flight duration; the IQR fence rejects it.

@@ -800,6 +800,10 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- A second flight recorded after a long break counts into the length of the log, so `event_snapshot` and the flight list reach it (forum log 77440).
+- `firmware`: a mode change by a failsafe while the vehicle stood disarmed is a note, and the mode a log opens in is no change (forum logs 146414, 71030).
+- `sensors`: a craft whose EKF uses optical flow or an external position is not told that its GPS sends nothing (forum log 115549).
+- `esc`: 255 degC, the full byte of the telemetry frame, is no temperature (forum log 124711).
 - `integrity`: a recording that ends armed but level at its takeoff height is no longer called typical of a crash or a power loss in flight.
 - `calibration`: ailerons held over while the plane lies on its back after a crash are not taken for a roll that does not answer.
 - `motors`: the overpowered finding says how far PSC_ACCZ_P is above the hover throttle and what the initial setup would set.
