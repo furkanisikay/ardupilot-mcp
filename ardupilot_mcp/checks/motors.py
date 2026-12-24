@@ -39,6 +39,7 @@ from .attitude import (
     RESTING_THROTTLE,
     THROTTLE_CARRYING,
     airborne_mask,
+    carried,
     height_over_takeoff,
     no_lift_spans,
 )
@@ -674,6 +675,8 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
     tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
     tips = []
     for start, end in log.armed_intervals():
+        if carried(log, start, end):
+            continue
         in_air = (tb >= start) & (tb <= end)
         if in_air.sum() > 5:
             height = alt[in_air] - np.median(alt[in_air][:5])

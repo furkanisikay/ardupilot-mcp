@@ -708,3 +708,28 @@ def test_a_drifting_height_is_no_flight_when_nothing_moved():
 
     assert (told(0.5).ended, told(0.5).max_height_m) == ("never left the ground", 0.0)
     assert told(6.0).max_height_m > 1.5
+
+
+@pytest.mark.parametrize(
+    ("felt", "throttle", "flew"),
+    [(1.0, 0.02, False), (0.2, 0.02, True), (1.0, 0.3, True)],
+)
+def test_a_copter_swung_by_hand_at_idle_did_not_fly(felt, throttle, flew):
+    # Forum log 50653_2: 2% throttle and 2 A, +-20 deg of roll and the accelerometer reads gravity by the lean.
+    n = 400
+    roll = [15.0 * np.sin(i / 5) for i in range(n)]
+    zero = [0.0] * n
+    side = [-9.80665 * felt * np.sin(np.radians(r)) for r in roll]
+    log = make_flight_log(
+        {
+            "EV": [{"TimeUS": at * 1_000_000, "Id": what} for at, what in ((0, 10), (1, 28), (38, 11))],
+            "ATT": build_series(0.0, 10.0, Roll=roll, Pitch=zero),
+            "IMU": build_series(0.0, 10.0, AccX=zero, AccY=side, AccZ=[-9.8] * n),
+            "CTUN": build_series(0.0, 10.0, ThO=[throttle] * n),
+            "BARO": build_series(0.0, 10.0, Alt=[i / 150 for i in range(n)]),
+        },
+        vehicle_kind="copter",
+    )
+    (flight,) = flights(log, None, None)
+    assert (flight.in_the_air_s > 0) is flew
+    assert (flight.ended == "never left the ground") is not flew

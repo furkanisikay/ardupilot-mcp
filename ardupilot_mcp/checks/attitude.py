@@ -253,6 +253,11 @@ RESTING_ACCEL_MSS, RESTING_LEAN_DEG = 1.0, 15.0
 # Design choice: under half the least hover throttle the firmware uses (AP_MOTORS_THST_HOVER_MIN 0.125, AP_MotorsMulticopter.h) the
 # propellers carry no craft, so one that does not fall stands on something.
 RESTING_THROTTLE = 0.0625
+# In the air the accelerometer feels thrust and drag alone, so a copter that swings from side to side reads little across its body.
+# One held in a hand or on a strap reads gravity by its lean: the slope of the one over the other is 1. Design choice: within HELD_SLOPE,
+# a correlation of HELD_LIKE over a lean that varies by HELD_LEAN_DEG and never passes HELD_MAX_DEG, and never more throttle than the
+# least hover throttle the firmware uses, AP_MOTORS_THST_HOVER_MIN (50653_2: 2% and 2 A).
+HELD_SLOPE, HELD_LIKE, HELD_LEAN_DEG, HELD_MAX_DEG, HELD_THROTTLE = 0.15, 0.9, 3.0, 90.0, 0.125
 # Design choice: averaged over this long, a craft that stands reads its weight whatever its motors shake; one that hops does not.
 LOST_WEIGHT_S = 0.3
 # Design choice: a craft that tips over with more than this has had its throttle raised, which is a takeoff that went wrong.
@@ -3936,6 +3941,9 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
         if tried and not _lifted_off(log, max(tried), end, ta, roll, pitch):
             out.append((start, end))
             continue
+        if carried(log, start, end):
+            out.append((start, end))
+            continue
         top = log.climb(start, end)
         fast = speed[(tg >= start) & (tg <= end) & (fix >= FIX_3D)].max(initial=0.0) >= NEVER_FLEW_MS
         if fast:
@@ -3965,6 +3973,32 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
         if float(np.percentile(lean, 98)) <= STANDING_MAX_DEG and not _lost_weight(ti[near], felt[near]):
             out.append((start, end))
     return out
+
+
+def carried(log: FlightLog, start: float, end: float) -> bool:
+    """A copter that was carried or strapped down while its records had it flying (HELD_SLOPE)."""
+    tc, throttle = log.series("CTUN", "ThO")
+    throttle = throttle[(tc >= start) & (tc <= end)]
+    ti, (ax, ay) = log.series_many("IMU", ["AccX", "AccY"], next(iter(log.instances("IMU")), None))
+    ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    during = log.recorded_flight(ta)
+    if log.meta.vehicle_kind != "copter" or not throttle.size or during is None or not ti.size:
+        return False
+    at = ta[during & (ta >= start) & (ta <= end) & (ta <= ti[-1])]
+    if at.size < 20 or throttle.max() > HELD_THROTTLE:
+        return False
+    lean = np.radians([a[np.isin(ta, at)] for a in (pitch, roll)])
+    if np.abs(lean).max() > math.radians(HELD_MAX_DEG):
+        return False  # it turned over (105866_0)
+    gravity = GRAVITY_MSS * np.array([np.sin(lean[0]), -np.sin(lean[1]) * np.cos(lean[0])])
+    felt = np.array([[a[np.abs(ti - t) <= 0.1].mean() for t in at] for a in (ax, ay)])
+    gravity, felt = (np.ravel(x - x.mean(axis=1, keepdims=True)) for x in (gravity, felt))
+    swing, like = float(gravity @ gravity), float(gravity @ felt)
+    return (
+        math.sqrt(swing / at.size) >= GRAVITY_MSS * math.sin(math.radians(HELD_LEAN_DEG))
+        and abs(like / swing - 1.0) <= HELD_SLOPE
+        and like >= HELD_LIKE * math.sqrt(swing * float(felt @ felt))
+    )
 
 
 def _lifted_off(
