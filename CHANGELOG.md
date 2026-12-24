@@ -1518,6 +1518,7 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `attitude`, `thrust_loss`: a corner that falls is traced to its motor from 1.5 s after the take-off and from 45 deg/s on (before: 3 s and 60 deg/s).
 - `gps`: **a fix or satellite count first lost after the attitude was lost** is a warning that says so, not a second critical fault: the antenna of a
   tumbling vehicle no longer faces the sky. Five false criticals fewer on the benchmark, no true one changed (forum logs 40649, 48069, 70766, 88144).
 - `vibration`: **clipping in under 5% of the seconds in flight** is a warning, critical only when it is dense somewhere: the wiki's serious case is a

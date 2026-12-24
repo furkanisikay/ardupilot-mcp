@@ -660,7 +660,7 @@ def test_a_full_correction_that_never_turns_the_craft_back_names_the_motor():
     ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 0, "Id": 18}, {"TimeUS": 7_000_000, "Id": 28}]
     msgs = {m: takeoff.get(m) for m in ("ATT", "RATE", "RCOU", "CTUN")} | {"EV": ev}
     assert ThrustLossCheck().run(make_flight_log(msgs, params=takeoff.params, vehicle_kind="copter")) == []
-    assert ThrustLossCheck().run(_unanswered(fall=20)) == []
+    assert ThrustLossCheck().run(_unanswered(fall=10)) == []
     assert ThrustLossCheck().run(_unanswered(held=45.0)) == []
     for message in ("RATE", "ATT", "RCOU"):
         assert ThrustLossCheck().run(_unanswered(drop=(message,))) == []

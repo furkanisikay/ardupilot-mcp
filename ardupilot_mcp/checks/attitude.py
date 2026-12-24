@@ -409,16 +409,16 @@ ALTITUDE_MODES = {2, 3, 4, 5, 6, 7, 9, 16, 17, 21, 27}
 # which a sudden loss reaches in under a second. Design choices: the pattern counts from CORNER_LOOKBACK_S before
 # the lean error first passes LEAN_CRIT_DEG to CORNER_AFTER_S past it and lasts CORNER_MIN_S. In the benchmark and
 # forum pools it lasts 0.4 s or more on nine flights with a failed motor, on two that an oscillation or a power cut
-# explains, on 142533_0, which tipped over at take-off, and on 88482_0, which hit something: there the correction
+# explains, on 142533_0, 2 s after its take-off, and on 88482_0, which hit something: there the correction
 # slowed the turn to a third before it grew again, while a dead motor's never fell under 0.78 of its peak
 # (CORNER_SLOWED). Every other flight has 0.3 s or less. Full output is
 # within 0.03 of MOT_SPIN_MAX, the minimum within 0.03 of MOT_SPIN_MIN, demand and rotation are both at least CORNER_RATE_DPS, and the vehicle must have
-# been flying for CORNER_FLYING_S before.
+# been flying for CORNER_FLYING_S before. A turn at 60 deg/s and 3 s of flight left out 99897_0 and 89417_0, each labelled with that motor.
 CORNER_LOOKBACK_S = 2.0
 CORNER_AFTER_S = 0.5
 CORNER_MIN_S = 0.35
-CORNER_RATE_DPS = 60.0
-CORNER_FLYING_S = 3.0
+CORNER_RATE_DPS = 45.0
+CORNER_FLYING_S = 1.5
 CORNER_FULL_MARGIN = 0.03
 CORNER_LEAD = 0.5
 CORNER_SLOWED = 0.5
