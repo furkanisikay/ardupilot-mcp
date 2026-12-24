@@ -82,7 +82,7 @@ only then did it join the benchmark. These rows are never re-measured.
 | 45 forum flights, 8 of them without a fault, December 2026 | `4e0aeb0` | 10 / 31 | 16 / 31 | 10 / 34 | 13 / 34 | 19 |
 | 73 forum flights, 10 of them without a fault, December 2026 | `4e0aeb0` | 24 / 61 | 40 / 61 | 17 / 62 | 27 / 62 | 33 |
 | 78 forum flights, 12 of them without a fault, December 2026 | `b9eb05d` | 23 / 60 | 33 / 60 | 19 / 66 | 30 / 66 | 47 |
-| 74 forum flights, 11 of them without a fault, December 2026 | `542c801` | 19 / 55 | 29 / 55 | 15 / 63 | 25 / 63 | 28 |
+| 74 flights from the forum and the issue tracker, 11 of them without a fault, December 2026 | `542c801` | 19 / 55 | 29 / 55 | 15 / 63 | 25 / 63 | 28 |
 
 Of the 76 flights, 21 labels are weak (a guess in the thread, or one its owner doubted). Those flights did not join the benchmark; the 55
 others score 17 / 49, 31 / 49, 14 / 51, 22 / 51 and 18 false criticals. Of the 72 flights, 16 labels are weak and stay out too; the 56 others score
@@ -97,7 +97,7 @@ Of the 74 flights, 3 labels are weak and none of them is scored. The 74 also sco
 23 / 63 and 36 false criticals, `ab41ec4` with 11 / 55, 23 / 55, 9 / 63, 15 / 63 and 51. Eight of the 63 causes are firmware bugs, eleven are
 settings: the tool states one of these nineteen first.
 
-A setting that causes the fault is what the tool misses most on new flights: of the 38 such causes in the last three batches it states two first.
+A setting that causes the fault is what the tool misses most on new flights: of the 49 such causes in the last four batches it states three first.
 
 Of the second batch, 139172_0 had been among the unlabelled logs the thresholds were tried on.
 
@@ -109,13 +109,13 @@ The changelog notes how each change moved these numbers. CI checks this table ag
 which renders this table from `bench/results.json`.
 
 <!-- gen:results -->
-Measured on ardupilot-mcp 1.0.0 (841bddb).
+Measured on ardupilot-mcp 1.0.0 (bc88f5b).
 
 | Scorable logs | Top-1 | Top-3 | Logs with a false critical | False criticals |
 |---|---|---|---|---|
-| 527 | 342 | 405 | 153 / 621 | 229 |
+| 582 | 364 | 434 | 165 / 692 | 246 |
 
-False criticals by check: `attitude` 121, `ekf` 37, `vibration` 16, `events` 10, `motors` 8, `thrust_loss` 8, `firmware` 7, `gps` 7, `power` 7, `integrity` 4, `rcin` 3, `compass` 1. 226 of the 229 start before the impact, so they reach the top of the report rather than the after-impact tail. In 140 of them the report itself names another finding as the cause.
+False criticals by check: `attitude` 124, `ekf` 42, `vibration` 18, `events` 10, `motors` 9, `thrust_loss` 9, `power` 9, `gps` 8, `firmware` 7, `rcin` 5, `integrity` 4, `compass` 1. 244 of the 246 start before the impact, so they reach the top of the report rather than the after-impact tail. In 145 of them the report itself names another finding as the cause.
 
-Strict score: the finding that states the labelled cause itself is first on 357 of the 542 logs with a cause pattern and in the first three on 408.
+Strict score: the finding that states the labelled cause itself is first on 381 of the 605 logs with a cause pattern and in the first three on 440.
 <!-- /gen:results -->

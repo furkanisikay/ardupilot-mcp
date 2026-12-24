@@ -34,7 +34,9 @@ def test_manifest_entries_are_complete_and_unique():
     assert len(ids) == len(set(ids))
     for e in entries:
         assert len(e["sha256"]) == 64 and e["source_url"].startswith("https://")
-        assert e["label_post"].startswith("https://discuss.ardupilot.org/t/")
+        assert e["label_post"].startswith(
+            ("https://discuss.ardupilot.org/t/", "https://github.com/ArduPilot/ardupilot/issues/")
+        )
         assert e["category"] in CATEGORY_CHECKS
         assert all(s in CATEGORY_CHECKS for s in e["secondary"])
         assert e["confidence"] in ("confirmed", "expert")
