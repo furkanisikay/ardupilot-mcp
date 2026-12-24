@@ -179,6 +179,12 @@ ALT_RUNAWAY_M, ALT_RUNAWAY_WINDOW_S = 40.0, 10.0
 # good above this (m/s, sAccFilterState2 in NavEKF3_core::calcGpsGoodForFlight, AP_NavEKF3_VehicleStatus.cpp,
 # Copter-4.6.3), or when its position stepped GPS_STEP_M past its own speed. https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_NavEKF3/AP_NavEKF3_VehicleStatus.cpp
 ALT_DOUBT_SACC = 1.5
+# Two receivers on one craft see the same sky. EKF3 starts on a GPS only while its speed accuracy (GPA.SAcc) is within 1.0 m/s
+# (gpsSpdAccFail in NavEKF3_core::calcGpsGoodToAlign, AP_NavEKF3_VehicleStatus.cpp, Copter-4.6.3). Design choice: a receiver whose
+# median in flight is past that, with the other within it and at less than half, is the one at fault. Of 110 forum logs with two receivers
+# that report it 107842_0 (1.11 against 0.30, labelled so) and 73859_0 (1.15 against 0.21) do; no other at that ratio has a poor one past 0.6. In 102616_0 both are poor.
+PAIR_POOR_SACC, PAIR_RATIO = 1.0, 0.5
+PAIR_TITLE = "is far less accurate than"
 
 
 # A receiver that sends nothing for GPS_TIMEOUT_MS is logged once with no fix and no satellites (AP_GPS.cpp
@@ -554,8 +560,49 @@ class GpsCheck(Check):
             ):
                 if extra is not None:
                     findings.append(extra)
-        off = self._origin_height_finding(log, receivers[0])
-        return [*findings, off] if off is not None else findings
+        whole = (self._origin_height_finding(log, receivers[0]), self._worse_receiver_finding(log, receivers))
+        return findings + [f for f in whole if f is not None]
+
+    def _worse_receiver_finding(self, log: FlightLog, receivers: list[int]) -> Finding | None:
+        """One of two receivers rates its own speed too poor for the EKF while the other, under the same sky, is good."""
+        reported = [i for i in receivers if i in log.instances("GPA")]
+        if len(reported) != 2:
+            return None
+        rated: list[tuple[float, float, float, int]] = []
+        for inst in reported:
+            t, (hacc, sacc) = log.series_many("GPA", ["HAcc", "SAcc"], inst)
+            tg, (nsats, status) = log.series_many("GPS", ["NSats", "Status"], inst)
+            t, hacc, sacc = _in_flight(log, t, hacc, sacc)
+            tg, nsats, status = _in_flight(log, tg, nsats, status)
+            if min(t.size, tg.size) < 20 or float(np.mean(status >= FIX_3D)) < 0.5:
+                return None  # a receiver without a fix is told by the fix finding
+            rated.append((float(np.median(sacc)), float(np.median(hacc)), float(np.median(nsats)), inst))
+        good, poor = sorted(rated)
+        if not 0.0 < good[0] <= PAIR_POOR_SACC < poor[0] or good[0] >= PAIR_RATIO * poor[0]:
+            return None
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"GPS{poor[3] + 1} {PAIR_TITLE} GPS{good[3] + 1}",
+            f"In flight GPS{poor[3] + 1} rated its own speed good to {poor[0]:.1f} m/s and its position to {poor[1]:.1f} m "
+            f"(medians of GPA.SAcc and HAcc, {poor[2]:.0f} satellites), GPS{good[3] + 1} to {good[0]:.1f} m/s and {good[1]:.1f} m "
+            f"({good[2]:.0f} satellites). Both see the same sky, so what is wrong is at that receiver: its antenna, its place on the "
+            f"craft or noise near it. EKF3 does not start on a GPS worse than {PAIR_POOR_SACC:.0f} m/s, and a switch to this one moves "
+            "the position.",
+            recommendation=f"Let the autopilot use GPS{good[3] + 1} until this is cured (GPS_AUTO_SWITCH, "
+            f"{log.param_name('GPS_PRIMARY')}). Swap the places of the two receivers: if the poor accuracy moves with the unit, replace "
+            "it; if it stays at the place, look for the electronics that radiate there (video transmitter, companion computer, "
+            "camera, ESC wires) or for what covers the antenna.",
+            # A property of the installation, not an event: no time.
+            message_types=["GPA", "GPS"],
+            samples={
+                "gps_instance": poor[3],
+                "median_sacc_ms": round(poor[0], 2),
+                "other_median_sacc_ms": round(good[0], 2),
+                "median_hacc_m": round(poor[1], 2),
+                "other_median_hacc_m": round(good[1], 2),
+            },
+        )
 
     def _origin_height_finding(self, log: FlightLog, inst: int) -> Finding | None:
         """Armed with an EKF height that is wrong by as much as the receiver's altitude moved since the origin was set."""

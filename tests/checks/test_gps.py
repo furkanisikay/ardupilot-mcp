@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.gps import GpsCheck
+from ardupilot_mcp.checks.gps import PAIR_TITLE, GpsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -880,3 +880,28 @@ def test_a_gps_height_that_left_the_origin_before_takeoff():
     )  # 128873_2: home moved to the vehicle as it was armed, so heights above it are right
     assert found(92.0, source=1.0) == []  # the barometer has the height, whatever the receiver says
     assert found(178.0, baro=30.0) == []  # armed on a roof: both say so
+
+
+def test_one_of_two_receivers_far_less_accurate_than_the_other():
+    def found(poor=1.11, good=0.3, fix=3, both=True):
+        n = 100
+        gps = [build_series(0.0, 5.0, Status=[st] * n, NSats=[12] * n, HDop=[0.8] * n) for st in (fix, 3)]
+        gpa = [build_series(0.0, 5.0, SAcc=[v] * n, HAcc=[4 * v] * n) for v in (poor, good)]
+        log = make_flight_log(
+            {
+                "GPS": interleave_instances("I", dict(enumerate(gps))),
+                "GPA": interleave_instances("I", dict(enumerate(gpa if both else gpa[:1]))),
+            }
+        )
+        return [f for f in GpsCheck().run(log) if PAIR_TITLE in f.title]
+
+    (f,) = found()  # 107842_0
+    assert f.severity == Severity.WARN and f.title == "GPS1 is far less accurate than GPS2"
+    assert f.evidence.time_start_s is None and f.evidence.samples["gps_instance"] == 0
+    assert found(poor=0.3, good=1.11)[0].title == "GPS2 is far less accurate than GPS1"
+    assert not found(poor=0.51, good=0.22)  # 111144_0: both good enough for the EKF
+    assert not found(poor=1.4, good=1.1)  # the sky, not a receiver
+    assert not found(poor=6.6, good=1.12)  # 102616_0: neither is good
+    assert not found(good=0.0)  # reports no accuracy
+    assert not found(fix=1)  # told by the fix finding
+    assert not found(both=False)

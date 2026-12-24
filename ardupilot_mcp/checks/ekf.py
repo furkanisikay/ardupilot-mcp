@@ -63,8 +63,23 @@ BRIEF_SM_RATIO, BRIEF_SM_TOTAL_S = 3.0, 3.0
 
 # A core's horizontal velocity (its least over the last seconds before arming) while the first GPS stands still. Design choice:
 # of 933 forum logs two reach it, gh29384_0 (30 m/s, labelled so) and 26675_0 (154 m/s, no label); the next has 2.3 m/s.
-RUNAWAY_TITLE = "EKF velocity ran away on the ground before arming"
+# A log that records only while armed (LOG_DISARMED 0) shows the same seconds right after arming: of 995 logs 73859_0 (57 m/s,
+# labelled so), 26675_0 and 11434_0 (8.6 m/s, a standby core) reach it there; the next has 2.6 m/s.
+RUNAWAY_TITLE = "EKF velocity ran away on the ground before takeoff"
 RUNAWAY_MS, RUNAWAY_STANDING_MS, RUNAWAY_WINDOW_S = 5.0, 1.0, 3.0
+
+# A plane flies on DCM, without the EKF's position, until a core has its yaw. Without a usable compass that comes from the motion the
+# GPS sees after takeoff ("EKF3 IMU%u yaw aligned using GPS" / "... to GPS velocity", AP_NavEKF3_MagFusion.cpp, Copter-4.6.3), as a
+# rule within seconds. Design choice: over a minute after takeoff is late. Of the forum plane logs whose first alignment is one of these
+# 91518_0 (182 s, labelled so) and 114629_1 (114 s, no label) pass it; the next are 79903_1 (32 s) and 146120_0 (30 s).
+# A compass alignment that comes first in flight follows a reset of the EKF (131237_0) and is no late start.
+YAW_ALIGNED_RE = re.compile(r"EKF[23] IMU\d+ (?:MAG\d+ \S+ )?yaw align")
+YAW_FROM_GPS_RE = re.compile(r"yaw aligned (?:using GPS|to GPS velocity)")
+YAW_LATE_S = 60.0
+YAW_LATE_TITLE = "EKF yaw aligned only"
+# EKF3 starts on a GPS only while its speed accuracy is within this (NavEKF3_core::calcGpsGoodToAlign, same version).
+GPS_ALIGN_SACC = 1.0
+SS_HORIZ_POS_ABS = 1 << 4  # XKF4.SS, NKF4.SS: nav_filter_status.flags.horiz_pos_abs (AP_Nav_Common.h)
 
 # EV ids (AP_Logger LogEvent): MOTORS_INTERLOCK_ENABLED as the motors start, NOT_LANDED at takeoff.
 EV_MOTORS_ON, EV_NOT_LANDED = 57, 28
@@ -322,6 +337,7 @@ class EKFCheck(Check):
         findings.extend(self._lane_jump(log, mtype))
         findings.extend(_height_away(log, mtype))
         findings.extend(_velocity_away_on_ground(log))
+        findings.extend(_yaw_late(log, mtype))
         findings.extend(self._spin_up_height_drift(log, mtype))
         findings.extend(self._external_nav_turned(log))
         return findings
@@ -733,36 +749,52 @@ def _velocity_away_on_ground(log: FlightLog) -> list[Finding]:
     tg, (speed, fix) = log.series_many("GPS", ["Spd", "Status"], gps)
     found: list[Finding] = []
     for armed_at, disarmed_at in log.armed_intervals():
-        standing = (tg > armed_at - RUNAWAY_WINDOW_S) & (tg <= armed_at)
+        until = armed_at
+        standing = (tg > until - RUNAWAY_WINDOW_S) & (tg <= until)
+        if standing.sum() < 2:  # not recorded before arming: the first seconds after it, still on the ground
+            until = armed_at + RUNAWAY_WINDOW_S
+            standing = (tg > armed_at) & (tg <= until)
         if standing.sum() < 2 or fix[standing].min() < 3 or speed[standing].max() > RUNAWAY_STANDING_MS:
             continue
         away: dict[int, float] = {}
         for core in log.instances(mtype):
             t, (north, east) = log.series_many(mtype, ["VN", "VE"], core)
-            window = (t > armed_at - RUNAWAY_WINDOW_S) & (t <= armed_at)
+            window = (t > until - RUNAWAY_WINDOW_S) & (t <= until)
             if window.sum() >= 2 and (v := float(np.hypot(north, east)[window].min())) >= RUNAWAY_MS:
                 away[core] = v
         if not away:
             continue
         ratios = PREFERRED_MSG if mtype == "XKF1" else FALLBACK_MSG
         tp, pi = log.series(ratios, "PI", min(log.instances(ratios), default=None))
-        before = pi[(tp <= armed_at) & np.isfinite(pi)]
+        before = pi[(tp <= until) & np.isfinite(pi)]
         # Without the primary core's number the one in use is known to be away only when every core is.
         steered = int(before[-1]) in away if before.size else len(away) == len(log.instances(mtype))
         t = np.arange(armed_at, disarmed_at, 0.1)
         flying = log.flying_mask(t)
         flew = flying is not None and bool(flying.any())
+        # Else the EKF may have switched to it: the first moment in flight on such a core, still that far off the GPS.
+        on_it = np.zeros(tp.shape, bool)
+        for core in away:
+            t, (north, east) = log.series_many(mtype, ["VN", "VE"], core)
+            off = np.interp(tp, t, np.hypot(north, east)) - np.interp(tp, tg, speed)
+            on_it |= (pi == core) & (off >= RUNAWAY_MS)
+        on_it &= (tp > until) & (tp <= disarmed_at)
+        in_air = log.flying_mask(tp)
+        on_it = on_it & in_air if in_air is not None else np.zeros(tp.shape, bool)
+        taken = None if steered or not on_it.any() else float(tp[on_it][0])
         cores = ", ".join(f"core {c} at {v:.0f} m/s" for c, v in away.items())
         found.append(
             make_finding(
                 "ekf",
-                Severity.CRITICAL if steered and flew else Severity.WARN,
+                Severity.CRITICAL if (steered or taken is not None) and flew else Severity.WARN,
                 RUNAWAY_TITLE,
-                f"In the {RUNAWAY_WINDOW_S:.0f} s before arming at t={armed_at:.0f}s the vehicle stood still (GPS under "
+                f"In the {RUNAWAY_WINDOW_S:.0f} s {'before' if until == armed_at else 'after'} arming at t={armed_at:.0f}s the vehicle stood still (GPS under "
                 f"{RUNAWAY_STANDING_MS:.0f} m/s with a 3D fix), but the EKF had it moving: {cores} ({mtype}.VN, VE). "
                 + (
                     "The core that was to fly it was among them. "
                     if steered
+                    else f"The EKF switched to it, and the vehicle flew on it at t={taken:.1f}s. "
+                    if taken is not None
                     else "The core in use is not known to be among them. "
                 )
                 + "A velocity that is not there makes every mode that holds a position lean against it as soon as the vehicle "
@@ -778,6 +810,74 @@ def _velocity_away_on_ground(log: FlightLog) -> list[Finding]:
         )
     # Once: a filter that has run off stays so for every arming. The one that was flown counts first.
     return sorted(found, key=lambda f: -f.severity.rank)[:1]
+
+
+def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:
+    """Plane: the EKF had no yaw, and so no position, for the first minutes of the flight."""
+    if log.meta.vehicle_kind != "plane":
+        return []
+    t = np.arange(0.0, log.meta.duration_s or 0.0, 0.2)
+    flying = log.flying_mask(t)
+    said = [
+        (float(r["timestamp"]), m)
+        for r in log.get("MSG")
+        if YAW_ALIGNED_RE.search(m := str(r.get("Message")))
+    ]
+    if flying is None or not flying.any() or not said or not YAW_FROM_GPS_RE.search(min(said)[1]):
+        return []
+    off, aligned = float(t[flying][0]), min(said)[0]
+    ts, status = log.series(mtype, "SS", min(log.instances(mtype), default=None))
+    waiting = (ts > off) & (ts < aligned) & np.isfinite(status)
+    if (
+        aligned - off <= YAW_LATE_S
+        or not waiting.any()
+        or (status[waiting].astype(int) & SS_HORIZ_POS_ABS).any()
+    ):
+        return []
+    p = log.params
+    no_compass = p.get("COMPASS_ENABLE") == 0 or (
+        "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
+    )
+    ta, sacc = log.series("GPA", "SAcc", min(log.instances("GPA"), default=None))
+    rated = sacc[(ta > off) & (ta < aligned)]
+    poor = float(np.median(rated)) if rated.size else 0.0
+    return [
+        make_finding(
+            "ekf",
+            Severity.WARN,
+            f"{YAW_LATE_TITLE} {aligned - off:.0f} s after takeoff",
+            f"The plane took off at t={off:.0f}s and the first EKF core reported a yaw alignment at t={aligned:.0f}s. Until then the EKF gave no "
+            f"position ({mtype}.SS), so the plane flew on DCM, whose attitude and position are much coarser."
+            + (
+                " No compass is in use, so the yaw had to come from the motion the GPS sees."
+                if no_compass
+                else ""
+            )
+            + (
+                f" The GPS rated its own speed good to only {poor:.1f} m/s in that time (median of GPA.SAcc); the EKF starts on a GPS "
+                f"within {GPS_ALIGN_SACC:.0f} m/s."
+                if poor > GPS_ALIGN_SACC
+                else ""
+            ),
+            recommendation=(
+                "Fit and calibrate a compass (COMPASS_ENABLE 1), or fly without one on purpose with EK3_SRC1_YAW 8 (GSF). "
+                if no_compass
+                else "Check the compass and its calibration. "
+            )
+            + (
+                "Give the GPS a clear view of the sky away from the video transmitter and wait until its accuracy is within a metre per second. "
+                if poor > GPS_ALIGN_SACC
+                else ""
+            )
+            + "After takeoff stay close and fly a turn or two until the ground station shows that the EKF uses the GPS; only then go far or "
+            "switch to a mode that navigates.",
+            time_start_s=off,
+            time_end_s=aligned,
+            message_types=["MSG", mtype],
+            samples={"yaw_delay_s": round(aligned - off, 0)}
+            | ({"median_sacc_ms": round(poor, 2)} if poor else {}),
+        )
+    ]
 
 
 def _height_away(log: FlightLog, mtype: str) -> list[Finding]:

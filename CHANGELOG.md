@@ -107,8 +107,14 @@ All notable changes to this project are documented here. The format is based on
   for the touchdown before (forum logs 99973, 82633).
 - **Leading finding**: the summary and the forum report name the best-ranked finding when it is a setting or a statistic without a moment, and say
   that the leading event ranks behind it. Before, the line fell to a lower-ranked event (forum logs 57160, 90489).
-- `ekf`: **EKF velocity ran away on the ground before arming**: an estimator core flies off at 5 m/s or more while the GPS stands still (critical when
-  that core then flew the vehicle, forum log gh29384).
+- `ekf`: **EKF velocity ran away on the ground before takeoff**: an estimator core flies off at 5 m/s or more while the GPS stands still (critical when
+  that core then flew the vehicle, forum log gh29384). It also reads the first seconds after arming of a log that records only while armed, and a
+  core that the EKF switched to in flight (forum log 73859).
+- `ekf` (Plane): **the EKF yaw aligned only minutes after takeoff**, so that the plane flew on DCM until then, with the missing compass and the speed
+  accuracy of the GPS as reasons (forum log 91518).
+- `gps`: **one of two receivers far less accurate than the other** in flight: its median speed accuracy is past what the EKF starts on, the other's under
+  half of it (forum logs 107842, 73859).
+- `power` (Plane, heli): **the servo rail voltage (VServo) dips far under its usual level in flight** (forum log 117790).
 - `motors` (Copter): **little thrust headroom**: a hover at half of the thrust or more with a motor at its maximum for 5% of the flight (forum log 55480),
   or at 55% of the thrust or more with a motor at its maximum for 0.5% of it (forum logs 141765, 47139, 50541). An uncalibrated ESC range
   leaves the hover share out (forum log 115162).

@@ -9,6 +9,7 @@ from ardupilot_mcp.checks.ekf import (
     LANE_JUMP_TITLE,
     RUNAWAY_TITLE,
     SOURCE_SWITCH_TITLE,
+    YAW_LATE_TITLE,
     EKFCheck,
 )
 from ardupilot_mcp.model import CheckStatus, Severity
@@ -684,3 +685,62 @@ def test_a_velocity_that_runs_away_on_the_ground_before_arming():
     assert not found(speeds=(0.1, 2.3))  # a drift every filter shows
     assert not found(gps=10.0)  # it does move: launched from a car or a boat
     assert not found(fix=1.0)  # without a fix the speed of the receiver says nothing
+
+
+def test_a_velocity_that_ran_away_unseen_before_a_log_that_records_only_while_armed():
+    # Forum log 73859_0: nothing logged before arming; the standby core stood at 57 m/s, then the EKF switched to it.
+    def found(speed=57.0, switch=20.0, gps=0.03, back=99.0):
+        n = 200
+        t = [10.0 + 0.1 * i for i in range(n)]
+        cores = [build_series(10.0, 10.0, VN=[0.0] * n, VE=[v] * n) for v in (0.0, speed)]
+        for r, x in zip(cores[1], t, strict=True):
+            r["VE"] = 0.0 if x >= back else speed
+        log = make_flight_log(
+            {
+                "XKF1": interleave_instances("C", dict(enumerate(cores))),
+                "XKF4": build_series(10.0, 10.0, SV=[0.1] * n, PI=[1.0 if x >= switch else 0.0 for x in t]),
+                "GPS": build_series(10.1, 5.0, Spd=[gps] * 100, Status=[4.0] * 100),
+                "EV": [{"TimeUS": int(x * 1e6), "Id": i} for x, i in ((10.0, 10), (15.0, 28), (29.0, 11))],
+            }
+        )
+        return [f for f in EKFCheck().run(log) if f.title == RUNAWAY_TITLE]
+
+    (f,) = found()
+    assert f.severity == Severity.CRITICAL
+    assert "after arming" in f.explanation and "flew on it at t=10.0s" in f.explanation
+    assert found(switch=99.0)[0].severity == Severity.WARN  # never flown on
+    assert found(back=16.0)[0].severity == Severity.WARN  # it had come back before the switch
+    assert not found(speed=2.6)  # the next highest of 995 forum logs
+    assert not found(gps=8.0)  # already moving
+
+
+def test_a_plane_whose_ekf_got_its_yaw_minutes_after_takeoff():
+    def found(
+        aligned=80.0, kind="plane", status=128, sacc=1.6, compass=0.0, first=None, how="yaw aligned using GPS"
+    ):
+        n = 1000
+        said = [(aligned, f"EKF3 IMU0 {how}")] + ([(1.0, first)] if first else [])
+        log = make_flight_log(
+            {
+                "XKF4": build_series(0.0, 10.0, SV=[0.1] * n, SS=[status] * n),
+                "GPA": build_series(0.0, 5.0, SAcc=[sacc] * 500),
+                "STAT": build_series(0.0, 10.0, isFlying=[0] * 100 + [1] * 900),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+                "MSG": [{"TimeUS": int(t * 1e6), "Message": m} for t, m in sorted(said)],
+            },
+            params={"COMPASS_ENABLE": compass},
+            vehicle_kind=kind,
+        )
+        log.meta.duration_s = 100.0
+        return [f for f in EKFCheck().run(log) if f.title.startswith(YAW_LATE_TITLE)]
+
+    (f,) = found()  # 91518_0
+    assert f.severity == Severity.WARN and f.title.endswith("70 s after takeoff")
+    assert "No compass is in use" in f.explanation and "1.6 m/s" in f.explanation
+    (g,) = found(sacc=0.4, compass=1.0, how="yaw aligned to GPS velocity")  # 114629_1 had a good GPS
+    assert "m/s in that time" not in g.explanation and "No compass" not in g.explanation
+    assert not found(aligned=42.0)  # 79903_1, 146120_0: half a minute
+    assert not found(status=16)  # it had a position all along
+    assert not found(kind="copter")
+    assert not found(how="MAG0 initial yaw alignment complete")  # 131237_0: after a reset in flight
+    assert not found(first="EKF3 IMU0 MAG0 initial yaw alignment complete")
