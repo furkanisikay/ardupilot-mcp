@@ -117,6 +117,7 @@ GLIDE_FAST = (
     1.15  # design choice: a window that begins this much faster than the plane flew in those shows its drag
 )
 FORWARD_POWER_LOSS_TITLE = "Forward motor lost power while still commanded"
+FORWARD_UNLOADED_TITLE = "Forward motor drew little current for a while"  # and nothing says that it failed
 
 # --- temperature -----------------------------------------------------------------
 # BLHeli_S thermal protection threshold range (BLHeli_S manual Rev16.x).
@@ -753,25 +754,29 @@ def _forward_motor_cut(log: FlightLog) -> Finding | None:
         finding = make_finding(
             "esc",
             Severity.INFO if eased else Severity.WARN if came_back else Severity.CRITICAL,
-            FORWARD_POWER_LOSS_TITLE,
+            FORWARD_UNLOADED_TITLE if eased else FORWARD_POWER_LOSS_TITLE,
             f"From {t0:.1f} s, for {t1 - t0:.0f} s, the throttle was at {np.median(thr[run]):.0f}% but the battery gave only "
             f"{now:.1f} A; the same throttle had drawn {drew:.0f} A earlier in this flight. The voltage held ({v_before:.1f} V "
-            f"before, {v_after:.1f} V after), so the battery was still there: the motor had stopped pulling. The plane went "
+            f"before, {v_after:.1f} V after), so the battery was still there"
+            + (". " if eased else ": the motor had stopped pulling. ")
+            + f"The plane went "
             f"from {alt[0]:.0f} m and {spd[0]:.0f} m/s to {alt[1]:.0f} m and {spd[1]:.0f} m/s. "
             + (
-                "Later in the same flight the motor drew its current again at that throttle, so it had not failed for good. A "
-                "propeller that turns with little load (the throttle just closed, or a dive) draws as little; a contact or an "
-                "ESC that cuts out for a moment does too."
+                "Later in the same flight the motor drew its current again at that throttle, so it had not failed for good. "
                 + (
-                    " The throttle had just come down here, so it is most likely the propeller."
+                    "The throttle had just come down here, and a propeller that the air still turns draws as little, so this is "
+                    "most likely no fault; a contact or an ESC that cuts out for a moment looks the same."
                     if eased
-                    else ""
+                    else "A propeller that turns with little load (the throttle just closed, or a dive) draws as little; a "
+                    "contact or an ESC that cuts out for a moment does too."
                 )
                 if came_back
                 else "That is an ESC that shut down or limited itself (heat, low-voltage or another protection, a desync), its "
                 "power lead or signal, or the motor."
             ),
-            recommendation="Check the ESC's rating, cooling and protection settings (thermal and low-voltage cut-off), its "
+            recommendation="Nothing to do unless it comes back while the throttle stays up."
+            if eased
+            else "Check the ESC's rating, cooling and protection settings (thermal and low-voltage cut-off), its "
             "power and signal connections, and the motor. Run full throttle on the bench for as long as the climb lasted "
             "and watch the current and the ESC's temperature.",
             time_start_s=t0,

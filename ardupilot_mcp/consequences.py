@@ -676,12 +676,12 @@ def downgrade_voltage_drop_after_loss_of_control(findings: list[Finding]) -> lis
 
 
 def downgrade_losses_after_hit(findings: list[Finding], hits: list[float]) -> list[Finding]:
-    """A supply, GPS or RC link that was lost within HIT_LOSS_S after a hard hit was knocked out by it: a WARN."""
+    """A supply, GPS or RC link that was lost within HIT_LOSS_S after a hard hit was knocked out by it: a WARN, never the onset."""
     drops = [f.evidence.time_start_s for f in findings if f.check_id == "power" and "voltage drop" in f.title]
     for f in findings:
         t = f.evidence.time_start_s
         key = next((k for c, k in HIT_LOSSES if c == f.check_id and k in f.title), None)
-        if key is None or f.severity != Severity.CRITICAL or t is None:
+        if key is None or f.severity == Severity.INFO or t is None:
             continue
         if f.evidence.samples.get("loss_windows", 1.0) > 1.0:
             continue  # it was lost at other times too
@@ -2762,8 +2762,10 @@ def downgrade_recovered_attitude_loss(findings: list[Finding], recovered_s: floa
     for f in findings:
         if f.check_id == "attitude" and f.severity == Severity.CRITICAL:
             f.severity = Severity.WARN
+            # ``recovered_s`` ends the log's last excursion, which need not be this one (142096_0: 599 s against 725 s).
+            back = min(recovered_s, f.evidence.time_end_s or recovered_s)
             f.explanation += (
-                f" {RECOVERED_NOTE} {recovered_s:.1f} s, flew on and came down level, so this did "
+                f" {RECOVERED_NOTE} {back:.1f} s, flew on and came down level, so this did "
                 "not bring it down; it can the next time, with less height to recover in."
             )
     return findings
@@ -2783,8 +2785,9 @@ def downgrade_loss_flown_on_after(
         t = f.evidence.time_start_s
         if f.check_id == "attitude" and f.severity == Severity.CRITICAL and t is not None and t <= end:
             f.severity = Severity.WARN
+            back = min(end, f.evidence.time_end_s or end)
             f.explanation += (
-                f" {RECOVERED_NOTE} {end:.1f} s and flew on for another {seconds:.0f} s, so this did not bring it "
+                f" {RECOVERED_NOTE} {back:.1f} s and flew on for another {seconds + end - back:.0f} s, so this did not bring it "
                 "down; it can the next time, with less height to recover in."
             )
     return findings

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ardupilot_mcp.checks.integrity import IntegrityCheck
+from ardupilot_mcp.checks.motors import no_lift_finding
 from ardupilot_mcp.checks.power import SERVO_RAIL_TITLE, PowerCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
@@ -742,7 +743,7 @@ def test_a_pack_that_only_sagged_is_not_near_depletion():
         return f
 
     assert low(36.5).severity == Severity.INFO and "sag under load" in low(36.5).explanation
-    assert low(30.6).severity == Severity.WARN and "nearing depletion" in low(30.6).explanation
+    assert low(30.6).severity == Severity.WARN and "warning point" in low(30.6).explanation
     assert low(36.5, BATT_LOW_VOLT=31.0).severity == Severity.WARN  # the owner's own level
 
 
@@ -1101,6 +1102,19 @@ def test_a_copter_that_stays_on_the_ground_at_full_throttle():
 
     assert found() == [("power", "No lift-off at full throttle: the battery gives way")]
     assert found(low_v=12.0) == [("motors", "No lift-off at full throttle")]
+    # Forum log 123689_0: "the outputs were at their maximum" stood there with one of them near idle.
+    log = _full_throttle_on_the_ground(low_v=12.0)
+    log.params.update({"MOT_PWM_MIN": 1100, "MOT_PWM_MAX": 1900})
+    said = no_lift_finding(log, "motors").explanation
+    assert "Of the 4 motor outputs 3 stood at the maximum" in said and "at 1200 us" in said
+    for r in log.get("RCOU"):
+        r["C1"] = r["C2"]
+    even = make_flight_log(
+        {m: log.get(m) for m in ("ATT", "CTUN", "BARO", "BAT", "RCOU", "EV")},
+        params=dict(log.params),
+        vehicle_kind="copter",
+    )
+    assert "The outputs were at their maximum" in no_lift_finding(even, "motors").explanation
     assert found(height=20.0) == []
     assert found(wobble=6.0) == []
 
@@ -1137,3 +1151,19 @@ def test_a_servo_rail_that_collapses_under_load():
     assert not found(dip=0.16)  # switched off or unplugged: 143710_0
     assert not found(usual=0.2, dip=0.1)  # nothing feeds the rail
     assert not found(kind="copter")  # no servo to starve
+
+
+def test_a_low_voltage_says_how_much_of_the_pack_was_counted_and_not_that_it_was_empty():
+    # Forum log 48604_4: "nearing depletion" stood there with 1.3 of 5 Ah used.
+    def said(used, **params):
+        n = 200
+        volts = [12.4] * 50 + [10.0] * 150
+        bat = build_series(0.0, 10.0, Volt=volts, CurrTot=[used * i / n for i in range(n)])
+        log = make_flight_log({"BAT": bat}, params={"BATT_LOW_VOLT": 10.5, **params})
+        (f,) = [f for f in PowerCheck().run(log) if f.title == "Battery reached low-voltage threshold"]
+        assert "depletion" not in f.explanation
+        return f.explanation
+
+    assert "of the 5000 mAh by then (BATT_CAPACITY)" in said(2000.0, BATT_CAPACITY=5000)
+    assert "mAh by then." in said(2000.0, BATT_CAPACITY=3300)  # the default says nothing about the pack
+    assert "mAh" not in said(10.0, BATT_CAPACITY=5000)  # no current sensor behind it

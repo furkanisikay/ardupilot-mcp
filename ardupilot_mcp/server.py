@@ -739,7 +739,7 @@ def recommend_tuning(path: str, area: str | None = None) -> TuningReport:
             notes.append(f"unknown tuning area {area!r}; valid: notch, pid, autotune. Running all.")
     # The PID advice must not contradict the diagnosis, nor count the crash as bad tuning.
     findings = _report(_entry(path)).findings if sel in (None, TuningArea.PID) else []
-    recs = analyze_tuning(log, sel.value if sel else None, findings)
+    recs = analyze_tuning(log, sel.value if sel else None, findings, notes)
     for r in recs:
         if not r.references:
             r.references = docs.tuning_references(r.area.value, log.meta.vehicle_kind)

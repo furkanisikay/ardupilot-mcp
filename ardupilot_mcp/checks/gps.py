@@ -1125,14 +1125,19 @@ class GpsCheck(Check):
         ]
         if not refused or not times.size or times[-1] - times[0] < NO_FIX_MIN_S or status.max() >= FIX_3D:
             return None
+        # A refusal that names a receiver speaks for that one only.
+        own = [
+            m for m in refused if (unit := re.search(r"GPS (\d)\b", m)) is None or int(unit[1]) == inst + 1
+        ]
         seen = int(np.max(sats))
         return make_finding(
             self.id,
             Severity.WARN,
             f"{label} never achieved a 3D fix",
             f"In the {times[-1] - times[0]:.0f} s of this log the receiver never had a 3D fix, with "
-            f"{seen or 'no'} satellite{'' if seen == 1 else 's'} in view at best (GPS.Status, GPS.NSats), and the vehicle was never armed: "
-            f'"{refused[0]}". Other pre-arm messages about a position, a fence or the heading of the EKF follow from it.',
+            f"{seen or 'no'} satellite{'' if seen == 1 else 's'} in view at best (GPS.Status, GPS.NSats), and the vehicle was never armed"
+            + (f': "{own[0]}"' if own else "")
+            + ". Other pre-arm messages about a position, a fence or the heading of the EKF follow from it.",
             recommendation="Test outdoors with a clear view of the sky and wait for the fix: indoors these messages are expected. If there is "
             "still no satellite outside, check the antenna, its cable and what transmits next to it.",
             time_start_s=float(times[0]),

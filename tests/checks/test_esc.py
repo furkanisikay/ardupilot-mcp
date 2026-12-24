@@ -215,6 +215,8 @@ def test_a_current_that_fell_as_the_throttle_came_down_is_a_note():
     # Forum logs 42576_0 and 109650_0, both good flights: the air turns the propeller for a while.
     (f,) = EscCheck().run(_forward_log(again_a=[45.0] * 100, throttle=82.0, eased_from=95.0))
     assert f.severity == Severity.INFO and "had just come down" in f.explanation
+    # Forum log 98734_0: the title still said that the motor lost power.
+    assert "lost power" not in f.title and "had stopped" not in f.explanation
     (f,) = EscCheck().run(_forward_log(throttle=82.0, eased_from=95.0))  # it stayed gone
     assert f.severity == Severity.CRITICAL
 

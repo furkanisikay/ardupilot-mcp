@@ -492,6 +492,47 @@ def test_copter_heading_divergence_is_at_most_a_warning():
     assert "heading ran further off than this" in f[0].explanation  # at or past the 45 deg cap
 
 
+def test_a_heading_that_runs_ahead_of_a_held_stick_is_a_note():
+    # Forum log 99712_0: the pilot held full yaw and the hexacopter turned at 170 deg/s.
+    def judged(stick, rate):
+        n = 50
+        yaw = [0.0] * 10 + [(rate * (i + 1) / 10 + 180) % 360 - 180 for i in range(30)] + [0.0] * 10
+        want = [0.0] * 10 + [(y + 60 * np.sign(rate) + 180) % 360 - 180 for y in yaw[10:40]] + [0.0] * 10
+        rcin = build_series(0.0, 10.0, C4=[1500] * 10 + [stick] * 30 + [1500] * 10)
+        log = make_flight_log(
+            {"ATT": _copter(n, Yaw=yaw, DesYaw=want).get("ATT"), "RCIN": rcin},
+            params={"RC4_MIN": 1000, "RC4_MAX": 2000, "RC4_TRIM": 1500},
+            vehicle_kind="copter",
+        )
+        (f,) = [f for f in AttitudeTrackingCheck().run(log) if f.title == "Heading not held (yaw)"]
+        return f.severity
+
+    assert judged(2000, 90.0) == Severity.INFO
+    assert judged(1000, 90.0) == Severity.WARN  # it spins against the stick
+    assert judged(1700, 90.0) == Severity.WARN and judged(2000, 20.0) == Severity.WARN
+
+
+def test_a_craft_that_has_not_moved_since_it_was_armed_lost_no_heading():
+    # Forum log 48145_9: 27 deg of "heading not held" with the helicopter on its skids.
+    def found(turned):
+        n = 100
+        att = build_series(
+            0.0,
+            10.0,
+            **{k: [0.0] * n for k in ("DesRoll", "Roll", "DesPitch", "Pitch")},
+            Yaw=[0.0] * 30 + [turned] * 70,
+            DesYaw=[0.0] * 30 + [turned + 40.0] * 70,
+        )
+        ctun = build_series(0.0, 10.0, BarAlt=[0.0] * n)
+        log = make_flight_log(
+            {"ATT": att, "CTUN": ctun, "EV": [{"TimeUS": 1_000_000, "Id": 10}]}, vehicle_kind="copter"
+        )
+        return [f.title for f in AttitudeTrackingCheck().run(log)]
+
+    assert "Heading not held (yaw)" not in found(0.0)
+    assert "Heading not held (yaw)" in found(90.0)  # it spun on its skids
+
+
 def _heli(lost_s, *, tail=0.4, mode=5, **params):
     n, lost = 80, int(lost_s * 10)
     cols = {k: [0.0] * n for k in ("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw")}

@@ -9,7 +9,14 @@ from ardupilot_mcp.checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.orchestrator import diagnose
-from ardupilot_mcp.timeline import END_DIVE_LABEL, _ended_the_flight, build_timeline, leading_finding
+from ardupilot_mcp.timeline import (
+    END_ARMED_LABEL,
+    END_DIVE_LABEL,
+    HIT_LABEL,
+    _ended_the_flight,
+    build_timeline,
+    leading_finding,
+)
 from tests.helpers import build_series, make_flight_log
 
 ARMED = [{"TimeUS": 5_000_000, "Id": 10}]
@@ -464,6 +471,103 @@ def test_the_report_leads_with_the_best_ranked_finding_and_no_symptom():
     timeline = build_timeline(log, [missed, late])
     assert timeline.onset_s == 50.0 and leading_finding([missed, late], timeline) is None
     lost = warn("Attitude tracking failure (roll)", start=30.0, severity=Severity.CRITICAL)
+    lost.evidence.time_end_s = 55.0
     assert build_timeline(log, [lost, late]).onset_s == 30.0
     why = warn("Attitude tracking failure (roll) as motor 2 stopped", start=30.0)
     assert build_timeline(log, [why, late]).onset_s == 30.0
+
+
+def test_a_loss_of_attitude_it_flew_on_from_is_not_the_onset_of_the_crash():
+    # Forum log 87408_0: a pitch loss over at 16 s, a climb to 45 m, the ground at 37 s.
+    crash = {"TimeUS": 70_000_000, "Subsys": 12, "ECode": 1}
+
+    def onset(end, title="Attitude tracking failure (pitch)"):
+        lost = make_finding("attitude", Severity.CRITICAL, title, "x.", time_start_s=45.0, time_end_s=end)
+        tl = build_timeline(_two_flights([crash]), [lost])
+        return tl.onset_s, any("was over at" in c for c in tl.caveats), leading_finding([lost], tl)
+
+    assert onset(50.0) == (None, True, None)
+    assert onset(65.0)[:2] == (45.0, False)  # still lost shortly before the ground
+    # One that says what broke stays, however long ago it was.
+    assert onset(50.0, "Attitude tracking failure (roll) as motor 2 stopped")[0] == 45.0
+
+
+def test_the_assist_that_answered_a_loss_of_attitude_is_not_the_onset():
+    # Forum log 142096_0: the lift motors came in 5 s into the wallowing.
+    lost = make_finding(
+        "attitude",
+        Severity.WARN,
+        "Attitude tracking failure (roll)",
+        "x.",
+        time_start_s=45.0,
+        time_end_s=50.0,
+    )
+    assist = make_finding(
+        "firmware", Severity.WARN, "VTOL motors assisted: altitude too low", "x.", time_start_s=50.0
+    )
+    log = _two_flights([], landed=True)
+    assert build_timeline(log, [assist, lost]).onset_s == 45.0
+    tl = build_timeline(log, [assist, lost])
+    assert any("not the start of a crash" in c for c in tl.caveats)
+    lost.severity = Severity.CRITICAL
+    assert not any("not the start of a crash" in c for c in build_timeline(log, [assist, lost]).caveats)
+
+
+def test_no_onset_is_said_only_when_nothing_dated_from_the_flight_could_be_one():
+    crash = {"TimeUS": 70_000_000, "Subsys": 12, "ECode": 1}
+
+    def caveat(*found):
+        return next(
+            (c for c in build_timeline(_two_flights([crash]), list(found)).caveats if "no onset" in c), None
+        )
+
+    said = caveat()
+    assert said and "a setting or a statistic may still be the cause" in said
+    # Forum log 123223_0: a calibration finding dates from 1 s before the hit and leads the report.
+    ailerons = make_finding(
+        "calibration", Severity.CRITICAL, "Rolls away against its ailerons", "x.", time_start_s=69.0
+    )
+    assert caveat(ailerons) is None
+    # Forum log 11502_0: a loss of attitude of the flight before is not one this flight went on from.
+    lost = make_finding(
+        "attitude",
+        Severity.CRITICAL,
+        "Attitude tracking failure (roll)",
+        "x.",
+        time_start_s=10.0,
+        time_end_s=12.0,
+    )
+    assert "was over at" not in caveat(lost)
+
+
+def test_the_hit_that_knocked_out_the_supply_is_the_impact_and_not_the_end_of_the_log():
+    # Forum log 90510_0: the hit at 11.1 s, both packs with it, the log ends at 11.4 s.
+    def judged(**samples):
+        drop = make_finding(
+            "power",
+            Severity.WARN,
+            "Sudden voltage drop (battery 1)",
+            "x.",
+            time_start_s=89.5,
+            samples=samples,
+        )
+        n = 900
+        log = make_flight_log(
+            {"EV": ARMED, "BARO": build_series(0.0, 10.0, Alt=[0.0] * 100 + [20.0] * 800)},
+            vehicle_kind="copter",
+        )
+        assert log.meta.duration_s == pytest.approx(n / 10, abs=0.2)
+        tl = build_timeline(log, [drop])
+        return tl.impact_s, tl.impact_basis, tl.onset_s
+
+    assert judged(hit_s=89.4) == (89.4, HIT_LABEL, None)
+    assert judged()[1:] == (END_ARMED_LABEL, 89.5)
+
+
+def test_a_firmware_error_that_is_a_symptom_is_none_under_its_longer_label_either():
+    # Forum log 86311_1: "ERR FAILSAFE_FENCE (ECode 1: maximum altitude breached)" is the finding "Error: FAILSAFE_FENCE (ECode 1)".
+    fence = [{"TimeUS": s * 1_000_000, "Subsys": 9, "ECode": 1} for s in (50, 60)]
+    found = make_finding("events", Severity.WARN, "Error: FAILSAFE_FENCE (ECode 1)", "x.", time_start_s=50.0)
+    assert build_timeline(_two_flights(fence, landed=True), [found]).onset_s is None
+    other = {"TimeUS": 60_000_000, "Subsys": 9, "ECode": 2}  # another breach, which no finding judged
+    assert build_timeline(_two_flights([fence[0], other], landed=True), [found]).onset_s == 60.0

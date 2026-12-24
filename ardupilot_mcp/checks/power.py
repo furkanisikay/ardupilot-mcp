@@ -183,12 +183,27 @@ DEAD_MONITOR_HEIGHT_M = 0.5
 VCC_LOW_TITLE = f"Flight-controller board voltage (Vcc) below {VCC_MIN_V:.1f} V"
 VCC_UNSTABLE_TITLE = "Flight-controller board voltage (Vcc) unstable"
 NO_VOLTAGE_TITLE = "Battery monitor reads no pack voltage in flight"
+USED_MIN_MAH = 100.0  # design choice: a count under this is a current sensor that is not there
 
 
 def _and_params(log: FlightLog, prefix: str, *names: str) -> str:
     """`` and BATT_VOLT_PIN / BATT_VOLT_MULT``: those of ``names`` this log's monitor has, or nothing."""
     have = [prefix + n for n in names if prefix + n in log.params]
     return f" and {' / '.join(have)}" if have else ""
+
+
+def _used_of_pack(log: FlightLog, src: str, inst: int, t: float) -> str:
+    """ " The monitor had counted 3660 of the 5000 mAh ..." when a current monitor ran, else nothing."""
+    from ..profile import BATT_CAPACITY_DEFAULT  # late: profile imports the checks
+
+    tc, used = log.series(src, "CurrTot", inst)
+    before = used[tc <= t]
+    if not before.size or before[-1] < USED_MIN_MAH:
+        return ""
+    name = f"BATT{'' if inst == 0 else inst + 1}_CAPACITY"
+    pack = log.params.get(name)
+    of = f" of the {pack:.0f}" if pack and pack != BATT_CAPACITY_DEFAULT else ""
+    return f" The monitor had counted {before[-1]:.0f}{of} mAh by then" + (f" ({name})." if of else ".")
 
 
 def _current_rise(log: FlightLog, src: str, inst: int) -> tuple[float, float] | None:
@@ -861,7 +876,7 @@ class PowerCheck(Check):
                         f"It came back: from {RECOVERED_AFTER_S:.0f} s later on the median was {float(np.median(later)):.2f} V, "
                         "so this was a sag under load and not an empty pack."
                         if recovered
-                        else "This is the low-battery warning point; the pack was nearing depletion."
+                        else "This is the low-battery warning point." + _used_of_pack(log, src, inst, t_start)
                     ),
                     recommendation="Check the pack's internal resistance and connectors if it sags this far at an ordinary load."
                     if recovered

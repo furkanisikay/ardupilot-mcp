@@ -668,7 +668,11 @@ _FENCE_BITS = {1: "maximum altitude", 2: "circle", 4: "polygon", 8: "minimum alt
 def err_code_name(subsys: int, ecode: int) -> str | None:
     """What a non-zero ERR ECode of ``subsys`` says, or None when the number is all there is."""
     if subsys == ERR_FAILSAFE_FENCE:
-        return " and ".join(name for bit, name in _FENCE_BITS.items() if ecode & bit) + " breached"
+        return (
+            " and ".join(name for bit, name in _FENCE_BITS.items() if ecode & bit) + " breached"
+            if ecode & 15
+            else None
+        )
     return _ERR_CODES.get((subsys, ecode))
 
 

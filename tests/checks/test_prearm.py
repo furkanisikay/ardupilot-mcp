@@ -479,6 +479,23 @@ def test_a_new_refusal_after_the_flight_is_one_warning_and_an_old_one_none():
     assert f.title.startswith("Startup note: ") and f.severity == Severity.INFO
 
 
+def test_a_refusal_named_once_as_the_craft_came_to_rest_is_a_note():
+    # Forum logs 86513_2 and 145627_0: the arming checks run on their own, and the rotor was still turning.
+    ev = [{"TimeUS": 5_000_000, "Id": 10}, {"TimeUS": 40_000_000, "Id": 11}]
+    text = "PreArm: Gyros inconsistent"
+
+    def judged(*lines, seconds):
+        (f,) = StartupMessagesCheck().run(_bench((0, "Frame: QUAD"), *lines, seconds=seconds, EV=ev))
+        return f.severity, "named this once" in f.explanation
+
+    assert judged((44, text), seconds=50) == (Severity.INFO, True)
+    assert judged((44, text), (74, text), seconds=80) == (Severity.WARN, False)  # it lasted
+    assert judged((44, "Arm: Gyros inconsistent"), seconds=50) == (
+        Severity.WARN,
+        False,
+    )  # somebody tried to arm
+
+
 def test_a_log_that_never_armed_opens_its_summary_with_the_reason():
     log = _bench(
         (60, "PreArm: Battery 1 low voltage failsafe"), (90, "PreArm: Battery 1 low voltage failsafe")

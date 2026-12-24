@@ -10,6 +10,7 @@ from .checks.limits import _stick
 from .flight_log import FlightLog
 from .model import Flight
 from .timeline import (
+    DISARM_FALL_LABEL,
     END_ARMED_LABEL,
     END_DIVE_LABEL,
     END_FALL_LABEL,
@@ -18,8 +19,8 @@ from .timeline import (
     STOP_FROM_MS,
     STOP_JOLT_MS2,
     STOP_SINK_MS,
+    _flight_ending_hits,
     _jolts,
-    crashes,
     flew_again,
 )
 
@@ -28,6 +29,7 @@ from .timeline import (
 FLEW_M, FLEW_MS = 1.5, 5.0
 HIT_ABOVE_M = 5.0  # design choice: both the barometer and the GPS put the hit this high
 DROP_M, DROP_S = 2.0, 5.0
+IN_THE_AIR = "disarmed in the air and fell"
 # A landing was hard when a jolt of STOP_JOLT_MS2 in the TOUCHDOWN_S before the land detector's verdict came out of a GPS sink of
 # HARD_LANDING_MS, the fastest LAND_SPEED that Copter's documentation allows (range 0.3-2 m/s; the default is 0.5).
 # https://ardupilot.org/copter/docs/parameters.html#land-speed
@@ -165,7 +167,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         lean = np.zeros(ta.size)  # it stands on its tail
     end_of_log = log.meta.duration_s
     again = flew_again(log, impact_s) if impact_s is not None else None
-    hits = crashes(log)
+    hits = _flight_ending_hits(log)
     stood = no_lift_spans(log)  # the propellers' wash alone moves the barometer by metres
     ts, (gps_alt, alt_fix) = log.series_many("GPS", ["Alt", "Status"], gps[0] if gps else None)
     ts, gps_alt = ts[alt_fix >= FIX_3D], gps_alt[alt_fix >= FIX_3D]
@@ -207,7 +209,14 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         )
         cut = end_of_log is not None and end >= end_of_log - 0.5 and not _disarm_logged(log, end)
         hit = impact_s is not None and start <= impact_s <= end + DROP_S
-        own = next((h for h in hits if start <= h <= end + DROP_S), None)
+        own = next(
+            (
+                h
+                for h in hits
+                if start <= h <= end + DROP_S and ((up_again := flew_again(log, h)) is None or up_again > end)
+            ),
+            None,
+        )
         # Where it came to rest after the disarm; one that was armed lying over is a wreck or a craft on the bench.
         rest = (ta > end + 1.0) & (ta <= end + 3.0)
         rest = rest if rest.any() else (ta >= end - 0.5) & (ta <= end + 1.0)
@@ -224,7 +233,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             ended = f"the crash check disarmed it at {impact_s:.1f} s" + (
                 _where(off) if (off or 0.0) >= FLEW_M else ""
             )
-        elif hit and impact_basis != END_ARMED_LABEL:
+        elif hit and impact_basis not in (END_ARMED_LABEL, DISARM_FALL_LABEL):
             ended = _hit(impact_s, up, height, ts, gps_alt, start)
             if again is not None and again < end:
                 ended += f" and took off again at about {again:.0f} s"
@@ -253,8 +262,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
                 else "the recording stops" + _where(off)
             )
         elif landed is None and (fell or pace >= STOP_FROM_MS):
-            how = f"at {pace:.0f} m/s" if pace >= STOP_FROM_MS else "in the air and fell"
-            ended = f"disarmed {how}" + _where(off)
+            ended = (f"disarmed at {pace:.0f} m/s" if pace >= STOP_FROM_MS else IN_THE_AIR) + _where(off)
         elif log.flight_state_logged and not air.size and not fast:
             ended, bad = "never left the ground", False
         elif flew is None and not log.flight_state_logged:

@@ -27,7 +27,7 @@ import numpy as np
 from .checks.util import wrap_180
 from .flight_log import FlightLog
 from .model import Evidence, Finding, Severity, TuningArea, TuningRecommendation
-from .notch import analyze_notch
+from .notch import NOTCH_MIN_FS_HZ, analyze_notch
 
 # --- PID (attitude tracking) -------------------------------------------------
 # RMS attitude tracking error (deg) above which tracking is considered poor
@@ -53,28 +53,37 @@ _PID_FAMILIES: dict[str, tuple[str, str]] = {
 
 
 def analyze_tuning(
-    log: FlightLog, area: str | None = None, findings: list[Finding] | None = None
+    log: FlightLog,
+    area: str | None = None,
+    findings: list[Finding] | None = None,
+    notes: list[str] | None = None,
 ) -> list[TuningRecommendation]:
     """Produce advisory tuning recommendations for ``log``.
 
     ``area`` filters which analyses run: ``None`` runs all; otherwise one of
     ``"notch"``, ``"pid"``, ``"autotune"``. ``findings`` is the log's diagnosis: the PID
-    advice leaves out the loss of control it reports and does not contradict it. Returns a (possibly empty) list of
+    advice leaves out the loss of control it reports and does not contradict it. ``notes`` gets one
+    line for each analysis that had nothing to recommend, with the reason. Returns a (possibly empty) list of
     :class:`TuningRecommendation`. Never mutates the log and never applies any
     parameter — these are recommendations only.
     """
     want = None if area is None else str(area).strip().lower()
     out: list[TuningRecommendation] = []
+    why = notes if notes is not None else []
     if want in (None, "notch"):
         rec = analyze_notch(log)
         if rec is not None:
             out.append(rec)
+        else:
+            why.append(f"notch: {_no_notch(log)}")
     if want in (None, "pid"):
-        out.extend(_analyze_pid(log, findings or []))
+        out.extend(_analyze_pid(log, findings or [], why))
     if want in (None, "autotune"):
         rec = _analyze_autotune(log)
         if rec is not None:
             out.append(rec)
+        else:
+            why.append("autotune: none was flown in this log.")
     return out
 
 
@@ -102,12 +111,28 @@ def _before_losses(log: FlightLog, t: np.ndarray, starts: list[float]) -> np.nda
     return keep
 
 
-def _analyze_pid(log: FlightLog, findings: list[Finding]) -> list[TuningRecommendation]:
+def _no_notch(log: FlightLog) -> str:
+    """Why there is no notch advice: nothing in the log shows the motor noise, or what there is has no peak."""
+    t = log.times("IMU")
+    rate = 1.0 / float(np.median(np.diff(t))) if t.size > 1 and np.median(np.diff(t)) > 0 else 0.0
+    if log.batches or rate >= NOTCH_MIN_FS_HZ or log.has("FTN1") or log.has("ESC"):
+        return "the gyro, FFT or ESC records show no clear motor noise peak in flight, or hold too little flight to tell."
+    return (
+        "this log cannot show the motor noise: no gyro batches, no in-flight FFT, no ESC RPM, and the IMU record is too slow. "
+        "Hover once with INS_LOG_BAT_MASK 1."
+    )
+
+
+def _analyze_pid(log: FlightLog, findings: list[Finding], notes: list[str]) -> list[TuningRecommendation]:
     """Advise on rate-PID review when attitude tracking error is high."""
     # An unknown vehicle kind is judged as before (copter families), as the checks run
     # when the kind cannot be told.
     kind = log.meta.vehicle_kind or "copter"
     if not log.has("ATT") or kind not in _PID_FAMILIES:
+        notes.append(
+            "pid: not judged, "
+            + ("no ATT record." if kind in _PID_FAMILIES else f"a {kind} has no roll/pitch target.")
+        )
         return []
     out: list[TuningRecommendation] = []
     from .checks.attitude import GUST_MAX_DEG, AttitudeTrackingCheck
@@ -140,10 +165,17 @@ def _analyze_pid(log: FlightLog, findings: list[Finding]) -> list[TuningRecommen
         t_kept = t_act[keep]
         n = int(err.size)  # the samples the RMS is computed over, not the whole log
         if n == 0 or n * float(np.median(np.diff(t_act))) < PID_MIN_DATA_S:
+            notes.append(
+                f"pid, {label}: under {PID_MIN_DATA_S:.0f} s of controlled flight, too little to judge a tune."
+            )
             continue
         rms = float(np.sqrt(np.mean(err**2)))
         peak = float(np.max(np.abs(err)))
         if rms <= PID_RMS_WARN_DEG:
+            notes.append(
+                f"pid, {label}: the tracking error is {rms:.1f} deg RMS (peak {peak:.1f}), under the {PID_RMS_WARN_DEG:.0f} deg that "
+                "call for a review; an oscillation or a short loss is analyze_log's to report."
+            )
             continue
         t0, t1 = float(t_kept[0]), float(t_kept[-1])
         explanation = (

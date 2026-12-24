@@ -852,3 +852,14 @@ def test_a_takeoff_command_that_the_armed_copter_turns_down():
     assert _refused(_at(5.0, Res=4, **asked)) == []  # not armed: that is the reason (80581_0, 133132_0)
     assert _refused(_at(12.0, Res=0, **asked)) == []
     assert _refused(_at(12.0, Res=4, **asked), _at(14.0, Res=0, **asked)) == []  # the next one worked
+
+
+def test_an_error_code_with_a_known_meaning_says_it():
+    def said(subsys, ecode):
+        err = build_series(0.0, 1.0, Subsys=[subsys], ECode=[ecode])
+        return EventsCheck().run(make_flight_log({"ERR": err}))[0].explanation
+
+    assert "ECode 2 (bad variance)" in said(16.0, 2.0)
+    assert "ECode 2 (late frame" in said(2.0, 2.0)
+    assert "ECode 1 at" in said(6.0, 1.0)  # no name of its own: the number is all there is
+    assert "breached" in said(9.0, 1.0) and "breached" not in said(9.0, 16.0)

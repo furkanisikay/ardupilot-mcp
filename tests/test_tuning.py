@@ -314,3 +314,19 @@ def test_pid_advice_never_asks_for_gain_against_an_oscillation():
     title = "Rate controller output oscillates (roll)"
     (rec,) = analyze_tuning(log, "pid", [_finding("vibration", title, 1.0)])
     assert "under-tuned" not in rec.explanation and title in rec.explanation
+
+
+def test_an_empty_answer_says_why():
+    # Forum logs 127804_0 and 99897_0 came back without a recommendation and without a word.
+    notes: list[str] = []
+    analyze_tuning(make_flight_log({"ATT": _att_records(50.0, 600, roll_err_deg=1.0)}), notes=notes)
+    assert [n.split(":")[0] for n in notes] == ["notch", "pid, roll", "pid, pitch", "autotune"]
+    assert "1.0 deg RMS" in notes[1] and "INS_LOG_BAT_MASK" in notes[0]
+    notes.clear()
+    analyze_tuning(make_flight_log({"ATT": _att_records(50.0, 600, roll_err_deg=8.0)}), "pid", notes=notes)
+    assert [n.split(":")[0] for n in notes] == ["pid, pitch"]  # roll got its recommendation
+    notes.clear()
+    analyze_tuning(
+        make_flight_log({"IMU": _gyro_imu_records(1000.0, 2048, tone_hz=None)}), "notch", notes=notes
+    )
+    assert "no clear motor noise peak" in notes[0]

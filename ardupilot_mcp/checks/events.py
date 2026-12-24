@@ -56,6 +56,7 @@ from ..ardupilot_meta import (
     RC_PWM_INVALID_HIGH,
     RC_PWM_INVALID_LOW_BEFORE_4_3,
     ROVER_MODES,
+    err_code_name,
     err_subsystem_name,
     ev_name,
     mav_command_name,
@@ -608,6 +609,7 @@ class EventsCheck(Check):
                     f"Error: {name} (ECode {ecode})",
                     f"ERR logged a {kind} on subsystem {name} (Subsys {subsys}) with "
                     f"ECode {ecode}"
+                    + (f" ({said})" if (said := err_code_name(subsys, ecode)) else "")
                     + (f" at {ts:.1f}s." if ts is not None else ".")
                     + (trigger_note(log, ts) if subsys == ERR_FAILSAFE_VIBE else "")
                     + (
