@@ -75,6 +75,8 @@ def test_a_mode_refused_on_flow_alone_does_not_blame_the_gps():
     assert f.title == "Mode refused: LOITER, optical flow without a rangefinder gives no position"
     assert "RNGFND1_TYPE" in f.recommendation
     assert "(GPS)" in refused(FLOW | {"EK3_SRC1_POSXY": 3}).title
+    f = refused(FLOW | {"RNGFND1_TYPE": 1})
+    assert "optical flow gave none" in f.title and "rangefinder reads" in f.recommendation
 
 
 NEED = (25, "PreArm: Need Position Estimate")

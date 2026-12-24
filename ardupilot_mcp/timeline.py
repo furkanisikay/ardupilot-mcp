@@ -49,10 +49,9 @@ from .checks.attitude import (
     flew_on_level,
     height_over_takeoff,
 )
-from .checks.events import FELL_ACC, SET_DOWN_ACC, _felt
+from .checks.events import ERR_EKF, FELL_ACC, SET_DOWN_ACC, _felt
 from .checks.firmware import (
     EKF_VARIANCE_TITLE,
-    ERR_EKF_CHECK,
     FAILSAFE_REASONS,
     RESTART_TITLE,
     ekf_settled_on_ground,
@@ -627,7 +626,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         elif (
             _in_armed(t, armed, never_armed)
             and not (int(sub) == ERR_THRUST_LOSS_CHECK and held(t))
-            and not (int(sub) == ERR_EKF_CHECK and ekf_settled_on_ground(log, t))
+            and not (int(sub) in ERR_EKF and ekf_settled_on_ground(log, t))
         ):
             anomalies.append((t, "err", label))
 

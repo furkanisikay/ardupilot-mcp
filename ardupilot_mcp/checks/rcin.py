@@ -125,6 +125,9 @@ THROTTLE_ZERO_S, IDLE_S, IDLE_FALL_M = 0.35, 0.5, 3.0
 # Design choices; the barometer drifts IDLE_FALL_M in a longer time on the ground.
 ZERO_JOIN_S, IDLE_FALL_WITHIN_S = 1.0, 5.0
 CAUGHT_S = 10.0  # design choice, as timeline.FLOWN_OUT_S: it had caught itself
+# Design choice: or it was in the air for 3 s more and by then no longer sank faster than this (142840_0 fell at 19 m/s).
+CAUGHT_LOW_S, CAUGHT_SINK_MS = 3.0, 3.0
+INVERTED_COS = -0.5  # a lean over 120 deg
 LOST_LEAN_DEG = 20.0  # design choice, as consequences.THROTTLE_CUT_LEAN_DEG
 THROTTLE_DZ_DEFAULT = 30  # Copter::default_dead_zones (ArduCopter/radio.cpp)
 IDLE_IN_AIR_TITLE = "Motors at idle in the air"
@@ -1434,6 +1437,10 @@ def _idle_in_air_finding(log: FlightLog) -> Finding | None:
         rose = log.climb(since, b)
         if at_a - soon < IDLE_FALL_M or (rose is not None and rose < IDLE_FALL_M):
             continue
+        ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+        i = np.searchsorted(ta, a)
+        if i < ta.size and np.cos(np.radians(roll[i])) * np.cos(np.radians(pitch[i])) < INVERTED_COS:
+            continue  # it had turned over before its motors stopped, and may lie on the ground already (31874_0)
         fell = float(at_a - at_b)
         name = "Stabilize" if [m for at, m in modes if at <= t0 + 0.1][-1] == 0 else "Acro"
         left, to_mode = next(
@@ -1455,9 +1462,11 @@ def _idle_in_air_finding(log: FlightLog) -> Finding | None:
         off = lean_error_before(log, t0)
         lost = off >= LOST_LEAN_DEG  # the pilot gave up a craft that was already going over (42625_0)
         flew_on = flown_after(log, b)
+        sank = float(-np.diff(np.interp([b + 1.0, b + CAUGHT_LOW_S], tb, alt))[0]) / (CAUGHT_LOW_S - 1.0)
+        caught = flew_on >= CAUGHT_S or (flew_on >= CAUGHT_LOW_S and sank <= CAUGHT_SINK_MS)
         return make_finding(
             RCInputCheck.id,
-            Severity.WARN if lost or flew_on >= CAUGHT_S else Severity.CRITICAL,
+            Severity.WARN if lost or caught else Severity.CRITICAL,
             f"{IDLE_IN_AIR_TITLE}: throttle at zero in {name}"
             + (f", then {meta.mode_name(to_mode, 'copter')}" if left else ""),
             f"At t={t0:.1f}s the copter {begun}.{why} So "
@@ -1469,7 +1478,7 @@ def _idle_in_air_finding(log: FlightLog) -> Finding | None:
                 if lost
                 else ""
             )
-            + (f" The motors came back and it flew on for {flew_on:.0f} s." if flew_on >= CAUGHT_S else ""),
+            + (f" The motors came back and it flew on for {flew_on:.0f} s." if caught else ""),
             recommendation="In Stabilize and Acro keep the throttle stick near hover while the copter is in the air, also before "
             "switching to them; to come down, lower it a little. If the motors ever stop like this, raise the throttle above its "
             "lowest position: the firmware drives them again at once.",

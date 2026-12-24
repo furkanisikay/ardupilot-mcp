@@ -127,7 +127,7 @@ class TimingCheck(Check):
                     continue
                 if any(start - median_dt <= t <= float(times[i + 1]) for t in arms):
                     continue
-                if asked and asked[0] <= float(times[i + 1]) and start <= asked[-1] + LOG_DOWNLOAD_ASK_S:
+                if any(start - LOG_DOWNLOAD_ASK_S <= t <= float(times[i + 1]) for t in asked):
                     continue
                 gaps.append((float(dt[i]), start, float(times[i + 1])))
         if not gaps:

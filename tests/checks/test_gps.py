@@ -1087,7 +1087,7 @@ def test_a_position_that_drifts_while_the_speed_stands_still():
 
 
 def test_a_heading_from_the_gps_that_stops_while_armed():
-    def run(source, gap, *, kind="copter", said=()):
+    def run(source, gap, *, kind="copter", said=(), own=None, more=None, **params):
         # 60 s armed at 5 Hz, and no heading from t=20 on for ``gap`` seconds.
         yaw = [0.0 if 20 <= i / 5 < 20 + gap else 90.0 for i in range(300)]
         gps = build_series(
@@ -1097,8 +1097,10 @@ def test_a_heading_from_the_gps_that_stops_while_armed():
             "GPS": gps,
             "EV": [{"TimeUS": 0, "Id": 10}],
             "MSG": [{"TimeUS": int(t * 1e6), "Message": m} for t, m in said],
+            "ATT": build_series(0.0, 5.0, Yaw=[own] * 300) if own is not None else [],
+            **(more or {}),
         }
-        log = make_flight_log(messages, params={"EK3_SRC1_YAW": source}, vehicle_kind=kind)
+        log = make_flight_log(messages, params={"EK3_SRC1_YAW": source, **params}, vehicle_kind=kind)
         return [f for f in GpsCheck().run(log) if "no heading while armed" in f.title]
 
     (f,) = run(2, 13)  # forum log 74197_0
@@ -1109,3 +1111,16 @@ def test_a_heading_from_the_gps_that_stops_while_armed():
     (f,) = run(3, 25, said=[(30.1, "EKF3 IMU0 yaw fallback active")])
     assert f.severity == Severity.INFO and "went over to the compass" in f.explanation
     assert run(3, 25, kind="plane")[0].severity == Severity.INFO
+    # Forum log 71308_0: the gyro held the heading until the GPS gave one again.
+    (f,) = run(2, 13, own=91.0)
+    assert (
+        f.severity == Severity.INFO
+        and "at most 1 deg away" in f.explanation
+        and "drifts" not in f.explanation
+    )
+    assert run(2, 13, own=130.0)[0].severity == Severity.WARN
+    assert run(2, 45, own=91.0)[0].severity == Severity.WARN  # it never came back
+    assert not run(2, 13, AHRS_EKF_TYPE=2)
+    second = {"XKFS": build_series(0.0, 5.0, SS=[1] * 300)}
+    assert not run(2, 13, more=second, EK3_SRC2_YAW=1)
+    assert "EK3_SRC2_YAW is 2" in run(1, 13, more=second, EK3_SRC2_YAW=2)[0].explanation

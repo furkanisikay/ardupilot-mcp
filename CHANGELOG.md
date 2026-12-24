@@ -36,6 +36,16 @@ All notable changes to this project are documented here. The format is based on
   told with its frequency.
 - `rcin`: **a stick that never gives its full calibrated travel**, as with dual rates in the transmitter, with the bank FBWA can still ask for
   (forum log 63452).
+- `gps`: a heading that the GPS stopped giving is a note when the EKF still agreed with it as it came back (forum log 71308), and is judged by the source set
+  in use, on EKF3 only.
+- `attitude`: "Position hold swings up" says when the EKF had no sensor for the horizontal speed at all (forum log 145616), and advises to tune roll and
+  pitch first only when the craft did not lean as far as it was asked to.
+- `rcin`: "Motors at idle in the air" is a warning when the copter caught itself, also shortly before a landing, and is not said of a craft that had turned over
+  before its motors stopped (forum log 31874).
+- `firmware`, `events`: an EKF variance that came after the flight no longer reads as one from before the takeoff (forum log 141707), and the EKF failsafe raised with it
+  is a note as well (forum log 71545).
+- `ekf`: the plane whose heading said that it flew backwards is told when the EKF had just aligned that heading (forum log 98076).
+- `events`: a position mode refused on optical flow alone points to the flow sensor, not to EK3_SRC1_POSXY.
 - `prearm`: a message that came once the last flight was over, with the vehicle still armed, is an "After-flight" and no "Startup" one (forum log 53229).
 - `prearm`: "radio min too high" and "radio max too low" name the RCx value and the bound of the firmware. `timing`: the pause while a ground
   station downloads a log is no longer a stalled main loop. A Copter 3 log recorded while disarmed that holds no arming is a log that never

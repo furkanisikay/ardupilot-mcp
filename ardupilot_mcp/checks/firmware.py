@@ -98,9 +98,8 @@ FORCED_ON_BATTERY_TXT = (
 )
 GPS_GLITCH_TITLE = "Firmware reported a GPS glitch or compass error"
 EKF_VARIANCE_TITLE = "Firmware reported EKF variance"
-SETTLED_TXT = (
-    " It cleared at t={:.1f}s while the vehicle still stood on the ground, so it did not touch a flight."
-)
+SANK_M = 3.0  # design choice: a barometer that sinks by more than it drifts on the ground
+AFTER_DISARM_S = 5.0  # design choice: the EKF check speaks up to this long after a disarm that ended a flight
 ERR_EKF_CHECK = 16  # LogErrorSubsystem::EKFCHECK (AP_Logger.h)
 YAW_IMBALANCE_TITLE = "Firmware reported a yaw imbalance"
 # On a helicopter that integrator holds the tail against the main rotor's torque, so the message is about the tail's
@@ -304,7 +303,20 @@ def ekf_settled_on_ground(log: FlightLog, t: float) -> float | None:
     if clear is None or not log.flight_state_logged:
         return None
     flying = log.flying_mask(np.append(np.arange(t, clear, 0.1), clear))
+    tb, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
+    # A copter disarmed in the air is not flying either, and still falls.
+    if tb.size and -float(np.diff(np.interp([t, clear], tb, alt))[0]) > SANK_M:
+        return None
     return None if flying is None or flying.any() else clear
+
+
+def settled_note(log: FlightLog, t: float, clear: float) -> str:
+    """What to say of a variance at ``t`` that :func:`ekf_settled_on_ground` found cleared at ``clear``."""
+    since = next((a for a, b in log.armed_intervals() if a <= t <= b + AFTER_DISARM_S), t)
+    before = log.flying_mask(np.arange(since, t, 0.5)) if t > since else None
+    if before is not None and before.any():
+        return f" It came once the flight was over and cleared at t={clear:.1f}s, so it is no cause of what the flight did."
+    return f" It cleared at t={clear:.1f}s while the vehicle still stood on the ground, so it did not touch a flight."
 
 
 @register_check
@@ -509,7 +521,7 @@ class FirmwareVerdictsCheck(Check):
                 if over:
                     note = FORCED_ON_BATTERY_TXT.format(max(over), len(over))
             if settled and None not in settled:
-                note = SETTLED_TXT.format(max(c for c in settled if c is not None))
+                note = settled_note(log, max(times), max(c for c in settled if c is not None))
             if v.title == GPS_GLITCH_TITLE:
                 note = gps_glitch_note(log, min(times) if times else None)
             level = level_at_the_crash_check(log, times) if v.title == CRASH_TITLE else None

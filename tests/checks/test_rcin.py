@@ -350,7 +350,7 @@ def test_a_switch_out_of_stabilize_with_the_throttle_down_leaves_the_motors_at_i
 def test_a_throttle_at_zero_in_stabilize_stops_the_motors_in_the_air():
     """Forum log 25640_0: 23 m up in Stabilize, the stick pulled to its bottom; it turned over and fell."""
 
-    def found(stick=1000.0, out=1100.0, mode=0, sink=8.0, until=8.0, n=100):
+    def found(stick=1000.0, out=1100.0, mode=0, sink=8.0, until=8.0, n=100, lean=0.0):
         times = [i / 10 for i in range(n)]
         down = [5.0 <= t < until for t in times]
         msgs = {
@@ -361,6 +361,7 @@ def test_a_throttle_at_zero_in_stabilize_stops_the_motors_in_the_air():
             "BARO": build_series(
                 0.0, 10.0, Alt=[0.0] * 11 + [23.0 - sink * min(max(0.0, t - 5.0), 3.0) for t in times[11:]]
             ),
+            "ATT": build_series(0.0, 10.0, Roll=[lean] * n, Pitch=[0.0] * n),
             "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
@@ -371,6 +372,8 @@ def test_a_throttle_at_zero_in_stabilize_stops_the_motors_in_the_air():
     title = "Motors at idle in the air: throttle at zero in Stabilize"
     assert found() == [(title, Severity.CRITICAL)]
     assert found(n=250) == [(title, Severity.WARN)]  # 62151_0: the stick came up again and it flew on
+    assert found(n=130) == [(title, Severity.WARN)]  # in the air for 5 s more at one height: caught as well
+    assert found(lean=170.0) == []  # 31874_0: it had turned over before
     assert found(mode=2) == [] == found(stick=1200.0)  # AltHold; a stick that is only low
     assert found(out=1300.0) == []  # air mode keeps the motors at work
     assert found(sink=0.2) == [] == found(until=5.3)  # standing on the ground; a short touch

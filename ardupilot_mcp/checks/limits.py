@@ -321,6 +321,13 @@ def slow_input_shaping(log: FlightLog) -> list[Finding]:
     ]
 
 
+def source_set(log: FlightLog, at: float) -> int:
+    """The set of EK3_SRCn parameters in use at ``at`` (XKFS.SS counts from 0), the first where the log does not tell."""
+    ts, source = log.series("XKFS", "SS")
+    before = source[ts <= at]
+    return int(before[-1]) + 1 if before.size else 1
+
+
 def _on_optical_flow(log: FlightLog, start: float) -> bool:
     """Whether the EKF in use takes its horizontal velocity from optical flow at ``start`` (XKFS.SS: the source set in use)."""
     p = log.params
@@ -328,10 +335,10 @@ def _on_optical_flow(log: FlightLog, start: float) -> bool:
         return False
     if p.get("AHRS_EKF_TYPE", 3) == 2:
         return p.get("EK2_GPS_TYPE") == GPS_TYPE_NONE
-    ts, source = log.series("XKFS", "SS")
-    before = source[ts <= start]
-    used = int(before[-1]) + 1 if before.size else 1
-    return p.get("EK3_GPS_TYPE") == GPS_TYPE_NONE or p.get(f"EK3_SRC{used}_VELXY") == SRC_VELXY_FLOW
+    return (
+        p.get("EK3_GPS_TYPE") == GPS_TYPE_NONE
+        or p.get(f"EK3_SRC{source_set(log, start)}_VELXY") == SRC_VELXY_FLOW
+    )
 
 
 def _ceiling(

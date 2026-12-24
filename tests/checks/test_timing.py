@@ -119,6 +119,10 @@ def test_the_log_download_pauses_the_log():
     assert not TimingCheck().run(make_flight_log({"IMU": imu, "MSG": msg}))
     later = [{"TimeUS": 23_000_000, "Message": "Log download in progress"}]
     assert TimingCheck().run(make_flight_log({"IMU": imu, "MSG": later}))
+    # A gap far from both downloads is one all the same.
+    imu = build_series(0.0, 25.0, AccX=[0.0] * 2500) + build_series(130.0, 25.0, AccX=[0.0] * 2500)
+    far = [{"TimeUS": t * 1_000_000, "Message": "Log download in progress"} for t in (5, 225)]
+    assert TimingCheck().run(make_flight_log({"IMU": imu, "MSG": far}))
 
 
 # -- PM scheduler overruns -----------------------------------------------------

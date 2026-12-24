@@ -1083,6 +1083,11 @@ def _heading_lost_without_compass(log: FlightLog) -> list[Finding]:
     first, last = runs[0][0], sum(runs[-1])
     worst_at, longest = max(runs, key=lambda r: r[1])
     typical = float(np.median(off[off > BACKWARDS_DEG]))
+    turned = any(
+        YAW_TO_GPS_RE.search(str(r.get("Message")))
+        and abs(float(r.get("timestamp", -9.0)) - first) <= TURNED_NEAR_S
+        for r in log.get("MSG")
+    )
     return [
         make_finding(
             "ekf",
@@ -1092,8 +1097,12 @@ def _heading_lost_without_compass(log: FlightLog) -> list[Finding]:
             f"(ATT.Yaw) pointed, {len(runs)} time(s) for {BACKWARDS_S:.0f} s or more between t={first:.0f}s and t={last:.0f}s, the longest for "
             f"{longest:.0f} s from t={worst_at:.0f}s. A plane does not fly backwards, so the heading was wrong and the GPS course right. It flies "
             f"without a compass: {why}. Then the EKF carries the heading on with the gyros and corrects it only from the motion the GPS sees. "
-            "On a long straight leg that motion says little about the heading, so it drifts; the EKF then rejects the GPS, and "
-            "RTL and Auto steer the wrong way.",
+            + (
+                "Right then the EKF had set its heading anew from that motion (MSG 'yaw aligned'), and it came out wrong"
+                if turned
+                else "On a long straight leg that motion says little about the heading, so it drifts"
+            )
+            + "; the EKF then rejects the GPS, and RTL and Auto steer the wrong way.",
             recommendation="Fit and calibrate a compass, and update the firmware. Until then fly turns between long straight legs, and take over in "
             "FBWA or Manual when the plane steers away from its course: these need no heading.",
             time_start_s=first,

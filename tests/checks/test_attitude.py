@@ -2568,6 +2568,14 @@ def test_a_position_hold_that_swings_up_is_the_velocity_loop():
     assert "about 1.0 Hz" in f.explanation and "PSC_VELXY_P (2.4)" in f.recommendation
     assert 10.0 <= f.evidence.time_start_s <= 10.5 and "optical flow" not in f.explanation
     assert "optical flow" in found(4, 8, 14, 22, FLOW_TYPE=1.0, EK3_SRC1_VELXY=5.0)[0].explanation
+    assert "Tune roll and pitch first" not in f.recommendation
+    assert "Tune roll and pitch first" in found(4, 8, 14, 22, follow=1.3)[0].recommendation
+    # Forum log 145616_1: no source for the speed and no satellites.
+    (f,) = found(4, 8, 14, 22, EK3_SRC1_VELXY=0.0)
+    assert (
+        "no sensor to take the horizontal speed from" in f.explanation
+        and "Set EK3_SRC1_VELXY" in f.recommendation
+    )
     assert not found(14, 14, 14, 14)  # it does not grow
     assert not found(22, 14, 8, 4)  # it dies out
     assert not found(4, 8, 14, 22, follow=2.5)  # a craft that does not follow: the target answers a fall

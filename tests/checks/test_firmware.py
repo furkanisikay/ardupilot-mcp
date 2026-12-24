@@ -317,6 +317,31 @@ def test_ekf_variance_that_clears_before_the_takeoff_is_a_note(takeoff_s, severi
     assert (build_timeline(log, []).onset_s is None) is (severity == Severity.INFO)
 
 
+def test_ekf_variance_after_the_flight_does_not_say_that_it_stood_on_the_ground():
+    # Forum log 141707_0: disarmed in the air at 11 m, the variance came once it had fallen.
+    def run(sank):
+        ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}, {"TimeUS": 20_000_000, "Id": 11}]
+        err = [{"TimeUS": 21_000_000, "Subsys": s, "ECode": 1 + s % 2} for s in (16, 17)]
+        err += [{"TimeUS": 23_000_000, "Subsys": s, "ECode": 0} for s in (16, 17)]
+        alt = [11.0 if i < 200 else 11.0 - sank * min(i - 200, 40) / 40 for i in range(300)]
+        msgs = {
+            "EV": ev,
+            "ERR": err,
+            "MSG": _msgs((21.0, "EKF variance")),
+            "BARO": build_series(0.0, 10.0, Alt=alt),
+        }
+        (f,) = FirmwareVerdictsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+        return f
+
+    f = run(sank=1.0)
+    assert (
+        f.severity == Severity.INFO
+        and "once the flight was over" in f.explanation
+        and "stood" not in f.explanation
+    )
+    assert "once the flight" not in run(sank=60.0).explanation  # it still falls
+
+
 def test_vibration_compensation_without_vibration_names_the_changed_altitude_gains():
     # Forum log 145303_0: PSC_JERK_Z 30 instead of 5, VibeZ under 7 m/s^2.
     def run(vibe_z):
