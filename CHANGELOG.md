@@ -1006,6 +1006,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `attitude`, `thrust_loss`: **a tip-over at takeoff** no longer comes with a critical failed motor of the same moment. Before any correction has worked,
+  a dead motor and a wrong motor order look the same, so the order is checked first (forum log 70128).
 - `health`: a single or a coax copter whose throttle closes is no longer told that **its motor outputs froze**: outputs 1 to 4 drive its vanes, and the
   firmware centres them (forum log 74336).
 - `motors`, `power`: the "runs as plain PWM" note on a copter that does not lift is also given when the start-up line lists the PWM outputs in two groups, and no longer with BRD_IO_DSHOT on, where

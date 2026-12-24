@@ -273,6 +273,12 @@ RUNNING_CAUSES = (
         "into the tip-over at takeoff (see that finding): the same fall, not a second one.",
     ),
     (
+        ("thrust_loss", "Thrust loss on motor"),
+        ("motors", "Tipped over at takeoff"),
+        "into the tip-over at takeoff (see that finding), before which no correction had been seen to work. A motor that gives no "
+        "thrust and motors in the wrong order look the same then: check the order and the directions first, then this motor.",
+    ),
+    (
         ("attitude", "Attitude tracking failure"),
         ("ekf", LANE_JUMP_TITLE),
         "after the attitude estimate had jumped at an EKF lane switch (see that finding): the controller answered a turn that "
@@ -1680,10 +1686,11 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
                 if c0 + lead < t <= c1 + SLACK_S and c.title not in f.explained_by:
                     f.explained_by.append(c.title)
                     f.explanation += f" It came {max(t - c0, 0.0):.1f} s {why}"
-                    if (check, cause_check) == (
-                        "thrust_loss",
-                        "power",
-                    ) and "messages" not in f.evidence.samples:
+                    if (
+                        check == "thrust_loss"
+                        and cause_check in ("power", "motors")
+                        and "messages" not in f.evidence.samples
+                    ):
                         f.severity = (
                             Severity.WARN
                         )  # read from the outputs alone, which cannot tell the two apart
@@ -1930,7 +1937,7 @@ def downgrade_manual_throttle_drop_after_failure(findings: list[Finding]) -> lis
     """
     for f in findings:
         t = f.evidence.time_start_s
-        if f.title != DROP_TITLE or t is None:
+        if not f.title.startswith((DROP_TITLE, "Motors at idle in the air")) or t is None:
             continue
         earlier = [
             (m.evidence.time_start_s, m.title)
@@ -1947,7 +1954,7 @@ def downgrade_manual_throttle_drop_after_failure(findings: list[Finding]) -> lis
             f.severity = Severity.WARN
             f.explained_by.append(title)
             f.explanation += (
-                f" The copter was in trouble {t - t0:.1f} s before the switch (see '{title}'), so the switch did not start "
+                f" The copter was in trouble {t - t0:.1f} s before that (see '{title}'), so this did not start "
                 "the fall."
             )
             continue

@@ -583,6 +583,13 @@ def _crit(check: str, title: str, start: float, end: float, types: tuple[str, ..
     )
 
 
+def test_a_motor_that_falls_in_a_tip_over_at_takeoff_is_no_failed_motor_for_certain():
+    tip = _crit("motors", "Tipped over at takeoff against the controller", 17.75, 18.4)  # 70128_0
+    motor = _crit("thrust_loss", "Thrust loss on motor 4", 18.15, 18.9)
+    link_to_running_cause([tip, motor])
+    assert motor.severity == Severity.WARN and motor.explained_by == [tip.title]
+
+
 def test_an_attitude_loss_names_the_running_fault_it_began_in():
     from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
 

@@ -1061,6 +1061,8 @@ class AttitudeTrackingCheck(Check):
         rule "lean": Copter's own loss-of-control rule, LEAN_CRIT_DEG held for LEAN_CRIT_S.
         rule "heading": a multirotor's heading, at most a warning.
         """
+        from .motors import _tip_over_finding  # late: motors imports from here
+
         peak_err = safe_max(abs_err) or 0.0
         if peak_err <= WARN_DEG:
             return None
@@ -1344,6 +1346,8 @@ class AttitudeTrackingCheck(Check):
                 rec = osc[3] + rec
                 types.append("RATE")
             corner = corner_note(log, t0) if t0 is None or not thrown_by_hit(log, t0) else None
+            if corner is not None and _tip_over_finding(log) is not None:
+                corner = None  # with the motors in the wrong order the corner of the driven motor falls too (70128_0)
             if corner is not None:
                 msg += corner[0]
                 samples.update(corner[1])
