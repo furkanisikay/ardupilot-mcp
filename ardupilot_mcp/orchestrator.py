@@ -13,6 +13,7 @@ from __future__ import annotations
 from . import ardupilot_docs as docs
 from .checks.attitude import NOISE_TITLE, AttitudeTrackingCheck, advise_on_named_setting
 from .checks.base import Check, get_checks
+from .checks.prearm import BLOCKED_TITLE, BLOCKED_TITLES, is_arming_failure
 from .consequences import (
     airspeed_sensor_before_its_limits,
     downgrade_after_impact,
@@ -121,7 +122,11 @@ def _finding_sort_key(
     if is_shifted_accelerometer(f):
         t = float("-inf")
     later = (
-        (f.check_id == "prearm" and "Takeoff blocked" not in f.title)
+        (
+            f.check_id == "prearm"
+            and "Takeoff blocked" not in f.title
+            and not f.title.startswith(BLOCKED_TITLE)
+        )
         or is_symptom(f)
         or not critical.isdisjoint(f.explained_by)
     )
@@ -359,6 +364,13 @@ def _build_summary(
             f"Log integrity: {s.integrity.value} ({s.integrity_detail or 'see log_integrity finding'})."
         )
 
+    if not stretches and (kept := next((f for f in findings if f.title.startswith(BLOCKED_TITLES)), None)):
+        # The question such a log comes with; its finding may rank behind the measured fault.
+        lines.append(f"No arming in this log. {kept.title}. {kept.recommendation}")
+    elif log.never_armed and not any(
+        is_arming_failure(str(r.get("Message") or "").lower()) for r in log.get("MSG")
+    ):
+        lines.append("Never armed in this log, and the firmware named no reason against it.")
     if len(stretches) > 3:
         lines.append(f"{len(stretches)} armed stretches, all in `flights`; the last ones:")
     crashed = flight_of_impact(stretches, incident.impact_s if incident else None) + 1
@@ -379,12 +391,13 @@ def _build_summary(
             behind = f"; the leading event ranks behind it: {event}" if event else "."
             lines.append(f"Leading finding: {first.title}{when}{behind}")
         elif event:
-            lines.append(f"Leading event while armed: {event}")
-        if incident.conditions:
-            more = f" (+{len(incident.conditions) - 3} more)" if len(incident.conditions) > 3 else ""
+            lines.append(f"Leading event{' while armed' if stretches else ''}: {event}")
+        conditions = [c for c in incident.conditions if stretches or not c.startswith(BLOCKED_TITLES)]
+        if conditions:
+            more = f" (+{len(conditions) - 3} more)" if len(conditions) > 3 else ""
             lines.append(
                 "Settings, statistics and notes (context, not the onset): "
-                + "; ".join(incident.conditions[:3])
+                + "; ".join(conditions[:3])
                 + more
                 + "."
             )

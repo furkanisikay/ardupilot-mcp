@@ -331,3 +331,32 @@ def test_the_summary_names_the_flight_of_a_finding():
     )
     one.params["BATT_LOW_VOLT"] = 14.0
     assert "(flight" not in diagnose(one).summary_text
+
+
+def _on_the_ground(pwm, mode=2, ev=(), params=None, kind="copter"):
+    log = _log(
+        [0.0, 0.1] * 50, [0.0] * 100, [0.0] * 100, kind=kind,
+        RCIN=build_series(0.0, 5.0, C3=[1000] * 50 + [pwm] * 50),
+        MODE=[{"TimeUS": 0, "ModeNum": mode}],
+        CTUN=build_series(0.0, 5.0, ThO=[0.0] * 100),
+    )  # fmt: skip
+    msgs = {m: log.get(m) for m in ("BARO", "GPS", "RCIN", "MODE", "CTUN")}
+    msgs["EV"] = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in sorted([(0.0, 10), (20.0, 11), *ev])]
+    log = make_flight_log(
+        msgs, vehicle_kind=kind, params={"RC3_MIN": 1000, "RC3_MAX": 2000, **(params or {})}
+    )
+    return flights(log, None, None)[0].ended
+
+
+def test_why_an_armed_copter_stayed_on_the_ground():
+    on = [(2.0, 57)]
+    low = "never left the ground; the throttle stick never went past "
+    assert _on_the_ground(1410, ev=on).startswith(low + "60%")  # forum log 34703_0, AltHold
+    assert _on_the_ground(1410, mode=0, ev=on).startswith(low + "its middle")
+    assert _on_the_ground(1700, ev=on) == "never left the ground"  # it asked for a climb: other findings tell
+    assert _on_the_ground(1410, mode=3, ev=on) == "never left the ground"  # a mission does not read the stick
+    held = [(1.0, 18)]  # the event log works, but no INTERLOCK_ENABLED came
+    assert _on_the_ground(1700, ev=held) == "never left the ground"
+    assert "motor interlock stayed off" in _on_the_ground(1700, ev=held, params={"RC7_OPTION": 32})
+    assert "emergency stop switch" in _on_the_ground(1700, ev=[*held, (1.0, 54)])
+    assert "emergency stop" not in _on_the_ground(1700, ev=[*held, (1.0, 54), (1.5, 55), (2.0, 57)])

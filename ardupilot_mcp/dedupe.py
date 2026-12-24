@@ -37,6 +37,7 @@ import re
 
 from .checks.ekf import LANE_BARO_TITLE
 from .checks.motors import YAW_PAIR_TITLE
+from .checks.prearm import BLOCKED_TITLES
 from .model import Finding, Severity
 
 # Design choice: an echo belongs to an event when it starts within this many seconds of
@@ -153,6 +154,8 @@ def topic(f: Finding) -> str | None:
             return _MODE_REASON_TOPICS.get(int(rsn))
         return VERDICT_TOPICS.get(f.title)
     if f.check_id == "prearm":
+        if f.title.startswith(BLOCKED_TITLES):
+            return None  # what kept it from arming is an answer of its own
         low = f.title.lower()
         return next((t for key, t in _STATUS_TEXT_TOPICS if key in low), None)
     return None

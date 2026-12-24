@@ -6,6 +6,7 @@ from __future__ import annotations
 import numpy as np
 
 from .checks.attitude import TAILSITTER_FRAME_CLASS, no_lift_spans
+from .checks.limits import _stick
 from .flight_log import FlightLog
 from .model import Flight
 from .timeline import (
@@ -34,6 +35,12 @@ HARD_LANDING_MS, TOUCHDOWN_S = 2.0, 8.0
 STANDING_THROTTLE = (
     0.1  # design choice: a throttle output over this is worth naming when a recording stops on the ground
 )
+# LogEvent (AP_Logger.h), RC_Channel::AUX_FUNC::MOTOR_INTERLOCK; ArduCopter/motors.cpp (motors_output), Copter-3.6.12 to 4.6.3.
+EV_STOPPED, EV_STOP_CLEARED, EV_MOTORS_ON, MOTOR_INTERLOCK_AUX = 54, 55, 57, 32
+ARMING_SETTLE_S = 4.0  # design choice: twice the arming delay of 2 s (ARMING_DELAY_SEC, ArduCopter/config.h)
+# Modes where the middle of the throttle stick is the hover throttle (Stabilize, Acro: get_pilot_desired_throttle) and modes where a
+# climb begins THR_DZ above it (AltHold, Loiter, PosHold: get_pilot_desired_climb_rate). ArduCopter/mode.cpp, Attitude.cpp.
+STICK_THROTTLE, STICK_CLIMB = {0, 1}, {2, 5, 16}
 # A barometer that read this much more than twice the GPS climb jumped (forum log 126100_0: 5150 m on a flight of 51 m).
 BARO_BEYOND_GPS_M = 100.0
 
@@ -107,6 +114,37 @@ def _throttle_at(log: FlightLog, end: float) -> str:
         return ""
     share = float(last[-1]) / (100.0 if float(np.max(out)) > 1.5 else 1.0)  # Plane before 4.0 logs percent
     return f", the throttle at {share:.0%}" if share >= STANDING_THROTTLE else ""
+
+
+def _kept_down(log: FlightLog, start: float, end: float) -> str:
+    """ "; the ..." when the log shows why a copter that armed did not climb: motors held off, or the throttle stick too low."""
+    if log.meta.vehicle_kind not in ("copter", "heli") or end - start < ARMING_SETTLE_S:
+        return ""
+    ev = [(float(r["timestamp"]), r.get("Id")) for r in log.get("EV") if "timestamp" in r]
+    # Copter's motors_output writes INTERLOCK_ENABLED once per arming, when the arming delay is over and no switch holds the motors.
+    if ev and log.flight_state_logged and not any(start <= t <= end and i == EV_MOTORS_ON for t, i in ev):
+        stop = [i for t, i in ev if t <= end and i in (EV_STOPPED, EV_STOP_CLEARED)]
+        if stop and stop[-1] == EV_STOPPED:
+            return "; the emergency stop switch held the motors off"
+        if log.meta.vehicle_kind == "heli" or any(
+            k.startswith("RC") and k.endswith("_OPTION") and v == MOTOR_INTERLOCK_AUX
+            for k, v in log.params.items()
+        ):
+            return "; the motor interlock stayed off, so the motors never got a throttle"
+        return ""
+    if log.meta.vehicle_kind == "heli":
+        return ""
+    t = log.times("RCIN")
+    at = t[(t >= start) & (t <= end)]
+    stick = _stick(log, at, "RCMAP_THROTTLE", 3) if at.size > 1 else None
+    manual = log.mode_mask(at, STICK_THROTTLE)
+    if stick is None or not (manual | log.mode_mask(at, STICK_CLIMB)).all():
+        return ""
+    share, dz = stick[0], float(log.params.get("THR_DZ", 100.0)) / 1000.0
+    if (share > np.where(manual, 0.5, 0.5 + dz)).any():
+        return ""
+    needs = "past its middle" if manual.any() else f"past {0.5 + dz:.0%}, where a climb begins in this mode"
+    return f"; the throttle stick never went {needs} (at most {share.max():.0%})"
 
 
 def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) -> list[Flight]:
@@ -198,6 +236,8 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             ended += f" (lean {lay:.0f} deg)"
         elif flew is False:
             ended, bad = "never left the ground", False
+            if not any(start <= iv.start_s <= end for iv in stood):
+                ended += _kept_down(log, start, end)
             if cut:
                 ended += "; the recording stops armed" + _throttle_at(log, end)
         elif cut:
