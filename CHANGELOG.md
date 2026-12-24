@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `thrust_loss`: a motor that weakens without reaching its maximum: the copter falls toward it while the opposite motor idles (forum log 87022).
+- `motors` and `power`: **No lift-off at full throttle**: a copter that stands on the ground with the throttle fully up, and whether its pack gave way or
+  held meanwhile (forum logs 25282, 123689, 133986, 134598). A lean asked for during that time is no attitude failure.
+- `rcin`: **RC input frozen**: every channel stands still to the end of the recording with a stick off its centre, so the receiver repeats its last
+  values and no radio failsafe starts (forum log 62240).
+- `gps`: a log in which the vehicle would not arm for want of a position says that the GPS never had a fix, and how many satellites it saw
+  (forum logs 65521, 86479).
 - **How each flight ended**: `analyze_log` lists every armed stretch with its height and end (landed, hit the ground, lay over, disarmed in
   the air, cut off at a height, never left the ground), so a report full of findings no longer reads like a crash when the vehicle landed.
 - **The impact is found without a crash check too**: a hard hit after which the craft lay over, or that came fast or out of control, and a
@@ -1356,6 +1363,10 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `compass`: interference measured against the throttle is judged at full throttle, as CompassMot does (forum log 81923).
+- `motors`: a yaw spin against the controller counts with the throttle at zero too, while the yaw correction keeps the motors up (forum log 96442).
+- A thrust loss that comes as the pack's voltage gives way names the battery, which is critical then (forum logs 87079, 88767).
+- `motors`: the yaw spin right after takeoff is counted from the first metre of height, so a copter eased up slowly is covered (forum log 26288).
 - `events`: a refused mode change is titled with the mode and the firmware's reason, "Mode refused: LOITER, it needs a position estimate (GPS)",
   and the message of the same instant is not repeated by `prearm` (forum log 33234). It says so when the pilot had the GPS switched off then
   (forum log 125871).

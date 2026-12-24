@@ -963,3 +963,34 @@ def test_a_lean_with_another_reason_is_no_dropped_corner():
 
 def test_a_corner_that_never_comes_back_is_left_to_the_loss_of_attitude():
     assert not any("came back" in f.title for f in _dropped_corner(back=False))
+
+
+def test_a_weak_motor_below_its_maximum_lets_its_side_fall():
+    # Forum log 87022_0 (hexa): motor 1 burnt out at 60% output while the opposite motor stood at idle for seconds.
+    def run(lean=30.0, opposite=1150.0, weak=1700.0, before=0.0, alt=30.0):
+        n, a, b = 300, 200, 215
+        tilt, out = np.full(n, before), {c: np.full(n, 1450.0) for c in ("C1", "C2", "C3", "C4")}
+        tilt[a:b] = lean
+        tilt[b:] = 0.0
+        out["C2"][a:b], out["C1"][a:b] = weak, opposite  # quad X: rear left and front right
+        r = 0.7071
+        zero = np.zeros(n)
+        messages = {
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=-r * tilt, DesPitch=zero, Pitch=r * tilt),
+            "RCOU": build_series(0.0, 10.0, **out),
+            "CTUN": build_series(0.0, 10.0, ThO=[0.3] * n),
+            "BARO": build_series(0.0, 10.0, Alt=[0.0] * 5 + [alt] * (n - 5)),
+        }
+        params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+        log = make_flight_log(messages, params=params, vehicle_kind="copter")
+        return [(f.severity, f.title) for f in ThrustLossCheck().run(log)]
+
+    assert run() == [(Severity.CRITICAL, "Thrust loss on motor 2")]
+    assert run(lean=12.0) == []
+    assert run(opposite=1300.0) == []  # there was more correction to give
+    assert run(before=15.0) == []  # it had not held its target
+    assert run(alt=0.5) == []
+    assert (
+        run(lean=-30.0) == []
+    )  # it falls away from the motor that works hardest: that is the correction's lag

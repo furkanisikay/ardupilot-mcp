@@ -213,7 +213,10 @@ class PowerCheck(Check):
         return True, None
 
     def run(self, log: FlightLog) -> list[Finding]:
-        findings: list[Finding] = []
+        from .motors import no_lift_finding, pack_gives_way
+
+        no_lift = no_lift_finding(log, self.id) if pack_gives_way(log) else None
+        findings: list[Finding] = [no_lift] if no_lift else []
         src = self._source(log)
         if src is not None:
             # Every battery monitor is its own pack with its own failsafe params

@@ -222,6 +222,12 @@ RESTING_ACCEL_MSS, RESTING_LEAN_DEG = 1.0, 15.0
 # Design choice: under half the least hover throttle the firmware uses (AP_MOTORS_THST_HOVER_MIN 0.125, AP_MotorsMulticopter.h) the
 # propellers carry no craft, so one that does not fall stands on something.
 RESTING_THROTTLE = 0.0625
+# A copter that stays on the ground at full throttle: CTUN.ThO at FULL_THROTTLE or more for NO_LIFT_S, roll and pitch within
+# NO_LIFT_DEG, the barometer within NO_LIFT_M and the GPS standing, in a log that never got NO_LIFT_FLOWN_M high (the propellers'
+# wash moves the barometer of 123689_0 by 3 m on the ground). Design choice: in the air no copter holds its attitude that still
+# at full throttle: 5 of about 900 forum logs, four of them posted because the copter would not lift off (123689_0, 133986_0,
+# 134598_0, 25282_0); the fifth logs no motor outputs (44767_0).
+FULL_THROTTLE, NO_LIFT_S, NO_LIFT_DEG, NO_LIFT_M, NO_LIFT_MS, NO_LIFT_FLOWN_M = 0.9, 2.5, 2.0, 2.0, 1.5, 4.0
 # AP_L1_Control::update_loiter, inside the circle: the outward demand (crosstrack error x gain) is limited to MAX(.., 0) while
 # the plane moves outwards and around the centre against the loiter direction, so it switches between nothing and the roll
 # limit as that direction changes sign. Design choice: a jump from under BLIP_LEVEL_DEG to BLIP_DEG or more and back within
@@ -686,6 +692,8 @@ class AttitudeTrackingCheck(Check):
                 felt = math.sqrt(sum(float(a[during].mean()) ** 2 for a in acc)) if during.any() else None
                 if felt is None or abs(felt - GRAVITY_MSS) <= RESTING_ACCEL_MSS:
                     resting[still] = True
+        for iv in no_lift_spans(log):
+            resting |= (times >= iv.start_s) & (times <= iv.end_s)
         # Between two such stretches it rocked or was turned by hand: with that throttle it did not fly in between.
         for run in np.split(np.arange(times.size), np.flatnonzero(np.diff(idle & upright)) + 1):
             on_ground = run[resting[run]]
@@ -2888,6 +2896,32 @@ def height_over_takeoff(log: FlightLog, t: np.ndarray) -> np.ndarray | None:
             armed_at = arms[np.maximum(np.searchsorted(arms, t, side="right") - 1, 0)]
             return np.interp(t, tb, alt) - np.interp(armed_at, tb, alt)
     return None
+
+
+def no_lift_spans(log: FlightLog) -> list[Interval]:
+    """Where a copter that never left the ground stood there at full throttle (see NO_LIFT_S)."""
+    tc, throttle = log.series("CTUN", "ThO")
+    t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    if log.meta.vehicle_kind != "copter" or not tc.size or not t.size:
+        return []
+    height = height_over_takeoff(log, t)
+    if height is not None and intervals_above(t, height, NO_LIFT_FLOWN_M, 1.0):
+        return []
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    if height is None and not tg.size:
+        return []  # nothing tells whether it moved
+    spans = []
+    for iv in intervals_above(tc, throttle, FULL_THROTTLE, NO_LIFT_S):
+        w = (t >= iv.start_s + 0.5) & (t <= iv.end_s)
+        moving = speed[(tg >= iv.start_s) & (tg <= iv.end_s)]
+        if (
+            w.sum() >= 5
+            and max(np.ptp(roll[w]), np.ptp(pitch[w])) <= NO_LIFT_DEG
+            and (height is None or np.ptp(height[w]) <= NO_LIFT_M)
+            and (not moving.size or moving.max() <= NO_LIFT_MS)
+        ):
+            spans.append(iv)
+    return spans
 
 
 def _aloft(log: FlightLog, at: float) -> bool:

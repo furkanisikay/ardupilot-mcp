@@ -439,7 +439,7 @@ def test_a_quadplane_that_turns_slowly_but_steadily_against_the_controller_at_ta
 
 def test_a_level_copter_that_spins_against_its_yaw_output_in_flight():
     # Forum log 101517_0: the mount of motor 4 came loose and turned on its arm.
-    def run(rate=230.0, throttle=0.3, tilt=5.0):
+    def run(rate=230.0, throttle=0.3, tilt=5.0, pushing=0.0):
         n = 1000
         spin = np.array([1.0 if 12.0 <= i * 0.02 < 13.8 else 0.0 for i in range(n)])
         zero = np.zeros(n)
@@ -448,6 +448,9 @@ def test_a_level_copter_that_spins_against_its_yaw_output_in_flight():
                 0.0, 50.0, Y=rate * spin, YDes=-70.0 * spin, YOut=-1.0 * spin, AOut=zero + throttle
             ),
             "ATT": build_series(0.0, 50.0, Roll=tilt * spin, DesRoll=zero, Pitch=zero, DesPitch=zero),
+            "RCOU": build_series(
+                0.0, 50.0, **{f"C{k}": 1150.0 + pushing * (k < 3) * spin for k in range(1, 5)}
+            ),
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
         log = make_flight_log(msgs, params={"FRAME_CLASS": 1, "FRAME_TYPE": 1}, vehicle_kind="copter")
@@ -457,6 +460,8 @@ def test_a_level_copter_that_spins_against_its_yaw_output_in_flight():
     assert run(rate=40.0) == []
     assert run(throttle=0.05) == []  # motors near idle have no torque to yaw with
     assert run(tilt=60.0) == []  # the attitude is lost already
+    # 96442_0 came down with the throttle at zero, and the yaw correction alone drove two motors up.
+    assert (SPIN_IN_FLIGHT_TITLE, Severity.CRITICAL) in run(throttle=0.0, pushing=450.0)
 
 
 def test_a_spin_with_one_motor_alone_at_its_maximum_names_that_motor():
@@ -768,3 +773,16 @@ def test_both_motors_of_one_spin_direction_at_their_maximum():
     assert _quadplane_quad(outputs=pinned, mode=10, speed=36.0, turning=60.0) == []  # a long one
     assert _quadplane_quad(outputs=(1950.0, 1940.0, 1900.0, 1890.0)) == []  # all near the top: too heavy
     assert _quadplane_quad(outputs=(1950.0, 1650.0, 1940.0, 1670.0)) == []  # one side: a pitch or roll demand
+
+
+def test_a_craft_eased_up_spins_seconds_after_the_landed_flag_cleared():
+    # Forum log 26288_0: flagged as flying at 3.8 s, off the ground and spinning at 8.2 s.
+    def run(rises_at):
+        log = _spin_log([4.5])
+        alt = [0.0 if i / 10.0 < rises_at else 3.0 for i in range(100)]
+        baro = build_series(0.0, 10.0, Alt=alt)
+        msgs = {m: log.get(m) for m in ("RCOU", "RATE", "EV")}
+        return _spin(make_flight_log({**msgs, "BARO": baro}, params=log.params))
+
+    assert len(run(4.0)) == 1 and "0.6 s after leaving the ground" in run(4.0)[0].explanation
+    assert run(1.0) == []  # it had flown for seconds

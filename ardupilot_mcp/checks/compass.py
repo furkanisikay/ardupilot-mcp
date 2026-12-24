@@ -167,17 +167,24 @@ class CompassCheck(Check):
         pct = 100.0 * float(np.linalg.norm(k)) * full / strength
         if pct <= INTERFERENCE_GREY_PCT:
             return []
+        # CompassMot gives its percentage for full throttle, whatever throttle the test reached (compassmot.cpp).
+        at_full = pct / full if unit == "of full throttle" else pct
         return [
             make_finding(
                 self.id,
-                Severity.WARN if pct > INTERFERENCE_BAD_PCT else Severity.INFO,
+                Severity.WARN if at_full > INTERFERENCE_BAD_PCT else Severity.INFO,
                 INTERFERENCE_TITLE,
                 f"Each time the motors drew more, the compass reading moved by the same body-fixed vector: "
                 f"{pct:.0f}% of the measured field ({strength:.0f} mGauss) over this flight's range of {full:.3g} {unit} "
                 f"({source}). The craft's own rotation, from the gyro, is taken out first; the load explains {r2 * 100:.0f}% "
                 f"of what is left. ArduPilot's CompassMot guidance: under {INTERFERENCE_GREY_PCT:.0f}% is acceptable, "
                 f"{INTERFERENCE_GREY_PCT:.0f}-{INTERFERENCE_BAD_PCT:.0f}% is a grey zone, above "
-                f"{INTERFERENCE_BAD_PCT:.0f}% is unacceptable.",
+                f"{INTERFERENCE_BAD_PCT:.0f}% is unacceptable."
+                + (
+                    f" CompassMot counts to full throttle, which makes it {at_full:.0f}%."
+                    if at_full > pct * 1.1
+                    else ""
+                ),
                 recommendation=(
                     "Move the compass away from the battery, power wiring and ESCs (an external GPS/compass mast helps), "
                     "twist the battery leads, and then run the CompassMot calibration with a current sensor."
@@ -186,6 +193,7 @@ class CompassCheck(Check):
                 message_types=["MAG", "IMU", source.split(".")[0]],
                 samples={
                     "interference_pct": round(pct, 1),
+                    "interference_full_pct": round(at_full, 1),
                     "interference_r2": round(r2, 2),
                     "field_mgauss": round(strength, 1),
                     "load_span": round(full, 3),

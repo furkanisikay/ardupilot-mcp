@@ -1233,6 +1233,44 @@ def _battery_held(f: Finding, by_cells: bool = False) -> bool:
     return low is not None and crit is not None and low > BATTERY_COLLAPSED * crit
 
 
+# Design choice: a pack that in the second before a thrust loss held this share or less of what it had held 5 to 15 s before gave
+# way under the load. Of the 100 forum logs with a thrust loss the packs of 57299_0 (0.39), 88767_0, 140954_0, 87079_0 and
+# 120347_0 (0.83) did, each blamed on the battery; the next are 61382_0 at 0.85 with a pack past its level and 145916_0 at 0.87.
+PACK_GAVE_WAY = 0.84
+
+
+def link_thrust_loss_to_falling_pack(findings: list[Finding], log: FlightLog) -> list[Finding]:
+    """A thrust loss as the pack's voltage gives way names a battery finding under way, now CRITICAL."""
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id != "thrust_loss" or f.severity != Severity.CRITICAL or t is None:
+            continue
+        for c in findings:
+            c0, c1 = c.evidence.time_start_s, c.evidence.time_end_s
+            if (
+                c.check_id != "power"
+                or not c.title.startswith(("Battery below", "Battery reached"))
+                or c0 is None
+                or c1 is None
+                or not c0 < t <= c1 + SLACK_S
+                or c.title in f.explained_by
+            ):
+                continue
+            src = "BAT" if log.has("BAT") else "CURR"
+            tb, volts = log.series(src, "Volt", 0 if 0 in log.instances(src) else None)
+            before, now = volts[(tb >= t - 15) & (tb < t - 5)], volts[(tb >= t - 1) & (tb <= t)]
+            if before.size < 3 or now.size < 3 or np.median(now) > PACK_GAVE_WAY * np.median(before):
+                continue
+            c.severity = Severity.CRITICAL
+            f.explained_by.append(c.title)
+            f.explanation += (
+                f" In the second before it the pack gave {np.median(now):.1f} V, after {np.median(before):.1f} V a few seconds "
+                "earlier: a pack that gives way takes thrust from every motor, and the one driven hardest runs out first. Fix "
+                "the power before looking at that motor."
+            )
+    return findings
+
+
 def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
     """A CRITICAL that begins while one of its RUNNING_CAUSES is under way names it."""
     for (check, title), (cause_check, cause_title), why in RUNNING_CAUSES:

@@ -20,6 +20,7 @@ from ardupilot_mcp.consequences import (
     link_attitude_loss_to_oscillation,
     link_attitude_loss_to_thrust_loss,
     link_faults_to_stopped_unit,
+    link_thrust_loss_to_falling_pack,
     link_to_running_cause,
     link_velocity_rejections_to_late_vz,
     link_vibration_to_oscillation,
@@ -1940,3 +1941,19 @@ def test_an_attitude_loss_after_the_receiver_was_misread_names_it():
         return "read as another protocol" in att.explanation
 
     assert linked(31.0) and not linked(10.0)
+
+
+def test_a_pack_that_gives_way_explains_the_thrust_loss():
+    # Forum log 87079_0: 10.4 V in the hover, 8.4 V at full throttle; the failsafe level was passed long before.
+    def run(volts_at_loss, title="Battery reached low-voltage threshold"):
+        loss = _crit("thrust_loss", "Thrust loss on motor 4", 34.0, 41.0)
+        low = _crit("power", title, 21.0, 41.0)
+        low.severity = Severity.WARN
+        volts = [10.4 if i < 330 else volts_at_loss for i in range(420)]
+        log = make_flight_log({"BAT": build_series(0.0, 10.0, Volt=volts)})
+        link_thrust_loss_to_falling_pack([loss, low], log)
+        return loss.explained_by, low.severity
+
+    assert run(8.4) == (["Battery reached low-voltage threshold"], Severity.CRITICAL)
+    assert run(9.3) == ([], Severity.WARN)
+    assert run(8.4, "Sudden voltage drop") == ([], Severity.WARN)

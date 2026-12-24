@@ -128,7 +128,7 @@ def test_single_glitch_sample_is_not_instability():
     assert CompassCheck().run(_log(recs)) == []
 
 
-def _turning_craft(added_mgauss, *, kind="copter", current=True, params=None):
+def _turning_craft(added_mgauss, *, kind="copter", current=True, params=None, reach=1.0):
     """60 s of yawing in a 300 / 400 mGauss field; ``added_mgauss`` is the body-fixed field at full load."""
     t = np.arange(0.0, 60.0, 0.1)
     heading = 0.6 * np.sin(0.4 * t)
@@ -143,7 +143,7 @@ def _turning_craft(added_mgauss, *, kind="copter", current=True, params=None):
     if current:
         msgs["BAT"] = build_series(0.0, 10.0, Curr=5.0 + 40.0 * load)
     else:
-        msgs["CTUN"] = build_series(0.0, 10.0, ThO=100.0 * load if kind == "plane" else load)
+        msgs["CTUN"] = build_series(0.0, 10.0, ThO=100.0 * load if kind == "plane" else reach * load)
     log = make_flight_log(msgs, vehicle_kind=kind, params=params)
     return [f for f in CompassCheck().run(log) if f.title.startswith("Compass interference")]
 
@@ -163,6 +163,13 @@ def test_motor_interference_is_measured_as_a_body_vector(kind, current):
 def test_interference_between_the_compassmot_limits_is_a_note():
     (f,) = _turning_craft((0.0, 0.0, 220.0))
     assert f.severity == Severity.INFO
+
+
+def test_interference_counts_to_full_throttle_as_compassmot_does():
+    # Forum log 81923_0: 39% over a third of the throttle range, and the EKF failed in position hold.
+    (f,) = _turning_craft((0.0, 0.0, 220.0), current=False, reach=0.34)
+    assert f.severity == Severity.WARN and "CompassMot counts to full throttle" in f.explanation
+    assert f.evidence.samples["interference_full_pct"] > 100 > 60 > f.evidence.samples["interference_pct"]
 
 
 def test_a_turning_craft_without_interference_is_clean():

@@ -30,7 +30,7 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..profile import HOVER_UNDERPOWERED
-from .attitude import PLANE_Q_MODES, height_over_takeoff
+from .attitude import NO_LIFT_DEG, PLANE_Q_MODES, height_over_takeoff, no_lift_spans
 from .base import Check, register_check
 from .util import Interval, fraction_at_or_above, intervals_above, make_finding
 
@@ -104,6 +104,9 @@ YAW_SPIN_S = 1.0
 YAW_SPIN_OUT = 0.4
 YAW_SPIN_LEVEL_DEG = 30.0
 YAW_SPIN_THROTTLE = 0.15
+# With the throttle at zero the yaw correction alone keeps the motors up: 96442_0 spun at 547 deg/s with RATE.AOut at 0.01 and
+# the outputs at 0.28 of their range. MOT_SPIN_MIN, the idle of a flying copter, is 0.15; design choice.
+YAW_SPIN_OUTPUT = 0.2
 # Design choice: a craft that flew on for this long after such a spin had not lost a motor or its mount in it: a warning that
 # names none. 54786_0 spun for 1.4 s in QAUTOTUNE and flew on for 305 s; the forum logs with a failed motor did for 35 s at most.
 YAW_SPIN_FLEW_ON_S = 60.0
@@ -225,6 +228,7 @@ class MotorsCheck(Check):
             _underpowered_finding(log),
             _esc_range_finding(log, channels) if configured else None,
             _zero_throttle_climb_finding(log) or _overpowered_finding(log),
+            None if pack_gives_way(log) else no_lift_finding(log, self.id),
         ):
             if extra is not None:
                 findings.append(extra)
@@ -575,6 +579,19 @@ def yaws_by_torque(log: FlightLog) -> bool:
     return frame not in YAW_SERVO_FRAME_CLASSES and not log.params.get("Q_TILT_ENABLE")
 
 
+def _mean_output(log: FlightLog, t: np.ndarray) -> np.ndarray:
+    """The motors' mean output at each ``t``, 0 to 1 of their range (0 where no motor outputs are known)."""
+    from .thrust_loss import on_motor_range, pwm_range
+
+    channels, configured = MotorsCheck._motor_channels(log)
+    tr, pwm = log.series_many("RCOU", channels)
+    if not configured or not tr.size:
+        return np.zeros(t.shape)
+    low, high = pwm_range(log)
+    mean = np.mean([on_motor_range(log, c, p) for c, p in zip(channels, pwm, strict=True)], axis=0)
+    return np.asarray(np.interp(t, tr, (mean - low) / (high - low)))
+
+
 def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
     """A level multirotor turning against a strong yaw output, long after it had held its heading."""
     from .thrust_loss import PAIR_SLACK, ThrustLossCheck, motor_channel
@@ -596,7 +613,7 @@ def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
         & (rate * demand < 0)
         & (np.abs(rate) >= YAW_REV_MIN_DPS)
         & (np.abs(out) >= YAW_SPIN_OUT)
-        & (throttle >= YAW_SPIN_THROTTLE)
+        & ((throttle >= YAW_SPIN_THROTTLE) | (_mean_output(log, t) >= YAW_SPIN_OUTPUT))
         & (error <= YAW_SPIN_LEVEL_DEG)
     )
     recovered = None
@@ -661,6 +678,74 @@ def _yaw_spin_in_flight_finding(log: FlightLog) -> Finding | None:
     return recovered
 
 
+def _no_lift_pack(log: FlightLog) -> tuple[float, float, float | None] | None:
+    """(highest voltage of the log, lowest during the attempts to lift off, that per cell), None without a voltage."""
+    src = "BAT" if log.has("BAT") else "CURR"
+    t, volts = log.series(src, "Volt", 0 if 0 in log.instances(src) else None)
+    held = [volts[(t >= iv.start_s) & (t <= iv.end_s)] for iv in no_lift_spans(log)]
+    held = [v for v in held if v.size]
+    if not held:
+        return None
+    peak, low = float(volts.max()), float(min(v.min() for v in held))
+    return peak, low, meta.least_cell_voltage(low, peak, log.params)
+
+
+def pack_gives_way(log: FlightLog) -> bool:
+    """Whether the pack fell under NO_LIFT_CELL_V per cell while the copter tried to lift off."""
+    pack = _no_lift_pack(log)
+    return pack is not None and pack[2] is not None and pack[2] < NO_LIFT_CELL_V
+
+
+def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
+    """A copter that stands on the ground at full throttle; ``check_id`` is power's when its pack gives way."""
+    spans = no_lift_spans(log)
+    if not spans:
+        return None
+    longest = max(spans, key=lambda iv: iv.duration_s)
+    pack, empty = _no_lift_pack(log), pack_gives_way(log)
+    text = (
+        f"The copter was asked for full throttle for up to {longest.duration_s:.0f} s ({len(spans)} time"
+        f"{'s' if len(spans) > 1 else ''} in this log, CTUN.ThO) and stood on the ground all the while: roll and pitch moved by "
+        f"less than {NO_LIFT_DEG:.0f} deg and it gained no height. "
+    )
+    if pack is not None and empty:
+        text += (
+            f"The pack fell from {pack[0]:.1f} V at rest to {pack[1]:.1f} V under that load, {pack[2]:.2f} V per cell. A pack that sags "
+            "so far cannot give the motors the power to lift the craft, whether it is empty, worn or too small for them."
+        )
+        advice = (
+            "Try a fully charged pack that is rated for the current all motors draw at full throttle, and check its plug and "
+            "wiring for resistance. Weigh the craft: the motors should give at least twice its weight."
+        )
+    else:
+        if pack is not None and pack[0] > 0:
+            text += (
+                f"The pack held {pack[1]:.1f} V of {pack[0]:.1f} V meanwhile, so it was not what gave way. "
+            )
+        text += (
+            "The outputs were at their maximum and the thrust did not come: the ESCs do not follow the signal (throttle range not "
+            "calibrated, or a start-up or low-RPM protection that limits their power), the propellers are on upside down or on "
+            "motors that turn the other way, or the craft is too heavy for its motors."
+        )
+        advice = (
+            "With the propellers off, run the motor test and see that each motor speeds up evenly to full output; calibrate the ESCs "
+            "and check their low-RPM and start-up power limits. Then check that each propeller blows down, and weigh the craft: "
+            "the motors should give at least twice its weight."
+        )
+    return make_finding(
+        check_id,
+        Severity.CRITICAL,
+        NO_LIFT_PACK_TITLE if empty else NO_LIFT_TITLE,
+        text,
+        recommendation=advice,
+        time_start_s=spans[0].start_s,
+        time_end_s=spans[-1].end_s,
+        message_types=["CTUN", "ATT"],
+        samples={"attempts": len(spans), "longest_s": round(longest.duration_s, 1)}
+        | ({"min_volt": round(pack[1], 2)} if pack else {}),
+    )
+
+
 def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     """Every flight spinning up against the yaw demand right after takeoff."""
     if not log.has("RATE") or not yaws_by_torque(log):
@@ -683,22 +768,24 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     # STAT.isFlying starts with the lift throttle, seconds before a QuadPlane eased up leaves the ground, so there one
     # flight that spins right after takeoff is enough and the others may do it later (20896_0).
     plane = log.meta.vehicle_kind == "plane"
+    # Copter clears its landed flag at a low throttle, seconds before a craft eased up leaves the ground (26288_0, 4 s).
+    height = height_over_takeoff(log, t)
     spins = []
     for flight in flights:
         hit = None
+        lifted = flight.start_s
+        if height is not None:
+            aloft = t[(t >= flight.start_s) & (height >= HOVERED_M)]
+            lifted = float(aloft[0]) if aloft.size else np.inf
         for iv in intervals_above(t, against.astype(float), 0.5, YAW_REV_MIN_S):
-            if (
-                flight.start_s
-                <= iv.start_s
-                <= (flight.end_s if plane else flight.start_s + YAW_REV_TAKEOFF_S)
-            ):
+            if flight.start_s <= iv.start_s <= (flight.end_s if plane else lifted + YAW_REV_TAKEOFF_S):
                 window = (t >= iv.start_s) & (t <= iv.end_s)
                 peak = float(np.max(np.abs(rate[window])))
                 lasting = (
                     iv.end_s - iv.start_s >= YAW_SPIN_S and np.mean(np.abs(rate[window])) >= YAW_SPIN_DPS
                 )
                 if peak >= YAW_REV_PEAK_DPS or lasting:
-                    hit = (iv.start_s - flight.start_s, iv, peak)
+                    hit = (iv.start_s - (flight.start_s if plane else min(lifted, iv.start_s)), iv, peak)
                     break
         if hit is None:
             return None
@@ -747,6 +834,10 @@ def _yaw_reversed_finding(log: FlightLog) -> Finding | None:
     )
 
 
+NO_LIFT_TITLE = "No lift-off at full throttle"
+NO_LIFT_PACK_TITLE = "No lift-off at full throttle: the battery gives way"
+# Design choice: 25282_0 fell to 2.94 V per cell trying to lift off; the packs of the other logs held 3.5 V or more.
+NO_LIFT_CELL_V = 3.3
 UNDERPOWERED_TITLE = "Underpowered: hovers at"
 NO_HEADROOM_TITLE = "No thrust headroom in the hover"
 # The least hover throttle the firmware uses (AP_MotorsMulticopter.h AP_MOTORS_THST_HOVER_MIN), the one every altitude-holding

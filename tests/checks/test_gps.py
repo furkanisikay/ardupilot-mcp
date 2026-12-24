@@ -831,3 +831,21 @@ def test_a_barometer_that_moves_away_from_a_good_receiver_does_not_blame_the_gps
         assert f.title.endswith("moved apart") and "no accuracy from the receiver" in f.explanation
         [f] = _apart(unknown, gps_step=80.0, jump_deg=1e-4)
         assert f.title.endswith("ran away from the barometer") and "stepped 11 m" in f.explanation
+
+
+def test_no_fix_is_reported_without_a_flight_when_arming_waits_for_it():
+    # Forum log 65521_0, tested indoors.
+    def run(message="PreArm: EKF2 Yaw inconsistent by 85 deg", status=1, seconds=40):
+        gps = build_series(
+            0.0, 5.0, Status=[status] * seconds * 5, NSats=[0] * seconds * 5, HDop=[99.99] * seconds * 5
+        )
+        msg = [{"TimeUS": 5_000_000, "Message": message}]
+        log = make_flight_log(
+            {"GPS": gps, "MSG": msg}, params={"LOG_DISARMED": 1}, firmware_version="ArduPlane V4.0.7"
+        )
+        return [f for f in GpsCheck().run(log) if "3D fix" in f.title]
+
+    (f,) = run()
+    assert (f.severity, f.title) == (Severity.WARN, "GPS never achieved a 3D fix")
+    assert "no satellites in view" in f.explanation and "85 deg" in f.explanation
+    assert run("PreArm: Compass not calibrated") == [] and run(status=3) == [] and run(seconds=10) == []

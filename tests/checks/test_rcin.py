@@ -557,3 +557,22 @@ def test_channels_that_jump_away_and_back_are_damaged_frames(back, switches, sev
     log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "MODE": modes})
     found = [f for f in RCInputCheck().run(log) if "jump to other values" in f.title]
     assert [f.severity.name for f in found] == ([severity] if severity else [])
+
+
+def test_channels_that_stand_still_to_the_end_with_a_stick_off_centre_are_a_dead_link():
+    # Forum log 62240_0: the receiver held its last values for 69 s.
+    def run(pitch=1390.0, still_from=200, end=600):
+        moving = [1500.0 + k % 7 for k in range(still_from)]
+        ch = {f"C{i}": moving + [1500.0] * (end - still_from) for i in range(1, 9)}
+        ch["C2"] = moving + [pitch] * (end - still_from)
+        ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 100_000, "Id": 28}]
+        log = make_flight_log({"RCIN": build_series(0.0, 10.0, **ch), "EV": ev}, vehicle_kind="copter")
+        return [f for f in RCInputCheck().run(log) if f.title.startswith("RC input frozen")]
+
+    (f,) = run()
+    assert f.severity is Severity.CRITICAL and "pitch -110 us" in f.explanation
+    assert f.evidence.time_start_s == pytest.approx(20.0) and f.evidence.samples["held_s"] == pytest.approx(
+        39.9
+    )
+    assert run(pitch=1500.0) == []  # nobody touches the sticks
+    assert run(still_from=400) == []  # 20 s

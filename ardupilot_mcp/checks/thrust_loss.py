@@ -160,6 +160,19 @@ UNANSWERED_LAG_S = 0.1
 # A hard gust can do the same once, so this is WARN.
 DROP_CALM_DEG, DROP_ASKED_DEG, DROP_COS, DROP_LEAD, DROP_BACK_S = 5.0, 3.0, 0.85, 0.1, 3.0
 DROPPED_CORNER_TITLE = "The corner of motor"
+# A motor that weakens need not reach its maximum. Design choice: a copter FALL_M up that had held its target (tilt error under
+# FALL_CALM_DEG from 3 to FALL_SUDDEN_S before) goes FALL_DEG off it toward one motor (FALL_COS) while that motor runs highest, its
+# opposite stands at MOT_SPIN_MIN and it leads that one by FALL_LEAD of the range, for FALL_S. Of the 13 labelled forum copters that do, 11
+# lost that motor's thrust and 2 had heated it by oscillation; 87022_0 (motor 1 burnt out) matches no other pattern here.
+FALL_M, FALL_CALM_DEG, FALL_SUDDEN_S, FALL_DEG, FALL_COS, FALL_LEAD, FALL_S = (
+    2.0,
+    8.0,
+    0.8,
+    20.0,
+    0.7,
+    0.3,
+    0.4,
+)
 TUMBLING_MODES = (14, 18)  # Copter FLIP and THROW
 DROP_START_DEG, DROP_BEFORE_S = 10.0, (1.2, 0.4)
 # What clears the motor of a falling corner (not_that_motor). Design choices: a craft that came down by LANDING_DROP_M
@@ -744,7 +757,9 @@ class ThrustLossCheck(Check):
             ]
             return [self._firmware_finding(log, firmware, sig, min(pinned, default=None))]
         if episodes:
-            return [self._signature_finding(max(episodes, key=lambda e: e["duration"]))]
+            return self._weak_motor_findings(log) or [
+                self._signature_finding(max(episodes, key=lambda e: e["duration"]))
+            ]
         # Outside the firmware's gates its check cannot fire; the same output pattern on a
         # controlled vehicle that then tips toward that motor is the motor failing.
         lost = [
@@ -761,12 +776,85 @@ class ThrustLossCheck(Check):
             return self._fallen_corner_findings(log) or (
                 []
                 if plane
-                else self._yaw_spin_findings(log)
+                else self._weak_motor_findings(log)
+                or self._yaw_spin_findings(log)
                 or self._carried_motor_findings(log)
                 or self._dropped_corner_findings(log)
                 or self._sinking_findings(log)
             )
         return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
+
+    def _weak_motor_findings(self, log: FlightLog) -> list[Finding]:
+        """Copter: it fell toward the motor that ran highest, with the opposite one at idle (see FALL_M)."""
+        from .attitude import LEVEL_AGAIN_S, height_over_takeoff
+
+        geo = frame_geometry(log)
+        t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+        flying = log.flying_mask(t)
+        if geo is None or flying is None or t.size < 10:
+            return []
+        chans = [motor_channel(log, k + 1) for k in range(len(geo))]
+        height = height_over_takeoff(log, t)
+        if height is None or not set(chans) <= set(log.fields("RCOU")):
+            return []
+        flying = flying & ~log.mode_mask(t, {*TUMBLING_MODES}) & (height >= FALL_M)
+        err = np.vstack([wrap_180(r - dr), p - dp])
+        size = np.hypot(*err)
+        to, pwm = log.series_many("RCOU", chans)
+        low, high = pwm_range(log)
+        out = np.vstack(
+            [
+                np.interp(t, to, (on_motor_range(log, c, v) - low) / (high - low))
+                for c, v in zip(chans, pwm, strict=True)
+            ]
+        )
+        idle = float(log.params.get(motor_prefix(log) + "SPIN_MIN", SPIN_MIN_DEFAULT)) + SATURATED_MARGIN
+        arms = np.array(geo, dtype=float)
+        arms /= np.maximum(np.hypot(*arms.T), 1e-6)[:, None]
+        toward = -(arms @ (err / np.maximum(size, 1e-6)))
+        falls = []
+        for k, opposite in enumerate(np.argmin(arms @ arms.T, axis=1)):
+            falling = (
+                flying
+                & (size >= FALL_DEG)
+                & (toward[k] >= FALL_COS)
+                & (out[opposite] <= idle)
+                & (out[k] >= out.max(axis=0) - SATURATED_MARGIN)
+                & (out[k] - out[opposite] >= FALL_LEAD)
+            )
+            for iv in intervals_above(t, falling.astype(float), 0.5, FALL_S):
+                calm = (t > iv.start_s - 3.0) & (t < iv.start_s - FALL_SUDDEN_S)
+                # A second fall right after one is the same loss.
+                level = (t > iv.start_s - LEVEL_AGAIN_S) & (t < iv.start_s - FALL_SUDDEN_S)
+                if calm.any() and size[calm].max() < FALL_CALM_DEG and size[level].max() < FALL_DEG:
+                    falls.append((iv, k, int(opposite)))
+        if not falls:
+            return []
+        iv, k, opposite = min(falls, key=lambda f: f[0].start_s)
+        during = (t >= iv.start_s) & (t <= iv.end_s)
+        name, peak, share = same_side_txt(geo, k), float(size[during].max()), float(out[k, during].max())
+        return [
+            make_finding(
+                self.id,
+                Severity.CRITICAL,
+                f"Thrust loss on motor {name}",
+                f"At t={iv.start_s:.1f}s the copter, which had held its target attitude, fell toward motor {name}, {peak:.0f} deg off that "
+                f"target. For {iv.duration_s:.1f} s that motor ran higher than all others, at up to {share:.0%} of its output, and the "
+                f"opposite motor {opposite + 1} stood at idle (ATT, RCOU): the strongest correction there is against that fall, and the craft "
+                "kept leaning. So the motor gave less thrust than its output asks for. It need not have stopped: a motor that burns "
+                "out, an ESC that gets too hot or a damaged propeller weakens first.",
+                recommendation=f"Do not fly on. Check motor {name}: turn it by hand, smell and look for burnt windings, compare its and its "
+                "ESC's temperature with the others after a short hover, and check its propeller, wires and solder joints.",
+                time_start_s=iv.start_s,
+                time_end_s=iv.end_s,
+                message_types=["ATT", "RCOU"],
+                samples={
+                    "motor": float(k + 1),
+                    "peak_err_deg": round(peak, 1),
+                    "output_peak": round(share, 2),
+                },
+            )
+        ]
 
     def _sinking_findings(self, log: FlightLog) -> list[Finding]:
         """The same outputs while the craft stayed level but came down: below the throttle the firmware's check asks for."""

@@ -196,6 +196,12 @@ GPS_NODE_RE = re.compile(r"GPS (\d): specified as (?:UAVCAN|DroneCAN)\d-(\d+)")
 DEVID_BUS_CAN = 3  # AP_HAL::Device::BUS_TYPE_UAVCAN: bits 0-2 of a COMPASS_DEV_ID; bits 8-15 are the node.
 
 
+# A log without a flight says nothing about the GPS unless the autopilot asked for one: a pre-arm message about the fix, the
+# position or the EKF's heading, over NO_FIX_MIN_S of records (design choice).
+NO_FIX_REFUSAL = re.compile(r"(?i)^(PreArm|Arm): .*(GPS|position|yaw inconsistent)")
+NO_FIX_MIN_S = 20.0
+
+
 def _vz_lag_windows(log: FlightLog, inst: int) -> list[tuple[float, float, float, float]]:
     """(start, end, lag s, correlation) of each flight window where GPS.VZ aligns with GPS.Alt.
 
@@ -351,11 +357,14 @@ class GpsCheck(Check):
         # Evaluate GPS over the flight window so the pre-arm acquisition
         # phase (sats climbing from 0, no fix yet) and post-land idling don't
         # look like in-flight GPS failures.
-        if log.never_armed:
-            return []  # fix and satellite quality are judged in flight; this log never armed
         insts = log.instances("GPS")
         receivers = [i for i in insts if i < BLENDED_INSTANCE] or insts
         multi = len(receivers) > 1
+        if log.never_armed:  # fix and satellite quality are judged in flight
+            missing = [
+                self._no_fix_no_arming_finding(log, i, f"GPS{i + 1}" if multi else "GPS") for i in receivers
+            ]
+            return [f for f in missing if f is not None] if None not in missing else []
         findings: list[Finding] = []
         other = _other_aiding(log)
         for inst in receivers:
@@ -837,6 +846,32 @@ class GpsCheck(Check):
                     "of GPS navigation."
                 )
                 return
+
+    def _no_fix_no_arming_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
+        """A receiver without a fix all through a log in which the vehicle would not arm for want of a position."""
+        times, (status, sats) = log.series_many("GPS", ["Status", "NSats"], inst)
+        refused = [
+            str(r.get("Message"))
+            for r in log.get("MSG")
+            if NO_FIX_REFUSAL.search(str(r.get("Message") or ""))
+        ]
+        if not refused or not times.size or times[-1] - times[0] < NO_FIX_MIN_S or status.max() >= FIX_3D:
+            return None
+        seen = int(np.max(sats))
+        return make_finding(
+            self.id,
+            Severity.WARN,
+            f"{label} never achieved a 3D fix",
+            f"In the {times[-1] - times[0]:.0f} s of this log the receiver never had a 3D fix, with "
+            f"{seen or 'no'} satellite{'' if seen == 1 else 's'} in view at best (GPS.Status, GPS.NSats), and the vehicle was never armed: "
+            f'"{refused[0]}". Other pre-arm messages about a position, a fence or the heading of the EKF follow from it.',
+            recommendation="Test outdoors with a clear view of the sky and wait for the fix: indoors these messages are expected. If there is "
+            "still no satellite outside, check the antenna, its cable and what transmits next to it.",
+            time_start_s=float(times[0]),
+            time_end_s=float(times[-1]),
+            message_types=["GPS", "MSG"],
+            samples={"max_Status": int(status.max()), "max_NSats": seen, "fix_3d_threshold": FIX_3D},
+        )
 
     def _fix_finding(self, log: FlightLog, inst: int = 0, label: str = "GPS") -> Finding | None:
         times, status = _in_flight(log, *log.series("GPS", "Status", inst))

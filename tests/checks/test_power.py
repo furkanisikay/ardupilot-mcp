@@ -993,3 +993,49 @@ def test_a_board_supply_that_stays_low_is_not_over_at_its_lowest_reading():
     assert held.evidence.time_end_s > 99.0 and "flew on" not in held.explanation
     dip = found([4.4 if 300 <= i < 310 else 5.0 for i in range(1000)])
     assert dip.evidence.time_end_s < 32.0 and "flew on" in dip.explanation
+
+
+def _full_throttle_on_the_ground(low_v=8.8, wobble=0.1, height=0.0):
+    """10 s armed, full throttle from 3 to 8 s with the stick held over; the craft stands there."""
+    t = [i / 10.0 for i in range(100)]
+    full = [3.0 <= s < 8.0 for s in t]
+    att = build_series(
+        0.0,
+        10.0,
+        DesRoll=[-42.0 if f else 0.0 for f in full],
+        Roll=[wobble * (i % 2) for i in range(100)],
+        DesPitch=[0.0] * 100,
+        Pitch=[0.0] * 100,
+        DesYaw=[0.0] * 100,
+        Yaw=[0.0] * 100,
+    )
+    return make_flight_log(
+        {
+            "ATT": att,
+            "CTUN": build_series(0.0, 10.0, ThO=[1.0 if f else 0.1 for f in full]),
+            "BARO": build_series(0.0, 10.0, Alt=[height * f + 0.1 * (i % 2) for i, f in enumerate(full)]),
+            "BAT": build_series(
+                0.0, 10.0, Volt=[low_v if f else 12.7 for f in full], Curr=[30.0 if f else 1.0 for f in full]
+            ),
+            "RCOU": build_series(
+                0.0, 10.0, **{f"C{n}": [1900.0 if f else 1100.0 for f in full] for n in range(1, 5)}
+            ),
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 500_000, "Id": 28}],
+        },
+        params={"FRAME_CLASS": 1},
+        vehicle_kind="copter",
+    )
+
+
+def test_a_copter_that_stays_on_the_ground_at_full_throttle():
+    # Forum log 25282_0: 3S pack down to 2.94 V per cell; 134598_0: the ESCs were set up for another motor.
+    def found(**kw):
+        fs = diagnose(_full_throttle_on_the_ground(**kw)).findings
+        lost = any(f.check_id == "attitude" and f.severity is Severity.CRITICAL for f in fs)
+        assert lost is bool({"height", "wobble"} & set(kw))  # standing on the ground is no attitude failure
+        return [(f.check_id, f.title) for f in fs if f.title.startswith("No lift-off")]
+
+    assert found() == [("power", "No lift-off at full throttle: the battery gives way")]
+    assert found(low_v=12.0) == [("motors", "No lift-off at full throttle")]
+    assert found(height=20.0) == []
+    assert found(wobble=6.0) == []

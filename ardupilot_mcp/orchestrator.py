@@ -58,6 +58,7 @@ from .consequences import (
     link_rejections_to_vibration_trigger,
     link_rejections_to_wrong_gps,
     link_shaking_stop_to_oscillation,
+    link_thrust_loss_to_falling_pack,
     link_thrust_loss_to_oscillation,
     link_thrust_loss_to_underpowered,
     link_to_barometer_jump,
@@ -199,6 +200,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # A yaw spin, a failed transition or an in-flight disarm that begins inside the fault behind it names it.
     findings = downgrade_manual_throttle_drop_after_failure(findings)
     findings = link_to_running_cause(findings)
+    findings = link_thrust_loss_to_falling_pack(findings, log)
     # So do those on a lane whose vibration set off the firmware's vibration compensation in normal flight.
     findings = link_rejections_to_vibration_trigger(findings)
     # The EKF rejects a compass that motor current moves.

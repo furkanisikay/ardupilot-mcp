@@ -85,6 +85,11 @@ GLITCH_US, GLITCH_MIN = 900.0, 2
 # faults, two list one as a second cause, one lost its receiver's protocol, one flew a damaged frame decoder (86431_0). Three others do it once or twice.
 JUMP_US, JUMP_BACK_US, JUMP_AWAY_S, JUMP_MIN, JUMP_CHANNELS = 150.0, 40.0, 1.0, 3, 3
 JUMP_TITLE = "RC glitches: channels jump to other values and back"
+# A receiver that repeats its last frame (62240_0: 69 s, pitch 120 us off centre). Design choice: at least FROZEN_CHANNELS channels
+# logged and all of them unchanged for FROZEN_S to the end of the recording in flight, a steering stick FROZEN_OFF_US off its
+# trim. Untouched digital sticks stand still too, but in the middle.
+FROZEN_TITLE = "RC input frozen: the receiver repeats its last values"
+FROZEN_CHANNELS, FROZEN_S, FROZEN_OFF_US = 5, 30.0, 60.0
 # Copter counts a throttle stick at its bottom for THROTTLE_ZERO_DEBOUNCE_TIME_MS (400 ms, ArduCopter/radio.cpp) in a mode with
 # manual throttle as "not flying" and clears auto_armed (update_auto_armed, ArduCopter/system.cpp). Until the stick is raised
 # every other mode then holds the motors at ground idle (Mode::is_disarmed_or_landed, ArduCopter/mode.cpp). Design choice:
@@ -164,7 +169,8 @@ class RCInputCheck(Check):
         jumps = None if protocol else _channel_jumps(log)
         if jumps is not None:
             found = [jumps] + [f for f in found if not f.title.startswith("RC glitches")]
-        return found + ([leap] if leap else []) + protocol
+        frozen = _frozen_sticks(log)
+        return found + [f for f in (leap, frozen) if f] + protocol
 
     def _link_findings(self, log: FlightLog) -> list[Finding]:
         if log.has("RCI2"):
@@ -753,6 +759,45 @@ def _switched_with_throttle_up(log: FlightLog) -> Finding | None:
             samples={"throttle_out": round(thrust, 2), "climb_ms": round(fastest, 1)},
         )
     return None
+
+
+def _frozen_sticks(log: FlightLog) -> Finding | None:
+    """Every channel stands still to the end of the recording with a stick held off its centre: a receiver that repeats its last frame."""
+    names = [c for c in (f"C{n}" for n in range(1, 9)) if c in log.fields("RCIN")]
+    t, cols = log.series_many("RCIN", names)
+    flying = log.flying_mask(t)
+    if len(names) < FROZEN_CHANNELS or t.size < 3 or flying is None or not flying[-1]:
+        return None
+    moved = np.flatnonzero((np.diff(np.vstack(cols), axis=1) != 0).any(axis=0))
+    if not moved.size:
+        return None
+    start = int(moved[-1]) + 1
+    held = float(t[-1] - t[start])
+    steering = {}
+    for axis, number in (("roll", 1), ("pitch", 2), ("yaw", 4)):
+        n = int(log.params.get(f"RCMAP_{axis.upper()}", number))
+        if f"C{n}" in names:
+            off = float(cols[names.index(f"C{n}")][-1]) - log.params.get(f"RC{n}_TRIM", 1500.0)
+            if abs(off) > FROZEN_OFF_US:
+                steering[axis] = off
+    if held < FROZEN_S or not steering or not flying[start:].all():
+        return None
+    sticks = " and ".join(f"{a} {v:+.0f} us" for a, v in steering.items())
+    return make_finding(
+        RCInputCheck.id,
+        Severity.CRITICAL,
+        FROZEN_TITLE,
+        f"From t={t[start]:.1f}s to the end of the recording, {held:.0f} s later, not one RC channel changed by a single step (RCIN), with "
+        f"the stick off its centre ({sticks}). A hand on the stick never holds that still: the receiver had lost the "
+        "transmitter and went on sending the last values it had. The autopilot sees a healthy radio then, so no radio failsafe "
+        "starts, and the pilot's sticks and mode switch do nothing.",
+        recommendation="Set the receiver's failsafe to 'no pulses', or to a throttle value below FS_THR_VALUE, and not to 'hold'. Then switch "
+        "the transmitter off on the ground, propellers removed, and check that the autopilot reports the failsafe.",
+        time_start_s=float(t[start]),
+        time_end_s=float(t[-1]),
+        message_types=["RCIN"],
+        samples={"held_s": round(held, 1), **{f"{a}_off_us": round(v) for a, v in steering.items()}},
+    )
 
 
 def _channel_jumps(log: FlightLog) -> Finding | None:
