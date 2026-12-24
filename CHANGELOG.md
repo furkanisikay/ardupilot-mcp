@@ -26,6 +26,11 @@ All notable changes to this project are documented here. The format is based on
 - `rcin`: **no RC receiver, and a mode that flew the zero stick values** as sticks pushed all the way (forum log 33228).
 - `landing` (Copter 3.5 and 3.6): **a landing the firmware did not notice because the craft shook on the ground**, with the acceleration that kept its land
   detector from the quiet second it needs (forum log 15558).
+- `sensors`: **a rangefinder whose distance does not follow the height** while the craft climbs and sinks over one spot. Copter slows its landing by that
+  distance, so it can land hard (forum logs 120288, 47984).
+- `attitude`: **a height that swings slowly in the hover together with its target and the rangefinder**, with the test that tells a late rangefinder from
+  too much vertical gain (forum logs 93876, 100101).
+- `vibration`: logs without VIBE (before Copter 3.3) are judged by the range the wiki gives for the accelerometers (forum logs 17266, 36836).
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
 - `param_audit`: a fence limit of 0 is reported as what it is, a limit at 0 m that is breached from the start, and only when FENCE_TYPE switches
@@ -870,6 +875,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `events`: a disarm counts as a drop from the air only when the GPS, where it has a fix, shows that height too; a failing barometer alone no longer makes
+  a landed copter fall.
 - `attitude`: **a slow yaw oscillation (0.5 to 1.4 Hz) is found**: the angle loop turns such a swing into a rate target of its own, which counted as
   a demand and hid it (QuadPlane forum logs 144005, 145143).
 - **How a flight ended is told as measured** (`flights`): a touchdown with a hard jolt and 2 m/s or more of sink is "came down hard at ..., still sinking at ...", not

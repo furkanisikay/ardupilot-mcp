@@ -9,6 +9,7 @@ import pytest
 
 from ardupilot_mcp.checks.attitude import (
     BOUNCE_TITLE,
+    HEIGHT_SWING_TITLE,
     NOISE_TITLE,
     OSC_AT_LOSS,
     SLOW_RATE_TITLE,
@@ -2281,3 +2282,48 @@ def test_the_twitches_of_autotune_are_no_output_oscillation():
     assert found(quiet_level=True) == []
     assert found(quiet_level=False) == [f"{NOISE_TITLE} (roll)"]  # it oscillates while it levels too
     assert found(quiet_level=False, twitches=False) == [f"{NOISE_TITLE} (roll)"]
+
+
+def test_a_height_that_swings_with_its_target_and_the_rangefinder():
+    # Forum log 93876_0: GUIDED over one spot, 0.23 Hz, the target half a second behind the copter.
+    def found(
+        target=0.7, read=1.0, speed=0.2, mode=4, stick=0.0, rate=0.23, gps=1.0, height=0.7, kind="copter"
+    ):
+        t = np.arange(400) / 10
+        swing = np.sin(2 * np.pi * rate * t)
+        log = make_flight_log(
+            {
+                "EV": [{"timestamp": 0.0, "Id": 10}, {"timestamp": 0.1, "Id": 28}],
+                "MODE": [{"timestamp": 0.0, "ModeNum": mode, "Mode": mode}],
+                "ATT": build_series(
+                    0.0,
+                    10.0,
+                    **{k: [0.0] * 400 for k in ("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw")},
+                ),
+                "CTUN": build_series(
+                    0.0,
+                    10.0,
+                    Alt=list(5 + height * swing),
+                    DAlt=list(5 + target * np.sin(2 * np.pi * rate * (t - 0.5))),
+                ),
+                "RFND": build_series(
+                    0.0, 10.0, Dist=list(5 + read * height * swing), Stat=[4] * 400, Orient=[25] * 400
+                ),
+                "GPS": build_series(
+                    0.0, 10.0, Alt=list(50 + gps * height * swing), Spd=[speed] * 400, Status=[3] * 400
+                ),
+                "RCIN": build_series(0.0, 10.0, C3=list(1500 + stick * swing)),
+            },
+            params={"WPNAV_RFND_USE": 1.0, "PSC_POSZ_P": 1.0},
+            vehicle_kind=kind,
+        )
+        return [f for f in AttitudeTrackingCheck().run(log) if f.title == HEIGHT_SWING_TITLE]
+
+    (f,) = found()
+    assert f.severity == Severity.WARN and "every 4 s" in f.explanation
+    assert "WPNAV_RFND_USE 0" in f.recommendation and "PSC_POSZ_P" in f.recommendation
+    assert found(mode=5) and not found(mode=5, stick=100.0)  # in Loiter the pilot can ask for it
+    assert not found(target=0.0)  # a swing the target has no part in
+    assert not found(read=0.0)  # the ground follows, or the sensor looks at something else
+    assert not found(speed=4.0) and not found(rate=0.07) and not found(gps=0.0)
+    assert not found(height=0.1) and not found(kind="plane")

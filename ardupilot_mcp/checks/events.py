@@ -198,6 +198,9 @@ LINK_DROP_TEST = (
 UNSEEN_FALL = "the log does not show how it came down"
 INTERLOCK_TITLE = "Motor interlock switched off in flight"
 INTERLOCK_AUX = {32: "Motor Interlock"}  # RC_Channel::AUX_FUNC::MOTOR_INTERLOCK
+# A failing barometer can put a craft on the ground high in the air. Design choice: a GPS with a fix has to show half of the height
+# too. On the 14 forum logs with such a disarm and a fix it shows 71% (49961_0) or more.
+GPS_CONFIRMS = 0.5
 # Records written by the disarm itself share its timestamp to within a scheduler tick.
 SAME_INSTANT_S = 0.05
 
@@ -227,6 +230,12 @@ def _dropped_from_control(
     least = FORCED_MIN_HEIGHT_M if forced else DISARM_MIN_HEIGHT_M
     if not (height >= least and np.nanmax(lean_err) < _lean_limit(log)):
         return None
+    tg, (level, fix) = log.series_many("GPS", ["Alt", "Status"], min(log.instances("GPS"), default=None))
+    tg, level = tg[fix >= 3], level[fix >= 3]
+    if tg.size and tg[0] <= armed[-1] and tg[-1] >= t - CONTROLLED_S:
+        climbed = float(np.interp(t, tg, level) - np.interp(armed[-1], tg, level))
+        if climbed < GPS_CONFIRMS * height:
+            return None  # the barometer alone says it was up there
     if rezeroed:
         return height, t
     if log.meta.vehicle_kind != "plane":

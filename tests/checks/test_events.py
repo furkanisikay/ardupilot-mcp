@@ -216,6 +216,23 @@ def _aloft_disarm_log(*, height=40.0, lean_err=2.0, falls=True, sinking=0.0, spi
     return make_flight_log({"EV": log.get("EV"), "ARM": log.get("ARM"), **msgs}, vehicle_kind="copter")
 
 
+def test_a_height_the_gps_does_not_confirm_is_no_drop():
+    # A barometer that fails or drifts puts a copter on the ground up in the air.
+    def severity(gps_climb, fix=3):
+        log = _aloft_disarm_log()
+        t = np.arange(0.0, 30.0, 0.2)
+        alt = 100.0 + np.minimum(t * 5, gps_climb)
+        gps = build_series(0.0, 5.0, Alt=alt, Status=[fix] * t.size, Spd=[0.0] * t.size)
+        log = make_flight_log(
+            {**{k: log.get(k) for k in ("EV", "ARM", "BARO", "ATT")}, "GPS": gps}, vehicle_kind="copter"
+        )
+        return [f.severity for f in EventsCheck().run(log) if f.title.startswith("Disarmed in flight")]
+
+    assert severity(38.0) == [Severity.CRITICAL]
+    assert severity(1.0) == [Severity.INFO]
+    assert severity(1.0, fix=1) == [Severity.CRITICAL]  # nothing to check it against
+
+
 def test_without_an_arm_message_a_disarm_that_dropped_the_vehicle_is_still_found():
     # 120807_0, Copter 4.0.5: only EV 11 says that it was disarmed at 18 m.
     def found(crash=False, chute=False, **kw):

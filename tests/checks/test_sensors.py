@@ -589,6 +589,60 @@ def test_a_rangefinder_that_calls_zero_a_good_distance_in_the_air():
     assert not found(status=2) and not found(dist=0.2) and not found(up=1.0)
 
 
+def test_a_rangefinder_whose_distance_does_not_follow_the_height():
+    # Forum log 120288_0: 16 m on the ground, 67 m at 22 m, and the landing never slowed down.
+    def found(
+        read,
+        up=lambda t: 15 + 10 * np.sin(t / 5),
+        gps=1.0,
+        speed=0.0,
+        status=4,
+        kind="copter",
+        fields=None,
+        **params,
+    ):
+        t = np.arange(900) / 10
+        height = np.where(t < 3, 0.0, up(t))
+        dist = np.array([read(h) for h in height])
+        rfnd = (
+            {"Dist": list(dist), "Stat": [status] * 900, "Orient": [25] * 900}
+            if fields is None
+            else {k: ([v] * 900 if v != "dist" else list(dist)) for k, v in fields.items()}
+        )
+        log = make_flight_log(
+            {
+                "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 3_000_000, "Id": 28}],
+                "BARO": build_series(0.0, 10.0, Alt=list(height)),
+                "GPS": build_series(
+                    0.0, 10.0, Alt=list(100 + gps * height), Spd=[speed] * 900, Status=[3] * 900
+                ),
+                "RFND": build_series(0.0, 10.0, **rfnd),
+            },
+            params={"RNGFND1_TYPE": 20.0, "RNGFND1_MAX_CM": 9500.0} | params,
+            vehicle_kind=kind,
+        )
+        return [
+            f for f in SensorsCheck().run(log) if f.title == "Rangefinder distance does not follow the height"
+        ]
+
+    (f,) = found(lambda h: 4 + 3 * h)
+    assert (
+        f.severity == Severity.WARN and "hard landing" in f.explanation and "RNGFND1_TYPE" in f.recommendation
+    )
+    assert found(lambda h: 0.05)  # stuck
+    assert found(lambda h: 4 + 3 * h, kind="plane")[0].severity == Severity.INFO
+    old = {"Dist1": "dist", "Stat1": 4, "Orient1": 25, "Dist2": 0.0, "Stat2": 0, "Orient2": 0}
+    assert found(lambda h: 0.05, fields=old)  # one record for two sensors, up to 4.0
+    assert not found(lambda h: h + 0.2) and not found(lambda h: 0.8 * h)
+    assert not found(lambda h: 0.05, speed=5.0)  # following the terrain
+    assert not found(lambda h: 0.05, gps=0.0)  # the barometer alone moved
+    assert not found(lambda h: 96.0, status=3) and not found(lambda h: 0.0)
+    assert not found(
+        lambda h: 7.0, RNGFND1_MAX_CM=700.0, up=lambda t: 30 + 10 * np.sin(t / 5)
+    )  # out of its reach
+    assert not found(lambda h: 0.05, fields={"Dist": "dist", "Stat": 4, "Orient": 0})  # it looks ahead
+
+
 def _plane_airspeed(airspeed, ground=lambda t: 25.0, qtun=False, healthy=1, arsp=None, **params):
     t = np.arange(600) / 10
     msgs = {

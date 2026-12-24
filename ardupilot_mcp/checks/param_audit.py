@@ -160,7 +160,7 @@ FLOOR_LEAD_S, FLOOR_PEAK_S, FLOOR_BACK_S, FLOOR_LOST_TIMES = 1.5, 0.6, 3.0, 3
 # be standing.
 FLOOR_ALOFT_M = 2.0
 # EK3_SRC1_POSZ values (EKF sources wiki: 1 Baro, 2 RangeFinder, 3 GPS, 4 Beacon, 6 ExternalNav).
-HEIGHT_SRC_RANGEFINDER = 2
+HEIGHT_SRC_BARO, HEIGHT_SRC_RANGEFINDER = 1, 2
 HEIGHT_SRC_GPS = 3  # None = unknown kind, still evaluate
 # EK3_SRC1_YAW values (SourceYaw, libraries/AP_NavEKF/AP_NavEKF_Source.h): 0 None, 1 Compass, 2 GPS, 3 GPS with compass fallback,
 # 6 ExternalNav, 8 GSF. Those that work without a compass:

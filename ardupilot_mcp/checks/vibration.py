@@ -59,6 +59,12 @@ CLIP_STEADY_SPAN_S = 8.0
 # long of its landing, is the "hard landing" the wiki allows for.
 CLIP_LANDING_S = 1.0
 
+# Without VIBE (before Copter 3.3, or not logged) the same page reads the accelerometers themselves: "AccX and AccY are between -3
+# and +3. For AccZ the acceptable range is -15 to -5", in m/s^2. Design choice: outside it in SUSTAINED_FRACTION of the flight, on
+# a copter or helicopter, which fly level. Of the six such forum copters 17266_0 (AccY, 55%) and 36836_0 (AccX, 66%) pass, both
+# labelled with vibration, and 6812_1 (AccX, 28%), which has no label; 44767_0 has 7% at most and 37003_0 5%.
+ACCEL_RANGE = {"AccX": (-3.0, 3.0), "AccY": (-3.0, 3.0), "AccZ": (-15.0, -5.0)}
+
 # Where to look first for each axis: https://ardupilot.org/copter/docs/common-measuring-vibration.html
 AXIS_HINTS = {
     "Z": "Vibration along the vertical points to a propeller or rotor blade that is bent or runs out of track, or to vertical "
@@ -220,15 +226,69 @@ def _note_upset_estimate(log: FlightLog, findings: list[Finding]) -> None:
         )
 
 
+def _judges_accelerometers(log: FlightLog) -> bool:
+    onboard = log.meta.source == "dataflash" and log.meta.vehicle_kind in ("copter", "heli")
+    return onboard and not log.has("VIBE") and log.has("IMU")
+
+
+def _accel_range_findings(log: FlightLog) -> list[Finding]:
+    """Copter, heli without VIBE: the raw accelerometer readings against the range the wiki gives for them."""
+    if not _judges_accelerometers(log):
+        return []
+    imu = min(log.instances("IMU"), default=None)
+    t, values = log.series_many("IMU", list(ACCEL_RANGE), imu)
+    flying = log.flying_mask(t)
+    if flying is None or not flying.any():
+        return []
+    outside = {
+        axis: flying & ((v < low) | (v > high))
+        for (axis, (low, high)), v in zip(ACCEL_RANGE.items(), values, strict=True)
+    }
+    shares = {axis: float(out[flying].mean()) for axis, out in outside.items()}
+    high = [axis for axis, share in shares.items() if share >= SUSTAINED_FRACTION]
+    if not high:
+        return []
+    found = t[outside[max(high, key=lambda axis: shares[axis])]]
+    said = ", ".join(
+        f"{axis} {shares[axis]:.0%} (outside {ACCEL_RANGE[axis][0]:g} to {ACCEL_RANGE[axis][1]:g})"
+        for axis in high
+    )
+    return [
+        make_finding(
+            "vibration",
+            Severity.WARN,
+            f"High vibration in the accelerometer readings ({', '.join(high)})",
+            "This log has no VIBE messages, so the accelerometers themselves are judged (IMU). ArduPilot's guidance calls AccX and AccY "
+            "between -3 and +3 m/s^2 and AccZ between -15 and -5 acceptable in a hover. Share of the flight outside that range: "
+            f"{said}. The EKF or the inertial navigation takes its climb rate from these readings, so with vibration like this AltHold, "
+            "Loiter and Auto can climb or sink by themselves.",
+            recommendation="Fly in Stabilize until it is lower. Tighten the arms, motors and frame, balance the props, free the flight "
+            "controller of wires that pull on it and improve its damping. Newer firmware logs VIBE and counts clipping.",
+            time_start_s=float(found[0]),
+            time_end_s=float(found[-1]),
+            message_types=["IMU"],
+            samples={f"{axis}_outside_pct": round(100 * share, 1) for axis, share in shares.items()},
+        )
+    ]
+
+
 @register_check
 class VibrationCheck(Check):
     id = "vibration"
     title = "Vibration levels"
     category = "vibration"
     requires = {"VIBE"}
-    description = "Per-axis vibration magnitude and accelerometer clipping from VIBE, an accelerometer whose average vibration shifts, and a helicopter collective that swings end to end."
+    description = "Per-axis vibration magnitude and accelerometer clipping from VIBE (without it, the accelerometers' own range), an accelerometer whose average vibration shifts, and a helicopter collective that swings end to end."
+
+    def applicable(self, log: FlightLog) -> tuple[bool, str | None]:
+        ok, reason = super().applicable(log)
+        if not ok and _judges_accelerometers(log):
+            return True, None
+        return ok, reason
 
     def run(self, log: FlightLog) -> list[Finding]:
+        if not log.has("VIBE"):
+            return _accel_range_findings(log)
         findings: list[Finding] = []
         findings.extend(self._axis_findings(log))
         findings.extend(self._clip_findings(log))
