@@ -1550,8 +1550,6 @@ class ThrustLossCheck(Check):
                 )
             mask = gate & sat & room & lowest
             for iv in intervals_above(t, mask.astype(float), 0.5, THRUST_LOSS_CHECK_TRIGGER_SEC):
-                if any(hit + THRUST_LOSS_CHECK_TRIGGER_SEC < iv.start_s <= end for hit, end in wrecked):
-                    continue  # it lies on the ground, where a motor may well sit at its maximum (65966_0)
                 near = (t >= iv.start_s) & (t <= iv.end_s + LOST_AFTER_S)
                 with np.errstate(invalid="ignore"):
                     peak = float(np.nanmax(lean_err[near])) if np.isfinite(lean_err[near]).any() else 0.0
@@ -1560,6 +1558,8 @@ class ThrustLossCheck(Check):
                         if run_start - ts > LOST_AFTER_S:
                             break
                         run_start = float(ts)
+                    if any(hit + THRUST_LOSS_CHECK_TRIGGER_SEC < run_start <= end for hit, end in wrecked):
+                        continue  # it lies on the ground, where a motor may well sit at its maximum (65966_0)
                     # Every sample before the run, not just one: a tumbling copter passes level each turn.
                     before = (t >= run_start - CONTROL_BEFORE_S) & (t < run_start)
                     controlled = bool(
