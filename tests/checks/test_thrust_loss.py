@@ -1099,6 +1099,13 @@ def test_a_weak_motor_below_its_maximum_lets_its_side_fall():
     assert run(opposite=1300.0) == []  # there was more correction to give
     assert run(before=15.0) == []  # it had not held its target
     assert run(alt=0.5) == []
+    # Forum logs 50593_1 (1 m up) and 55598_0 (opposite motor cut, but not to idle): the same fall with a wide lead, a warning.
+    pattern = [(Severity.WARN, "Thrust-loss pattern on motor 2")]
+    assert run(alt=1.1, weak=1850.0) == pattern
+    assert run(opposite=1230.0) == pattern
+    assert run(alt=1.1, opposite=1300.0) == []
+    assert run(alt=0.5, weak=1850.0) == []  # tipping over on the ground
+    assert run(alt=1.1, weak=1850.0, before=15.0) == []
     assert (
         run(lean=-30.0) == []
     )  # it falls away from the motor that works hardest: that is the correction's lag

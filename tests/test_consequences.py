@@ -1404,7 +1404,7 @@ def test_a_failed_transition_is_a_warning_only_when_the_aircraft_landed_and_was_
 def test_a_thrust_loss_that_names_every_motor_in_an_oscillation_names_it():
     from ardupilot_mcp.consequences import link_thrust_loss_to_oscillation
 
-    def pair(motors, t=20.0, opposed=None):
+    def pair(motors, t=20.0, opposed=None, title="Thrust loss on motor 1, 2, 3, 4"):
         swing = make_finding(
             "attitude",
             Severity.WARN,
@@ -1413,18 +1413,24 @@ def test_a_thrust_loss_that_names_every_motor_in_an_oscillation_names_it():
             time_start_s=3.0,
             time_end_s=90.0,
         )
-        loss = _crit("thrust_loss", "Thrust loss on motor 1, 2, 3, 4", t, 80.0)  # forum log 114942_0
+        loss = _crit("thrust_loss", title, t, 80.0)  # forum log 114942_0
         loss.evidence.samples["motors_named"] = motors
         if opposed:
             loss.evidence.samples["opposite_motors_named"] = opposed
         link_thrust_loss_to_oscillation([loss, swing])
-        return loss.explained_by
+        return loss.explained_by, loss.severity
 
-    assert pair(4.0) == ["Rate controller output oscillates (pitch)"]
-    assert pair(2.0) == []  # two neighbours can be one weak side
-    assert pair(4.0, t=1.0) == []  # it came before the oscillation
+    swung = (["Rate controller output oscillates (pitch)"], Severity.WARN)
+    alone = ([], Severity.CRITICAL)
+    assert pair(4.0) == swung  # no motor failed, so it is no critical finding on one
+    assert pair(2.0) == alone  # two neighbours can be one weak side
+    assert pair(4.0, t=1.0) == alone  # it came before the oscillation
+    assert pair(4.0, title="Potential thrust loss: lack of headroom, no single motor") == (
+        swung[0],
+        Severity.CRITICAL,
+    )
     # Forum log 81810_0: two opposite motors in turn, and a failed motor keeps its opposite down.
-    assert pair(2.0, opposed=1.0) == ["Rate controller output oscillates (pitch)"]
+    assert pair(2.0, opposed=1.0) == swung
 
 
 @pytest.mark.parametrize(("t", "severity"), [(19.4, Severity.WARN), (17.0, Severity.CRITICAL)])

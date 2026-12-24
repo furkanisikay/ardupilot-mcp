@@ -179,6 +179,11 @@ FALL_M, FALL_CALM_DEG, FALL_SUDDEN_S, FALL_DEG, FALL_COS, FALL_LEAD, FALL_S = (
     0.3,
     0.4,
 )
+# Lower than FALL_M, or with the opposite motor not down to idle, the same fall counts from this height on when the motor leads the
+# opposite one by FALL_WIDE_LEAD of the range, as a warning. Design choice: three of about 980 forum logs pass that no other pattern here
+# finds: 50593_1 and 55598_0 (thrust lost to an ESC and to its signal wires) and 98276_0 (a mode mix-up). The same three pass at a
+# lead of 0.55 and from 0.5 m on; from the ground on, three craft that tipped over for another reason join (146609_0, 33507_0, 65365_4).
+FALL_LOW_M, FALL_WIDE_LEAD = 0.8, 0.45
 TUMBLING_MODES = (14, 18)  # Copter FLIP and THROW
 DROP_START_DEG, DROP_BEFORE_S = 10.0, (1.2, 0.4)
 # What clears the motor of a falling corner (not_that_motor). Design choices: a craft that came down by LANDING_DROP_M
@@ -869,11 +874,12 @@ class ThrustLossCheck(Check):
                 or self._carried_motor_findings(log)
                 or self._dropped_corner_findings(log)
                 or self._sinking_findings(log)
+                or self._weak_motor_findings(log, wide=True)
             )
         return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
 
-    def _weak_motor_findings(self, log: FlightLog) -> list[Finding]:
-        """Copter: it fell toward the motor that ran highest, with the opposite one at idle (see FALL_M)."""
+    def _weak_motor_findings(self, log: FlightLog, wide: bool = False) -> list[Finding]:
+        """Copter: it fell toward the motor that ran highest, with the opposite one at idle (FALL_M) or far below it (``wide``)."""
         from .attitude import LEVEL_AGAIN_S, height_over_takeoff
 
         geo = frame_geometry(log)
@@ -885,7 +891,7 @@ class ThrustLossCheck(Check):
         height = height_over_takeoff(log, t)
         if height is None or not set(chans) <= set(log.fields("RCOU")):
             return []
-        flying = flying & ~log.mode_mask(t, {*TUMBLING_MODES}) & (height >= FALL_M)
+        flying = flying & ~log.mode_mask(t, {*TUMBLING_MODES}) & (height >= (FALL_LOW_M if wide else FALL_M))
         err = np.vstack([wrap_180(r - dr), p - dp])
         size = np.hypot(*err)
         to, pwm = log.series_many("RCOU", chans)
@@ -906,9 +912,9 @@ class ThrustLossCheck(Check):
                 flying
                 & (size >= FALL_DEG)
                 & (toward[k] >= FALL_COS)
-                & (out[opposite] <= idle)
+                & (wide | (out[opposite] <= idle))
                 & (out[k] >= out.max(axis=0) - SATURATED_MARGIN)
-                & (out[k] - out[opposite] >= FALL_LEAD)
+                & (out[k] - out[opposite] >= (FALL_WIDE_LEAD if wide else FALL_LEAD))
             )
             for iv in intervals_above(t, falling.astype(float), 0.5, FALL_S):
                 calm = (t > iv.start_s - 3.0) & (t < iv.start_s - FALL_SUDDEN_S)
@@ -921,15 +927,24 @@ class ThrustLossCheck(Check):
         iv, k, opposite = min(falls, key=lambda f: f[0].start_s)
         during = (t >= iv.start_s) & (t <= iv.end_s)
         name, peak, share = same_side_txt(geo, k), float(size[during].max()), float(out[k, during].max())
+        lowest = float(out[opposite, during].min())
         return [
             make_finding(
                 self.id,
-                Severity.CRITICAL,
-                f"Thrust loss on motor {name}",
+                Severity.WARN if wide else Severity.CRITICAL,
+                f"Thrust{'-loss pattern' if wide else ' loss'} on motor {name}",
                 f"At t={iv.start_s:.1f}s the copter, which had held its target attitude, fell toward motor {name}, {peak:.0f} deg off that "
                 f"target. For {iv.duration_s:.1f} s that motor ran higher than all others, at up to {share:.0%} of its output, and the "
-                f"opposite motor {opposite + 1} stood at idle (ATT, RCOU): the strongest correction there is against that fall, and the craft "
-                "kept leaning. So the motor gave less thrust than its output asks for. It need not have stopped: a motor that burns "
+                f"opposite motor {opposite + 1} "
+                + (
+                    f"was cut to {lowest:.0%} (ATT, RCOU): the mixer was correcting against that fall with a wide margin, and the craft "
+                    "kept leaning. The usual reason is a motor that gives less thrust than its output asks for, but close to the "
+                    "ground or in a gust a sound motor can look the same for a moment. "
+                    if wide
+                    else "stood at idle (ATT, RCOU): the strongest correction there is against that fall, and the craft "
+                    "kept leaning. So the motor gave less thrust than its output asks for. "
+                )
+                + "It need not have stopped: a motor that burns "
                 "out, an ESC that gets too hot or a damaged propeller weakens first.",
                 recommendation=f"Do not fly on. Check motor {name}: turn it by hand, smell and look for burnt windings, compare its and its "
                 "ESC's temperature with the others after a short hover, and check its propeller, wires and solder joints.",

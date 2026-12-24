@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `thrust_loss`: **a fall toward the hardest-driven motor close to the ground, or with the opposite motor cut but not to idle**, is a warning: the
+  rule for a weakening motor started at 2 m and wanted that motor at idle (forum logs 50593, 55598).
+- `motors`: **a QuadPlane that hovers on more than half of its lift and touches a motor's maximum** gets the warning a copter gets, with the same
+  limits (forum log 27180, which sank whenever it yawed). Not with tilting motors.
 - `param_audit`: **four setup steps that forum helpers often find skipped**, picked by counting the causes they name in 1365 threads:
   - a harmonic notch that is told to follow the motors but stands still because INS_HNTCH_REF is 0; a warning when the motor speed
     (ESC telemetry) or the strongest line of the raw gyro spectrum is outside its band (forum logs 98578, 114496), otherwise a note.
@@ -927,6 +931,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `thrust_loss`: **a thrust loss that names three motors or two opposite ones in an oscillating copter is a warning**. Its text already said that no
+  motor failed, but it stood as critical (forum logs 53734, 81810).
 - **Ground time that counted as flight.** Copter's land detector reports no landing for a craft that tips over at idle or lies armed where it crashed.
   `attitude`, `motors`, `thrust_loss`, `events` and `rcin` now leave that time out (forum logs 66455, 65966, 20928, 67240, 55598): no loss of attitude, no
   "disarmed in flight" and no lost motor from a wreck. Motor averages count the time in the air alone, from 6 s of it on, and are critical past 400 PWM (was 300); the share of time a motor spends at its maximum is taken over the time in the air as well, and is a warning at most (was critical past 50%).

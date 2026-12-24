@@ -1940,6 +1940,8 @@ def link_thrust_loss_to_oscillation(findings: list[Finding]) -> list[Finding]:
         if not (many or opposed) or not s0 <= t <= s1 + SLACK_S:
             continue
         f.explained_by.append(swing.title)
+        if f.title.startswith("Thrust loss on motor"):
+            f.severity = Severity.WARN  # the text says that no motor failed
         f.explanation += (
             (
                 f" It named {f.evidence.samples['motors_named']:.0f} different motors, so this is not one motor that failed. "

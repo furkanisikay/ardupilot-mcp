@@ -216,7 +216,8 @@ class MotorsCheck(Check):
                 _yaw_bias_finding(log),
                 standing,
                 _diagonal_at_maximum_finding(log),
-                _quadplane_hover_finding(log) or (None if standing else _lift_headroom_finding(log)),
+                _quadplane_hover_finding(log)
+                or (None if standing else _lift_headroom_finding(log) or _lift_little_headroom_finding(log)),
             )
             return [f for f in lift if f is not None]
         # Collect aligned (times, values) for every motor channel that is logged and active.
@@ -1161,6 +1162,13 @@ def _hover_mask(log: FlightLog, t: np.ndarray) -> np.ndarray | None:
     return flying & up & (np.abs(np.interp(t, tc, climb)) < 0.5)
 
 
+def _thrust_share(out: np.ndarray, spin_min: float, spin_max: float, expo: float) -> np.ndarray:
+    """Share of their full thrust the motors give together: the inverse of the firmware's thrust curve (thrust_to_actuator)."""
+    x = np.clip((out - spin_min) / (spin_max - spin_min), 0.0, 1.0)
+    share: np.ndarray = ((1.0 - expo) * x + expo * x * x).mean(axis=0)
+    return share
+
+
 def hover_thrust(log: FlightLog) -> tuple[float, float, float, float] | None:
     """(share of their full thrust the motors give, first time, last time) in a copter's level hover, from RCOU, and the share
     of its flight with a motor at its maximum.
@@ -1195,8 +1203,7 @@ def hover_thrust(log: FlightLog) -> tuple[float, float, float, float] | None:
     spin_min, spin_max, expo = (params[f"MOT_{k}"] for k in ("SPIN_MIN", "SPIN_MAX", "THST_EXPO"))
     if not spin_min < spin_max:
         return None
-    x = np.clip((out - spin_min) / (spin_max - spin_min), 0.0, 1.0)
-    thrust = ((1.0 - expo) * x + expo * x * x).mean(axis=0)
+    thrust = _thrust_share(out, spin_min, spin_max, expo)
     hover &= thrust > 0.05  # the motors of a craft that touched down idle
     if np.count_nonzero(hover) < HOVER_MIN_SAMPLES:
         return None
@@ -1368,6 +1375,57 @@ def _lift_headroom_finding(log: FlightLog) -> Finding | None:
             "others_level": round(others, 2),
             "threshold": SATURATION_WARN_FRACTION,
         },
+    )
+
+
+def _lift_little_headroom_finding(log: FlightLog) -> Finding | None:
+    """QuadPlane without tilting motors: the copter's LITTLE_HEADROOM and CLOSE_HEADROOM limits on its lift motors."""
+    lift = _lift_outputs(log)
+    names = ("Q_M_SPIN_MIN", "Q_M_SPIN_MAX", "Q_M_THST_EXPO")
+    if lift is None or log.params.get("Q_TILT_MASK") or not log.has("QTUN") or not log.has("BARO"):
+        return None
+    if not set(names) <= set(log.params):
+        return None
+    spin_min, spin_max, expo = (log.params[k] for k in names)
+    if not spin_min < spin_max:
+        return None
+    t, out, vtol, _ = lift
+    tq, climb = log.series("QTUN", "CRt")
+    tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    ta, lean = log.series_many("ATT", ["Roll", "Pitch"])
+    flying = log.flying_mask(t)
+    if flying is None or not (tq.size and tb.size and ta.size):
+        return None
+    thrust = _thrust_share(out, spin_min, spin_max, expo)
+    carried = flying & vtol & (thrust > 0.05)
+    hover = (
+        carried
+        & (np.interp(t, tb, alt) > QHOVER_MIN_HEIGHT_M)
+        & (np.abs(np.interp(t, tq, climb)) < 0.5)
+        & (np.hypot(np.interp(t, ta, lean[0]), np.interp(t, ta, lean[1])) < HOVER_LEAN_DEG)
+    )
+    if np.count_nonzero(hover) < HOVER_MIN_SAMPLES:
+        return None
+    level = float(np.median(thrust[hover]))
+    at_max = float(np.mean((out >= spin_max - LIFT_MAX_SLACK).max(axis=0)[carried]))
+    enough = CLOSE_HEADROOM_SHARE if level >= CLOSE_HEADROOM_HOVER else LITTLE_HEADROOM_SHARE
+    if level < LITTLE_HEADROOM_HOVER or at_max < enough:
+        return None
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        f"{LITTLE_HEADROOM_TITLE} {level * 100:.0f}% of its lift motors' thrust and reaches a motor's maximum",
+        f"In level hover the QuadPlane needs {level * 100:.0f}% of the thrust its lift motors can give (median of their outputs, "
+        f"RCOU, through Q_M_SPIN_MIN, Q_M_SPIN_MAX and Q_M_THST_EXPO), a thrust-to-weight ratio of {1 / level:.1f}, and for "
+        f"{at_max * 100:.{1 if at_max < 0.05 else 0}f}% of the time in hover at least one lift motor was at its maximum. A motor there has nothing left for "
+        "a climb, a gust or a yaw command, so the aircraft sinks or leans when it is asked for one.",
+        recommendation="Reduce the weight or fit more lift (props, motors, battery cell count) until it hovers at half of its lift "
+        "motors' thrust or less, and yaw and climb gently until then. When it is always the same motor, check that one and the "
+        "balance of the aircraft first.",
+        time_start_s=float(t[hover][0]),
+        time_end_s=float(t[hover][-1]),
+        message_types=["RCOU", "QTUN", "BARO", "ATT"],
+        samples={"hover_throttle": round(level, 2), "at_max_share": round(at_max, 3)},
     )
 
 
