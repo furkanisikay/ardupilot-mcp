@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from ardupilot_mcp.checks.gps import PAIR_TITLE, GpsCheck
 from ardupilot_mcp.model import CheckStatus, Severity
@@ -271,6 +272,15 @@ def test_a_receiver_that_went_silent_is_not_a_short_dip_of_its_satellite_count()
     (f,) = [f for f in GpsCheck().run(_log(recs)) if "satellite count" in f.title]
     assert f.severity == Severity.WARN and "dropout" not in f.explanation
     assert "had stopped sending: its last frame came at t=9.8s" in f.explanation
+    assert f.evidence.time_start_s == pytest.approx(9.8)
+
+
+def test_a_low_satellite_count_starts_where_it_first_was_as_low_as_the_text_says():
+    # 25640_0, 11778_1: five satellites at the take-off, none much later; the finding carried the time of the take-off.
+    nsats = [5] * 10 + [12] * 30 + [2] * 10 + [5] * 5 + [12] * 5
+    recs = build_series(0.0, 5.0, Status=[3] * 60, NSats=nsats, HDop=[0.8] * 60)
+    (f,) = [f for f in GpsCheck().run(_log(recs)) if "satellite count" in f.title]
+    assert (f.evidence.time_start_s, f.evidence.time_end_s) == pytest.approx((8.0, 10.8))
 
 
 def test_no_fix_ever_reports_the_fix_not_the_satellite_count():

@@ -145,7 +145,8 @@ class IntegrityCheck(Check):
                     else f"The log stops at t={log.meta.duration_s:.0f}s and holds no arming or disarming record. "
                 )
                 + (
-                    "By then it had landed, so the power was most likely unplugged without disarming."
+                    "By then it had landed, so either the power was unplugged without disarming, or the recording closed before the "
+                    "disarm was written."
                     if landed
                     else "In its last second the vehicle was off the ground, followed its roll and pitch targets, did not "
                     "fall and was not jolted: this is not the end of a flight. If the file is complete, the autopilot stopped in "

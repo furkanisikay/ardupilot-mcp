@@ -50,7 +50,15 @@ from .checks.attitude import (
     height_over_takeoff,
 )
 from .checks.events import FELL_ACC, SET_DOWN_ACC, _felt
-from .checks.firmware import FAILSAFE_REASONS, RESTART_TITLE, level_at_the_crash_check, verdict_for
+from .checks.firmware import (
+    EKF_VARIANCE_TITLE,
+    ERR_EKF_CHECK,
+    FAILSAFE_REASONS,
+    RESTART_TITLE,
+    ekf_settled_on_ground,
+    level_at_the_crash_check,
+    verdict_for,
+)
 from .checks.gps import FIX_3D
 from .checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
 from .checks.thrust_loss import ERR_THRUST_LOSS_CHECK, THRUST_LOSS_MSG, held_motors
@@ -474,7 +482,8 @@ def stood_at_end(log: FlightLog) -> float | None:
     """When a copter that stood on the ground as its recording stopped armed had closed its throttle, else None.
 
     The land detector's first stage said so (EV LAND_COMPLETE_MAYBE; a landing takes it another second), the throttle stayed closed,
-    and the accelerometer felt the full weight for longer than a fall of FLEW_M takes.
+    and the accelerometer felt the full weight for longer than a fall of FLEW_M takes. Without any accelerometer record both
+    stages of the land detector have to have spoken, with the craft level and no crash check (9489_0).
     """
     armed = log.armed_intervals()
     if log.meta.vehicle_kind != "copter" or not armed or not recording_cut(log, armed[-1][1]):
@@ -483,6 +492,11 @@ def stood_at_end(log: FlightLog) -> float | None:
     said = [r["Id"] for r in log.get("EV") if r.get("Id") in (17, 18, EV_NOT_LANDED)]
     tm, out = log.series("CTUN", "ThO")
     ti, ta = log.times("IMU"), log.times("ATT")
+    if not ti.size and said[-2:] == [17, 18]:
+        landed = next(float(r["timestamp"]) for r in reversed(log.get("EV")) if r.get("Id") == 17)
+        tilt = np.hypot(*log.series_many("ATT", ["Roll", "Pitch"])[1])[ta >= landed]
+        crashed = any(r.get("Subsys") == ERR_CRASH_CHECK for r in log.get("ERR"))
+        return landed if tilt.size and tilt.max() < FELL_OVER_DEG and not crashed else None
     if not said or said[-1] == EV_NOT_LANDED or not (tm[out > 0] >= start).any() or not ti.size:
         return None
     closed = float(tm[out > 0][-1])
@@ -582,7 +596,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         if label.startswith("Crash: Disarming"):
             if level_at_the_crash_check(log, [t]) is None:  # else it stood on the ground: no crash
                 impacts.append(_crash_check_hit(log, t, f'firmware "{label}"'))
-        elif _in_armed(t, armed, never_armed) and not (THRUST_LOSS_MSG.match(label) and held(t)):
+        elif (
+            _in_armed(t, armed, never_armed)
+            and not (THRUST_LOSS_MSG.match(label) and held(t))
+            and not (v.title == EKF_VARIANCE_TITLE and ekf_settled_on_ground(log, t))
+        ):
             anomalies.append((t, "firmware", label))
 
     for rec in log.get("ERR"):
@@ -606,7 +624,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         if int(sub) == ERR_CRASH_CHECK and int(code) == ERR_CRASH_CODE_CRASH:
             if level_at_the_crash_check(log, [t]) is None:
                 impacts.append(_crash_check_hit(log, t, label))
-        elif _in_armed(t, armed, never_armed) and not (int(sub) == ERR_THRUST_LOSS_CHECK and held(t)):
+        elif (
+            _in_armed(t, armed, never_armed)
+            and not (int(sub) == ERR_THRUST_LOSS_CHECK and held(t))
+            and not (int(sub) == ERR_EKF_CHECK and ekf_settled_on_ground(log, t))
+        ):
             anomalies.append((t, "err", label))
 
     for rec in log.get("MODE"):
@@ -1028,17 +1050,27 @@ def hard_hits(log: FlightLog) -> list[float]:
 
 
 def _climbed_away(log: FlightLog, hit: float) -> bool:
-    """Whether the vehicle was disarmed NO_LIFT_FLOWN_M or more above both the hit and its takeoff point.
+    """Whether the vehicle rose CUT_ALOFT_M after the hit, or was disarmed NO_LIFT_FLOWN_M above both the hit and its takeoff point.
 
-    Forum log 69639_0 bounced at 0.6 m, climbed to 12 m within four seconds and was disarmed there.
+    Forum log 69639_0 bounced at 0.6 m, climbed to 12 m within four seconds and was disarmed there. 25640_0 touched down hard,
+    climbed 22 m and fell from there eight seconds later.
     """
     end = next((b for a, b in log.armed_intervals() if a <= hit <= b), None)
     if end is None or end <= hit + 1.0:
         return False
+    # A jolt at 7 m, 5 m of climb and the fall eight seconds later (53229_0). A plane that hits a tree falls out of it.
+    if log.meta.vehicle_kind == "copter" and (log.climb(hit, end) or 0.0) >= NO_LIFT_FLOWN_M:
+        if any(hit + 1.0 < fell <= end for fell in _falls_to_rest(log)):
+            return True
     over = height_over_takeoff(log, np.arange(hit, end, 0.1))
     if over is None:
         return False
     # Not a failing barometer (143577_0): a craft that climbs away stays above the height of the hit.
+    high = (
+        float(np.sort(over)[-10]) - over[0] >= CUT_ALOFT_M
+    )  # for a second, not one jump of a sensor (28155_0)
+    if high and np.min(over[: np.argmax(over) + 1]) > over[0] - 1.0:
+        return True
     return bool(np.min(over) > over[0] - 1.0 and np.min(over[-5:]) >= max(over[0], 0.0) + NO_LIFT_FLOWN_M)
 
 

@@ -279,6 +279,19 @@ def test_flying_mask_uses_plane_is_flying():
     assert list(log.flying_mask(t)) == [False, True, False]
 
 
+def test_a_copter_whose_motors_idle_is_on_the_ground_whatever_the_land_detector_says():
+    def flying(kind="copter", idle_s=20):
+        pwm = [1500.0] * 10 + [1100.0] * idle_s + [1500.0] * (30 - idle_s)
+        ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}, {"TimeUS": 39_000_000, "Id": 18}]
+        msgs = {"EV": ev, "RCOU": build_series(0.0, 1.0, **{f"C{m}": pwm for m in (1, 2, 3, 4)})}
+        params = {"FRAME_CLASS": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
+        log = make_flight_log(msgs, params=params, vehicle_kind=kind)
+        return list(log.flying_mask(np.array([5.0, 12.0, 20.0, 35.0])))
+
+    assert flying() == [True, True, False, True]  # 42625_0 lay there for a minute before EV LAND_COMPLETE
+    assert flying(idle_s=4) == flying("heli") == [True] * 4
+
+
 def test_records_with_an_int_field_missing_from_some_records():
     log = make_flight_log(
         {"EV": [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 2_000_000, "Id": 11, "Extra": 3}]}

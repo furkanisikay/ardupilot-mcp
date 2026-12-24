@@ -431,11 +431,11 @@ def _name_the_yaw_torque(f: Finding, names: list[str]) -> None:
 
 
 def _tell_the_shares(log: FlightLog, f: Finding, means: dict[str, float], names: dict[str, str]) -> None:
-    """More than four motors with two about as hard at work: no single motor is hot, so say what the spread is made of."""
+    """Two motors about as hard at work: no single motor is hot, so say what the spread is made of and which side carries more."""
     from .thrust_loss import frame_geometry, frame_yaw, motor_channel
 
     geo, turns = frame_geometry(log), frame_yaw(log)
-    if geo is None or turns is None or len(geo) <= 4 or not yaws_by_torque(log):
+    if geo is None or turns is None or not yaws_by_torque(log):
         return
     out = [means.get(motor_channel(log, m + 1)) for m in range(len(geo))]
     hot, second, *_ = sorted(means, key=means.__getitem__, reverse=True)
@@ -450,11 +450,20 @@ def _tell_the_shares(log: FlightLog, f: Finding, means: dict[str, float], names:
     fit = np.linalg.lstsq(parts, np.array(out, dtype=float), rcond=None)[0]
     # The last bits of a fit differ between processors, and 101.5 would print as 101 or 102.
     yaw, across = (round(float(np.ptp(p)), 3) for p in (torque @ fit[3:], sides @ fit[1:3]))
+    leftward, forward = fit[1:3] / (np.hypot(*fit[1:3]) or 1.0)
+    # Eight directions: a side counts from half way between it and the diagonal (sin 22.5 deg).
+    side = " ".join(
+        name
+        for way, names_ in ((forward, ("front", "rear")), (leftward, ("left", "right")))
+        if abs(way) > 0.38
+        for name in (names_[0] if way > 0 else names_[1],)
+    )
     f.explanation = f.explanation.replace(
         "possible CG/frame/mechanical issue.",
         f"{names.get(second, second)} runs almost as hard, so on average no single motor stands out. {yaw:.0f} PWM lies "
         "between the two spin directions: a yaw torque, as twisted motor mounts make it. "
-        f"{across:.0f} PWM lies across the craft: a centre of gravity off the middle loads one side.",
+        f"{across:.0f} PWM lies across the craft, with the {side} side working harder: a centre of gravity off the middle "
+        "loads one side.",
     )
     f.recommendation = "Check the level and the centre of gravity, that every motor is mounted straight, that the props match and the ESC calibration."
 

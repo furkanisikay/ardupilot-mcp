@@ -278,6 +278,12 @@ RUNNING_CAUSES = (
         "into the tip-over at takeoff (see that finding): the same fall, not a second one.",
     ),
     (
+        ("thrust_loss", "Thrust loss on motor"),
+        ("motors", "Tipped over at takeoff"),
+        "into the tip-over at takeoff (see that finding), before which no correction had been seen to work. A motor that gives no "
+        "thrust and motors in the wrong order look the same then: check the order and the directions first, then this motor.",
+    ),
+    (
         ("attitude", "Attitude tracking failure"),
         ("ekf", LANE_JUMP_TITLE),
         "after the attitude estimate had jumped at an EKF lane switch (see that finding): the controller answered a turn that "
@@ -1721,14 +1727,36 @@ def link_to_running_cause(findings: list[Finding]) -> list[Finding]:
                 if c0 + lead < t <= c1 + SLACK_S and c.title not in f.explained_by:
                     f.explained_by.append(c.title)
                     f.explanation += f" It came {max(t - c0, 0.0):.1f} s {why}"
-                    if (check, cause_check) == (
-                        "thrust_loss",
-                        "power",
-                    ) and "messages" not in f.evidence.samples:
+                    if (
+                        check == "thrust_loss"
+                        and cause_check in ("power", "motors")
+                        and "messages" not in f.evidence.samples
+                    ):
                         f.severity = (
                             Severity.WARN
                         )  # read from the outputs alone, which cannot tell the two apart
                     break
+    return findings
+
+
+def link_attitude_to_interlock(findings: list[Finding]) -> list[Finding]:
+    """Attitude findings that begin while the interlock keeps the drive off name it, and it is then more than a note (90624_0)."""
+    attitude = [f for f in findings if f.check_id == "attitude" and f.severity != Severity.INFO]
+    for stop in (f for f in findings if f.check_id == "events" and f.title == INTERLOCK_TITLE):
+        t0, t1 = stop.evidence.time_start_s or 0.0, stop.evidence.time_end_s or 0.0
+        spans = [(f, f.evidence.time_start_s, f.evidence.time_end_s) for f in attitude]
+        if any(a is not None and a <= t0 <= (b or a) + SLACK_S for _, a, b in spans):
+            continue  # switched off because control was going already
+        for f, a, _ in spans:
+            if a is None or not t0 < a <= t1 or stop.title in f.explained_by:
+                continue
+            f.explained_by.append(stop.title)
+            f.explanation += (
+                f" It began {a - t0:.1f} s after the motor interlock had gone off (see that finding): without drive "
+                "there is ever less to hold the attitude with."
+            )
+            if stop.severity == Severity.INFO:
+                stop.severity = Severity.WARN
     return findings
 
 
@@ -1971,7 +1999,7 @@ def downgrade_manual_throttle_drop_after_failure(findings: list[Finding]) -> lis
     """
     for f in findings:
         t = f.evidence.time_start_s
-        if f.title != DROP_TITLE or t is None:
+        if not f.title.startswith((DROP_TITLE, "Motors at idle in the air")) or t is None:
             continue
         earlier = [
             (m.evidence.time_start_s, m.title)
@@ -1988,7 +2016,7 @@ def downgrade_manual_throttle_drop_after_failure(findings: list[Finding]) -> lis
             f.severity = Severity.WARN
             f.explained_by.append(title)
             f.explanation += (
-                f" The copter was in trouble {t - t0:.1f} s before the switch (see '{title}'), so the switch did not start "
+                f" The copter was in trouble {t - t0:.1f} s before that (see '{title}'), so this did not start "
                 "the fall."
             )
             continue
@@ -2918,7 +2946,9 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
         # craft still followed its demand (peak_err_deg) is that motor, so a shorter controlled flight is enough.
         pinned = shaking and "peak_err_deg" in loss.evidence.samples
         run = SURVIVED_GAP_S if pinned else SURVIVED_RUN_S
-        outlasted = (heading or shaking) and t0 <= t - run and loss.check_id != "events"
+        # A receiver that keeps losing its fix does not take the thrust of one motor (101332_0).
+        satellites = f.check_id == "gps" and loss.check_id in ("esc", "thrust_loss")
+        outlasted = (heading or shaking or satellites) and t0 <= t - run and loss.check_id != "events"
         if t1 <= t - SURVIVED_GAP_S or outlasted or (radio and t0 <= t - SURVIVED_GAP_S):
             survived.append(f)
             f.explanation += (

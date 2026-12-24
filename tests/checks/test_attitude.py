@@ -944,7 +944,11 @@ def _corner_copter(arm_s=0.0, opposite=1180.0, **kind):
     )
 
 
-def test_copter_lean_after_a_corner_falls_at_full_output_names_the_motor():
+def test_copter_lean_after_a_corner_falls_at_full_output_names_the_motor(monkeypatch):
+    # 70128_0: in a tip-over at takeoff the motors may be in the wrong order, and then the corner of the driven motor falls too.
+    monkeypatch.setattr("ardupilot_mcp.checks.motors._tip_over_finding", lambda log: True)
+    assert AttitudeTrackingCheck().run(_corner_copter())[0].title == "Attitude tracking failure (roll)"
+    monkeypatch.undo()
     f = AttitudeTrackingCheck().run(_corner_copter())
     assert [(x.severity, x.title) for x in f] == [
         (Severity.CRITICAL, "Attitude tracking failure (roll) as motor 1 lost thrust")

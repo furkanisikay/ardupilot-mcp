@@ -97,6 +97,11 @@ FORCED_ON_BATTERY_TXT = (
     "{} time(s) in all)."
 )
 GPS_GLITCH_TITLE = "Firmware reported a GPS glitch or compass error"
+EKF_VARIANCE_TITLE = "Firmware reported EKF variance"
+SETTLED_TXT = (
+    " It cleared at t={:.1f}s while the vehicle still stood on the ground, so it did not touch a flight."
+)
+ERR_EKF_CHECK = 16  # LogErrorSubsystem::EKFCHECK (AP_Logger.h)
 YAW_IMBALANCE_TITLE = "Firmware reported a yaw imbalance"
 # On a helicopter that integrator holds the tail against the main rotor's torque, so the message is about the tail's
 # neutral pitch and no motor. RTL waits over home until the heading is within 2 deg of the one it armed with (ArduCopter/
@@ -243,7 +248,7 @@ VERDICTS: tuple[Verdict, ...] = (
     Verdict(
         re.compile(r"EKF variance"),
         Severity.WARN,
-        "Firmware reported EKF variance",
+        EKF_VARIANCE_TITLE,
         "the EKF's innovations exceeded the EKF check thresholds",
         disarmed_only_after_air_disarm=True,
     ),
@@ -284,6 +289,22 @@ def verdict_for(text: str) -> Verdict | None:
     """The firmware verdict a MSG line announces, if any (used to keep checks from double-reporting)."""
     t = text.strip()
     return next((v for v in VERDICTS if v.pattern.match(t)), None)
+
+
+def ekf_settled_on_ground(log: FlightLog, t: float) -> float | None:
+    """When the variance that Copter's EKF check reported at ``t`` had cleared (ERR EKFCHECK 0), if the craft stood until then."""
+    clear = min(
+        (
+            float(r["timestamp"])
+            for r in log.get("ERR")
+            if (r.get("Subsys"), r.get("ECode")) == (ERR_EKF_CHECK, 0) and float(r.get("timestamp", t)) > t
+        ),
+        default=None,
+    )
+    if clear is None or not log.flight_state_logged:
+        return None
+    flying = log.flying_mask(np.append(np.arange(t, clear, 0.1), clear))
+    return None if flying is None or flying.any() else clear
 
 
 @register_check
@@ -468,6 +489,9 @@ class FirmwareVerdictsCheck(Check):
             )
             if recovered or climbed or stood:
                 sev = Severity.WARN
+            settled = [ekf_settled_on_ground(log, t) for t in times] if v.title == EKF_VARIANCE_TITLE else []
+            if settled and None not in settled:
+                sev = Severity.INFO
             planned = v.title == ALT_ASSIST_TITLE and bool(times) and all(_asked_low(log, t) for t in times)
             if planned or (off is not None and off < HEADING_HELD_DEG):
                 sev = Severity.INFO
@@ -484,6 +508,8 @@ class FirmwareVerdictsCheck(Check):
                 ]
                 if over:
                     note = FORCED_ON_BATTERY_TXT.format(max(over), len(over))
+            if settled and None not in settled:
+                note = SETTLED_TXT.format(max(c for c in settled if c is not None))
             if v.title == GPS_GLITCH_TITLE:
                 note = gps_glitch_note(log, min(times) if times else None)
             level = level_at_the_crash_check(log, times) if v.title == CRASH_TITLE else None

@@ -1053,6 +1053,21 @@ All notable changes to this project are documented here. The format is based on
   named as the reason (forum logs 57807, 103338, 76889).
 - `attitude`: a tailsitter that turns onto its tail after a switch to a VTOL mode has not lost its attitude (forum log 45514). Tailsitters set up before
   Q_TAILSIT_ENABLE with Q_TAILSIT_MOTMX are now recognised everywhere.
+- "Low GPS satellite count" carries the time the count first was as low as the text says, and the time of the last frame when the receiver fell silent. It could carry the time of the take-off instead.
+- A copter that tips over at the height it already had for five seconds is now said to have gone over on or close to the ground, not to have hit it.
+- Where two motors work about as hard, the motor imbalance finding now names the side that carries more, and does so on a quad too.
+- A copter whose throttle never came near a hover and whose barometer stayed down is no longer said to have flown because the EKF height drifted.
+- An attitude or heading error that begins while the motor interlock is off now names the interlock, and the interlock finding is then a warning instead of a note.
+- A GPS fault that had been running for a minute or more no longer stands in front of a motor that then lost its thrust, and two receivers that lose their fix together say so once.
+- A battery voltage that goes up and down with the motor outputs is reported as a wrong reading also when the current sensor is dead, and it is no longer judged as a sudden voltage drop.
+- A log without accelerometer records that stops right after both stages of the land detector now says that the copter had landed, instead of a power loss, brown-out or crash.
+- A throttle stick that goes to zero in Stabilize or Acro stops the motors of a copter in the air. That is now reported in every case, not only when another mode followed. The time a copter lies on the ground with idle motors no longer counts as flight, a hard touch it climbed away from no longer counts as the impact, and an "EKF variance" that cleared before the takeoff no longer starts the incident.
+- `firmware`, `events`: an **"EKF variance" that cleared before the takeoff** is a note, and no longer opens the report or counts as the onset (forum logs
+  13356, 13607).
+- `attitude`, `thrust_loss`: **a tip-over at takeoff** no longer comes with a critical failed motor of the same moment. Before any correction has worked,
+  a dead motor and a wrong motor order look the same, so the order is checked first (forum log 70128).
+- `health`: a single or a coax copter whose throttle closes is no longer told that **its motor outputs froze**: outputs 1 to 4 drive its vanes, and the
+  firmware centres them (forum log 74336).
 - `motors`, `power`: the "runs as plain PWM" note on a copter that does not lift is also given when the start-up line lists the PWM outputs in two groups, and no longer with BRD_IO_DSHOT on, where
   that line comes too early.
 - `consequences`: a climb with the throttle closed no longer says that MOT_THST_HOVER can lift the craft alone: it only sets how far the mixer may raise the motors.

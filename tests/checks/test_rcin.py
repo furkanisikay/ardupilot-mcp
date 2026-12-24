@@ -347,6 +347,35 @@ def test_a_switch_out_of_stabilize_with_the_throttle_down_leaves_the_motors_at_i
     assert found(fall=0.1) == []  # already standing on the ground
 
 
+def test_a_throttle_at_zero_in_stabilize_stops_the_motors_in_the_air():
+    """Forum log 25640_0: 23 m up in Stabilize, the stick pulled to its bottom; it turned over and fell."""
+
+    def found(stick=1000.0, out=1100.0, mode=0, sink=8.0, until=8.0, n=100):
+        times = [i / 10 for i in range(n)]
+        down = [5.0 <= t < until for t in times]
+        msgs = {
+            "RCIN": build_series(0.0, 10.0, C3=[stick if d else 1500.0 for d in down]),
+            "RCOU": build_series(
+                0.0, 10.0, **{f"C{m}": [out if d else 1400.0 for d in down] for m in (1, 2, 3, 4)}
+            ),
+            "BARO": build_series(
+                0.0, 10.0, Alt=[0.0] * 11 + [23.0 - sink * min(max(0.0, t - 5.0), 3.0) for t in times[11:]]
+            ),
+            "MODE": [{"TimeUS": 0, "Mode": mode, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        p = {"RC3_MIN": 1000, "RC3_MAX": 2000, "FRAME_CLASS": 1, "MOT_PWM_MIN": 1000, "MOT_PWM_MAX": 2000}
+        log = make_flight_log(msgs, params=p, vehicle_kind="copter")
+        return [(f.title, f.severity) for f in RCInputCheck().run(log) if "at idle" in f.title]
+
+    title = "Motors at idle in the air: throttle at zero in Stabilize"
+    assert found() == [(title, Severity.CRITICAL)]
+    assert found(n=250) == [(title, Severity.WARN)]  # 62151_0: the stick came up again and it flew on
+    assert found(mode=2) == [] == found(stick=1200.0)  # AltHold; a stick that is only low
+    assert found(out=1300.0) == []  # air mode keeps the motors at work
+    assert found(sink=0.2) == [] == found(until=5.3)  # standing on the ground; a short touch
+
+
 def test_a_radio_failsafe_that_disarmed_on_the_ground_is_not_critical():
     """Forum log 120347_0: armed for a moment with no RC link, hours before the flight that counts."""
 

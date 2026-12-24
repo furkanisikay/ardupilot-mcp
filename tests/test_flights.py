@@ -51,6 +51,23 @@ def test_how_a_flight_ended(alt, sink, speed, ended, bad):
     assert (flight.ended, flight.ended_badly) == (ended, bad)
 
 
+def test_a_copter_that_goes_over_where_it_stands_did_not_fall_to_the_ground():
+    # 46056_0: down since 72 s with the motors running, it spun with the yaw stick held and went over at 81 s.
+    def ended(down_at, roll):
+        ground = [0.02 * (i % 3) for i in range(120)]
+        alt = [20.0 if 10 <= i < down_at * 5 else g for i, g in enumerate(ground)]
+        att = build_series(0.0, 5.0, Roll=[0.0] * 90 + [roll] * 30, Pitch=[0.0] * 120)
+        gps = build_series(0.0, 5.0, Alt=alt, Spd=[0.0] * 120, VZ=[0.0] * 120, Status=[3] * 120)
+        log = _log(alt, [0.0] * 120, [0.0] * 120, disarm_s=24.0, ATT=att, GPS=gps)
+        (flight,) = flights(log, 18.0, HIT_LABEL)
+        assert flight.ended_badly
+        return flight.ended
+
+    assert ended(10, 90.0) == "went over on or close to the ground at 18.0 s"
+    assert ended(17, 90.0) == "hit the ground at 18.0 s"  # it fell from 20 m in the last second
+    assert ended(10, 0.0) == "hit the ground at 18.0 s"
+
+
 def test_a_flight_with_an_impact_or_cut_off():
     log = _log(UP + [20.0] * 10, [0.0] * 100, [1.0] * 100, disarm_s=None)
     (hit,) = flights(log, 12.0, HIT_LABEL)
@@ -418,6 +435,25 @@ def test_a_copter_with_a_closed_throttle_and_its_full_weight_on_the_ground_had_l
     assert ("By then it had landed" in cut.explanation) is stood
 
 
+@pytest.mark.parametrize(
+    ("events", "roll", "stood"), [((17, 18), 1.0, True), ((18,), 1.0, False), ((17, 18), 80.0, False)]
+)
+def test_without_an_accelerometer_both_stages_of_the_land_detector_say_that_it_landed(events, roll, stood):
+    # Forum log 9489_0 (Copter 3.2, no IMU records) stops with LAND_COMPLETE, as RTL disarms on it.
+    ev = [
+        {"TimeUS": int(t * 1e6), "Id": i} for t, i in zip((0, 1, 19.2, 20), (10, 28, *events), strict=False)
+    ]
+    log = _log(
+        UP[:80] + [0.0] * 20,
+        [0.5] * 100,
+        [0.0] * 100,
+        EV=ev,
+        ATT=build_series(0.0, 10.0, Roll=[1.0] * 190 + [roll] * 10, Pitch=[0.0] * 200),
+        CTUN=build_series(0.0, 10.0, ThO=[0.3] * 200),
+    )
+    assert (stood_at_end(log) is not None) is stood
+
+
 def test_a_recording_that_stops_on_the_ground_while_armed():
     # Forum log 45751_0: "never left the ground", but the file ends with the throttle on its way up.
     def ended(throttle, disarm_s=None):
@@ -708,6 +744,27 @@ def test_a_drifting_height_is_no_flight_when_nothing_moved():
 
     assert (told(0.5).ended, told(0.5).max_height_m) == ("never left the ground", 0.0)
     assert told(6.0).max_height_m > 1.5
+
+
+def test_a_copter_without_the_thrust_to_fly_did_not_leave_the_ground():
+    # 74340_0: "not landed" by its events and 2.1 m by the EKF, but the throttle never passed 0.1% and the barometer stayed down.
+    def told(throttle, baro):
+        n = 140
+        rising = [min(i / 40, 1.0) for i in range(n)]
+        zero = [0.0] * n
+        msgs = {
+            "EV": [
+                {"TimeUS": at * 1_000_000, "Id": what} for at, what in ((0, 10), (5, 28), (10, 18), (13, 11))
+            ],
+            "ATT": build_series(0.0, 10.0, Roll=zero, Pitch=zero, Yaw=zero),
+            "CTUN": build_series(0.0, 10.0, ThO=[throttle] * n, Alt=[2.1 * r for r in rising]),
+            "BARO": build_series(0.0, 10.0, Alt=[baro * r for r in rising]),
+            "GPS": build_series(0.0, 10.0, Alt=[5.0 * r for r in rising], Spd=zero, Status=[3] * n),
+        }
+        return flights(make_flight_log(msgs, vehicle_kind="copter"), None, None)[0].ended
+
+    assert told(0.001, 0.5) == "never left the ground"
+    assert told(0.3, 0.5) != "never left the ground" != told(0.001, 2.0)
 
 
 @pytest.mark.parametrize(

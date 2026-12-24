@@ -8,6 +8,7 @@ import pytest
 from ardupilot_mcp.checks.events import EventsCheck
 from ardupilot_mcp.checks.firmware import FirmwareVerdictsCheck
 from ardupilot_mcp.model import Severity
+from ardupilot_mcp.timeline import build_timeline
 from tests.helpers import build_series, make_flight_log
 
 
@@ -294,6 +295,26 @@ def test_ekf_variance_after_a_disarm_in_flight_is_reported():
     # Forum 141707_0: disarmed in the air, the vehicle was still falling.
     (f,) = FirmwareVerdictsCheck().run(_ekf_variance_after_disarm(landed=False))
     assert f.title == "Firmware reported EKF variance"
+
+
+@pytest.mark.parametrize(("takeoff_s", "severity"), [(3.0, Severity.INFO), (1.5, Severity.WARN)])
+def test_ekf_variance_that_clears_before_the_takeoff_is_a_note(takeoff_s, severity):
+    # Forum logs 13356_0 and 13607_0: reported 0.9 s after arming, cleared before the craft left the ground.
+    ev = [
+        {"TimeUS": 0, "Id": 10},
+        {"TimeUS": int(takeoff_s * 1e6), "Id": 28},
+        {"TimeUS": 100_000_000, "Id": 11},
+    ]
+    err = [
+        {"TimeUS": 900_000, "Subsys": 16, "ECode": 2},
+        {"TimeUS": 2_200_000, "Subsys": 16, "ECode": 0},
+    ]
+    log = make_flight_log({"EV": ev, "ERR": err, "MSG": _msgs((0.9, "EKF variance"))}, vehicle_kind="copter")
+    (f,) = FirmwareVerdictsCheck().run(log)
+    assert f.severity == severity
+    (error,) = [x for x in EventsCheck().run(log) if x.title.startswith("Error")]
+    assert (error.severity == Severity.INFO) is (severity == Severity.INFO)
+    assert (build_timeline(log, []).onset_s is None) is (severity == Severity.INFO)
 
 
 def test_vibration_compensation_without_vibration_names_the_changed_altitude_gains():

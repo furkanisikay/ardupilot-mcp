@@ -55,6 +55,9 @@ BARO_SANK_M = 3.0
 # APART_SHARE of the time: propeller wash alone gives 1.5 m (113798_0).
 BARO_SANK_S, APART_M, APART_SHARE = 3.0, 2.0, 0.2
 TAILSITTER_FRAME_CLASS = 10  # Q_FRAME_CLASS: AP_Motors_Class.h MOTOR_FRAME_TAILSITTER
+# Design choice: a multicopter falls 100 m or more in this time without thrust, so one whose motors stood at idle for
+# longer lies on the ground, whatever its land detector says (42625_0: "landed" one minute after the crash, on the switch to Stabilize).
+IDLED_FALL_S = 5.0
 EXTERNAL_NAV = 6  # EK3_SRCn_VELZ, AP_NavEKF_Source.h SourceZ
 # Two heights without a third to judge between them: a barometer this much over twice the GPS climb jumped (126100_0).
 BARO_BEYOND_GPS_M = 100.0
@@ -291,6 +294,21 @@ def kept(fn: Callable[[FlightLog], _T]) -> Callable[[FlightLog], _T]:
         return log._kept[once]
 
     return once
+
+
+@kept
+def _idled(log: FlightLog) -> list[tuple[float, float]]:
+    """(start, end) of every time all motors of a multicopter stayed at ground idle or below for longer than IDLED_FALL_S."""
+    from .checks.thrust_loss import highest_motor  # late: the checks read this module
+
+    t, highest, idle = highest_motor(log)
+    edges = np.flatnonzero(np.diff((highest <= idle).astype(int), prepend=0, append=0))
+    return [
+        (float(t[a]), float(t[b - 1]))
+        for a, b in zip(edges[::2], edges[1::2], strict=True)
+        if t[b - 1] - t[a] > IDLED_FALL_S
+        and np.diff(t[a:b]).max() <= 1.0  # no outputs recorded, nothing known
+    ]
 
 
 class FlightLog:
@@ -1210,6 +1228,8 @@ class FlightLog:
             if state:
                 flying |= (times >= last) & (times < t)
             state, last = airborne, t
+        for start, end in _idled(self):
+            flying &= (times < start + IDLED_FALL_S) | (times > end)
         return armed & flying
 
     def interlock_stops(self) -> list[tuple[float, float]]:

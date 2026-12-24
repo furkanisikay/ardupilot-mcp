@@ -1301,3 +1301,21 @@ def test_a_voltage_that_rises_with_the_current_is_a_wrong_reading():
     assert RISING_VOLTAGE_TITLE not in found(15.0, 20.0)
     assert RISING_VOLTAGE_TITLE not in found(15.7, 20.0)  # within the noise
     assert RISING_VOLTAGE_TITLE not in found(17.7, 2.0)  # no load that could have moved it
+
+
+def test_a_voltage_that_rises_with_the_motor_outputs_is_a_wrong_reading():
+    # Forum log 32115_0: 25.8 V standing, 32.7 V in flight, up and down with the motors, while the current stays at 0.5 A.
+    def found(answers):
+        out = [1100 if i < 100 else 1400 + 100 * (i // 20 % 2) for i in range(400)]
+        volt = [25.8 + 0.017 * (o - 1100) if answers else 25.8 + 6.0 * (i >= 250) for i, o in enumerate(out)]
+        log = _flown(volt, [0.5] * 400, params={"BATT_LOW_VOLT": 17.0})
+        ev = [{"TimeUS": 0, "Id": 10}, {"TimeUS": 10_000_000, "Id": 28}]
+        rcou = build_series(0.0, 10.0, **{f"C{n}": out for n in range(1, 5)})
+        log = make_flight_log(
+            {"BAT": log.get("BAT"), "EV": ev, "RCOU": rcou}, params=log.params, vehicle_kind="copter"
+        )
+        return [f.title for f in PowerCheck().run(log)]
+
+    title = "Battery voltage rises with the motor outputs: the reading is wrong"
+    assert title in found(True)
+    assert title not in found(False)
