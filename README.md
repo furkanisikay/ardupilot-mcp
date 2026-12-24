@@ -81,7 +81,7 @@ Sunucu MCP Python SDK 2 üzerinde çalışır. Hem 2026-07-28 protokol sürümü
 
 ## Doğruluk ve sınırlar
 
-Motor, ArduPilot forumundan ve hata kayıtlarından alınan <!-- gen:bench-logs -->815<!-- /gen:bench-logs --> gerçek uçuş logu üzerinde ölçülür; logların sebebini o logu inceleyen bir geliştirici ya da deneyimli bir kullanıcı yazmıştır. Güncel skorlar ve yöntem [bench/README.md](bench/README.md)'de.
+Motor, ArduPilot forumundan ve hata kayıtlarından alınan <!-- gen:bench-logs -->867<!-- /gen:bench-logs --> gerçek uçuş logu üzerinde ölçülür; logların sebebini o logu inceleyen bir geliştirici ya da deneyimli bir kullanıcı yazmıştır. Güncel skorlar ve yöntem [bench/README.md](bench/README.md)'de.
 
 - Dairesel sürüklenme (toilet-bowl) konum tutma modlarında konum kontrolcüsü kaydından (PSCN/PSCE, 4.1 ve sonrası) tespit edilir; bu kayıt olmayan loglarda tespit edilemez.
 - Format tanımları bozulmuş bir log, kısmi sonuç yerine açık bir hata verir.
