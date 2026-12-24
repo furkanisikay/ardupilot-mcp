@@ -172,6 +172,20 @@ SRC_BARO = 1  # AP_NavEKF_Source::SourceZ::BARO
 # (62726_0, 73859_0, 83360_0, 17916_0, 57303_1, 113381_0), the same six for 2 to 5 s; the one run of a flight labelled as
 # faultless (101115_2) is under 1 s.
 HEIGHT_AWAY_S = 2.0
+# The estimated height while the vehicle waits disarmed for its first flight. Design choice: it moved GROUND_HEIGHT_M or more there and the
+# barometer less than a quarter of that. Of 857 forum logs one does (119838_0, 870 m); the next moves 8.4 m.
+GROUND_HEIGHT_M = 20.0
+RANGE_OFFSET_M = 0.1  # design choice; the EKF's sum is that of AP_NavEKF3_PosVelFusion.cpp (selectHeightForFusion), Copter-4.4.4
+GROUND_HEIGHT_TITLE = "EKF height ran away on the ground before takeoff"
+# In flight the barometer and the GPS altitude are two witnesses. Design choices: the EKF's height, all three counted from the arming, is
+# LEFT_BOTH_M or more off both, on the same side, for LEFT_BOTH_S, and the two are within half of that of each other; a warning from
+# LEFT_BOTH_WARN_M on. Of 857 forum logs 40 pass, most of them labelled with vibration or the EKF.
+LEFT_BOTH_M, LEFT_BOTH_S, LEFT_BOTH_WARN_M = 2.5, 5.0, 10.0
+LEFT_BOTH_TITLE = "EKF height left both the barometer and the GPS altitude"
+# A plane or copter that takes off on a wrong compass is turned to the GPS track by the EKF (NavEKF3_core::realignYawGPS). Design choice:
+# TURNED_DEG between two records, within TURNED_NEAR_S of the message.
+YAW_TO_GPS_RE = re.compile(r"IMU\d+ yaw aligned (?:to GPS velocity|using GPS)")
+TURNED_DEG, TURNED_NEAR_S = 45.0, 1.0
 HEIGHT_NOISE_M, HEIGHT_GATE = 3.0, 500.0  # the largest defaults, for a log without the parameters
 IPD_FULL_M = 327.0  # IPD is logged as centimetres in 16 bits (format c, AP_NavEKF3/LogStructure.h) and wraps past 327.67 m
 # Design choice: a barometer step this large in this time, near the peak of the height test, three times what the EKF's climb
@@ -376,6 +390,9 @@ class EKFCheck(Check):
         findings.extend(self._lane_jump(log, mtype))
         findings.extend(_height_away(log, mtype))
         findings.extend(_velocity_away_on_ground(log))
+        findings.extend(_height_away_on_ground(log, mtype))
+        findings.extend(_height_left_both(log, mtype))
+        findings.extend(_heading_turned(log))
         findings.extend(_yaw_late(log, mtype))
         findings.extend(self._spin_up_height_drift(log, mtype))
         findings.extend(self._external_nav_turned(log))
@@ -849,6 +866,154 @@ def _velocity_away_on_ground(log: FlightLog) -> list[Finding]:
         )
     # Once: a filter that has run off stays so for every arming. The one that was flown counts first.
     return sorted(found, key=lambda f: -f.severity.rank)[:1]
+
+
+def _ekf_height(log: FlightLog, mtype: str) -> tuple[np.ndarray, np.ndarray]:
+    """Height (m, up) of the core that flew the vehicle most of the time."""
+    states = "XKF1" if mtype == PREFERRED_MSG else "NKF1"
+    cores = log.instances(states)
+    _, pi = log.series(mtype, "PI", min(log.instances(mtype), default=None))
+    pi = pi[np.isfinite(pi)]
+    core = int(np.median(pi)) if pi.size else None
+    t, down = log.series(states, "PD", core if core in cores else min(cores, default=None))
+    return t, -down
+
+
+def _height_away_on_ground(log: FlightLog, mtype: str) -> list[Finding]:
+    """The EKF's height leaves the ground while the vehicle stands there disarmed."""
+    arms = log.armed_intervals()
+    t, height = _ekf_height(log, mtype)
+    tb, baro = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    wait, waitb = (t < arms[0][0] - 0.5, tb < arms[0][0] - 0.5) if arms else (t < 0, tb < 0)
+    if wait.sum() < 10 or waitb.sum() < 10:
+        return []
+    moved, seen = float(np.ptp(height[wait])), float(np.ptp(baro[waitb]))
+    if moved < GROUND_HEIGHT_M or seen > moved / 4:
+        return []
+    text = (
+        f"Before the vehicle armed at t={arms[0][0]:.0f}s it stood on the ground, but the EKF's height moved by {moved:.0f} m while the barometer "
+        f"moved by {seen:.1f} m."
+    )
+    advice = (
+        "Do not take off on this height: compare it with zero on the ground station before arming, and find what feeds the EKF a "
+        "wrong height."
+    )
+    samples = {"ekf_height_moved_m": round(moved, 1), "baro_moved_m": round(seen, 1)}
+    offset = log.params.get("RNGFND1_POS_Z", 0.0)
+    clear = max(log.params.get("RNGFND1_GNDCLEAR", 10.0) / 100.0, 0.05)
+    tr, reads = log.series("RFND", "Dist", min(log.instances("RFND"), default=None))
+    if log.params.get("EK3_SRC1_POSZ") == 2 and offset and (tr < arms[0][0]).any():
+        read = float(np.median(reads[tr < arms[0][0]]))
+        off = max(read, clear) + offset - clear
+        if abs(off) >= RANGE_OFFSET_M:
+            text += (
+                f" The rangefinder is its height source (EK3_SRC1_POSZ 2). It read {read:.2f} m on the ground, and RNGFND1_POS_Z {offset:g} m is added "
+                f"to that, but on the ground the EKF expects {clear:.2f} m (RNGFND1_GNDCLEAR): it corrects the {off:.2f} m between them with every reading "
+                "and never gets there."
+            )
+            advice = (
+                "Set RNGFND1_POS_Z to the real height of the sensor below the flight controller, in metres, and RNGFND1_GNDCLEAR to what the "
+                "sensor should read on the ground, in centimetres. Then watch the height on the ground station stay at zero before arming."
+            )
+            samples["rangefinder_offset_m"] = round(off, 2)
+    return [
+        make_finding(
+            "ekf",
+            Severity.WARN,
+            GROUND_HEIGHT_TITLE,
+            text,
+            recommendation=advice,
+            time_start_s=float(t[wait][0]),
+            time_end_s=float(t[wait][-1]),
+            message_types=["XKF1" if mtype == PREFERRED_MSG else "NKF1", "BARO"]
+            + (["RFND"] if "rangefinder_offset_m" in samples else []),
+            samples=samples,
+        )
+    ]
+
+
+def _height_left_both(log: FlightLog, mtype: str) -> list[Finding]:
+    """The EKF's height in flight stands apart from the barometer and the GPS altitude, which agree with each other."""
+    t, height = _ekf_height(log, mtype)
+    tb, baro = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+    tg, (alt, fix) = log.series_many("GPS", ["Alt", "Status"], min(log.instances("GPS"), default=None))
+    flying = log.flying_mask(t)
+    if flying is None or min(t.size, tb.size, tg.size) < 10:
+        return []
+    b, g = np.interp(t, tb, baro), np.interp(t, tg, alt)
+    fixed = np.interp(t, tg, (fix >= 3).astype(float)) >= 1.0
+    worst: tuple[float, float, float, float, float] | None = None
+    for a, z in log.armed_intervals():
+        k = int(np.searchsorted(t, a))
+        if k >= t.size or not fixed[k]:
+            continue
+        off_b, off_g = (height - height[k]) - (b - b[k]), (height - height[k]) - (g - g[k])
+        off = np.where(np.sign(off_b) == np.sign(off_g), np.minimum(np.abs(off_b), np.abs(off_g)), 0.0)
+        off = np.where(np.abs(off_b - off_g) <= off / 2, off, 0.0)
+        off = np.where(flying & fixed & (t >= a) & (t <= z), off, 0.0)
+        for run in intervals_above(t, off, LEFT_BOTH_M, min_duration_s=LEFT_BOTH_S):
+            if lean_error_before(log, run.start_s) >= LANE_LEAN_DEG:
+                continue  # a fall upsets every sensor
+            if worst is None or run.peak > worst[2]:
+                k_top = int(np.argmax(np.where((t >= run.start_s) & (t <= run.end_s), off, 0.0)))
+                worst = run.start_s, run.end_s, run.peak, float(off_b[k_top]), float(off_g[k_top])
+    if worst is None:
+        return []
+    start, end, peak, by_baro, by_gps = worst
+    return [
+        make_finding(
+            "ekf",
+            Severity.WARN if peak >= LEFT_BOTH_WARN_M else Severity.INFO,
+            LEFT_BOTH_TITLE,
+            f"For {end - start:.0f} s from t={start:.1f}s the height the vehicle flies on was away from both other heights, up to {abs(by_baro):.1f} m "
+            f"{'above' if by_baro > 0 else 'below'} the barometer and {abs(by_gps):.1f} m {'above' if by_gps > 0 else 'below'} the GPS altitude (all counted "
+            f"from the arming), while those two agreed. A mode that holds the height then lets the craft {'sink' if by_baro > 0 else 'climb'} by as much.",
+            recommendation="Look at the vibration, the clipping and the calibration of the accelerometers first: the EKF carries its height with them "
+            "between the readings of the height sensor. Then check which height source it is set to.",
+            time_start_s=start,
+            time_end_s=end,
+            message_types=["XKF1" if mtype == PREFERRED_MSG else "NKF1", "BARO", "GPS"],
+            samples={"off_barometer_m": round(by_baro, 1), "off_gps_m": round(by_gps, 1)},
+        )
+    ]
+
+
+def _heading_turned(log: FlightLog) -> list[Finding]:
+    """The EKF threw the compass heading away in flight and turned to the direction the GPS sees the vehicle move."""
+    p = log.params
+    if p.get("COMPASS_ENABLE") == 0 or (
+        "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
+    ):
+        return []  # without a compass this is how the heading is found
+    t, (yaw, pitch) = log.series_many("ATT", ["Yaw", "Pitch"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 2:
+        return []
+    step = np.append(0.0, wrap_180(np.diff(yaw)))
+    step[~flying | (np.abs(pitch) > 60.0)] = 0.0
+    for rec in log.get("MSG"):
+        if "timestamp" not in rec or not YAW_TO_GPS_RE.search(str(rec.get("Message"))):
+            continue
+        near = np.where(np.abs(t - float(rec["timestamp"])) <= TURNED_NEAR_S, np.abs(step), 0.0)
+        k = int(np.argmax(near))
+        if near[k] < TURNED_DEG:
+            continue
+        return [
+            make_finding(
+                "ekf",
+                Severity.INFO,
+                f"EKF turned its heading by {near[k]:.0f} deg in flight",
+                f'At t={t[k]:.1f}s the EKF gave up the heading it had from the compass and took the one the GPS track shows ("{rec["Message"]}"): the '
+                f"heading went from {yaw[k - 1]:.0f} to {yaw[k]:.0f} deg between two records. One of the two was wrong by that much, most often the "
+                "compass: then the vehicle flew with a wrong heading up to this moment.",
+                recommendation="Find out why the compass was that far off before the next flight: its orientation, its calibration, and "
+                "magnets, steel or power wires near it.",
+                time_start_s=float(t[k]),
+                message_types=["MSG", "ATT"],
+                samples={"heading_step_deg": round(float(near[k]))},
+            )
+        ]
+    return []
 
 
 def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:

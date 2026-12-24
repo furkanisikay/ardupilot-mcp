@@ -528,9 +528,25 @@ PLANE_PILOT_THROTTLE_MODES = {0, 2, 3, 4, 5, 8}
 QTUN_MAX_AGE_S = 2.0
 # Design choices for what the pilot's stick did. Shares are of the travel from trim to end. A stick counts as pushed far when it reached
 # STICK_FAR within STICK_BEFORE_S before the loss, from STICK_NEAR or less in the second before, and the craft moved STICK_FOLLOWED_DEG its way.
+AIRFRAME_CHECKS = {"motors", "thrust_loss", "esc"}  # their findings name a part of the airframe
+AIRFRAME_ADVICE_BY_KIND = {
+    "heli": "Inspect the swashplate, its servos and linkages and the blades, and check that the rotor held its speed.",
+    "plane": "Inspect the control surfaces, their servos and linkages, and check the airspeed and the centre of gravity.",
+}
+# A plane's error can come from its demand. Design choices: a jump is over CRIT_DEG between two records DEMAND_JUMP_DT_S apart or
+# less, with the craft on its target just before; swings are DEMAND_SWINGS turns of the demand by DEMAND_SWING_DEG within
+# DEMAND_SWING_S, which the craft repeats (correlation DEMAND_LAG_MATCH) up to DEMAND_LAG_S later.
+DEMAND_JUMP_DT_S, DEMAND_SWING_S, DEMAND_SWING_DEG, DEMAND_SWINGS = 0.25, 8.0, 20.0, 3
+DEMAND_LAG_S, DEMAND_LAG_MATCH = 1.5, 0.85
+# Design choice: the outputs of the first second tell what was left to give; later the craft tumbles and they say nothing.
+ROOM_S, ROOM_SLACK = 1.0, 0.02
+
 NOT_ACHIEVED = (
     " The aircraft could not achieve the commanded attitude — consistent with "
     "loss of control, a mechanical failure, or an underpowered/overweight craft."
+)
+NOT_ACHIEVED_SHORT = (
+    " The aircraft could not achieve the commanded attitude."  # where the outputs tell more than that list
 )
 STICK_FAR, STICK_NEAR, STICK_BEFORE_S, STICK_FOLLOWED_DEG = 0.6, 0.4, 5.0, 10.0
 # The craft was within STICK_LEVEL_DEG of level then, and not leaning half that much against the stick: in 69170_0, 114913_0 and
@@ -1002,8 +1018,15 @@ class AttitudeTrackingCheck(Check):
                     f"error up to {worst.peak:.0f} deg (sustained >{crit_deg:.0f} deg)."
                 )
             title = f"Attitude tracking failure ({axis})"
-            msg = f"{what}{NOT_ACHIEVED}"
-            rec = AIRFRAME_ADVICE
+            moved = _demand_moved_note(demand, worst) if demand is not None else None
+            by_kind = log.meta.vehicle_kind in AIRFRAME_ADVICE_BY_KIND
+            msg = f"{what}{moved or (NOT_ACHIEVED_SHORT if by_kind else NOT_ACHIEVED)}"
+            rec = AIRFRAME_ADVICE_BY_KIND.get(log.meta.vehicle_kind or "", AIRFRAME_ADVICE)
+            if moved:
+                rec = (
+                    "Find out first what moved the demand: the pilot's stick, the navigation or the height controller (ATT, MODE, RCIN). "
+                    + rec
+                )
         elif lagged:
             worst, (step, toward) = max(lagged, key=lambda x: (x[0].peak, x[0].duration_s))
             sev = Severity.INFO
@@ -1133,7 +1156,7 @@ class AttitudeTrackingCheck(Check):
             samples.update(pushed[1])
             types.append("RCIN")
             if pushed[2]:
-                msg = msg.replace(NOT_ACHIEVED, "")
+                msg = msg.replace(NOT_ACHIEVED, "").replace(NOT_ACHIEVED_SHORT, "")
                 rec = "Ask the pilot about that input first. Look for a fault in the airframe only if the stick was not moved."
         if sev == Severity.CRITICAL and log.meta.vehicle_kind == "plane":
             note = _plane_speed_note(log, t0)
@@ -1159,6 +1182,9 @@ class AttitudeTrackingCheck(Check):
                 samples.update(flat[1])
                 rec += flat[2]
                 types += [m for m in flat[3] if m not in types]
+            elif (room := _surface_room_note(log, axis, t0)) is not None:
+                msg += room
+                types.append("AETR")
         if axis_errs is not None and worst is not None:
             win = (times >= worst.start_s) & (times <= worst.end_s)
             for name, e in axis_errs.items():
@@ -1184,6 +1210,12 @@ class AttitudeTrackingCheck(Check):
                     "and mount, the ESC and its solder joints and signal wire. " + rec
                 )
                 types += [m for m in ("RCOU", "RATE") if m not in types]
+
+            if sev == Severity.CRITICAL and corner is None and not motors_saturated:
+                room = _motor_room_note(log, t0)
+                if room is not None:
+                    msg = msg.replace(NOT_ACHIEVED, NOT_ACHIEVED_SHORT) + room
+                    types += [m for m in ("RCOU",) if m not in types]
 
             tune = _autotune_note(log, t0) if sev == Severity.CRITICAL else None
             if tune is not None:
@@ -1221,6 +1253,118 @@ class AttitudeTrackingCheck(Check):
         return False
 
 
+def _demand_moved_note(demand: tuple[np.ndarray, np.ndarray, np.ndarray], worst: Interval) -> str | None:
+    """What a plane's demand did at the worst error, where that and not the craft opened it: a jump, or swings it followed late."""
+    t, want, got = demand
+    ok = np.isfinite(want) & np.isfinite(got)
+    t, want, got = t[ok], want[ok], got[ok]
+    jump = np.abs(np.diff(want))
+    jump[
+        (np.diff(t) > DEMAND_JUMP_DT_S) | (t[1:] < worst.start_s - DEMAND_JUMP_DT_S) | (t[1:] > worst.end_s)
+    ] = 0.0
+    jumps = np.flatnonzero(jump > CRIT_DEG) + 1
+    if jumps.size:
+        k = int(jumps[0])
+        before = abs(want[k - 1] - got[k - 1])
+        if before <= CRIT_DEG:
+            return (
+                f" The demand itself jumped from {want[k - 1]:.0f} to {want[k]:.0f} deg from one record to the next at t={t[k]:.1f}s"
+                f" ({jumps.size} such jump{'s' if jumps.size > 1 else ''} in this stretch), and the craft was {before:.0f} deg off it just "
+                "before: this error opened with the jump, not with a movement of the craft."
+            )
+    near = (t >= worst.end_s - DEMAND_SWING_S) & (t <= worst.end_s)
+    t, want, got = t[near], want[near], got[near]
+    if t.size < 20:
+        return None
+    turns = [float(want[0])]  # the demand's turning points, each DEMAND_SWING_DEG or more from the one before
+    side = 0.0
+    for v in want:
+        if side and (v - turns[-1]) * side > 0:
+            turns[-1] = float(v)
+        elif abs(v - turns[-1]) >= DEMAND_SWING_DEG:
+            side = float(np.sign(v - turns[-1]))
+            turns.append(float(v))
+    if len(turns) < DEMAND_SWINGS + 1:
+        return None
+    grid = np.arange(t[0], t[-1], 0.05)
+    a, b = np.interp(grid, t, want), np.interp(grid, t, got)
+    if min(np.ptp(a), np.ptp(b)) < DEMAND_SWING_DEG:
+        return None
+    fits = [float(np.corrcoef(a[: a.size - k], b[k:])[0, 1]) for k in range(1, int(DEMAND_LAG_S / 0.05))]
+    best = int(np.argmax(fits))
+    if fits[best] < DEMAND_LAG_MATCH:
+        return None
+    return (
+        f" The demand itself swung in the {DEMAND_SWING_S:.0f} s up to then, {len(turns) - 1} times by {DEMAND_SWING_DEG:.0f} deg or more (between "
+        f"{want.min():.0f} and {want.max():.0f} deg), and the craft followed it {(best + 1) * 0.05:.1f} s late: the error is that delay, not a craft that did "
+        "not respond. What makes the demand swing is the question."
+    )
+
+
+def _motor_room_note(log: FlightLog, t0: float | None) -> str | None:
+    """Whether a copter's motor outputs had room left in the first second of a loss of control: too little power, or not."""
+    from .motors import output_channels
+    from .thrust_loss import SPIN_MAX_DEFAULT, SPIN_MIN_DEFAULT, motor_channel, on_motor_range, pwm_range
+
+    if t0 is None or log.meta.vehicle_kind != "copter" or not log.has("RCOU"):
+        return None
+    pmin, pmax = pwm_range(log)
+    low = pmin + (float(log.params.get("MOT_SPIN_MIN", SPIN_MIN_DEFAULT)) + ROOM_SLACK) * (pmax - pmin)
+    high = pmin + (float(log.params.get("MOT_SPIN_MAX", SPIN_MAX_DEFAULT)) - ROOM_SLACK) * (pmax - pmin)
+    out = {}
+    for name in output_channels(log):
+        if not name.startswith("motor"):
+            continue
+        ch = motor_channel(log, int(name[5:]))
+        t, pwm = log.series("RCOU", ch) if ch in log.fields("RCOU") else (np.empty(0), np.empty(0))
+        during = on_motor_range(log, ch, pwm[(t >= t0) & (t <= t0 + ROOM_S) & (pwm > 0)])
+        if during.size < 3:
+            return None
+        out[name] = during
+    if not out:
+        return None
+    full = {name: float(np.mean(v >= high)) for name, v in out.items()}
+    top = max(full, key=lambda name: full[name])
+    if full[top] > 0:
+        return (
+            f" In the first {ROOM_S:.0f} s {top} was at its maximum in {full[top]:.0%} of the records (RCOU): the mixer had no more to give "
+            "there."
+        )
+    if any((v <= low).any() for v in out.values()):
+        return f" In the first {ROOM_S:.0f} s no motor reached its maximum, but one was down at its minimum (RCOU)."
+    return (
+        f" In the first {ROOM_S:.0f} s every motor output stayed between its limits ({min(v.min() for v in out.values()):.0f} to "
+        f"{max(v.max() for v in out.values()):.0f} us, RCOU): the motors were not asked for all they have, so the gains, the mechanics or the "
+        "attitude estimate come before a lack of power."
+    )
+
+
+def _surface_room_note(log: FlightLog, axis: str, t0: float | None) -> str | None:
+    """The same for a plane on its wing: was the aileron or elevator output at its end when the axis left its target?"""
+    name, field = {"roll": ("aileron", "Ail"), "pitch": ("elevator", "Elev")}.get(axis, ("", ""))
+    if t0 is None or not field or field not in log.fields("AETR"):
+        return None
+    t, out = log.series("AETR", field)
+    during = (t >= t0) & (t <= t0 + ROOM_S)
+    t, used = t[during], np.abs(out[during]) / AILERON_FULL_SCALE
+    if (
+        used.size < 3
+        or vtol_motors_on(log, t).any()
+        or log.mode_mask(t, PLANE_NO_TARGET_MODES | PLANE_Q_MODES).any()
+    ):
+        return None
+    end = float(np.mean(used >= 1.0 - ROOM_SLACK))
+    if end > 0:
+        return (
+            f" In the first {ROOM_S:.0f} s the {name} output was at its end in {end:.0%} of the records (AETR.{field}): it had no more to give, "
+            "so look at the airspeed and at the surface's travel."
+        )
+    return (
+        f" In the first {ROOM_S:.0f} s the {name} output used at most {float(np.max(used)):.0%} of its travel (AETR.{field}): there was control left to ask for, so "
+        "look at the gains and the linkage."
+    )
+
+
 def _autotune_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float], str] | None:
     """(text, samples, advice) when Copter's AutoTune was twitching the craft as the attitude went."""
     if t0 is None or not log.mode_mask(np.array([t0]), {COPTER_AUTOTUNE})[0]:
@@ -1232,6 +1376,10 @@ def _autotune_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, flo
         " AutoTune was running: it throws the craft from side to side on purpose and changes the rate gains between "
         "throws, so the gains in use then, not a flight demand, are the first suspect."
     )
+    tu, (tried_p, tried_d) = log.series_many("ATUN", ["RP", "RD"])
+    last = int(np.searchsorted(tu, t0 + SWING_GAP_S, side="right")) - 1
+    if last >= 0 and tu[last] >= t0 - 5 * AUTOTUNE_LOOK_S and np.isfinite(tried_p[last]):
+        text += f" The last it tried by then were P {tried_p[last]:.4g} and D {tried_d[last]:.4g} (ATUN, t={tu[last]:.1f}s)."
     both = {a: (float(e.min()), float(e.max())) for a, e in errs.items() if e.size}
     axis = max(both, key=lambda a: min(-both[a][0], both[a][1]), default=None)
     samples = {"in_autotune": 1.0}
@@ -3919,16 +4067,23 @@ def _plane_speed(
 
 
 def advise_on_named_setting(findings: list[Finding]) -> list[Finding]:
-    """An attitude CRITICAL that a setting explains advises on that setting, not on a hunt through the airframe."""
+    """An attitude loss that another finding explains advises on that one, not on a hunt through the airframe."""
     settings = {f.title for f in findings if f.check_id in SETTING_CHECKS}
     failures = {
         f.title for f in findings if f.severity == Severity.CRITICAL and f.check_id not in SETTING_CHECKS
     }
+    airframe = {f.title for f in findings if f.check_id in AIRFRAME_CHECKS}
     for f in findings:
+        # The other axis is the same loss under a title that merging the two changes.
+        causes = [t for t in f.explained_by if not t.startswith("Attitude tracking failure")]
+        if f.check_id != "attitude" or not causes or airframe & set(causes):
+            continue  # a motor that failed is what the airframe advice looks for
         named = [t for t in f.explained_by if t in settings]
-        if f.check_id != "attitude" or not named or failures & set(f.explained_by):
-            continue
-        f.recommendation = (f.recommendation or "").replace(
-            AIRFRAME_ADVICE, f"Correct the setting first: see the finding '{named[0]}' and its advice."
+        advice = (
+            f"Correct the setting first: see the finding '{named[0]}' and its advice."
+            if named and not failures & set(f.explained_by)
+            else f"Start with what led to it: see the finding '{causes[0]}' and its advice."
         )
+        for general in (AIRFRAME_ADVICE, *AIRFRAME_ADVICE_BY_KIND.values()):
+            f.recommendation = (f.recommendation or "").replace(general, advice)
     return findings

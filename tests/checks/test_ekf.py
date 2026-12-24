@@ -6,7 +6,9 @@ import numpy as np
 
 from ardupilot_mcp.checks.ekf import (
     EXTNAV_TITLE,
+    GROUND_HEIGHT_TITLE,
     LANE_JUMP_TITLE,
+    LEFT_BOTH_TITLE,
     RUNAWAY_TITLE,
     SOURCE_SWITCH_TITLE,
     YAW_LATE_TITLE,
@@ -800,3 +802,78 @@ def test_a_rejected_height_names_a_barometer_that_stepped_by_itself():
     f = height(0.0)
     assert f.evidence.samples["barometer_step_m"] == 12.0 and "pressure at the barometer" in f.explanation
     assert "barometer_step_m" not in height(20.0).evidence.samples  # the EKF climbed as well
+
+
+def _heights(ekf, baro, gps, *, arm=2.0, params=None, more=None):
+    n = len(ekf)
+    msgs = {
+        "XKF4": build_series(0.0, 10.0, SV=[0.1] * n, SP=[0.1] * n, SH=[0.1] * n, SM=[0.1] * n, PI=[0] * n),
+        "XKF1": build_series(0.0, 10.0, PD=[-h for h in ekf], VD=[0.0] * n),
+        "BARO": build_series(0.0, 10.0, Alt=baro),
+        "GPS": build_series(0.0, 10.0, Alt=gps, Status=[3] * n, Spd=[0.0] * n),
+        "EV": [
+            {"TimeUS": int(arm * 1e6), "Id": 10},
+            {"TimeUS": int(arm * 1e6) + 500_000, "Id": 28},
+            {"TimeUS": n * 100_000, "Id": 11},
+        ],
+        **(more or {}),
+    }
+    return EKFCheck().run(make_flight_log(msgs, params=params or {}, vehicle_kind="copter"))
+
+
+def test_an_ekf_height_that_leaves_barometer_and_gps_is_told():
+    def off(ekf, baro=5.0, gps=5.0, lean=0.0):
+        up = lambda h: [0.0] * 30 + [float(h)] * 170  # noqa: E731
+        flat = dict.fromkeys(("DesRoll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * 200)
+        att = {"ATT": build_series(0.0, 10.0, Roll=[lean] * 200, **flat)}
+        fs = _heights(up(ekf), up(baro), up(gps), more=att)
+        return [f for f in fs if f.title == LEFT_BOTH_TITLE]
+
+    # Forum log 18717_0: 2 m in the estimate, 5 m by the barometer and by the GPS.
+    (f,) = off(1.0)
+    assert (
+        f.severity == Severity.INFO
+        and "4.0 m below the barometer" in f.explanation
+        and "climb" in f.explanation
+    )
+    assert off(25.0)[0].severity == Severity.WARN
+    assert off(4.0) == []
+    assert off(1.0, lean=60.0) == []  # a craft that falls out of control upsets every sensor
+    assert off(1.0, gps=1.0) == []  # the GPS sides with the estimate: the barometer is the odd one
+    assert off(1.0, gps=15.0) == []  # the two witnesses do not agree
+
+
+def test_an_ekf_height_that_runs_away_before_arming_names_the_rangefinder_offset():
+    # Forum log 119838_0: RNGFND1_POS_Z 1 with a sensor that reads 0.03 m on the ground.
+    def ran(top, **params):
+        n = 200
+        climb = [top * i / 100 for i in range(100)] + [float(top)] * 100
+        rfnd = {"RFND": build_series(0.0, 10.0, Dist=[0.03] * n, Stat=[4] * n)}
+        fs = _heights(climb, [0.0] * n, [0.0] * n, arm=10.0, params=params, more=rfnd)
+        return [f for f in fs if f.title == GROUND_HEIGHT_TITLE]
+
+    (f,) = ran(400.0, EK3_SRC1_POSZ=2, RNGFND1_POS_Z=1.0, RNGFND1_GNDCLEAR=0)
+    assert f.severity == Severity.WARN and "corrects the 1.00 m" in f.explanation
+    (f,) = ran(400.0, EK3_SRC1_POSZ=1, RNGFND1_POS_Z=1.0)
+    assert "rangefinder" not in f.explanation
+    assert ran(5.0, EK3_SRC1_POSZ=2, RNGFND1_POS_Z=1.0) == []
+
+
+def test_a_heading_the_ekf_turns_to_the_gps_track_in_flight():
+    # Forum log 108827_0: 319 deg by the compass, 167 deg by the GPS track.
+    def turned(after, said="EKF3 IMU0 yaw aligned to GPS velocity", **params):
+        n = 200
+        zero = dict.fromkeys(("Roll", "DesRoll", "Pitch", "DesPitch", "DesYaw"), [0.0] * n)
+        more = {
+            "ATT": build_series(0.0, 10.0, Yaw=[319.0] * 100 + [after] * 100, **zero),
+            "MSG": [{"TimeUS": 9_900_000, "Message": said}],
+        }
+        fs = _heights([0.0] * 30 + [9.0] * 170, [0.0] * 30 + [9.0] * 170, [0.0] * n, params=params, more=more)
+        return [f for f in fs if f.title.startswith("EKF turned its heading")]
+
+    (f,) = turned(167.0, COMPASS_USE=1)
+    assert f.severity == Severity.INFO and "152 deg" in f.title and "from 319 to 167" in f.explanation
+    assert turned(330.0) == [] and turned(167.0, said="EKF3 IMU0 is using GPS") == []
+    assert (
+        turned(167.0, COMPASS_USE=0, COMPASS_USE2=0, COMPASS_USE3=0) == []
+    )  # there it is how the heading is found
