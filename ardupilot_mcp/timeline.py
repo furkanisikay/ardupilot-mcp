@@ -134,8 +134,8 @@ END_FALL_LABEL = "log ended falling after a disarm"
 LEFT_GROUND_SPEED_MS = 1.0
 # Design choice: after an impact it took off again when it was in the air for FLOWN_ON_S within which it rose or sank by
 # AGAIN_M. Plane's isFlying also turns on for a wreck that is carried away (126449_1, 2 m) or lies still (102276_0).
-# One that was armed anew needs no such time (87611_0 climbed 16 m in 19 s): of 36 armings after an impact on the forum logs
-# with a barometer, 29 moved it by 2.5 m at most while in the air and the other seven by 7.7 m or more.
+# One that was armed anew needs no such time (87611_0 climbed 16 m in 19 s): of 37 armings after an impact on the forum logs
+# with a barometer, 30 moved it by 2.7 m at most from arming to disarming and the other seven by 7.7 m or more.
 AGAIN_M = 5.0
 GRAVITY = 9.80665
 # A log that ends armed after the vehicle lay still for REST_END_S or more did not stop at the
