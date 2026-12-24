@@ -433,3 +433,31 @@ def test_without_vibe_the_accelerometers_are_judged():
     assert found(x=5.0, kind="plane")[0] == "skipped"  # it leans into its turns and climbs
     quiet = build_series(0.0, 10.0, VibeX=[5.0] * 200, VibeY=[5.0] * 200, VibeZ=[5.0] * 200)
     assert found(x=5.0, VIBE=quiet) == ("ran", [])  # VIBE decides where it is logged
+
+
+def test_bursts_of_clips_that_each_end_a_flight_are_hard_landings():
+    # Forum log 131885_0: three flights, each with one burst as it came down.
+    def clip_severity(stop_after: float) -> Severity:
+        bursts = (20.0, 50.0, 80.0)
+        counts = [50 * sum(i / 10 >= b for b in bursts) for i in range(1000)]
+        ev = []
+        for b in bursts:
+            ev += [(b - 7.0, 10), (b - 6.0, 28), (b + stop_after, 18), (b + stop_after + 0.1, 11)]
+        log = make_flight_log(
+            {
+                "VIBE": _modern({"Clip": counts}, {}, n=1000),
+                "EV": [{"timestamp": t, "Id": i} for t, i in ev],
+            }
+        )
+        (clip,) = [f for f in VibrationCheck().run(log) if "clipping" in f.title.lower()]
+        return clip.severity
+
+    assert clip_severity(2.0) == Severity.WARN
+    assert clip_severity(8.0) == Severity.CRITICAL  # it flew on each time: the count rises in flight
+
+
+def test_the_stretch_that_makes_vibration_critical_is_dated():
+    # Forum log 121336_0: a normal flight, and one stretch over 60 m/s^2 after the impact.
+    vz = [12.0] * 1000 + [80.0] * 40 + [12.0] * 200
+    (f,) = [x for x in VibrationCheck().run(_log(_modern({"VibeZ": vz}, {}, n=1240))) if "VibeZ" in x.title]
+    assert f.severity == Severity.CRITICAL and f.evidence.samples["critical_from_s"] == 100.0

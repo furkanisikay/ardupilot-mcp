@@ -810,3 +810,22 @@ def test_a_refused_mode_tells_what_the_position_lacked():
     (f,) = [x for x in EventsCheck().run(make_flight_log(msgs)) if x.title.startswith("Mode refused")]
     assert f.title.endswith("it needs a position estimate (GPS)")
     assert "had not started to use it (NKF4.SS" in f.explanation
+
+
+def test_an_ekf_failsafe_on_a_craft_that_has_not_moved_is_a_warning():
+    # Forum logs 25282_0 and 41956_0: the land detector had them flying as the throttle went up, and they still stood there.
+    def severity(*, height=0.4, lean=0.5, baro="BARO"):
+        n = 200
+        alt = {"BARO": "Alt", "CTUN": "BarAlt"}
+        msgs = {
+            "ERR": [{"TimeUS": 10_000_000, "Subsys": 16, "ECode": 2}],
+            "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 5_000_000, "Id": 28}],
+            "ATT": build_series(0.0, 10.0, Roll=[0.0] * 80 + [lean] * 120, Pitch=[0.0] * n),
+            baro: build_series(0.0, 10.0, **{alt[baro]: [0.0] * 60 + [height] * 140}),
+        }
+        found = EventsCheck().run(make_flight_log(msgs, vehicle_kind="copter"))
+        return next(f.severity for f in found if f.title.startswith("Error: EKFCHECK"))
+
+    assert severity() == Severity.WARN and severity(baro="CTUN") == Severity.WARN
+    assert severity(height=6.0) == Severity.CRITICAL  # a calm climb
+    assert severity(lean=8.0) == Severity.CRITICAL

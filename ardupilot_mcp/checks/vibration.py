@@ -64,6 +64,10 @@ CLIP_DENSE_S = 20.0
 # Design choice: only clips in flight can be that rise. One while the vehicle stands or lies on the ground, or within this
 # long of its landing, is the "hard landing" the wiki allows for.
 CLIP_LANDING_S = 1.0
+# Design choice: so is an episode of at most CLIP_EPISODE_GAP_S that ends within this long of the motors' stop, a hard landing or
+# the crash that ended the flight: it does not count towards the rise. Of the forum logs with a CRITICAL count this takes only
+# 131885_0 (labelled hard landings) below it: three such bursts at the end of three flights and nothing else.
+CLIP_FLIGHT_END_S = 3.0
 
 # Without VIBE (before Copter 3.3, or not logged) the same page reads the accelerometers themselves: "AccX and AccY are between -3
 # and +3. For AccZ the acceptable range is -15 to -5", in m/s^2. Design choice: outside it in SUSTAINED_FRACTION of the flight, on
@@ -431,6 +435,17 @@ class VibrationCheck(Check):
             )
             rec = None
         ivs = intervals_above(times, vals, WARN_MS2)
+        samples = {
+            f"max_{axis}": round(vmax, 1),
+            f"median_{axis}": round(typical, 1),
+            f"frac_above_{int(WARN_MS2)}": round(frac_warn, 3),
+            f"longest_above_{int(CRIT_MS2)}_s": round(longest_crit, 2),
+            "imu": imu,
+        }
+        if sev == Severity.CRITICAL and frac_warn < SUSTAINED_FRACTION:
+            # Nothing but this stretch is above the normal level: the orchestrator asks whether it came before the impact.
+            longest = max(intervals_above(times, vals, CRIT_MS2), key=lambda v: v.end_s - v.start_s)
+            samples["critical_from_s"] = round(longest.start_s, 2)
         return make_finding(
             self.id,
             sev,
@@ -440,13 +455,7 @@ class VibrationCheck(Check):
             time_start_s=ivs[0].start_s if ivs else None,
             time_end_s=ivs[-1].end_s if ivs else None,
             message_types=["VIBE"],
-            samples={
-                f"max_{axis}": round(vmax, 1),
-                f"median_{axis}": round(typical, 1),
-                f"frac_above_{int(WARN_MS2)}": round(frac_warn, 3),
-                f"longest_above_{int(CRIT_MS2)}_s": round(longest_crit, 2),
-                "imu": imu,
-            },
+            samples=samples,
         )
 
     @staticmethod
@@ -487,13 +496,12 @@ class VibrationCheck(Check):
             breaks = np.flatnonzero(np.diff(clip_times) > CLIP_EPISODE_GAP_S)
             episodes = 1 + int(breaks.size) if clip_times.size else 0
             bounds = np.concatenate(([0], breaks + 1, [clip_times.size])) if episodes else np.zeros(1, int)
-            longest_span = max(
-                (
-                    float(clip_times[b - 1] - clip_times[a])
-                    for a, b in zip(bounds[:-1], bounds[1:], strict=True)
-                ),
-                default=0.0,
-            )
+            spans = [
+                (float(clip_times[a]), float(clip_times[b - 1]))
+                for a, b in zip(bounds[:-1], bounds[1:], strict=True)
+            ]
+            longest_span = max((b - a for a, b in spans), default=0.0)
+            rising = sum(not _ends_flight(log, a, b) for a, b in spans)
             thin = _thin(log, times, clip_times)
             # The wiki: "a small count (less than ~100) is likely ok, especially around a
             # hard landing"; a large, steadily rising count is a serious problem.
@@ -505,7 +513,7 @@ class VibrationCheck(Check):
                 )
             elif (
                 float(flown.sum()) >= CLIP_CRIT_COUNT
-                and (episodes >= CLIP_STEADY_EPISODES or longest_span >= CLIP_STEADY_SPAN_S)
+                and (rising >= CLIP_STEADY_EPISODES or longest_span >= CLIP_STEADY_SPAN_S)
                 and thin is None
             ):
                 sev = Severity.CRITICAL
@@ -578,6 +586,13 @@ def primary_imu(log: FlightLog, imus: list[int]) -> int:
 
 
 SECONDARY_NOTE = " (Secondary IMU: reported one level lower; the primary IMU decides severity.)"
+
+
+def _ends_flight(log: FlightLog, start: float, end: float) -> bool:
+    """Whether a short burst of clips is the hard landing or the crash a flight ended with."""
+    return end - start <= CLIP_EPISODE_GAP_S and any(
+        a <= start and -CLIP_LANDING_S <= stop - end <= CLIP_FLIGHT_END_S for a, stop in log.armed_intervals()
+    )
 
 
 def _thin(log: FlightLog, times: np.ndarray, clip_times: np.ndarray) -> float | None:

@@ -2203,3 +2203,73 @@ def test_a_plane_that_lost_its_attitude_while_its_airspeed_jumped_names_the_sens
     assert att.explained_by == [AIRSPEED_JUMP_TITLE] and "had jumped 5 times" in att.explanation
     assert not linked(35).explained_by  # it had been steady for 15 s
     assert not linked(60, Severity.INFO).explained_by  # the autopilot did not fly on it
+
+
+def test_vibration_that_was_normal_until_the_impact_is_what_the_crash_left():
+    def severity(critical_from: float | None) -> Severity:
+        f = _crit("vibration", "Elevated VibeZ vibration", 12.0, 45.0)  # a first short peak long before
+        if critical_from is not None:
+            f.evidence.samples["critical_from_s"] = critical_from
+        downgrade_after_impact([f], [(0.0, 60.0)], 30.0)
+        return f.severity
+
+    assert severity(33.0) == Severity.WARN  # forum log 121336_0
+    assert severity(20.0) == Severity.CRITICAL and severity(None) == Severity.CRITICAL
+
+
+def test_more_effects_name_the_fault_that_was_under_way():
+    from ardupilot_mcp.checks.calibration import BOARD_WRONG_TITLE
+    from ardupilot_mcp.checks.ekf import LANE_JUMP_TITLE, RUNAWAY_TITLE
+    from ardupilot_mcp.checks.integrity import CUT_UNDER_CONTROL_TITLE
+    from ardupilot_mcp.checks.rcin import ZERO_TITLE
+
+    def cause(check, title, t0, t1, severity=Severity.WARN):
+        return make_finding(check, severity, title, "x.", time_start_s=t0, time_end_s=t1)
+
+    def named(effect, c):
+        link_to_running_cause([effect, c])
+        return effect.explained_by == [c.title] and effect.severity == Severity.CRITICAL
+
+    crit = Severity.CRITICAL
+    # 49961_0: the oscillation is found in windows, so it may be dated just after the climb it caused.
+    swing = cause("attitude", "Uncommanded roll oscillation", 13.1, 16.1)
+    assert named(_crit("motors", ZERO_CLIMB_TITLE, 12.9, 17.0), swing)
+    assert not named(_crit("motors", ZERO_CLIMB_TITLE, 11.0, 12.0), swing)
+    # 83493_0: a wrong orientation stays wrong.
+    board = cause("calibration", f"{BOARD_WRONG_TITLE} (AHRS_ORIENTATION 0)", 0.0, None, crit)
+    assert named(_crit("motors", "Yaw spin against the controller in flight", 107.0, 109.0), board)
+    # gh29384_0: a runaway velocity acts at the lift-off that follows, not minutes later.
+    away = cause("ekf", RUNAWAY_TITLE, 263.0, None, crit)
+    assert named(_att(272.0, 280.0), away) and not named(_att(400.0, 402.0), away)
+    # 87611_0 and 37840_0: settings that show their effect at one moment.
+    for title in (
+        "Attitude lost at zero throttle in STABILIZE: no authority left",
+        "Throttle rose from 0 to 100% in 0.3 s, past its slew limit",
+    ):
+        moment = cause("param_audit", title, 12.7, 12.9)
+        assert named(_att(12.9, 14.0), moment) and not named(_att(20.0, 21.0), moment)
+        assert not named(_att(12.0, 14.0), moment)
+    # 94668_0: the shaken lane had lost the horizon.
+    shake = cause("vibration", "Elevated VibeZ vibration (IMU2)", 11.4, 513.0, crit)
+    jump = _crit("ekf", LANE_JUMP_TITLE, 511.1, 511.2)
+    assert named(jump, shake)
+    # 28957_1 and 33228_0: a recording that ends in the middle of something is no riddle; 118356_0 stays one.
+    for c in (shake, cause("rcin", ZERO_TITLE, 505.0, 513.0, crit)):
+        assert named(_crit("integrity", CUT_UNDER_CONTROL_TITLE, 513.0, 513.0), c)
+        assert not named(_crit("integrity", CUT_UNDER_CONTROL_TITLE, 600.0, 600.0), c)
+
+
+def test_a_gps_loss_joined_with_an_earlier_glitch_counts_from_the_loss():
+    # Forum log 105481_2: the glitch message at 15.1 s, the loss of control at 16.0 s, the last fix at 16.6 s.
+    from ardupilot_mcp.consequences import downgrade_gps_loss_after_loss_of_control
+
+    def severity(lost_from: float) -> Severity:
+        att = build_series(0.0, 10.0, Roll=[0.0] * 160 + [120.0] * 100, Pitch=[0.0] * 260)
+        gps = _crit("gps", "GPS lost 3D fix during the flight", 15.1, 37.5)
+        gps.evidence.samples["lost_from_s"] = lost_from
+        findings = [_att(16.0, 17.3), gps]
+        downgrade_gps_loss_after_loss_of_control(findings, make_flight_log({"ATT": att}))
+        return gps.severity
+
+    assert severity(16.6) == Severity.WARN
+    assert severity(15.1) == Severity.CRITICAL

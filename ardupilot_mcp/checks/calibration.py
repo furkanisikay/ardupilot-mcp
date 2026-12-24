@@ -120,6 +120,7 @@ PLANE_REST_INPUT = 0.10
 # so a released stick commands about half of the full lean. The arming check only refuses a trim beyond them (AP_Arming.cpp,
 # rc_in_calibration_check). Of the forum logs two copters have it, 116994_0 and 122589_0, and one plane, 119353_0.
 TRIM_AT_END_TITLE = "Stick centre set at the end of its travel"
+BOARD_WRONG_TITLE = "Board orientation wrong"
 # Plane attitude against GPS motion. In a coordinated turn a plane banks into the turn, so the
 # sign of ATT.Roll matches the sign of the GPS course's rate of change; and its pitch follows the
 # flight path angle atan(-GPS.VZ / GPS.Spd). An attitude estimate that contradicts both, all
@@ -448,7 +449,7 @@ class CalibrationCheck(Check):
             make_finding(
                 self.id,
                 Severity.CRITICAL if armed else Severity.WARN,
-                f"Board orientation wrong (AHRS_ORIENTATION {orient:.0f}): the accelerometer calibration hides {g:.1f} g",
+                f"{BOARD_WRONG_TITLE} (AHRS_ORIENTATION {orient:.0f}): the accelerometer calibration hides {g:.1f} g",
                 f"{given} m/s/s is an offset of {g:.1f} g. No working accelerometer is off by that much, and the full calibration refuses "
                 "more than 1 g on an axis; the simple one (one position, level) takes what the sensor reads at rest and stores the difference to "
                 f"1 g downwards. So the board lay turned by about {angle:.0f} deg from what the firmware was told (AHRS_ORIENTATION "

@@ -185,12 +185,13 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_rejections_to_shifted_accelerometer(findings)
     # EKF rejections that begin during critical vibration name it.
     findings = link_rejections_to_vibration(findings)
+    # So do those on a lane whose vibration set off the firmware's vibration compensation in normal flight.
+    # This makes the vibration of a secondary IMU critical, so it runs before the links that ask for a critical cause.
+    findings = link_rejections_to_vibration_trigger(findings)
     # A yaw spin, a failed transition or an in-flight disarm that begins inside the fault behind it names it.
     findings = downgrade_manual_throttle_drop_after_failure(findings)
     findings = link_to_running_cause(findings)
     findings = link_thrust_loss_to_falling_pack(findings, log)
-    # So do those on a lane whose vibration set off the firmware's vibration compensation in normal flight.
-    findings = link_rejections_to_vibration_trigger(findings)
     # The EKF rejects a compass that motor current moves.
     findings = link_compass_rejection_to_interference(findings)
     # A velocity/position rejection inside an earlier compass rejection on the same core names it.
