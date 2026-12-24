@@ -8,6 +8,7 @@ import re
 import numpy as np
 
 from .checks.attitude import TAILSITTER_FRAME_CLASS, no_lift_spans
+from .checks.events import inflight_disarms, set_down
 from .checks.limits import _stick
 from .flight_log import FIX_3D, FLEW_M, NEVER_FLEW_MS, FlightLog
 from .model import Flight
@@ -186,6 +187,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
     ]
     ts, (gps_alt, alt_fix) = log.series_many("GPS", ["Alt", "Status"], gps[0] if gps else None)
     ts, gps_alt = ts[alt_fix >= FIX_3D], gps_alt[alt_fix >= FIX_3D]
+    aloft = [t for t, _ in inflight_disarms(log)]  # what the finding on a disarm in flight is about
     out = []
     for start, end in log.armed_intervals():
         up = tb[(tb >= start) & (tb <= end)]
@@ -217,7 +219,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         pace = float(np.nanmax(speed[(tg >= end - 0.5) & (tg <= end + 0.3)], initial=0.0))
         # The barometer jumps when the props stop and Plane zeroes it at the disarm, so the GPS decides where it had a fix.
         then = sink[(tg >= end - 0.5) & (tg <= end + DROP_S)]
-        fell = (
+        fell = not set_down(log, end) and (
             bool(np.nanmax(then) >= STOP_SINK_MS)
             if np.isfinite(then).any()
             else (after.size and last.size and last[-1] - np.nanmin(after) >= DROP_M)
@@ -290,6 +292,8 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             ended, bad = "never left the ground", False
         elif flew is None and not log.flight_state_logged:
             ended, bad = "disarmed; the log does not show whether it flew", False
+        elif landed is None and any(abs(t - end) <= 0.5 for t in aloft):
+            ended, bad = "disarmed before the land detector saw it land" + _where(off), False
         else:
             ended, bad = "landed" + (f" at about {landed:.0f} s" if landed else "") + " and disarmed", False
         if landed and ended.startswith("landed at") and (hard := _hard_touchdown(log, landed, start)):

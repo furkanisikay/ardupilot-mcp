@@ -805,13 +805,13 @@ def test_an_arming_by_force_names_what_it_overrode():
 
 def test_a_disarm_whose_motors_carried_nothing_was_on_the_ground():
     # 144054_0, 109568_0, 141495_1: isFlying lags the landing, the vehicle weighs on its wheels throughout.
-    def found(*, force=9.8, speed=0.0, drop=0.0, height=1.5, kind="copter", gps=True, hz=25.0):
+    def found(*, force=9.8, fell_s=0.4, speed=0.0, drop=0.0, height=1.5, kind="copter", gps=True, hz=25.0):
         log = _disarm_log(2, [])
         t = np.arange(0.0, 30.0, 1 / hz)
         # The propeller wash moves the barometer, so its height alone does not tell.
         alt = np.where(t < 18.0, height + 1.0, np.where(t < 20.5, height, height - drop))
         zero = np.zeros(t.size)
-        az = np.where((t > 20.0) & (t < 20.4), -force, -9.8)
+        az = np.where((t > 20.0) & (t < 20.0 + fell_s), -force, -9.8)
         msgs = {
             "BARO": build_series(0.0, hz, Alt=np.where(t < 2.0, 0.0, alt)),
             "IMU": build_series(0.0, hz, AccX=zero, AccY=zero, AccZ=az),
@@ -822,8 +822,11 @@ def test_a_disarm_whose_motors_carried_nothing_was_on_the_ground():
         return any(t.startswith("Disarmed in flight") for t, _ in _titles(log))
 
     assert not found()
-    assert found(force=1.0)  # it fell, from half a metre
-    assert found(drop=3.0) and found(speed=15.0) and found(height=30.0)
+    assert found(force=1.0, fell_s=0.8)  # it fell, from 3 m
+    # 104386_0, 137549_0: cut half a metre up it had landed; 83770_0, 130747_0: the barometer drifts and jumps with the propeller wash.
+    assert not found(force=1.0) and not found(drop=3.0) and not found(height=30.0)
+    assert found(speed=15.0)
+    assert found(height=30.0, kind="plane")
     assert not found(gps=False) and found(gps=False, kind="plane")  # a wing carries the plane
     assert not found(drop=3.0, kind="plane")  # Plane sets its height to zero as it disarms
     assert found(hz=5.0)  # too few samples to see a short fall

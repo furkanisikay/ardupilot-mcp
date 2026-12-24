@@ -86,7 +86,10 @@ def test_a_disarm_after_the_impact_is_not_in_flight():
 
     arm = [{"TimeUS": 0, "ArmState": 1, "Method": 2}, {"TimeUS": 30_700_000, "ArmState": 0, "Method": 2}]
     assert not told(_crashed(ARM=arm, disarm=30.7))
-    assert told(_log(throttle=0.3, height=np.where(T < 2.0, 0.0, 10.0), ARM=arm, disarm=30.7))
+    falls = _log(
+        throttle=0.3, height=np.where(T < 2.0, 0.0, 10.0), ARM=arm, disarm=30.7, IMU=[]
+    )  # its constant 1 g is no fall
+    assert told(falls)
 
 
 def test_motor_averages_count_the_flight_and_not_the_wreck():

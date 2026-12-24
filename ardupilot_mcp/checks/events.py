@@ -64,9 +64,9 @@ from ..ardupilot_meta import (
     mode_name,
     stick_arm_switch,
 )
-from ..flight_log import FlightLog
+from ..flight_log import FLEW_M, FlightLog
 from ..model import Finding, Severity
-from .attitude import never_left
+from .attitude import GRAVITY_MSS, never_left
 from .base import Check, register_check
 from .firmware import (
     LEVEL_CRASH_ADVICE,
@@ -136,6 +136,10 @@ STOOD_BEFORE_S, STOOD_AFTER_S, STOOD_ALT_M = 3.0, 3.0, 0.7
 # the barometer (STOOD_DROP_M) and the GPS speed (STOOD_SPEED_MS) must not say that it moved either.
 FELL_ACC, FELL_MEAN_S, FELL_WITHIN_S, FELL_MIN_SAMPLES = 7.0, 0.12, 1.0, 10
 STOOD_DROP_M, STOOD_SPEED_MS = 2.0, 2.0
+# Design choice: a copter that carries its full weight again and keeps still from the moment a fall of FLEW_M would have ended until
+# SET_DOWN_S after its motors stopped was set down, whatever the propeller wash does to the barometer meanwhile. Of 79 disarms
+# in 1200 forum logs that the land detector had not cleared, 27 did; none of the falls did (75604_0 swings between 5 and 14 m/s/s).
+SET_DOWN_S, SET_DOWN_ACC = 2.0, 2 * GRAVITY_MSS - FELL_ACC
 # Design choice: a helicopter whose sink stays under this over every second after its interlock went off autorotated.
 GLIDE_MS = 12.0
 # Design choice: a commanded disarm brought the vehicle down when it was this high above the place it armed at,
@@ -1457,7 +1461,7 @@ def _airborne_at(log: FlightLog, t: float) -> bool:
     tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
     near = (tb >= t - STOOD_BEFORE_S) & (tb <= t + STOOD_AFTER_S)
     armed = [a for a, _ in log.armed_intervals() if a < t]
-    if armed and _stood_through(log, t, tb, alt, armed[-1]):
+    if set_down(log, t) or (armed and _stood_through(log, t, tb, alt, armed[-1])):
         return False
     if not armed or not near.any() or tb[near][-1] < t + STOOD_AFTER_S - 1.0:
         return True
@@ -1465,17 +1469,39 @@ def _airborne_at(log: FlightLog, t: float) -> bool:
     return not (np.ptp(alt[near]) < STOOD_ALT_M and height < DISARM_MIN_HEIGHT_M)
 
 
+def _felt(log: FlightLog, start: float, end: float) -> np.ndarray:
+    """What the first accelerometer read, over FELL_MEAN_S around each of its records from ``start`` to ``end``; empty with too few."""
+    ti, axes = log.series_many("IMU", ["AccX", "AccY", "AccZ"], min(log.instances("IMU"), default=None))
+    at = ti[(ti >= start) & (ti <= end)]
+    if at.size < FELL_MIN_SAMPLES or ti[-1] < end:
+        return np.empty(0)
+    force = np.sqrt(sum(a**2 for a in axes))
+    return np.array([np.mean(force[np.abs(ti - x) <= FELL_MEAN_S / 2]) for x in at])
+
+
+def set_down(log: FlightLog, t: float) -> bool:
+    """A copter whose motors stopped at ``t`` stood on the ground, or dropped on it from less than FLEW_M (SET_DOWN_S)."""
+    if log.meta.vehicle_kind not in ("copter", "heli"):
+        return False
+    felt = _felt(log, t + math.sqrt(2 * FLEW_M / GRAVITY_MSS), t + SET_DOWN_S)
+    tg, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    around = speed[np.abs(tg - t) <= 1.0]
+    return bool(
+        felt.size
+        and felt.min() >= FELL_ACC
+        and felt.max() <= SET_DOWN_ACC
+        and (not around.size or np.median(around) < STOOD_SPEED_MS)
+    )
+
+
 def _stood_through(log: FlightLog, t: float, tb: np.ndarray, alt: np.ndarray, armed: float) -> bool:
     """The accelerometer felt the full weight of the vehicle as its motors stopped at ``t``: something else carried it."""
-    ti, axes = log.series_many("IMU", ["AccX", "AccY", "AccZ"], min(log.instances("IMU"), default=None))
-    after = (ti >= t) & (ti <= t + FELL_WITHIN_S)
+    felt = _felt(log, t, t + FELL_WITHIN_S)
     fell_to = alt[(tb >= t) & (tb <= t + STOOD_AFTER_S)]
-    if after.sum() < FELL_MIN_SAMPLES or ti[-1] < t + FELL_WITHIN_S or not fell_to.size:
+    if not felt.size or not fell_to.size:
         return False
-    force = np.sqrt(sum(a**2 for a in axes))
-    least = min(float(np.mean(force[np.abs(ti - x) <= FELL_MEAN_S / 2])) for x in ti[after])
     height = float(np.interp(t, tb, alt))
-    if least < FELL_ACC or height - float(np.interp(armed, tb, alt)) >= DISARM_MIN_HEIGHT_M:
+    if felt.min() < FELL_ACC or height - float(np.interp(armed, tb, alt)) >= DISARM_MIN_HEIGHT_M:
         return False
     # Plane sets its barometric height to zero as it disarms, so a drop says nothing there.
     if log.meta.vehicle_kind != "plane" and height - float(np.min(fell_to)) >= STOOD_DROP_M:

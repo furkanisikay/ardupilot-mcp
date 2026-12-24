@@ -61,6 +61,30 @@ def test_a_flight_with_an_impact_or_cut_off():
     assert checked.ended == "the crash check disarmed it at 12.0 s, 20 m above where it armed"
 
 
+def test_the_summary_and_the_finding_on_a_disarm_give_one_answer():
+    # 104386_0: cut just above the ground, it had landed; 113798_0: it fell and bounced from 1.4 m; the GPS saw neither.
+    def said(fell_s):
+        imu = _imu(5.0, 0.0, 0.0, 1500)
+        for r in imu[1000 : 1000 + int(fell_s * 50)]:
+            r["AccZ"] = -1.0
+        log = _log(
+            UP + [3.0] * 10 + [1.4] * 5 + [0.0] * 45,
+            [0.0] * 150,
+            [0.0] * 150,
+            IMU=imu,
+            EV=[{"TimeUS": int(t * 1e6), "Id": i} for t, i in ((0, 10), (1, 28), (20, 11))],
+            ARM=[
+                {"TimeUS": 0, "ArmState": 1, "Method": 2},
+                {"TimeUS": 20_000_000, "ArmState": 0, "Method": 2},
+            ],
+        )
+        report = diagnose(log)
+        return report.flights[0].ended, any(f.title.startswith("Disarmed in flight") for f in report.findings)
+
+    assert said(0.3) == ("landed and disarmed", False)
+    assert said(0.9) == ("disarmed before the land detector saw it land, 3 m above where it armed", True)
+
+
 def test_the_report_and_its_summary_say_how_the_flight_ended():
     report = diagnose(_log(UP + [0.0] * 30, [0.5] * 120, [1.0] * 120))
     assert [f.ended for f in report.flights] == ["landed and disarmed"]
@@ -415,13 +439,16 @@ def test_why_an_armed_copter_stayed_on_the_ground():
 
 def test_the_reports_tell_the_flight_of_the_impact_and_a_later_one_that_went_wrong():
     # Hit at 5 s, disarmed at 6 s; the second flight is disarmed 20 m up and falls (87611_0).
+    imu = _imu(5.0, 60.0, 0.0, 2000)
+    for r in imu[1500:1600]:
+        r["AccZ"] = -0.5
     ev = [(0, 10), (0.5, 28), (5.5, 18), (6, 11), (20, 10), (22, 28), (30, 11)]
     log = _log(
         [20.0] * 25 + [0.0] * 85 + [20.0] * 45 + [0.0] * 45,
         [5.0] * 30 + [0.0] * 120 + [9.0] * 10 + [0.0] * 40,
         [1.0] * 200,
         EV=[{"TimeUS": int(t * 1e6), "Id": i} for t, i in ev],
-        IMU=_imu(5.0, 60.0, 0.0, 2000),
+        IMU=imu,
     )
     report = diagnose(log)
     assert "@ 5s (flight 1)" in next(

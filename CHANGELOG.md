@@ -990,6 +990,9 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `events`, flights: **a copter cut just above the ground had landed**, also when the land detector had not said so yet. The accelerometer decides:
+  weight back within the time a fall of 1.5 m takes. The flight summary and "Disarmed in flight" now give the same answer (forum logs 104386, 83770,
+  137549 and 20 more).
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).
