@@ -814,6 +814,9 @@ def test_a_diagonal_that_works_harder_is_a_yaw_torque_and_takes_in_the_firmware_
         return [f.title for f in found]
 
     assert run(1502, 1456, 1218, 1210) == [YAW_PAIR_TITLE]  # forum log 98592_0
+    # One motor far above its partner is one motor, and no yaw torque alone (83731_0); one that lags is none either (106052_0).
+    assert run(1312, 1313, 1488, 1809) == ["Motor output imbalance", "Firmware reported a yaw imbalance"]
+    assert run(1388, 1567, 1578, 1578) == ["Motor output imbalance", "Firmware reported a yaw imbalance"]
     # Motors 1 and 4 are the right side of an X quad: a matter of balance, so the message stands alone.
     assert run(1502, 1210, 1218, 1456) == ["Motor output imbalance", "Firmware reported a yaw imbalance"]
 

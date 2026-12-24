@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `landing`: a flare that ballooned out of **a height that was already swinging on the approach** says so, with the climb rates, from the first swing on
+  (forum log 13784, labelled with its TECS settings).
+- `motors`: an imbalance is put down to **one spin direction** only when the diagonals lie further apart than the two motors of either one. One hot
+  motor is called that, and no longer contradicts the yaw-spin finding that names it (forum log 83731).
 - **What the log shows and no finding said**:
   - `baro`: a barometer that rises by metres as the motors stop under a craft that stands still (forum log 121399). The check now runs without a GPS
     too, for the parts that need none.

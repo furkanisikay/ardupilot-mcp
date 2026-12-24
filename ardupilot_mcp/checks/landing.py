@@ -50,6 +50,11 @@ SINK_KEPT_RATIO = 0.5
 # forum logs five do: 99973_0 and 82633_0 (both labelled with their landing), 13784_0 and two landings of 80437_1.
 BALLOON_JOLT, BALLOON_DROP_M, DROP_JOLT, DROP_SINK_S = 15.0, 2.0, 26.0, 0.5
 DROPPED_TITLE = "Flare ballooned: the sink stopped above the ground and came back"
+# A plane whose height already swings on the approach flares at a chance point of a swing. Design choice: in the SWUNG_BEFORE_S before the
+# flare the climb rate passes its target by SWUNG_MS to alternating sides SWUNG_TIMES times or more. Of the four forum logs with a
+# ballooned flare 13784_0 has 7 (labelled with its TECS settings), the others 1 to 3.
+SWUNG_BEFORE_S, SWUNG_MS, SWUNG_TIMES = 15.0, 2.0, 5
+SWUNG_TITLE = "Height swung up and down on the approach, and the flare ballooned out of it"
 LAND_DISTANCE_RE = re.compile(r"Distance from LAND point=([\d.]+)m")
 TECS_LAND_SINK_DEFAULT = 0.25  # AP_TECS.cpp LAND_SINK default (m/s)
 GRAVITY = 9.80665
@@ -240,6 +245,18 @@ def _landing_not_noticed(log: FlightLog) -> Finding | None:
     return None
 
 
+def _swings_before(log: FlightLog, t_flare: float) -> tuple[int, float, float, float] | None:
+    """(half swings, start s, the lowest and the highest climb rate) of a height that swung before the flare (SWUNG_*)."""
+    t, (dh, wanted) = log.series_many("TECS", ["dh", "dhdem"])
+    before = (t >= t_flare - SWUNG_BEFORE_S) & (t < t_flare)
+    t, dh, off = t[before], dh[before], (dh - wanted)[before]
+    side = np.sign(off[np.abs(off) > SWUNG_MS])
+    turns = int(np.count_nonzero(np.diff(side))) + 1 if side.size else 0
+    if turns < SWUNG_TIMES:
+        return None
+    return turns, float(t[np.abs(off) > SWUNG_MS][0]), float(dh.min()), float(dh.max())
+
+
 def _dropped_after_balloon(
     log: FlightLog, t_flare: float, level: float, height: float, sink: float
 ) -> Finding | None:
@@ -271,11 +288,21 @@ def _dropped_after_balloon(
         ),
         None,
     )
+    swung = _swings_before(log, t_flare)
+    damp = log.params.get("TECS_PTCH_DAMP")
     return make_finding(
         "landing",
         Severity.WARN,
-        DROPPED_TITLE,
-        f"The flare began {height:.1f} m above the ground sinking {sink:.2f} m/s, and {level - t_flare:.1f} s later the sink had stopped "
+        SWUNG_TITLE if swung else DROPPED_TITLE,
+        (
+            f"From t={swung[1]:.1f}s, before the flare, the plane rose and sank by turns: the climb rate went from {swung[2]:.1f} to "
+            f"{swung[3]:.1f} m/s and passed its target by over {SWUNG_MS:g} m/s to alternating sides {swung[0]} times (TECS.dh, dhdem). The "
+            f"height controller (TECS) and the pitch loop under it kept the swing going, so the flare met it at a chance point: TECS.dh read "
+            f"{float(np.interp(t_flare, t, dh)):.1f} m/s as it began. "
+            if swung
+            else ""
+        )
+        + f"The flare began {height:.1f} m above the ground sinking {sink:.2f} m/s (the firmware's message), and {level - t_flare:.1f} s later the sink had stopped "
         f"(TECS.dh) with the plane still in the air: there was no touchdown jolt. It then sank again, to {sink_td:.1f} m/s, and met the ground "
         f"{touchdown - t_flare:.1f} s after the flare began with a jolt of {jolt:.0f} m/s^2 ({jolt / GRAVITY:.1f} g, IMU.AccZ)."
         + (
@@ -288,13 +315,21 @@ def _dropped_after_balloon(
             if short is not None
             else ""
         ),
-        recommendation="The flare took more height or speed than the plane had to spend. Start it lower (LAND_FLARE_ALT and LAND_FLARE_SEC together), "
-        f"ask for less nose-up in it ({log.param_name('LAND_PITCH_DEG', 'LAND_PITCH_CD')}), and check that the pitch follows its target in the flare. A "
-        "rangefinder keeps the flare height right where the ground is higher or lower than home.",
-        time_start_s=t_flare,
+        recommendation=(
+            "Cure the swing first, high up in a mode that holds the height. Check that ATT.Pitch follows DesPitch without delay and tune the "
+            "pitch loop if it does not; then raise TECS_PTCH_DAMP"
+            + (f" (now {damp:.2g})" if damp is not None else "")
+            + " in small steps, and set TECS_SPDWEIGHT for the airspeed sensor the plane has or lacks. Tune the flare after that."
+            if swung
+            else "The flare took more height or speed than the plane had to spend. Start it lower (LAND_FLARE_ALT and LAND_FLARE_SEC together), "
+            f"ask for less nose-up in it ({log.param_name('LAND_PITCH_DEG', 'LAND_PITCH_CD')}), and check that the pitch follows its target in the flare. A "
+            "rangefinder keeps the flare height right where the ground is higher or lower than home."
+        ),
+        time_start_s=swung[1] if swung else t_flare,
         time_end_s=touchdown,
         message_types=["MSG", "TECS", "IMU"],
         samples={
+            **({"height_half_swings": swung[0]} if swung else {}),
             "flare_height_m": round(height, 1),
             "flare_sink_ms": round(sink, 2),
             "touchdown_s": round(touchdown, 2),
