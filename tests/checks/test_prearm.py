@@ -474,3 +474,11 @@ def test_the_missing_fix_explains_only_what_needs_a_position():
     # A setting (or a text nobody explained), the position, then the estimate that needs it.
     assert f.title == "Would not arm: Something new; GPS 1: Bad fix (no 3D GPS fix); EKF compass variance"
     assert '"Something new".' in f.explanation  # quoted, no advice made up
+
+
+def test_a_crash_dump_that_blocks_is_left_to_the_health_check_without_what_had_cleared():
+    lines = [
+        (5, "PreArm: Accels inconsistent"),
+        *((t, "PreArm: CrashDump data detected") for t in (35, 65, 95)),
+    ]
+    assert StartupMessagesCheck().run(_bench(*lines)) == []

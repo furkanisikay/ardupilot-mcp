@@ -489,7 +489,8 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
     now = sorted((x for x in seen.values() if x[1] >= last - ROUND_S), key=lambda x: _meaning(x[2])[0])
     earlier = [x for x in seen.values() if x[1] < last - ROUND_S]
     if all(health_owns(f"PreArm: {b}") for _, _, b in now):
-        return [], set()  # internal errors and crash dumps: the health check decodes them
+        # Internal errors and crash dumps: the health check decodes them. What was gone by then does not lead before it.
+        return [], notable & {text for ts, text in lines if ts < last - ROUND_S}
     tail = _tail(log, last)
     # An "Arm:" refusal comes only with an attempt, so silence after it tells nothing.
     gone = tail >= GONE_AFTER_S and any(tag == "PreArm" and ts >= last - ROUND_S for ts, tag, _ in said)
