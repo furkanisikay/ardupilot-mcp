@@ -339,13 +339,14 @@ RUNNING_CAUSES = (
         "that airspeed, so the forward thrust is what failed (see that finding).",
     ),
     # With the throttle at zero the mixer still raises the average output to make room for roll and pitch, as far as
-    # throttle_avg_max allows (AP_MotorsMatrix::output_armed_stabilizing, throttle_thrust_best_rpy).
+    # throttle_avg_max allows (AP_MotorsMatrix::output_armed_stabilizing, throttle_thrust_best_rpy): MOT_THST_HOVER times a share of up
+    # to ATC_THR_MIX_MAX, in a manual mode ATC_THR_MIX_MAN and that only with air mode on (AC_AttitudeControl_Multi::get_throttle_avg_max).
     (
         ("motors", ZERO_CLIMB_TITLE),
         ("attitude", "Rate controller output oscillates"),
         "into an oscillation of the rate controller's output (see that finding), which adds lift: the mixer raises the average "
         "motor output to make room for those corrections even with the throttle closed. Quiet the oscillation, and check "
-        "MOT_THST_HOVER and MOT_SPIN_MIN, which can lift it alone.",
+        "MOT_THST_HOVER, which sets how far the mixer may raise it, and MOT_SPIN_MIN, below which no motor goes.",
     ),
     # AC_FENCE_TYPE_ALT_MAX is 1 (AC_Fence.h).
     (

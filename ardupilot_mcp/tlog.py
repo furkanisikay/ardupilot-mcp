@@ -339,9 +339,10 @@ def parse_tlog(path: str) -> FlightLog:
     fw, vehicle = _extract_firmware(FlightLog(messages={"MSG": out.get("MSG", [])}))
     vehicle = vehicle or _KIND_VEHICLE.get(_HEARTBEAT_KIND.get(vehicle_type, ""))
     if fw is None and version >> 24 and vehicle:
-        # flight_sw_version: major, minor, patch, release type (255 official), a byte each (GCS_Common.cpp).
+        # flight_sw_version: major, minor, patch, release type, a byte each (GCS_Common.cpp). FIRMWARE_VERSION_TYPE starts a
+        # development build at 0, an alpha at 64, a beta at 128, a release candidate at 192; 255 is official.
         fw = f"{vehicle} V{version >> 24}.{version >> 16 & 255}.{version >> 8 & 255}"
-        fw += "" if version & 255 == 255 else "-dev"
+        fw += "" if version & 255 == 255 else ("-dev", "-alpha", "-beta", "-rc")[(version & 255) >> 6]
     frame_class = _frame_class(out.get("MSG", []), vehicle_type)
     kind = meta.vehicle_kind(vehicle, meta.frame_class(params) or frame_class)
     if kind == "plane":  # its onboard CTUN.ThO is a percentage

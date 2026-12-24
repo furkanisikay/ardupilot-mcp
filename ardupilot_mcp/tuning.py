@@ -189,8 +189,12 @@ def _analyze_pid(log: FlightLog, findings: list[Finding], notes: list[str]) -> l
                 "that finding first, then look at the tracking again. "
                 if too_much
                 else "Sustained lag like this usually means the rate loop is under-tuned "
-                f"(sluggish tracking) — review {fam}_P and {fam}_D"
-                + (" (Q_A_RAT_* in VTOL modes)" if kind == "plane" else "")
+                "(sluggish tracking) — review "
+                + (
+                    f"{fam}_FF and {fam}_P (Q_A_RAT_* in VTOL modes)"
+                    if kind == "plane"
+                    else f"{fam}_P and {fam}_D"
+                )
                 + ", or run autotune. "
             )
             + "This is advisory: confirm against vibration, motor saturation (RCOU) "
@@ -263,5 +267,7 @@ def _analyze_autotune(log: FlightLog) -> TuningRecommendation | None:
 def _autotune_gains(log: FlightLog) -> str:
     """The rate gains autotune sets, named as the vehicle's firmware names them."""
     if log.meta.vehicle_kind == "plane":
-        return "RLL_RATE_P/PTCH_RATE_P, _I and _D (Q_A_RAT_* for a QuadPlane's VTOL autotune)"
+        # Up to Plane 4.0 it set P, I and D of RLL2SRV and PTCH2SRV (AP_AutoTune.cpp).
+        gains = "RLL2SRV_P/PTCH2SRV_P" if "RLL2SRV_P" in log.params else "RLL_RATE_FF/PTCH_RATE_FF, _P"
+        return f"{gains}, _I and _D (Q_A_RAT_* for a QuadPlane's VTOL autotune)"
     return f"{log.param_name('ATC_RAT_RLL_P').removesuffix('_P')}/PIT/YAW_P, _I and _D"

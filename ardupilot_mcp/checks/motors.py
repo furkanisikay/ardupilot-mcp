@@ -948,10 +948,18 @@ def _no_lift_outputs(log: FlightLog, span: Interval) -> str:
 
 
 def _plain_pwm_note(log: FlightLog) -> str:
-    """A DShot setting on motor outputs that the firmware's own start-up line lists as plain PWM, else nothing."""
+    """A DShot setting on motor outputs that the firmware's own start-up line lists as plain PWM, else nothing.
+
+    With BRD_IO_DSHOT (from 4.5) the IO processor lists only outputs already switched on, so its line may still say PWM at the start.
+    """
     kind = DSHOT_TYPES.get(int(log.params.get("MOT_PWM_TYPE", 0)))
     ran = [str(r.get("Message")) for r in log.get("MSG") if str(r.get("Message")).startswith("RCOut:")]
-    if kind is None or not ran or re.fullmatch(r"RCOut: PWM:[\d-]+", ran[-1]) is None:
+    if (
+        kind is None
+        or not ran
+        or log.params.get("BRD_IO_DSHOT")
+        or re.fullmatch(r"RCOut:(?: PWM:[\d-]+)+", ran[-1]) is None
+    ):
         return ""
     return (
         f" MOT_PWM_TYPE asks for {kind}, but the firmware said at the start that every output runs as plain PWM ({ran[-1]}): the ESCs got "

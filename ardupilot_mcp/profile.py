@@ -184,7 +184,7 @@ def build_profile(log: FlightLog) -> VehicleProfile:
                 if empty
                 else "Healthy power margin"
                 if measured
-                else "Power margin not measured"
+                else "Power margin by the stored hover throttle only"
             )
             assessment.append(
                 f"{head}: hovers at {pct:.0f}% {of}{src} (~{power_margin:.0f}% "

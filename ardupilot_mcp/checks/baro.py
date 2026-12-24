@@ -328,7 +328,7 @@ def _half_pressure(log: FlightLog) -> list[Finding]:
     if release >= (4, 6):
         effect = (
             f"From 4.6 on the board decides what follows. Where the firmware reads the air density from the pressure (boards such as F4): {right[0].lower()}{right[1:]}, "
-            f"but the air seems half as dense. {thin} On boards with a double-precision EKF (such as H7) the density is right, but "
+            f"but the air seems half as dense. {thin} On boards with a double-precision EKF (most H7 and F767 boards) the density is right, but "
             "the height reads about 12% too small."
         )
     elif copter and release < (3, 3):

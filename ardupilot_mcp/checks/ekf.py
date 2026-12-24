@@ -868,21 +868,26 @@ def _velocity_away_on_ground(log: FlightLog) -> list[Finding]:
     return sorted(found, key=lambda f: -f.severity.rank)[:1]
 
 
-def _ekf_height(log: FlightLog, mtype: str) -> tuple[np.ndarray, np.ndarray]:
-    """Height (m, up) of the core the vehicle flew on at each moment."""
+def _ekf_height(log: FlightLog, mtype: str, at: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """Height (m, up) of the core the vehicle flew on at each moment, each core counted from its own value at ``at``.
+
+    Two cores can lie apart by a constant; at a lane switch the firmware moves its height target by that (NavEKF3::updateLaneSwitchPosDownResetData).
+    """
     states = "XKF1" if mtype == PREFERRED_MSG else "NKF1"
     cores = log.instances(states)
-    t, down = log.series(states, "PD", min(cores, default=None))
+    t, first = log.series(states, "PD", min(cores, default=None))
+    if not t.size:
+        return t, first
+    down = first - np.interp(at, t, first)
     tp, pi = log.series(mtype, "PI", min(log.instances(mtype), default=None))
     tp, pi = tp[np.isfinite(pi)], pi[np.isfinite(pi)]
-    if len(cores) < 2 or not pi.size or not t.size:
+    if len(cores) < 2 or not pi.size:
         return t, -down
     in_use = pi[np.clip(np.searchsorted(tp, t, side="right") - 1, 0, None)]
-    down = down.copy()
     for core in cores:
         tc, other = log.series(states, "PD", core)
         if tc.size:
-            down = np.where(in_use == core, np.interp(t, tc, other), down)
+            down = np.where(in_use == core, np.interp(t, tc, other - np.interp(at, tc, other)), down)
     return t, -down
 
 
@@ -917,13 +922,20 @@ def _height_away_on_ground(log: FlightLog, mtype: str) -> list[Finding]:
         if off >= RANGE_OFFSET_M:
             text += (
                 f" The rangefinder is its height source (EK3_SRC1_POSZ 2). It read {read:.2f} m on the ground, and RNGFND1_POS_Z {offset:g} m is added "
-                f"to that, but on the ground the EKF expects {clear:.2f} m ({clearance}): it corrects the {off:.2f} m between them with every reading "
-                "and never gets there."
+                f"to that, but each time the EKF resets its height on the ground it expects {clear:.2f} m ({clearance}): every reset lifts the height by "
+                f"the {off:.2f} m between them."
+                + (
+                    " Without a heading source (EK3_SRC1_YAW 0) it drops its position and resets its height again and again while it stands there disarmed."
+                    if log.params.get("EK3_SRC1_YAW") == 0
+                    else ""
+                )
             )
             advice = (
                 "Set RNGFND1_POS_Z to the real height of the sensor below the flight controller, in metres, and "
                 f"{clearance} to what the sensor reads on the ground plus that height, in {'centimetres' if in_cm else 'metres'}. Then watch the height on the ground station stay at zero before arming."
             )
+            if log.params.get("EK3_SRC1_YAW") == 0:
+                advice += " Give the EKF a heading source (EK3_SRC1_YAW), or the resets go on."
             samples["rangefinder_offset_m"] = round(off, 2)
     return [
         make_finding(
@@ -948,7 +960,7 @@ def _height_left_both(log: FlightLog, mtype: str) -> list[Finding]:
         f"EK{3 if ekf3 else 2}_ALT_SOURCE"
     ) == 1:
         return []  # a rangefinder's height follows the terrain
-    t, height = _ekf_height(log, mtype)
+    t, _ = _ekf_height(log, mtype)
     tb, baro = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
     tg, (alt, fix) = log.series_many("GPS", ["Alt", "Status"], min(log.instances("GPS"), default=None))
     flying = log.flying_mask(t)
@@ -961,7 +973,8 @@ def _height_left_both(log: FlightLog, mtype: str) -> list[Finding]:
         k = int(np.searchsorted(t, a))
         if k >= t.size or not fixed[k]:
             continue
-        off_b, off_g = (height - height[k]) - (b - b[k]), (height - height[k]) - (g - g[k])
+        height = _ekf_height(log, mtype, float(t[k]))[1]
+        off_b, off_g = height - (b - b[k]), height - (g - g[k])
         off = np.where(np.sign(off_b) == np.sign(off_g), np.minimum(np.abs(off_b), np.abs(off_g)), 0.0)
         off = np.where(np.abs(off_b - off_g) <= off / 2, off, 0.0)
         off = np.where(flying & fixed & (t >= a) & (t <= z), off, 0.0)

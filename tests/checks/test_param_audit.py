@@ -38,7 +38,9 @@ def test_accel_limit_zero_is_what_copter_3_2_ships_with():
     assert not any(
         "limit disabled" in t for t in _titles(_run({"ATC_ACCEL_RP_MAX": 0.0, "ATC_ACCEL_Y_MAX": 0.0}))
     )
-    assert "Yaw acceleration limit disabled" in _titles(_run({"ATC_ACCEL_Y_MAX": 0.0}))
+    (f,) = _run({"ATC_ACCEL_Y_MAX": 0.0})
+    assert f.title == "Yaw acceleration limit disabled" and "27000 cdeg/s/s" in f.recommendation
+    assert "270 deg/s/s" in _run({"ATC_ACC_Y_MAX": 0.0})[0].recommendation  # Copter 4.7
 
 
 def test_accel_limit_nonzero_ok():

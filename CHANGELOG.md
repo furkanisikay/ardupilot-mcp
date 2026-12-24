@@ -994,6 +994,20 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `motors`, `power`: the "runs as plain PWM" note on a copter that does not lift is also given when the start-up line lists the PWM outputs in two groups, and no longer with BRD_IO_DSHOT on, where
+  that line comes too early.
+- `consequences`: a climb with the throttle closed no longer says that MOT_THST_HOVER can lift the craft alone: it only sets how far the mixer may raise the motors.
+- `param_audit`: a switched-off yaw acceleration limit is answered with its own default (27000 cdeg/s/s), not with that of roll and pitch.
+- `attitude`, `param_audit`: **a Y6 starts on a rate P of 0.1 and a D of 0.006**, on every firmware but 3.4. Its own defaults are no longer called too low, and are recognised as the
+  defaults when it oscillates (forum log 11562).
+- `attitude`: how far the heading target of a QuadPlane before 4.5 can lead is worked out from Q_A_ANG_YAW_P, as it was from ATC_ANG_YAW_P on a copter.
+- `vehicle_profile`: a power margin that comes from the stored MOT_THST_HOVER says so, instead of "not measured" in front of a number.
+- Telemetry logs without a firmware banner call a beta or a release candidate that, not a development build, so the known firmware bugs are looked up for them too.
+- `ekf`: two cores that lie apart by a constant height no longer look like a height that left the barometer and the GPS after a lane switch.
+- `ekf`: **a height that ran away on the ground** says what lifts it: every reset of the height adds the rangefinder offset once, and without a heading source
+  (EK3_SRC1_YAW 0) the resets go on. It said that the EKF corrects the offset with every reading and never gets there (forum log 119838).
+- **The advice names the right gains of a plane before 4.1.** That release turned the old D into P and most of the old P into the feed-forward, so RLL_RATE_P
+  is called RLL2SRV_D there, not RLL2SRV_P (PTCH the same). `recommend_tuning` names the feed-forward and P of a plane instead of P and D, and all gains AutoTune sets.
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).

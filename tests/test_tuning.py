@@ -159,6 +159,15 @@ def test_autotune_from_atun_message():
     assert auto[0].evidence.samples["atun_messages"] == 2.0
 
 
+def test_autotune_names_the_gains_of_the_planes_firmware():
+    def text(**params):
+        log = make_flight_log({}, vehicle_kind="plane", flight_modes=["AUTOTUNE"], params=params)
+        return analyze_tuning(log, area="autotune")[0].explanation
+
+    assert "RLL_RATE_FF/PTCH_RATE_FF, _P, _I and _D" in text(RLL_RATE_P=0.1)
+    assert "RLL2SRV_P/PTCH2SRV_P, _I and _D" in text(RLL2SRV_P=0.9)  # up to Plane 4.0
+
+
 def test_autotune_skipped_when_absent():
     log = make_flight_log({})
     assert analyze_tuning(log, area="autotune") == []
@@ -215,7 +224,7 @@ def test_pid_advice_names_the_vehicles_own_parameters():
     old = make_flight_log({"ATT": recs}, vehicle_kind="copter", params={"RATE_RLL_P": 0.15})  # Copter 3.3
     explanation = analyze_tuning(old, area="pid")[0].explanation
     assert "RATE_RLL_P" in explanation and "ATC_RAT" not in explanation
-    assert "RLL_RATE_P" in plane[0].explanation and "ATC_RAT" not in plane[0].explanation
+    assert "RLL_RATE_FF and RLL_RATE_P" in plane[0].explanation and "ATC_RAT" not in plane[0].explanation
     before_4_1 = make_flight_log(  # 13784_0
         {"ATT": recs}, vehicle_kind="plane", params={"RLL2SRV_P": 0.9, "RLL2SRV_D": 0.1}
     )
