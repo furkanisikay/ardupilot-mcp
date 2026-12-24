@@ -117,7 +117,7 @@ _GUIDANCE = (
 )
 
 
-# Notes of what was commanded: they close the list, whenever the first command came.
+# Notes of what was commanded, and of a compass that is switched off: they close the list, whenever the first command came.
 _NOTES = ("Flight commands given in the air", "Armed by force")
 
 
@@ -147,7 +147,7 @@ def _finding_sort_key(
         or not critical.isdisjoint(f.explained_by)
     )
     later = later or f.title in flown or (plane and f.title.startswith(NOISE_TITLE))
-    if f.title.startswith(_NOTES):
+    if f.title.startswith(_NOTES) or f.title.endswith(", switched off)"):
         later, t = True, float("inf")
     later = later and (f.severity != Severity.CRITICAL or is_symptom(f, REPORTS))
     return (f.after_impact, -f.severity.rank, later, t)

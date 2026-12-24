@@ -479,7 +479,8 @@ def test_a_hop_that_no_height_shows_is_still_time_in_the_air():
     for moved in ({"sway": 5.0}, {"drop": 5.0}):
         log, flight = _hop(**moved)
         assert flight.ended == "stayed below 1.5 m and was disarmed" and flight.in_the_air_s == 16.0
-        assert not flight.ended_badly and build_profile(log).hover_throttle == 0.4
+        assert not flight.ended_badly
+        assert build_profile(log).hover_throttle is None  # hops are no steady hover
 
 
 def test_a_barometer_that_sinks_in_the_propeller_wash_gives_no_height():

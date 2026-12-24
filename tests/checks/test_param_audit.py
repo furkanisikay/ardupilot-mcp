@@ -32,6 +32,14 @@ def test_accel_limit_disabled():
     assert f[0].severity == Severity.WARN
 
 
+def test_accel_limit_zero_is_what_copter_3_2_ships_with():
+    # Forum log 25282_0, Copter 3.2.1: one limit for roll and pitch, and 0 is the default of both.
+    assert not any(
+        "limit disabled" in t for t in _titles(_run({"ATC_ACCEL_RP_MAX": 0.0, "ATC_ACCEL_Y_MAX": 0.0}))
+    )
+    assert "Yaw acceleration limit disabled" in _titles(_run({"ATC_ACCEL_Y_MAX": 0.0}))
+
+
 def test_accel_limit_nonzero_ok():
     assert _run({"ATC_ACCEL_P_MAX": 110000.0}) == []
     assert _run({"ATC_ACC_P_MAX": 1100.0}) == []

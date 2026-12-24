@@ -27,7 +27,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .attitude import height_over_takeoff, no_lift_spans
 from .base import Check, register_check
-from .util import intervals_above, make_finding, safe_max, safe_min, throttle_shares
+from .util import intervals_above, make_finding, safe_max, throttle_shares
 
 # Per-cell voltage thresholds used to derive failsafe levels when the vehicle's
 # BATT_*_VOLT parameters aren't set (LiPo: ~3.5 V/cell low, ~3.3 V/cell critical).
@@ -103,10 +103,14 @@ BEFORE_CUT_S = 3.0  # a connection that is opening drags the voltage down for a 
 MOT_OPTIONS_RAW_VOLTAGE = 1  # MOT_OPTIONS bit 0, BATT_RAW_VOLTAGE (AP_MotorsMulticopter.h)
 FEED_CUT_TITLE = "Sudden voltage drop: the battery feed was cut"
 
-# Current (A) at or above which we treat the voltage span as sag "under load".
+# Current (A) at or above which the pack counts as loaded.
 HIGH_CURRENT_A = 20.0
-# Only surface a sag INFO if the spread under load is at least this many volts.
-SAG_MIN_V = 1.0
+# Only surface a sag INFO if the voltage falls by at least this much, and by this share, as the load comes on (design choice:
+# 0.3 V of a full cell's 4.2 V; a volt is nothing on twelve cells).
+SAG_MIN_V, SAG_MIN_SHARE = 1.0, 0.07
+# Design choice: the load comes on when the current at least doubles within this long. The voltage of a loaded pack also falls
+# all flight as it empties: over the whole flight that discharge, not the load, made up the spread.
+SAG_WITHIN_S = 5.0
 
 # Flight-controller 5 V rail (POWR.Vcc). ArduPilot's LogAnalyzer TestVCC flagged a
 # minimum below 4.6 V (FAIL) and a spread above 0.3 V (WARN); the wiki says 0.10-0.15 V
@@ -1096,43 +1100,42 @@ class PowerCheck(Check):
         if not log.has(src):
             return []
         t, (v, c) = log.series_many(src, ["Volt", "Curr"], inst)
+        ok = np.isfinite(v) & np.isfinite(c)
+        t, v, c = t[ok], v[ok], c[ok]
         if v.size == 0:
             return []
-
-        high = c >= HIGH_CURRENT_A
-        if not bool(np.any(high)):
+        # The largest fall from a sample to a later one within SAG_WITHIN_S at twice its current or more.
+        sag, lo, hi = 0.0, 0, 0
+        for k in range(1, v.size):
+            later = t[k:] - t[:-k]
+            near = (later >= 0.0) & (later <= SAG_WITHIN_S)
+            if not near.any():
+                break
+            fell = np.where(near & (c[k:] >= HIGH_CURRENT_A) & (c[k:] >= 2.0 * c[:-k]), v[:-k] - v[k:], 0.0)
+            i = int(np.argmax(fell))
+            if fell[i] > sag:
+                sag, lo, hi = float(fell[i]), i, i + k
+        if sag < max(SAG_MIN_V, SAG_MIN_SHARE * float(v[lo])):
             return []
-        v_under_load = v[high]
-        vmax_load = safe_max(v_under_load)
-        vmin_load = safe_min(v_under_load)
-        if vmax_load is None or vmin_load is None:
-            return []
-        sag = float(vmax_load - vmin_load)
-        if sag < SAG_MIN_V:
-            return []
-
-        peak_current = safe_max(c) or 0.0
-        # Time window: from first to last high-current sample.
-        hi_idx = np.nonzero(high)[0]
-        t0 = float(t[hi_idx[0]]) if hi_idx.size and hi_idx[0] < t.size else None
-        t1 = float(t[hi_idx[-1]]) if hi_idx.size and hi_idx[-1] < t.size else None
+        ohm = sag / float(c[hi] - c[lo])
         return [
             make_finding(
                 self.id,
                 Severity.INFO,
                 "Voltage sag under load",
-                f"Under high current (>= {HIGH_CURRENT_A:.0f} A, peak {peak_current:.1f} A) the pack "
-                f"voltage spanned {sag:.2f} V (from {vmax_load:.2f} V down to {vmin_load:.2f} V). Some "
-                "sag under load is expected; a large spread can indicate an aging pack or high internal "
-                "resistance worth watching.",
+                f"The pack voltage fell {sag:.2f} V, from {v[lo]:.2f} to {v[hi]:.2f} V, as the current rose from "
+                f"{max(float(c[lo]), 0.0):.0f} to {c[hi]:.0f} A within {t[hi] - t[lo]:.1f} s: about {ohm * 1000:.0f} milliohm in the pack, its "
+                "plug and its leads together. Some sag under load is expected; an aging pack or a poor connection adds "
+                "resistance.",
                 recommendation=None,
-                time_start_s=t0,
-                time_end_s=t1,
+                time_start_s=float(t[lo]),
+                time_end_s=float(t[hi]),
                 message_types=[src],
                 samples={
                     "sag_volt": round(sag, 2),
-                    "peak_current_a": round(float(peak_current), 1),
-                    "high_current_a": HIGH_CURRENT_A,
+                    "current_before_a": round(float(c[lo]), 1),
+                    "current_after_a": round(float(c[hi]), 1),
+                    "resistance_ohm": round(ohm, 4),
                 },
             )
         ]

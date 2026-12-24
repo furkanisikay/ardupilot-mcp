@@ -7,6 +7,8 @@ not, which output was already at its limit? The answer lies in eight or more mes
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .ardupilot_meta import mode_name, motor_count_for_frame
@@ -16,6 +18,13 @@ from .model import MomentTable
 ROWS = 20  # design choice: 20 rows show an 8 s window at 0.4 s, and fit on a page
 HOLD_S = 1.0  # design choice: a value logged slower than the rows is repeated for this long, then left empty
 GRAVITY = 9.80665
+
+# {column: modes that set no such target}: what is logged there is left from the mode before. Plane's MANUAL copies the attitude
+# into it on current firmware and left the old one in it before (mode_manual.cpp); QSTABILIZE and QACRO run no height controller.
+# Copter logs 0 where a mode has no height target (Log_Write_Control_Tuning), which needs no entry.
+NO_TARGET: dict[str, set[int]] = {
+    "asked_roll": {0}, "asked_pitch": {0}, "asked_alt": {0}, "vtol_asked_alt": {17, 23},
+}  # fmt: skip
 
 # SRV_Channel::Function (SRV_Channel.h, Copter-4.7.1): the outputs that move or drive the craft.
 OUTPUTS: dict[int, str] = {
@@ -113,6 +122,12 @@ def moment(log: FlightLog, time_s: float, before_s: float, after_s: float) -> Mo
     columns: dict[str, list[float | str | None]] = {"t_s": [round(float(t), 2) for t in edges[:-1]]}
     sources: dict[str, str] = {}
 
+    modes = [
+        (float(r["timestamp"]), r.get("ModeNum", r.get("Mode"))) for r in log.get("MODE") if "timestamp" in r
+    ]
+    now = [next((m for t, m in reversed(modes) if t < end), None) for end in edges[1:]]
+    kind = log.meta.vehicle_kind or ""
+
     def add(
         name: str,
         choices: list[tuple[str, str]],
@@ -135,18 +150,33 @@ def moment(log: FlightLog, time_s: float, before_s: float, after_s: float) -> Mo
             cells = [None if c is None or np.isnan(c) else c for c in _cells(t, v, edges, angle=angle)]
             if angle and field.endswith("Yaw"):
                 cells = [None if c is None else c % 360 for c in cells]
+            none_in = NO_TARGET.get(name, set()) if kind == "plane" else set()
+            blank = [c is not None and m in none_in for c, m in zip(cells, now, strict=True)]
+            cells = [None if b else c for c, b in zip(cells, blank, strict=True)]
             if any(c is not None for c in cells):
                 columns[name] = [None if c is None else round(c, digits) for c in cells]
                 sources[name] = f"{mtype}.{field}{f' ({unit})' if unit else ''}"
+                if any(blank):
+                    of = sorted(
+                        {
+                            mode_name(int(m), kind)
+                            for m, b in zip(now, blank, strict=True)
+                            if b and m is not None
+                        }
+                    )
+                    sources[name] += f", empty in {' and '.join(of)}: that mode sets no such target"
+                near = t[(t >= edges[0] - HOLD_S) & (t < edges[-1])]
+                if near.size > 1 and (step := float(np.median(np.diff(near)))) > max(
+                    0.5, 1.5 * (edges[1] - edges[0])
+                ):
+                    sources[name] += (
+                        f", logged every {step:.1f} s and repeated in between: up to that much older than its row"
+                    )
                 if mtype == "GPS" and len(log.instances("GPS")) > 1:
                     sources[name] += ", receiver in use" if in_use else f", receiver {first['GPS'] + 1}"
                 return
 
-    modes = [
-        (float(r["timestamp"]), r.get("ModeNum", r.get("Mode"))) for r in log.get("MODE") if "timestamp" in r
-    ]
     if modes:
-        now = [next((m for t, m in reversed(modes) if t < end), None) for end in edges[1:]]
         columns["mode"] = [
             None if m is None else mode_name(m if isinstance(m, str) else int(m), log.meta.vehicle_kind)
             for m in now
@@ -175,6 +205,21 @@ def moment(log: FlightLog, time_s: float, before_s: float, after_s: float) -> Mo
         none = axis == "Yaw" and log.meta.vehicle_kind in ("plane", "rover")
         add(f"asked_{axis.lower()}", [("ATT", f"Des{axis}")], "deg", 0, angle=True, unset=none)
         add(axis.lower(), [("ATT", axis)], "deg", 0, angle=True)
+    for name in ("asked_roll", "asked_pitch"):
+        if kind == "plane" and 2 in now and name in sources:
+            sources[name] += (
+                ", 0 in STABILIZE whatever the pilot does: the stick is added to the surfaces"  # mode_stabilize.cpp
+            )
+    firmware = re.search(r"V(\d+)", log.meta.firmware_version or "")
+    if "asked_yaw" in sources and firmware and int(firmware[1]) >= 4:
+        # AC_AttitudeControl::thrust_heading_rotation_angles limits the yaw error by moving the target.
+        sources["asked_yaw"] += (
+            ", kept near yaw by the firmware: when the craft cannot turn, or turns by itself, this goes along"
+        )
+    if any(isinstance(a, float) and a < 0 for a in columns.get("asked_alt", [])) and kind == "plane":
+        sources["asked_alt"] += (
+            ", which runs on below the ground in a landing flare, after the touchdown too"  # AP_TECS::_update_height_demand
+        )
     for axis, default in (("roll", 1), ("pitch", 2), ("throttle", 3), ("yaw", 4)):
         stick = int(log.params.get(f"RCMAP_{axis.upper()}", default))
         add(f"stick_{axis}", [("RCIN", f"C{stick}")], "us", 0)

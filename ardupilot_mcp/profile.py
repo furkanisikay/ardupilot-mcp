@@ -66,8 +66,8 @@ def _hover_throttle(log: FlightLog) -> tuple[float | None, bool]:
     if log.has("CTUN"):
         t, tho = log.series("CTUN", "ThO")
         if tho.size:
-            aloft = log.flying_mask(t)
-            flying = tho[(tho > 0.1) & (tho < 0.95) & (aloft if aloft is not None else True)]
+            up = log.flying_mask(t)
+            flying = tho[(tho > 0.1) & (tho < 0.95) & (True if up is None else up)]
             if flying.size > 20:
                 return float(np.median(flying)), True
     return None, False
@@ -84,14 +84,16 @@ def build_profile(log: FlightLog) -> VehicleProfile:
     cells = meta.estimate_cells(max_v, params)
     capacity = params.get("BATT_CAPACITY")
     from .checks.attitude import no_lift_spans
-    from .checks.motors import hover_thrust, measured_hover
+    from .checks.motors import HOVER_TWO_NUMBERS, hover_thrust, measured_hover, yaw_output
 
     outputs = hover_thrust(log)
     measured = outputs or measured_hover(log)
-    hover, hover_estimated = (measured[0], True) if measured else _hover_throttle(log)
+    hover, guessed = (measured[0], False) if measured else _hover_throttle(log)
     # It did not even lift off at full throttle, so a hover throttle learned or typed in before says nothing about it now.
     stuck = measured is None and bool(no_lift_spans(log))
-    if stuck:
+    if (
+        stuck or guessed
+    ):  # a median throttle without a level hover says nothing of the weight (0.10 to 0.69 on 19 forum logs)
         hover = None
     power_margin = (1.0 - hover) * 100.0 if hover is not None else None
     t2w = (1.0 / hover) if (hover and hover > 0) else None
@@ -103,6 +105,7 @@ def build_profile(log: FlightLog) -> VehicleProfile:
         motor_count, fcn = meta.motor_count_for_frame(fc), meta.frame_class_name(fc)
         # A helicopter and a tricopter have no X or plus layout.
         ftn = meta.frame_type_name(ft) if motor_count and motor_count > 3 else None
+    yaw = yaw_output(log)
     nominal_v = cells * 3.7 if cells else None
     places = motor_places(log)
 
@@ -126,34 +129,42 @@ def build_profile(log: FlightLog) -> VehicleProfile:
 
     if hover is not None and kind == "copter":
         pct = hover * 100.0
+        of = "of its thrust" if outputs else "throttle"
+        asked = measured_hover(log) if outputs else None
         src = (
-            f" (measured from the {'motor outputs' if outputs else 'throttle, CTUN.ThO,'} in level hover)"
+            " (measured in level hover: the motor outputs, RCOU, through the firmware's thrust curve"
+            + (
+                f"; CTUN.ThO, what is asked for before the firmware corrects for battery voltage and air density, is {asked[0] * 100:.0f}%)"
+                if asked and hover >= HOVER_TWO_NUMBERS * asked[0]
+                else ")"
+            )
+            if outputs
+            else " (measured in level hover: CTUN.ThO, the throttle asked for)"
             if measured
-            else " (estimated from throttle, no usable MOT_THST_HOVER)"
-            if hover_estimated
-            else " (MOT_THST_HOVER; this log has no level hover to check it)"
+            else " (MOT_THST_HOVER as stored, a throttle asked for; this log has no steady level hover above 1.5 m to check it)"
         )
         if hover >= HOVER_UNDERPOWERED:
             assessment.append(
-                f"Underpowered/heavy: hovers at {pct:.0f}% throttle{src} — only {power_margin:.0f}% "
+                f"Underpowered/heavy: hovers at {pct:.0f}% {of}{src} — only {power_margin:.0f}% "
                 f"headroom for climb, wind and maneuvers (rough thrust-to-weight ~{t2w:.1f}). Low "
                 "headroom means the craft can run out of authority and lose attitude in a gust or hard turn."
             )
         elif hover <= HOVER_OVERPOWERED:
             assessment.append(
-                f"Very overpowered: hovers at only {pct:.0f}% throttle{src} (rough thrust-to-weight "
+                f"Very overpowered: hovers at only {pct:.0f}% {of}{src} (rough thrust-to-weight "
                 f"~{t2w:.1f}); plenty of authority but watch for twitchy/over-tuned response."
             )
         else:
             assessment.append(
-                f"Healthy power margin: hovers at {pct:.0f}% throttle{src} (~{power_margin:.0f}% "
+                f"Healthy power margin: hovers at {pct:.0f}% {of}{src} (~{power_margin:.0f}% "
                 f"headroom, rough thrust-to-weight ~{t2w:.1f})."
             )
     elif hover is None and kind == "copter":
         notes.append(
             "No power margin: the copter did not lift off at full throttle in this log."
             if stuck
-            else "Hover throttle unknown (MOT_THST_HOVER missing or still the firmware's default, and no usable CTUN.ThO)."
+            else "Hover throttle unknown: MOT_THST_HOVER is missing or still the firmware's default, and this log has no steady "
+            "level hover above 1.5 m to measure."
         )
 
     if max_v is None and _battery_source(log) is None:
@@ -181,6 +192,7 @@ def build_profile(log: FlightLog) -> VehicleProfile:
         hover_throttle=round(hover, 3) if hover is not None else None,
         power_margin_pct=round(power_margin, 1) if power_margin is not None else None,
         thrust_to_weight_estimate=round(t2w, 2) if t2w is not None else None,
+        yaw_output_median=round(float(np.median(yaw[1])), 3) if yaw else None,
         assessment=assessment,
         unusual_settings=unusual_settings(log),
         notes=notes,

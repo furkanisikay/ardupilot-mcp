@@ -426,7 +426,7 @@ class LogComparison(BaseModel):
     metrics: dict[str, MetricPair] = Field(
         default_factory=dict,
         description="Flight metrics side by side. max_Vibe* are of the time in the air, a crash included; hover_throttle is "
-        "measured in level hover, else learned (MOT_THST_HOVER).",
+        "CTUN.ThO in level hover, the throttle asked for, else learned (MOT_THST_HOVER).",
     )
     notes: list[str] = Field(default_factory=list)
 
@@ -505,13 +505,21 @@ class VehicleProfile(BaseModel):
     max_voltage_v: float | None = None
     hover_throttle: float | None = Field(
         default=None,
-        description="Throttle (0..1) needed to hover; measured in level hover, else from MOT_THST_HOVER.",
+        description="What it hovers on (0..1), measured in level hover: the share of full thrust the motor outputs give, else "
+        "CTUN.ThO, the throttle asked for before the firmware's corrections for battery voltage and air density; else "
+        "MOT_THST_HOVER. `assessment` says which.",
     )
     power_margin_pct: float | None = Field(
         default=None, description="Spare throttle above hover (100*(1-hover)); low = underpowered."
     )
     thrust_to_weight_estimate: float | None = Field(
         default=None, description="Rough max-thrust/weight (~1/hover_throttle)."
+    )
+    yaw_output_median: float | None = Field(
+        default=None,
+        description="Copter, QuadPlane: median yaw controller output in flight (RATE.YOut, -1 to 1, positive clockwise). 0 is a craft "
+        "in balance; a steady one means one spin direction works harder than the other (a tilted motor, unlike motors or props, or "
+        "wind on the fin). The motors check reports it from 0.12 on, held for 90% of the flight, or less on a craft that hovers on little.",
     )
     assessment: list[str] = Field(
         default_factory=list, description="Plain-language physical observations (e.g. 'underpowered')."

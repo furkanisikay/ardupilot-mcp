@@ -197,11 +197,15 @@ class MotorsCheck(Check):
             function = log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION")
             if function in motor_functions:
                 by_function.setdefault(function, f"C{n}")
+        count = meta.motor_count_for_frame(log.frame()[0]) or 0
+        # A quad with outputs 5 to 8 still set to motors 5 to 8 (132001_0) logs 0 there. Tri and vane frames number otherwise.
+        if count >= 4:
+            used = {f: c for f, c in by_function.items() if (f - 32 if f <= 40 else f - 73) <= count}
+            by_function = used or by_function
         if by_function:
             return list(by_function.values()), True
         if tri:
             return list(TRI_MOTOR_CHANNELS), True
-        count = meta.motor_count_for_frame(log.frame()[0])
         if count:
             return [f"C{n}" for n in range(1, count + 1)], True
         return list(MOTOR_CHANNELS), False
@@ -496,11 +500,9 @@ def _turns_at_each_takeoff(log: FlightLog) -> Finding | None:
     )
 
 
-def _yaw_bias_finding(log: FlightLog) -> Finding | None:
-    """A yaw controller output held to one side for most of the flight (QuadPlane: of its hover)."""
-    if not log.has("RATE"):
-        return None
-    if not yaws_by_torque(log):
+def yaw_output(log: FlightLog) -> tuple[np.ndarray, np.ndarray] | None:
+    """RATE.YOut over the flight (QuadPlane: over its hover) of a craft that turns by the torque of its motors."""
+    if not log.has("RATE") or not yaws_by_torque(log):
         return None
     plane = log.meta.vehicle_kind == "plane"
     t, out = log.series("RATE", "YOut")
@@ -512,6 +514,15 @@ def _yaw_bias_finding(log: FlightLog) -> Finding | None:
         t, out = t[hover], out[hover]
     if out.size < 50 or (plane and np.minimum(np.diff(t), 1.0).sum() < YAW_BIAS_MIN_S):
         return None
+    return t, out
+
+
+def _yaw_bias_finding(log: FlightLog) -> Finding | None:
+    """A yaw controller output held to one side for most of the flight (QuadPlane: of its hover)."""
+    if (flown := yaw_output(log)) is None:
+        return None
+    t, out = flown
+    plane = log.meta.vehicle_kind == "plane"
     median = float(np.median(out))
     size = np.sign(median) * out
     where, weight = "slow flight in the VTOL modes" if plane else "flight", ""
@@ -1162,6 +1173,8 @@ THST_HOVER_MIN = 0.125
 # Design choice: a median hover throttle (at least 1.5 m up, climb rate within 0.5 m/s) a fifth below that floor, over
 # HOVER_MIN_SAMPLES samples.
 OVERPOWERED_HOVER, HOVER_MIN_SAMPLES = 0.1, 50
+# Design choice: CTUN.ThO and the outputs' share of thrust this far apart would read as a contradiction, so the text gives both.
+HOVER_TWO_NUMBERS = 1.15
 # Design choice: leaning this far (Copter's own limit for a level copter in thrust_loss_check, 15 deg) takes extra thrust.
 HOVER_LEAN_DEG = 15.0
 # Without thrust a craft at v rises v^2/2g at most, its speed over the ground included (145555_0 traded a dash at 74 deg of
@@ -1789,7 +1802,14 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
         f"The copter hovers at {level * 100:.0f}% throttle (median CTUN.ThO). The firmware takes no hover throttle below "
         f"{THST_HOVER_MIN * 100:.1f}% (MOT_THST_HOVER), so in every altitude-holding mode it starts from too much thrust "
         "and may climb away until its integrator has caught up. With so much thrust per output step the default rate and "
-        "vertical gains are also too high, and MOT_SPIN_MIN may leave too little room to descend." + vertical,
+        "vertical gains are also too high, and MOT_SPIN_MIN may leave too little room to descend."
+        + (
+            f" The motors themselves give {outputs[0] * 100:.0f}% of their full thrust there (RCOU): the firmware raises what CTUN.ThO "
+            "asks for by what it takes the battery and the air density to cost."
+            if (outputs := hover_thrust(log)) and outputs[0] >= HOVER_TWO_NUMBERS * level
+            else ""
+        )
+        + vertical,
         recommendation="Add weight or fit smaller props or a battery with fewer cells. Otherwise lower MOT_SPIN_MIN as "
         f"far as the motors still turn reliably, and lower {log.param_name('ATC_RAT_RLL_P')} and {log.param_name('ATC_RAT_PIT_P')} with their I and D, "
         f"and {p_name} to about {start_p:.2g} and {i_name} to about {start_i:.2g} (once and twice MOT_THST_HOVER), before the "

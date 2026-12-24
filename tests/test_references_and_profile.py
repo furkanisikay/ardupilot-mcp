@@ -141,7 +141,34 @@ def test_the_profile_prefers_the_hover_it_can_measure():
 
     p = build_profile(_hover_log(0.80, **CURVE))  # MOT_THST_HOVER 0.35
     assert p.hover_throttle == pytest.approx(0.71, abs=0.01)
-    assert any("Underpowered" in a and "measured from the motor outputs" in a for a in p.assessment)
+    (hover,) = [a for a in p.assessment if "Underpowered" in a]
+    assert "hovers at 71% of its thrust (measured in level hover: the motor outputs, RCOU" in hover
+    assert (
+        "CTUN.ThO, what is asked for before the firmware corrects" in hover and "is 40%)" in hover
+    )  # two numbers, both named
+    level = next(a for a in build_profile(_hover_log(0.80, tho=0.7, **CURVE)).assessment if "hovers" in a)
+    assert "CTUN.ThO" not in level  # they agree, one is enough
+
+
+def test_a_throttle_without_a_hover_gives_no_thrust_to_weight():
+    # Forum log 48434_0: 14% by the median throttle, never in a level hover.
+    ctun = build_series(0.0, 10.0, ThO=[0.14] * 100)
+    p = build_profile(make_flight_log({"CTUN": ctun}, params={"FRAME_CLASS": 1}, vehicle_kind="copter"))
+    assert p.hover_throttle is None and p.thrust_to_weight_estimate is None
+    assert not any("hovers at" in a for a in p.assessment) and any(
+        "no steady level hover" in n for n in p.notes
+    )
+
+
+def test_a_steady_yaw_correction_below_the_warning_is_a_number():
+    # Forum log 137257_0: -0.11 all flight, no finding.
+    rate = build_series(0.0, 10.0, YOut=[-0.11] * 200)
+    quad = {"FRAME_CLASS": 1, "FRAME_TYPE": 1}
+    assert (
+        build_profile(make_flight_log({"RATE": rate}, params=quad, vehicle_kind="copter")).yaw_output_median
+        == -0.11
+    )
+    assert build_profile(make_flight_log({}, params=quad, vehicle_kind="copter")).yaw_output_median is None
 
 
 def test_a_rover_and_a_helicopter_have_no_copter_frame():

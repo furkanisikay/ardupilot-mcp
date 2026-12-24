@@ -318,6 +318,25 @@ def _hover_log(out, tho=0.4, lean=0.0, height=5.0, width=1, peaks=0, **params):
 CURVE = {"MOT_SPIN_MIN": 0.15, "MOT_SPIN_MAX": 0.95, "MOT_THST_EXPO": 0.65}
 
 
+def test_outputs_left_on_motors_the_frame_does_not_have_do_not_count():
+    # Forum log 132001_0: a quad with outputs 5 to 8 still set to motors 5 to 8, which log 0.
+    log = _hover_log(0.80, **CURVE, **{f"SERVO{n}_FUNCTION": 32 + n for n in range(1, 9)})
+    msgs = {m: log.get(m) for m in ("CTUN", "BARO", "ATT", "EV")}
+    msgs["RCOU"] = [{**r, "C5": 0.0, "C6": 0.0, "C7": 0.0, "C8": 0.0} for r in log.get("RCOU")]
+    spare = make_flight_log(msgs, params=dict(log.params), vehicle_kind="copter")
+    assert MotorsCheck._motor_channels(spare)[0] == ["C1", "C2", "C3", "C4"]
+    assert _under(spare)[0].title == "Underpowered: hovers at 71% of its thrust"
+
+
+def test_an_overpowered_copter_whose_outputs_were_raised_gives_both_numbers():
+    # Forum log 126130_0: CTUN.ThO 0.10, but the firmware doubles it because the barometer reads half the pressure.
+    def text(out):
+        log = _hover_log(out, tho=0.09, **CURVE)
+        return next(f for f in MotorsCheck().run(log) if f.title.startswith("Overpowered")).explanation
+
+    assert "give 22% of their full thrust" in text(0.45) and "of their full thrust" not in text(0.28)
+
+
 def _under(log):
     return [f for f in MotorsCheck().run(log) if f.title.startswith("Underpowered")]
 

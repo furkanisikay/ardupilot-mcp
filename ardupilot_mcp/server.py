@@ -60,7 +60,7 @@ from .param_file import parse_param_file
 from .param_meta import catalog_for
 from .parser import parse_bin
 from .profile import build_profile
-from .snapshot import moment
+from .snapshot import moment, output_channels
 from .timeline import build_timeline
 from .tlog import is_tlog, parse_tlog
 
@@ -565,6 +565,17 @@ def query_timeseries(
         notes.append(
             f"thinned from {n} to {sel_t.size} records, those with each field's lowest and highest value in every stretch: "
             "do not average them; narrow start_s/end_s for every sample"
+        )
+    outputs = [f for f in fields if message_type == "RCOU" and f in present]
+    if (
+        n
+        and outputs
+        and not any(np.nan_to_num(inside[f]).any() for f in outputs)
+        and not set(outputs) & set(output_channels(log).values())
+    ):
+        driven = ", ".join(f"{what} {channel}" for what, channel in output_channels(log).items())
+        notes.append(
+            f"{outputs} drive nothing there" + (f"; this craft's outputs are {driven}" if driven else "")
         )
     if not n:
         notes.append(f"no record in that window; the log runs from 0 to {log.meta.duration_s or 0:.1f} s")

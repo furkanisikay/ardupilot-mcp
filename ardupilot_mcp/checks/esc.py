@@ -42,6 +42,9 @@ CUT_FLOOR_A = 1.0
 CUT_FLOOR_SHARE = 0.05
 # ...for at least this long while commanded (a single low sample is a sensor glitch).
 CUT_MIN_DURATION_S = 1.0
+# Design choice: when the recording ends first, a cut that lasts to its last sample counts from CUT_AT_END_S and CUT_AT_END_SAMPLES
+# on (29310_0: five samples in 0.4 s while the outputs asked for 1950 us and the pack rose by 0.8 V).
+CUT_AT_END_S, CUT_AT_END_SAMPLES = 0.3, 4
 # The motors were commanded to spin: mean output from the cut on at least MOT_SPIN_MIN
 # plus this share of the output range (MOT_SPIN_MIN default 0.15, AP_MotorsMulticopter).
 COMMAND_MARGIN = 0.10
@@ -219,7 +222,8 @@ class EscCheck(Check):
             idle = out_t[(out_t >= t) & (out_t <= t_end) & (out_mean < commanded_pwm)]
             if idle.size:
                 t_end = float(idle[0])
-            if t_end - t < CUT_MIN_DURATION_S:
+            to_the_end = j == times.size - 1 and not idle.size and j - i + 1 >= CUT_AT_END_SAMPLES
+            if t_end - t < (CUT_AT_END_S if to_the_end else CUT_MIN_DURATION_S):
                 continue
             win = (times >= t) & (times <= t_end)
             v_before, v_after = float(np.median(volt[before])), float(np.median(volt[win]))
@@ -300,9 +304,10 @@ class EscCheck(Check):
             Severity.CRITICAL if tumbled is None else Severity.WARN,
             POWER_LOSS_TITLE,
             f"At t={t0:.1f}s the battery current fell from {base_i:.1f} A to {cut_i:.1f} A and stayed there "
-            f"for {t1 - t0:.1f} s while the motor outputs still asked for thrust (mean "
+            f"for {t1 - t0:.1f} s{', to the end of the recording,' if t1 - t0 < CUT_MIN_DURATION_S else ''} while the motor outputs still asked for thrust (mean "
             f"{np.mean(outs):.0f} us). The pack voltage held ({v_before:.1f} V before, {v_after:.1f} V after) "
-            "and the log kept running, so the battery and the flight controller stayed powered: the ESCs "
+            f"and the log {'still ran' if t1 - t0 < CUT_MIN_DURATION_S else 'kept running'}, so the battery and the flight controller "
+            f"{'still had power' if t1 - t0 < CUT_MIN_DURATION_S else 'stayed powered'}: the ESCs "
             "stopped driving the motors. That is an ESC shutting down (thermal or another protection, a "
             "desync it did not recover from) or the ESCs' power feed failing."
             + (

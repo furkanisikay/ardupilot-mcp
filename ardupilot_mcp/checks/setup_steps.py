@@ -160,7 +160,7 @@ def _vertical_gain(log: FlightLog) -> Finding | None:
         "param_audit",
         Severity.INFO,
         f"Vertical acceleration gain {gain / level / unit:.1f} times the hover throttle: {p_name} is {gain:.2g}",
-        f"The copter hovers at {level * 100:.0f}% throttle, and the initial setup sets {p_name} to the hover throttle"
+        f"The copter hovers at {level * 100:.0f}% throttle (CTUN.ThO), and the initial setup sets {p_name} to the hover throttle"
         f"{' (in tenths from 4.7 on)' if unit < 1 else ''} and {i_name} to twice that. Far above it the height controller answers every "
         "jolt with a jump of all motors. The rate controller output oscillates in this log as well.",
         recommendation=f"Set {p_name} to {level * unit:.2g} and {i_name} to {2 * level * unit:.2g}, then tune the rate gains.",
