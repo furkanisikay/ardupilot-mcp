@@ -83,6 +83,16 @@ YAW_BIAS_STRONG, YAW_BIAS_STRONG_SHARE = 0.20, 0.75
 YAW_BIAS_OF_THROTTLE = 0.4
 YAW_CALM_DEMAND_DPS, YAW_CALM_DPS = 10.0, 15.0
 YAW_BIAS_MIN_S = 10.0  # QuadPlane: a shorter hover shows no constant correction
+# A QuadPlane counts as flying (STAT.isFlying) from before its lift motors carry it, with no yaw output yet. Design choice: only
+# samples with half the hover's median throttle or more tell what the hover needs. 146414_0 (twisted mounts) goes from 0.24 to
+# 0.41 of its throttle; no other of the forum QuadPlanes passes that did not before.
+YAW_HOVER_SHARE = 0.5
+# A torque the yaw controller has not learnt yet turns the craft as it leaves the ground, the same way each time, until the I term
+# has caught up. Design choice: YAW_TURN_DEG off the heading target for YAW_TURN_S against an output past YAW_BIAS_OUT, from
+# YAW_TURN_FROM_S to YAW_TURN_TO_S after the lift motors took the weight, level, in each of at least two flights and never the other way.
+YAW_TURN_DEG, YAW_TURN_S, YAW_TURN_LEAN_DEG = 20.0, 1.0, 15.0
+YAW_TURN_FROM_S, YAW_TURN_TO_S = 0.5, 10.0
+YAW_TURN_THROTTLE = 0.1
 # Reversed yaw: with the props or motors turning the other way from what FRAME_TYPE says (a
 # props-out build on a props-in frame type, swapped motor directions), the yaw controller's
 # torque turns the copter the wrong way, so its correction feeds the error and the copter spins
@@ -393,10 +403,76 @@ def _yaw_against_throttle(log: FlightLog) -> tuple[float, float, float] | None:
         calm &= _slow_vtol(log, t)
     if np.count_nonzero(calm) < 50 or np.minimum(np.diff(t[calm]), 1.0).sum() < YAW_BIAS_MIN_S:
         return None
+    if log.meta.vehicle_kind == "plane":
+        calm &= throttle >= YAW_HOVER_SHARE * np.median(throttle[calm])
+        if np.count_nonzero(calm) < 50 or np.minimum(np.diff(t[calm]), 1.0).sum() < YAW_BIAS_MIN_S:
+            return None
     median, carried = float(np.median(out[calm])), float(np.median(throttle[calm]))
     held = float(np.percentile(np.sign(median) * out[calm], 100 * (1 - YAW_BIAS_SHARE)))
     enough = carried >= THROTTLE_CARRYING and held >= YAW_BIAS_OF_THROTTLE * carried
     return (median, held, carried) if enough else None
+
+
+def _turns_at_each_takeoff(log: FlightLog) -> Finding | None:
+    """The craft leaves the ground turning the same way in every flight, against its yaw controller."""
+    if not log.has("ATT"):
+        return None
+    t, (out, throttle) = log.series_many("RATE", ["YOut", "AOut"])
+    ta, (yaw, want, roll, want_roll, pitch, want_pitch) = log.series_many(
+        "ATT", ["Yaw", "DesYaw", "Roll", "DesRoll", "Pitch", "DesPitch"]
+    )
+    flying = log.flying_mask(t)
+    if t.size < 50 or ta.size < 2 or flying is None:
+        return None
+    if log.meta.vehicle_kind == "plane":
+        flying = flying & log.mode_mask(t, PLANE_Q_MODES)
+    flying = flying & (throttle > YAW_TURN_THROTTLE)
+    error = np.interp(t, ta, wrap_180(yaw - want))
+    lean = np.interp(t, ta, np.hypot(roll - want_roll, pitch - want_pitch))
+    fought = flying & (lean < YAW_TURN_LEAN_DEG) & (error * out < 0) & (np.abs(out) > YAW_BIAS_OUT)
+    turns: list[tuple[float, float, float, float]] = []
+    flights = 0
+    for start, end in log.armed_intervals():
+        flight = flying & (t >= start) & (t <= end)
+        if np.count_nonzero(flight) < 50:
+            continue
+        flights += 1
+        up = t[flight][0]
+        off = intervals_above(
+            t, np.where(fought & flight, np.abs(error), 0.0), YAW_TURN_DEG, min_duration_s=YAW_TURN_S
+        )
+        if not off or not YAW_TURN_FROM_S <= off[0].start_s - up <= YAW_TURN_TO_S:
+            return None
+        for iv in off:
+            during = (t >= iv.start_s) & (t <= iv.end_s)
+            sign = float(np.sign(np.median(error[during])))
+            turns.append((iv.start_s, iv.end_s, sign * iv.peak, float(np.median(out[during]))))
+    if flights < 2 or len({np.sign(turn[2]) for turn in turns}) != 1:
+        return None
+    furthest = max(turns, key=lambda turn: abs(turn[2]))
+    side, back = ("clockwise", "counter-clockwise") if furthest[2] > 0 else ("counter-clockwise", "clockwise")
+    held = float(np.median([turn[3] for turn in turns]))
+    return make_finding(
+        "motors",
+        Severity.WARN,
+        "Yaw imbalance: constant yaw correction in flight",
+        f"In each of the {flights} flights the craft turned {side} away from its heading target within {YAW_TURN_TO_S:.0f} s of "
+        f"leaving the ground, in this log by up to {abs(furthest[2]):.0f} deg (ATT.Yaw against DesYaw), while the yaw controller pushed {back} "
+        f"with {abs(held):.2f} of its full authority (median, RATE.YOut). The same way every time is no gust: a constant yaw "
+        "torque turns the craft until the controller has learnt to hold against it. Twisted or misaligned motor mounts, a motor or "
+        "prop making more torque than the others, or a badly calibrated ESC do this.",
+        recommendation="Check that every motor is mounted straight (a few degrees of twist is enough), the props "
+        "match, and the ESCs are calibrated; the motor outputs (RCOU) show which pair runs higher.",
+        time_start_s=turns[0][0],
+        time_end_s=turns[-1][1],
+        message_types=["RATE", "ATT"],
+        samples={
+            "flights": float(flights),
+            "yaw_off_deg": round(furthest[2], 1),
+            "yaw_out_median": round(held, 3),
+            **({"vtol_only": 1.0} if log.meta.vehicle_kind == "plane" else {}),
+        },
+    )
 
 
 def _yaw_bias_finding(log: FlightLog) -> Finding | None:
@@ -425,7 +501,7 @@ def _yaw_bias_finding(log: FlightLog) -> Finding | None:
     else:
         weighed = _yaw_against_throttle(log)
         if weighed is None:
-            return None
+            return _turns_at_each_takeoff(log)
         median, held, carried = weighed
         share, lift = YAW_BIAS_SHARE, held / carried / 2.0
         where += " in which the craft neither turned nor was asked to"

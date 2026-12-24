@@ -851,6 +851,93 @@ def test_a_quadplane_hover_shows_a_yaw_imbalance():
     assert _quadplane_quad(0.3, Q_TILT_ENABLE=1.0) == []  # yaws by tilting its motors
 
 
+def test_a_quadplane_hover_is_weighed_without_the_time_its_motors_spin_up():
+    """Forum log 146414_0: isFlying is set before the lift motors carry the craft, with no yaw output yet."""
+
+    def found(yaw_out, kind="plane"):
+        idle, hover = 60, 200
+        n = idle + hover
+        log = make_flight_log(
+            {
+                "MODE": [{"TimeUS": 0, "ModeNum": 19 if kind == "plane" else 5}],
+                "EV": [{"TimeUS": 0, "Id": 10}],
+                "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+                "RATE": build_series(
+                    0.0,
+                    10.0,
+                    YOut=[0.0] * idle + [yaw_out] * hover,
+                    AOut=[0.05] * idle + [0.25] * hover,
+                    YDes=[0.0] * n,
+                    Y=[0.0] * n,
+                ),
+            },
+            params={"Q_ENABLE": 1.0, "Q_FRAME_CLASS": 1.0, "Q_FRAME_TYPE": 1.0, "FRAME_CLASS": 1.0},
+            vehicle_kind=kind,
+        )
+        return [f for f in MotorsCheck().run(log) if f.title.startswith("Yaw imbalance")]
+
+    (f,) = found(-0.11)
+    assert "a throttle of only 0.25" in f.explanation
+    assert not found(-0.08)  # a third of the throttle
+    assert not found(-0.11, "copter")  # a copter's landed flag clears at the liftoff
+
+
+def test_a_craft_that_turns_the_same_way_at_every_takeoff_has_a_yaw_imbalance():
+    """Forum log 146567_3: the output is too small and too short for the whole flight to show it."""
+
+    def found(errors, *, out=-0.2, from_s=2.0, kind="plane", **params):
+        yaw, output, events, armed_s = [], [], [], 20
+        for i, error in enumerate(errors):
+            start = i * 30
+            events += [{"TimeUS": start * 10**6, "Id": 10}, {"TimeUS": (start + armed_s) * 10**6, "Id": 11}]
+            for step in range(300):
+                turned = from_s <= step / 10.0 < from_s + 3.0
+                yaw.append(error if turned else 0.0)
+                output.append((out if error > 0 else -out) if turned else 0.0)
+        n = len(yaw)
+        zero = [0.0] * n
+        throttle = [0.35 if i % 300 < armed_s * 10 else 0.0 for i in range(n)]
+        log = make_flight_log(
+            {
+                "MODE": [{"TimeUS": 0, "ModeNum": 19 if kind == "plane" else 5}],
+                "EV": events,
+                "STAT": build_series(0.0, 10.0, isFlying=[int(v > 0) for v in throttle]),
+                "RATE": build_series(0.0, 10.0, YOut=output, AOut=throttle, YDes=zero, Y=zero),
+                "ATT": build_series(
+                    0.0,
+                    10.0,
+                    Yaw=[v % 360 for v in yaw],
+                    **dict.fromkeys(("DesYaw", "Roll", "DesRoll", "Pitch", "DesPitch"), zero),
+                ),
+            },
+            params={
+                "Q_ENABLE": 1.0,
+                "Q_FRAME_CLASS": 1.0,
+                "Q_FRAME_TYPE": 1.0,
+                "FRAME_CLASS": 1.0,
+                **params,
+            },
+            vehicle_kind=kind,
+        )
+        return [f for f in MotorsCheck().run(log) if f.title.startswith("Yaw imbalance")]
+
+    (f,) = found([30.0, 40.0, 25.0])
+    assert (
+        f.severity == Severity.WARN and "In each of the 3 flights the craft turned clockwise" in f.explanation
+    )
+    assert f.evidence.samples["yaw_off_deg"] == 40.0 and f.evidence.time_start_s == 2.0
+    assert "counter-clockwise away" in found([-30.0, -30.0])[0].explanation
+    assert len(found([30.0, 30.0], kind="copter")) == 1
+    assert not found([30.0, -30.0])  # a gust: once each way
+    assert not found([30.0, 5.0])  # one flight held its heading
+    assert not found([30.0])  # one takeoff proves no pattern
+    assert not found([30.0, 30.0], out=0.2)  # the output drives it: a commanded or reversed yaw
+    assert not found([30.0, 30.0], out=-0.05)  # nothing fights it
+    assert not found([30.0, 30.0], from_s=0.0)  # already off its target on the ground (98737_0)
+    assert not found([30.0, 30.0], from_s=14.0)  # later in the flight
+    assert not found([30.0, 30.0], Q_TILT_ENABLE=1.0)  # yaws by tilting its motors
+
+
 def test_both_motors_of_one_spin_direction_at_their_maximum():
     title = "Motors 1 and 2 (one spin direction) held at maximum output"
     pinned = (1950.0, 1940.0, 1650.0, 1670.0)
