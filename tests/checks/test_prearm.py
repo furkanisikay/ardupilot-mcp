@@ -434,6 +434,13 @@ def test_a_missing_position_names_what_the_ekf_lacked():
     assert "external navigation" in _position(1, none, params={"EK3_SRC1_POSXY": 6}).title
     assert _position(3, none | 1 << 9, params={"EK3_SRC1_POSXY": 6}).title == plain
     assert _position(0, none).title.endswith("(the GPS does not answer)")
+    for seconds, said in (
+        (100, " (the GPS does not answer)"),
+        (60, ""),
+    ):  # it stopped alone, or the log had stopped
+        old = build_series(0.0, 5.0, I=[0] * 200, Status=[3] * 200, NSats=[17] * 200)
+        log = _bench((90, "PreArm: Need Position Estimate"), seconds=seconds, params={"GPS_TYPE": 1}, GPS=old)
+        assert StartupMessagesCheck().run(log)[0].title == plain + said
 
 
 def test_a_refusal_is_not_answered_with_waiting_for_a_position_that_is_there():

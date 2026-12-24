@@ -273,6 +273,9 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
         if near.any():
             fixes.append((float(status[near].max()), int(sats[near].max())))
         stopped |= bool(tg.size) and tg[-1] < t - NO_POSITION_WINDOW_S
+    # After a disarm the messages go on in a log whose other records have stopped (LOG_DISARMED 0: 65562_0, 129676_0).
+    ta = log.times("ATT")
+    stopped &= bool(((ta >= t - 1.0) & (ta <= t + 1.0)).any())
     if (stopped and not fixes) or (fixes and max(fixes)[0] == NO_GPS_STATUS):
         return (
             "the GPS does not answer",
