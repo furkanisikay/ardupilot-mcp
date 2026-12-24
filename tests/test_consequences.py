@@ -460,6 +460,20 @@ def test_an_attitude_loss_during_a_thrust_loss_names_it():
     assert after.explained_by == []
 
 
+def test_an_attitude_loss_does_not_name_another_motor_than_the_thrust_loss_behind_it():
+    def title(motor, start=734.0):
+        loss = _crit("thrust_loss", "Thrust-loss pattern on motor 6", start, 757.0)  # forum log 29778_0
+        f = _crit("attitude", f"Attitude tracking failure (roll) as motor {motor} lost thrust", 737.0, 759.0)
+        link_attitude_loss_to_thrust_loss([loss, f])
+        return f.title
+
+    assert title(5) == "Attitude tracking failure (roll)"
+    assert title(6).endswith("as motor 6 lost thrust")
+    assert title(5, start=745.0).endswith(
+        "as motor 5 lost thrust"
+    )  # not linked: it began before the other motor
+
+
 def test_an_attitude_loss_one_sample_before_the_motor_saturates_names_the_thrust_loss():
     # Benchmark log 142364_0: lean past the limit at 317.81 s, motor 4 at maximum from 317.85 s.
     from ardupilot_mcp.consequences import link_attitude_loss_to_thrust_loss
@@ -823,6 +837,46 @@ def test_a_recording_that_stopped_while_the_craft_shook_names_the_oscillation():
     alone = _crit("integrity", "Recording ended while armed, in the air and shaking", 5.0, 41.0)
     link_shaking_stop_to_oscillation([alone])
     assert alone.explained_by == []
+
+
+def test_a_battery_feed_cut_in_the_fall_of_a_failed_motor_is_a_warning():
+    from ardupilot_mcp.consequences import downgrade_voltage_drop_after_loss_of_control
+
+    def severity(title, *others):
+        cut = _crit("power", title, 366.6, 366.8)  # forum log 103707_1
+        downgrade_voltage_drop_after_loss_of_control([cut, *others])
+        return cut.severity
+
+    feed = "Sudden voltage drop: the battery feed was cut"
+    motor = _crit("thrust_loss", "Thrust loss on motor 1", 363.5, 366.0)
+    assert severity(feed, motor) == Severity.WARN
+    assert severity(feed, _crit("thrust_loss", "Thrust loss on motor 1", 340.0, 342.0)) == Severity.CRITICAL
+    assert severity(feed, _att(363.5, 366.0)) == Severity.CRITICAL  # the cut may be why the attitude went
+    assert severity("Sudden voltage drop", motor) == Severity.CRITICAL
+
+
+def test_a_radio_failsafe_long_before_a_motor_failed_is_listed_after_it():
+    from ardupilot_mcp.consequences import survived_faults_last
+
+    motor = _crit("thrust_loss", "Thrust-loss pattern on motor 6", 734.0, 750.0)  # forum log 29778_0
+    radio = _crit("firmware", "Mode changed by radio failsafe", 684.4, 760.0)
+    assert survived_faults_last([radio, motor]) == [motor, radio]
+    radio = _crit("firmware", "Mode changed by radio failsafe", 728.0, 760.0)
+    assert survived_faults_last([radio, motor]) == [radio, motor]
+    radio, lost = _crit("firmware", "Mode changed by radio failsafe", 684.4, 760.0), _att(734.0, 736.0)
+    assert survived_faults_last([radio, lost]) == [radio, lost]  # what the failsafe did may have led to it
+
+
+def test_a_bare_attitude_loss_of_an_earlier_flight_is_listed_after_the_motor_that_failed():
+    from ardupilot_mcp.consequences import earlier_flight_last
+
+    tipped, crash = _att(7.9, 9.0), _crit("firmware", "Firmware detected a crash and disarmed", 9.9, 9.9)
+    motor = _crit("thrust_loss", "Thrust loss on motor 1", 363.5, 366.0)  # forum log 103707_1
+    assert earlier_flight_last([tipped, crash, motor], 291.4) == [motor, tipped, crash]
+    assert earlier_flight_last([tipped, crash, motor], 0.0) == [tipped, crash, motor]  # the same flight
+    assert earlier_flight_last([tipped, crash, motor], None) == [tipped, crash, motor]
+    wired = _crit("motors", "Tipped over at takeoff against the controller", 7.9, 9.0)
+    assert earlier_flight_last([wired, motor], 291.4) == [wired, motor]  # it names its fault
 
 
 def test_a_navigation_fault_the_vehicle_flew_through_is_listed_after_the_loss_of_control():
@@ -1328,7 +1382,7 @@ def test_a_failed_transition_is_a_warning_only_when_the_aircraft_landed_and_was_
 def test_a_thrust_loss_that_names_every_motor_in_an_oscillation_names_it():
     from ardupilot_mcp.consequences import link_thrust_loss_to_oscillation
 
-    def pair(motors, t=20.0):
+    def pair(motors, t=20.0, opposed=None):
         swing = make_finding(
             "attitude",
             Severity.WARN,
@@ -1339,12 +1393,16 @@ def test_a_thrust_loss_that_names_every_motor_in_an_oscillation_names_it():
         )
         loss = _crit("thrust_loss", "Thrust loss on motor 1, 2, 3, 4", t, 80.0)  # forum log 114942_0
         loss.evidence.samples["motors_named"] = motors
+        if opposed:
+            loss.evidence.samples["opposite_motors_named"] = opposed
         link_thrust_loss_to_oscillation([loss, swing])
         return loss.explained_by
 
     assert pair(4.0) == ["Rate controller output oscillates (pitch)"]
     assert pair(2.0) == []  # two neighbours can be one weak side
     assert pair(4.0, t=1.0) == []  # it came before the oscillation
+    # Forum log 81810_0: two opposite motors in turn, and a failed motor keeps its opposite down.
+    assert pair(2.0, opposed=1.0) == ["Rate controller output oscillates (pitch)"]
 
 
 @pytest.mark.parametrize(("t", "severity"), [(19.4, Severity.WARN), (17.0, Severity.CRITICAL)])

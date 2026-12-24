@@ -524,11 +524,12 @@ class EventsCheck(Check):
     # -- ERR: one finding per error onset (ECode != 0) -----------------------
 
     def _err_findings(self, log: FlightLog) -> list[Finding]:
-        from .thrust_loss import slowing_descent, undriven_spans  # late, as in _inflight_interlock
+        from .thrust_loss import held_motors, slowing_descent  # late, as in _inflight_interlock
 
         out: list[Finding] = []
         if not log.has("ERR"):
             return out
+        held = held_motors(log)
         for rec in log.get("ERR"):
             if not (_is_finite(rec.get("Subsys")) and _is_finite(rec.get("ECode"))):
                 continue
@@ -554,7 +555,7 @@ class EventsCheck(Check):
                 and bool(log.armed_intervals() or log.arming_complete)
                 and not log.was_armed_at(ts)
             )
-            motors_stopped = ts is not None and any(a <= ts < b for a, b in undriven_spans(log))
+            motors_stopped = ts is not None and held(ts)
             if disarmed or (subsys == ERR_THRUST_LOSS and motors_stopped):
                 sev = Severity.INFO
             elif (

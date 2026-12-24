@@ -778,12 +778,13 @@ class FlightLog:
         return self.params.get("LOG_DISARMED") in (1, 3) or self._only_refused_to_arm()
 
     def _only_refused_to_arm(self) -> bool:
-        """Whether this log came from a refused arming alone: with LOG_DISARMED 0 the logger then runs for 15 s. The firmware
-        says "Arm: <reason>" only while disarmed, so an arm after it would have left its record (110673_0)."""
+        """Whether the arming checks spoke in this log and no record tells of an arm, a disarm or a takeoff. The firmware says
+        "Arm: <reason>" and "PreArm: <reason>" only while disarmed (AP_Arming::pre_arm_checks, run_pre_arm_checks), so an arm
+        after it would have left its record and a flight before it its disarm (110673_0; 100173_0, a bench log opened at boot)."""
         end = float(self.meta.duration_s or 0.0)
         return (
-            any(str(r.get("Message", "")).startswith("Arm: ") for r in self.get("MSG"))
-            and not any(r.get("Id") in (10, 11) for r in self.get("EV"))
+            any(str(r.get("Message", "")).startswith(("Arm: ", "PreArm: ")) for r in self.get("MSG"))
+            and not any(r.get("Id") in (10, 11, 15, 28) for r in self.get("EV"))
             and not self.has("ARM")
             and self._said_armed(0.0, end) is None
         )

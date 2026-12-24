@@ -208,6 +208,10 @@ ELEV_FULL = 4500.0  # AETR.Elev in centidegrees, held to +/- 4500 (AP_PitchContr
 # more off 1 (an ARSPD_RATIO a quarter off), over SCALE_MIN_S on the wing with SCALE_SIDES of the 12 sides of 30 deg, and at most
 # SCALE_SPREAD_MS left over. Of 25 forum planes with that much flight five have it: 101680_0, 120562_0 and 139620_0 (airspeed
 # named as the fault), 82892_0 and 107732_0 (lost to something else, their sensors 15% low); the next ones are 10% off.
+# A ratio is one number for the whole flight: when the factors of its first and second half differ by this much, the sensor or its
+# tube changed in the air. Design choice, the geometric middle of the gap: 12 of the 13 forum planes whose sensor reads off are at
+# 1.00-1.06, and 63860_0, whose reading sank from 10 to 1.5 m/s in a steady cruise and came back, at 1.15.
+SCALE_CHANGED = 1.10
 RATIO_NORMAL = 1.5, 3.0  # where ARSPD_RATIO normally lands after a calibration (Plane wiki)
 SCALE_OFF, SCALE_MIN_S, SCALE_SIDES, SCALE_SPREAD_MS, SCALE_MIN_AIR_MS = 0.12, 180.0, 10, 2.5, 4.0
 # AP_Baro::get_EAS2TAS (ArduPlane-3.9.11), for logs without CTUN.E2T: the density from the pressure and the ground temperature less the ISA
@@ -1512,6 +1516,52 @@ def _true_over_indicated(log: FlightLog, t: np.ndarray) -> np.ndarray | None:
     return result
 
 
+def _airspeed_factor(
+    air: np.ndarray, heading: np.ndarray, ground: np.ndarray, course: np.ndarray
+) -> tuple[float, float, float, float]:
+    """(factor, wind north, wind east, m/s left over): the speed over the ground is the airspeed along the nose, times the
+    factor, plus one steady wind."""
+    one, none = np.ones(air.size), np.zeros(air.size)
+    parts = np.vstack(
+        [
+            np.column_stack([air * np.cos(heading), one, none]),
+            np.column_stack([air * np.sin(heading), none, one]),
+        ]
+    )
+    seen = np.concatenate([ground * np.cos(course), ground * np.sin(course)])
+    (factor, north, east), *_ = np.linalg.lstsq(parts, seen, rcond=None)
+    return (
+        float(factor),
+        float(north),
+        float(east),
+        float(np.std(seen - parts @ np.array([factor, north, east]))),
+    )
+
+
+def _airspeed_changed_finding(number: int, t: np.ndarray, halves: list[float]) -> Finding:
+    name = "ARSPD_RATIO" if number == 1 else f"ARSPD{number}_RATIO"
+    return make_finding(
+        "calibration",
+        Severity.WARN,
+        f"Airspeed sensor {number} changed its reading in flight",
+        f"Against the speed over the ground and one steady wind (GPS.Spd and GCrs, ATT.Yaw, ARSP.Airspeed with the air density "
+        f"taken out) the airspeed has to be multiplied by {halves[0]:.2f} in the first half of the flight on the wing and by "
+        f"{halves[1]:.2f} in the second. A wrong {name} is off by one factor all flight long, so this is not the ratio: the "
+        "sensor or its tube changed. A blocked, wet, bent or slipped-off tube does that, and so does a sensor whose zero drifts. "
+        "Whatever flew by it (speed limits, TECS, the surface scaling, stall protection) had a wrong speed from then on.",
+        recommendation=f"Leave {name} alone. Check the pitot tube and both hoses for water, dirt, kinks and a loose end, then "
+        "blow gently at the tube on the ground and watch whether the reading rises and comes back to zero. Replace the sensor if it does not.",
+        time_start_s=float(t[0]),
+        time_end_s=float(t[-1]),
+        message_types=["ARSP", "GPS", "ATT"],
+        samples={
+            "sensor": float(number),
+            "airspeed_factor_first_half": round(halves[0], 2),
+            "airspeed_factor_second_half": round(halves[1], 2),
+        },
+    )
+
+
 def _airspeed_scale_finding(log: FlightLog) -> Finding | None:
     """Plane: over turns to every side the airspeed sensor reads a constant factor off the speed GPS saw, less the wind."""
     if log.meta.vehicle_kind != "plane" or not log.has_all("ARSP", "GPS", "ATT"):
@@ -1538,17 +1588,17 @@ def _airspeed_scale_finding(log: FlightLog) -> Finding | None:
         sides = np.unique(np.degrees(heading[use]) % 360 // 30).size
         if seconds < SCALE_MIN_S or sides < SCALE_SIDES:
             continue
-        # The speed over the ground is the airspeed along the nose, times the factor, plus one steady wind.
-        n, a, h, c = int(use.sum()), air[use], heading[use], np.radians(course[use])
-        one, none = np.ones(n), np.zeros(n)
-        parts = np.vstack(
-            [np.column_stack([a * np.cos(h), one, none]), np.column_stack([a * np.sin(h), none, one])]
+        factor, north, east, spread = _airspeed_factor(
+            air[use], heading[use], ground[use], np.radians(course[use])
         )
-        seen = np.concatenate([ground[use] * np.cos(c), ground[use] * np.sin(c)])
-        (factor, north, east), *_ = np.linalg.lstsq(parts, seen, rcond=None)
-        spread = float(np.std(seen - parts @ np.array([factor, north, east])))
         if abs(factor - 1.0) < SCALE_OFF or spread > SCALE_SPREAD_MS:
             continue
+        halves = [
+            _airspeed_factor(air[i], heading[i], ground[i], np.radians(course[i]))[0]
+            for i in np.array_split(np.flatnonzero(use), 2)
+        ]
+        if min(halves) > 0 and max(halves) / min(halves) >= SCALE_CHANGED:
+            return _airspeed_changed_finding((sensor or 0) + 1, t[use], halves)
         number = (sensor or 0) + 1
         name = "ARSPD_RATIO" if number == 1 else f"ARSPD{number}_RATIO"
         ratio = log.params.get(name)

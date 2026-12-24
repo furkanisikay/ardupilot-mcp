@@ -215,6 +215,15 @@ def test_a_recording_that_stops_while_the_craft_still_flies_as_told_is_critical(
     assert _stops_flying(kind="heli", RATE=turning(70.0)) == controlled  # the most of 16 forum logs
 
 
+def test_a_recording_cut_while_the_logger_dropped_records_is_no_supply_fault():
+    # Forum log 141549_0 (2840 records a second refused); the others that stop in the air refused 44 a second at most.
+    def dsf(per_s):
+        return build_series(0.0, 1.0, Dp=[float(per_s * i) for i in range(30)])
+
+    assert _stops_flying(DSF=dsf(2840)) == (Severity.WARN, True)
+    assert _stops_flying(DSF=dsf(44)) == (Severity.CRITICAL, True)
+
+
 def test_a_log_without_arming_records_that_stops_in_the_middle_of_the_flight_is_critical():
     # Forum log 112596_0 (LOG_DISARMED 0) has neither EV nor ARM and lost its supply in the air.
     bare = {"kind": "plane", "params": {"LOG_DISARMED": 0}, "EV": []}
