@@ -1151,8 +1151,8 @@ def test_a_copter_that_stays_on_the_ground_at_full_throttle():
         fs = diagnose(_full_throttle_on_the_ground(**kw)).findings
         lost = any(f.check_id == "attitude" and f.severity is Severity.CRITICAL for f in fs)
         assert lost is bool({"height", "wobble"} & set(kw))  # standing on the ground is no attitude failure
-        # Outputs that wind apart against the ground say nothing of the balance.
-        assert any("imbalance" in f.title for f in fs) is bool({"height", "wobble"} & set(kw))
+        # Outputs that wind apart against the ground or in a tumble say nothing of the balance.
+        assert not any("imbalance" in f.title for f in fs)
         return [(f.check_id, f.title) for f in fs if f.title.startswith("No lift-off")]
 
     assert found() == [("power", "No lift-off at full throttle: the battery gives way")]

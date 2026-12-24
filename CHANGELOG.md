@@ -1046,6 +1046,24 @@ All notable changes to this project are documented here. The format is based on
   reach (forum logs 73296, 62151).
 - `recommend_tuning`: the note on a small tracking error names the oscillation `analyze_log` reports on that axis, instead of reading as nothing to
   review (forum log 91334).
+- `events`, flights: **a copter cut just above the ground had landed**, also when the land detector had not said so yet. The accelerometer decides:
+  weight back within the time a fall of 1.5 m takes. The flight summary and "Disarmed in flight" now give the same answer (forum logs 104386, 83770,
+  137549 and 20 more).
+- flights, `log_summary`: **a barometer that jumps no longer gives a height** when there is no GPS to check it, nor a "disarmed in the air and fell"
+  (forum log 63992: 2849 m while it stood on the ground). An EKF height from a rangefinder or a camera is checked against the barometer (forum logs
+  39705, 73658, 119838, 142148), and a recording that stops in a roll high up no longer "lay over" there (forum logs 39705, 99897).
+- `incident_timeline`: **the push of the hand in THROW mode is no impact**. The loss of roll that followed the throw is ranked as the start of the crash
+  again (forum log 22556).
+- `integrity`, flights, `incident_timeline`: **a recording that stops within a second of the touchdown** ended after a landing, not in an impact or an
+  "in-flight power loss" (forum logs 25162, 20157, 29258, 39211 and 146624). A closed throttle with the full weight on the ground shows it.
+- `attitude`, `motors`, flights: **a copter swung in a hand or on a strap with its motors at idle did not fly**, so it did not tip over at a takeoff, lose its
+  attitude or land either (forum log 50653: 2% throttle and 2 A).
+- flights, `attitude`: a copter that **lay on its side as the land detector saw it down** did not land, also when somebody set it upright before the end. A
+  loss of attitude in STABILIZE says so when the throttle had been closed before it (forum log 14218).
+- `attitude`: a loss of control **begins with the first swing** past 30 deg, counted as the firmware's parachute check counts it. One that swung through its
+  target was dated after the impact (forum log 88407).
+- `motors`: the **motor output imbalance** no longer averages over a tumble, where the controller drives the motors apart (forum log 40664).
+- A copter that lost its attitude after it had been **sinking at full throttle on a low battery** names the battery (forum log 66804).
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).

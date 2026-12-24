@@ -8,6 +8,7 @@ import re
 import numpy as np
 
 from .checks.attitude import TAILSITTER_FRAME_CLASS, no_lift_spans
+from .checks.events import inflight_disarms, set_down
 from .checks.limits import _stick
 from .flight_log import FIX_3D, FLEW_M, NEVER_FLEW_MS, FlightLog
 from .model import Flight
@@ -26,6 +27,7 @@ from .timeline import (
     _jolts,
     flew_again,
     recording_cut,
+    stood_at_end,
 )
 
 # Design choice (docs/SOURCES.md): a disarm came in the air when it then fell another DROP_M within DROP_S or was sinking at
@@ -186,6 +188,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
     ]
     ts, (gps_alt, alt_fix) = log.series_many("GPS", ["Alt", "Status"], gps[0] if gps else None)
     ts, gps_alt = ts[alt_fix >= FIX_3D], gps_alt[alt_fix >= FIX_3D]
+    aloft = [t for t, _ in inflight_disarms(log)]  # what the finding on a disarm in flight is about
     out = []
     for start, end in log.armed_intervals():
         up = tb[(tb >= start) & (tb <= end)]
@@ -217,12 +220,14 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         pace = float(np.nanmax(speed[(tg >= end - 0.5) & (tg <= end + 0.3)], initial=0.0))
         # The barometer jumps when the props stop and Plane zeroes it at the disarm, so the GPS decides where it had a fix.
         then = sink[(tg >= end - 0.5) & (tg <= end + DROP_S)]
-        fell = (
+        fell = not set_down(log, end) and (
             bool(np.nanmax(then) >= STOP_SINK_MS)
             if np.isfinite(then).any()
-            else (after.size and last.size and last[-1] - np.nanmin(after) >= DROP_M)
+            else (top is not None and after.size and last.size and last[-1] - np.nanmin(after) >= DROP_M)
         )
         cut = recording_cut(log, end)
+        if cut and landed is None:
+            landed = stood_at_end(log)
         hit = impact_s is not None and start <= impact_s <= end + DROP_S
         own = next(
             (
@@ -238,6 +243,10 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         lay, lay_first = (
             float(np.median(lean[w])) if w.any() else 0.0 for w in (rest, (ta >= start) & (ta <= start + 1.0))
         )
+        if landed is not None and air.size and _hard_touchdown(log, landed, start) is None:
+            # As the land detector had it down it may have lain on its side, to be set upright before the end (14218_0).
+            down = np.abs(ta - float(air[-1])) <= 0.5
+            lay = max(lay, float(np.median(lean[down])) if down.any() else 0.0)
         falling = hit and impact_basis in (END_DIVE_LABEL, END_FALL_LABEL)
         bad = True
         if falling:
@@ -259,7 +268,8 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         elif (
             lay >= FELL_OVER_DEG
             and (flew is False or landed is not None or not fell)
-            and not (cut and pace >= STOP_FROM_MS)  # the recording stops in a roll
+            # The recording stops in a roll.
+            and not (cut and (pace >= STOP_FROM_MS or (off or 0.0) >= FLEW_M))
         ):
             ended = "tipped over on the ground" if low or flew is False else "came down and lay over"
             ended += f" (lean {lay:.0f} deg)"
@@ -290,6 +300,8 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             ended, bad = "never left the ground", False
         elif flew is None and not log.flight_state_logged:
             ended, bad = "disarmed; the log does not show whether it flew", False
+        elif landed is None and any(abs(t - end) <= 0.5 for t in aloft):
+            ended, bad = "disarmed before the land detector saw it land" + _where(off), False
         else:
             ended, bad = "landed" + (f" at about {landed:.0f} s" if landed else "") + " and disarmed", False
         if landed and ended.startswith("landed at") and (hard := _hard_touchdown(log, landed, start)):

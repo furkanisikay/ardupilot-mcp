@@ -22,6 +22,7 @@ from ardupilot_mcp.checks.attitude import (
     _oscillation_findings,
     _swings,
     _throttle_noise_finding,
+    lost_spells,
 )
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.model import CheckStatus, Severity
@@ -2998,3 +2999,19 @@ def test_a_quadplane_heading_that_falls_behind_is_a_note():
     assert _qloiter_turn(2.0, firmware="ArduPlane V4.6.3", Q_A_ANG_YAW_P=4.5)
     # A frame that yaws by motor torque: the motors check names the spin.
     assert [f.severity for f in _qloiter_turn(-43.0, Q_FRAME_CLASS=1)] == [Severity.INFO]
+
+
+def test_a_loss_of_control_begins_with_the_first_swing_as_the_firmware_counts():
+    # Forum log 88407_0: motor 4 failed at 1047.4 s, the craft swung through its target and stayed over 30 deg only after the impact.
+    def spells(*stretches):
+        err = np.concatenate([np.full(n, deg) for n, deg in stretches])
+        return lost_spells(np.arange(err.size) / 10.0, err)
+
+    assert spells((20, 0.0), (7, 90.0), (2, 5.0), (6, 90.0), (20, 0.0)) == [(2.0, pytest.approx(3.4))]
+    assert (
+        spells((20, 0.0), (3, 90.0), (3, 5.0), (3, 90.0), (3, 5.0), (3, 90.0)) == []
+    )  # as long under as over
+    assert spells((20, 0.0), (12, 90.0), (15, 0.0), (12, 90.0)) == [
+        (2.0, pytest.approx(3.1)),
+        (pytest.approx(4.7), pytest.approx(5.8)),
+    ]

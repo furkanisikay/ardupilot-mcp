@@ -273,6 +273,14 @@ RESTING_ACCEL_MSS, RESTING_LEAN_DEG = 1.0, 15.0
 # Design choice: under half the least hover throttle the firmware uses (AP_MOTORS_THST_HOVER_MIN 0.125, AP_MotorsMulticopter.h) the
 # propellers carry no craft, so one that does not fall stands on something.
 RESTING_THROTTLE = 0.0625
+# Stabilize with the throttle stick down: Copter 3.x relaxes its attitude controller, later ones set the motors to ground idle
+# (ModeStabilize::run). Design choice: closed for this long, the time a tumble at 100 deg/s takes to the 30 deg of a lost attitude.
+CLOSED_BEFORE_S = 0.3
+# In the air the accelerometer feels thrust and drag alone, so a copter that swings from side to side reads little across its body.
+# One held in a hand or on a strap reads gravity by its lean: the slope of the one over the other is 1. Design choice: within HELD_SLOPE,
+# a correlation of HELD_LIKE over a lean that varies by HELD_LEAN_DEG and never passes HELD_MAX_DEG, and never more throttle than the
+# least hover throttle the firmware uses, AP_MOTORS_THST_HOVER_MIN (50653_2: 2% and 2 A).
+HELD_SLOPE, HELD_LIKE, HELD_LEAN_DEG, HELD_MAX_DEG, HELD_THROTTLE = 0.15, 0.9, 3.0, 90.0, 0.125
 # Design choice: averaged over this long, a craft that stands reads its weight whatever its motors shake; one that hops does not.
 LOST_WEIGHT_S = 0.3
 # Design choice: a craft that tips over with more than this has had its throttle raised, which is a takeoff that went wrong.
@@ -1235,10 +1243,13 @@ class AttitudeTrackingCheck(Check):
         # Worst-interval window for the evidence timestamps.
         t0 = worst.start_s if worst is not None else None
         if sev == Severity.CRITICAL and t0 is not None:
-            for iv in reversed([iv for iv in sustained_crit if iv.end_s < t0]):
-                if t0 - iv.end_s > EPISODE_GAP_S:
+            spells = [(iv.start_s, iv.end_s) for iv in sustained_crit]
+            if rule == "lean":
+                spells = lost_spells(times, abs_err)
+            for begun_s, ended_s in reversed([s for s in spells if s[0] < t0]):
+                if t0 - ended_s > EPISODE_GAP_S:
                     break
-                t0 = iv.start_s
+                t0 = begun_s
             if rule == "lean":
                 # A craft that swings through its target restarts the 1 s clock at every pass, and a crash may cut the first
                 # swing short, so that only the wreck holds it: the loss is dated from its first swing (55598_0, 19550_0).
@@ -1258,6 +1269,11 @@ class AttitudeTrackingCheck(Check):
                     title = f"Attitude tracking failure ({first_axis})"
                     msg += f" It began in {first_axis}: that axis was furthest off its target in the first {FIRST_AXIS_S:g} s"
                     msg += "." if lead >= FIRST_AXIS_CLEAR else f", and {axis} was close behind."
+            if closed := _throttle_closed_before(log, t0):
+                msg += (
+                    f" The throttle had been closed for {closed:.1f} s by then (CTUN.ThO), and in STABILIZE the motors then only "
+                    "idle, so little was left to steer the copter with."
+                )
             if worst is not None and t0 < worst.start_s:
                 msg += f" It first left its target at {t0:.1f} s; the figures are from the worst excursion, at {worst.start_s:.1f} s."
         t1 = worst.end_s if worst is not None else None
@@ -1378,6 +1394,36 @@ class AttitudeTrackingCheck(Check):
             if vals.size and float(np.mean(vals)) >= MOTOR_SATURATION_US:
                 return True
         return False
+
+
+def lost_spells(times: np.ndarray, lean_err: np.ndarray) -> list[tuple[float, float]]:
+    """(first and last moment over LEAN_CRIT_DEG) of each loss of control as the firmware counts it.
+
+    Copter::parachute_check counts up while the error is over 30 deg, up to a second, and down while it is not. A craft that swings
+    through its target has lost control as well, from its first swing on.
+    """
+    dt = float(np.median(np.diff(times))) if times.size > 1 else 0.0
+    out: list[tuple[float, float]] = []
+    count, start, last = 0.0, 0.0, -np.inf
+    for iv in intervals_above(times, lean_err, LEAN_CRIT_DEG):
+        count = max(count - (iv.start_s - last - dt), 0.0)
+        start = start if count > 0 else iv.start_s
+        last = iv.end_s
+        count = min(count + iv.duration_s + dt, LEAN_CRIT_S)
+        if round(count, 6) >= LEAN_CRIT_S:
+            out = [s for s in out if s[0] != start] + [(start, last)]
+    return out
+
+
+def _throttle_closed_before(log: FlightLog, lost: float) -> float | None:
+    """For how long a copter in STABILIZE had flown with its throttle closed as it lost its attitude at ``lost``; None if not CLOSED_BEFORE_S."""
+    t, out = log.series("CTUN", "ThO")
+    if log.meta.vehicle_kind != "copter" or not log.mode_mask(np.array([lost]), {0})[0]:
+        return None
+    driven = t[(t <= lost) & (out > 0)]
+    if not driven.size or not ((t > driven[-1]) & (t <= lost)).any() or lost - driven[-1] < CLOSED_BEFORE_S:
+        return None
+    return lost - float(driven[-1])
 
 
 def _demand_moved_note(demand: tuple[np.ndarray, np.ndarray, np.ndarray], worst: Interval) -> str | None:
@@ -4189,6 +4235,9 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
         if tried and not _lifted_off(log, max(tried), end, ta, roll, pitch):
             out.append((start, end))
             continue
+        if carried(log, start, end):
+            out.append((start, end))
+            continue
         top = log.climb(start, end)
         fast = speed[(tg >= start) & (tg <= end) & (fix >= FIX_3D)].max(initial=0.0) >= NEVER_FLEW_MS
         if fast:
@@ -4218,6 +4267,32 @@ def grounded_stretches(log: FlightLog) -> list[tuple[float, float]]:
         if float(np.percentile(lean, 98)) <= STANDING_MAX_DEG and not _lost_weight(ti[near], felt[near]):
             out.append((start, end))
     return out
+
+
+def carried(log: FlightLog, start: float, end: float) -> bool:
+    """A copter that was carried or strapped down while its records had it flying (HELD_SLOPE)."""
+    tc, throttle = log.series("CTUN", "ThO")
+    throttle = throttle[(tc >= start) & (tc <= end)]
+    ti, (ax, ay) = log.series_many("IMU", ["AccX", "AccY"], next(iter(log.instances("IMU")), None))
+    ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    during = log.recorded_flight(ta)
+    if log.meta.vehicle_kind != "copter" or not throttle.size or during is None or not ti.size:
+        return False
+    at = ta[during & (ta >= start) & (ta <= end) & (ta <= ti[-1])]
+    if at.size < 20 or throttle.max() > HELD_THROTTLE:
+        return False
+    lean = np.radians([a[np.isin(ta, at)] for a in (pitch, roll)])
+    if np.abs(lean).max() > math.radians(HELD_MAX_DEG):
+        return False  # it turned over (105866_0)
+    gravity = GRAVITY_MSS * np.array([np.sin(lean[0]), -np.sin(lean[1]) * np.cos(lean[0])])
+    felt = np.array([[a[np.abs(ti - t) <= 0.1].mean() for t in at] for a in (ax, ay)])
+    gravity, felt = (np.ravel(x - x.mean(axis=1, keepdims=True)) for x in (gravity, felt))
+    swing, like = float(gravity @ gravity), float(gravity @ felt)
+    return (
+        math.sqrt(swing / at.size) >= GRAVITY_MSS * math.sin(math.radians(HELD_LEAN_DEG))
+        and abs(like / swing - 1.0) <= HELD_SLOPE
+        and like >= HELD_LIKE * math.sqrt(swing * float(felt @ felt))
+    )
 
 
 def _lifted_off(

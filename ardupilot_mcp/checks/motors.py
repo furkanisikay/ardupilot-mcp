@@ -39,7 +39,9 @@ from .attitude import (
     RESTING_THROTTLE,
     THROTTLE_CARRYING,
     airborne_mask,
+    carried,
     height_over_takeoff,
+    lost_spells,
     no_lift_spans,
 )
 from .base import Check, register_check
@@ -260,7 +262,7 @@ class MotorsCheck(Check):
             vane = _vane_at_limit_finding(log)
             findings.extend([vane] if vane else [])
         elif flown_s >= BALANCE_MIN_S and active and not no_lift_spans(log):
-            means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
+            means = _means_under_control(log, active)
             names = _motor_names(log)
             imbalance = self._imbalance_findings(means, names)
             findings.extend(imbalance)
@@ -721,6 +723,22 @@ def _fought_before(log: FlightLog, t: np.ndarray, rates: list[np.ndarray], tip_f
     return f" It had fought its controller before, {span}, at up to {' and '.join(told)} against more than {TIP_OUT:.0%} of correction."
 
 
+def _means_under_control(
+    log: FlightLog, active: dict[str, tuple[np.ndarray, np.ndarray]]
+) -> dict[str, float]:
+    """Each motor's average output while the attitude was held: in a tumble the controller drives them apart (40664_0)."""
+    t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    spells = lost_spells(t, np.hypot(wrap_180(r - dr), p - dp))
+    means = {}
+    for ch, (times, vals) in active.items():
+        held = np.ones(times.shape, dtype=bool)
+        for start, end in spells:
+            held &= (times < start) | (times > end)
+        if not spells or float(np.minimum(np.diff(times), 1.0)[held[:-1]].sum()) >= BALANCE_MIN_S:
+            means[ch] = float(np.mean(vals[held]))
+    return means
+
+
 def _tip_over_finding(log: FlightLog) -> Finding | None:
     """A copter that never flew and tips over while its rate controller pushes the other way."""
     if not log.has("RATE") or not log.has("ATT"):
@@ -730,6 +748,8 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
     tb, alt = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
     tips = []
     for start, end in log.armed_intervals():
+        if carried(log, start, end):
+            continue
         in_air = (tb >= start) & (tb <= end)
         if in_air.sum() > 5:
             height = alt[in_air] - np.median(alt[in_air][:5])

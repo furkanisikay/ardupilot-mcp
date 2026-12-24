@@ -600,6 +600,26 @@ def test_an_attitude_loss_names_the_running_fault_it_began_in():
         assert att.explained_by == expected
 
 
+@pytest.mark.parametrize(
+    ("out", "climb", "named"), [(1.0, -3.0, True), (0.6, -3.0, False), (1.0, 1.0, False)]
+)
+def test_an_attitude_loss_of_a_copter_that_sank_at_full_throttle_names_its_low_battery(out, climb, named):
+    from ardupilot_mcp.consequences import link_attitude_loss_to_spent_pack
+
+    # Forum log 66804_1: 3 s at full throttle and still sinking at 3 to 5 m/s on a pack whose failsafe had fired two minutes before.
+    log = make_flight_log(
+        {"CTUN": build_series(0.0, 10.0, ThO=[0.7] * 170 + [out] * 30, CRt=[-1.0] * 170 + [climb] * 30)},
+        vehicle_kind="copter",
+    )
+    failsafe = _crit("events", "Error: FAILSAFE_BATT (ECode 1)", 5.0, 5.0)
+    att = _att(20.0, 22.0)
+    link_attitude_loss_to_spent_pack([att, failsafe], log)
+    assert att.explained_by == ([failsafe.title] if named else [])
+    alone = _att(20.0, 22.0)
+    link_attitude_loss_to_spent_pack([alone], log)
+    assert alone.explained_by == []
+
+
 def test_an_attitude_loss_in_a_later_flight_names_the_yaw_spin_of_that_flight():
     from ardupilot_mcp.consequences import link_attitude_loss_to_running_fault
 
