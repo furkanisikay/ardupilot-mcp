@@ -1130,6 +1130,18 @@ def test_a_copter_that_stays_on_the_ground_at_full_throttle():
         make_flight_log(msgs, params={"FRAME_CLASS": 1, "MOT_PWM_TYPE": 6}, vehicle_kind="copter"), "motors"
     ).explanation
     assert "no sag at all" in said and "too heavy" not in said and "asks for DShot600" in said
+    # BRD_IO_DSHOT: the line comes before the IO processor switches its outputs on. A gap between the PWM groups changes nothing.
+    for line, io_dshot, told in (
+        ("RCOut: PWM:1-13", 1, False),
+        ("RCOut: PWM:1-11 PWM:13-14", 0, True),
+        ("RCOut: DS600:1-4 PWM:5-13", 0, False),
+    ):
+        msgs["MSG"] = [{"TimeUS": 0, "Message": line}]
+        params = {"FRAME_CLASS": 1, "MOT_PWM_TYPE": 6, "BRD_IO_DSHOT": io_dshot}
+        said = no_lift_finding(
+            make_flight_log(msgs, params=params, vehicle_kind="copter"), "motors"
+        ).explanation
+        assert ("asks for DShot600" in said) is told
     # A voltage that stands still beside a current that does not is a bad reading, not an unloaded pack.
     msgs["BAT"] = build_series(0.0, 10.0, Volt=[12.6] * 100, Curr=[60.0] * 100)
     said = no_lift_finding(
