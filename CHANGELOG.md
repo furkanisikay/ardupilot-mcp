@@ -830,7 +830,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 - **A radio failsafe that took no action** ("Continuing Landing", "Continuing Guided Mode") is a warning, as "Continuing Auto" was; the ERR record
-  too (forum log 70970). Copter 4.0's wording "Continuing Auto Mode" and Plane 3's "Throttle failsafe on 982" are read (forum logs 77581, 28155).
+  too (forum log 70970). Copter 4.0's wording "Continuing Auto Mode" and Plane 3's "Throttle failsafe on 982" are read too (seen in forum logs 77581 and 28155, whose findings stay the same).
 - `events`: a main loop that stood still in flight (ERR CPU) is critical: Copter idles and disarms the motors.
 - A fence breach or a terrain failsafe is one finding, no longer an ERR record and a mode change side by side; the one that names the fence leads.
 - `health`: the mask of Copter 4.3's "Internal Errors 800" (no 0x) is read; the message was dropped. "Failed to initialise ..." no longer passes for

@@ -137,6 +137,7 @@ TRIM_LEAN_DEG = 10.0
 RC_LOSS_TITLES = {
     "RC signal loss",
     "Firmware triggered a radio failsafe",
+    "Radio failsafe: no action taken",
     "Error: FAILSAFE_RADIO (ECode 1)",
     "Mode changed by radio failsafe",
 }

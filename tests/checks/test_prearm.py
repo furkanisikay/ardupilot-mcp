@@ -310,6 +310,9 @@ def test_a_part_of_the_firmware_that_failed_is_told_whenever_it_says_so():
         "Internal pressure critical!",
     ):
         assert _in_flight_titles((3, text)) == [f"Startup warning: {text}"]
+    # Arming clears a refusal to arm, not a part that failed at boot.
+    (f,) = StartupMessagesCheck().run(_armed_after([(1_000_000, "EKF3 not enough memory")], 5_000_000))
+    assert f.severity == Severity.WARN
     assert _in_flight_titles((3, "EKF3 IMU0 initialised"), (4, "Mission storage OK")) == []
     # Forum log gh20710_0: another MAVLink system's line.
     assert _in_flight_titles((3, "SRC=254/190:2128 MM Failed to initialize Arduino")) == []

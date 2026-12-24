@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from ardupilot_mcp import ardupilot_meta as meta
 from ardupilot_mcp.ardupilot_meta import frame_class, vehicle_kind
 from ardupilot_mcp.checks.attitude import AttitudeTrackingCheck
 from ardupilot_mcp.checks.motors import MotorsCheck
@@ -95,3 +96,10 @@ def test_sub_leak_and_depth_sensor_failsafes_are_critical():
         "Error: FAILSAFE_LEAK (ECode 1)",
         "Error: FAILSAFE_SENSORS (ECode 1)",
     }
+
+
+def test_the_codes_that_newer_and_older_firmware_adds_have_names():
+    # Copter-3.6 defines.h; AP_Logger.h, ModeReason.h, AP_Arming.h and ArduPlane/mode.h of master.
+    assert (meta.mode_name(26, "plane"), meta.mode_name(27, "plane")) == ("AUTOLAND", "GLIDE")
+    assert meta.MODE_REASONS[54] == "fixed-wing autoland" and meta.ARM_METHODS[37] == "turtle mode"
+    assert meta.err_code_name(18, 4) == "unhealthy" and meta.ev_name(73) == "LAND_REPO_ACTIVE"

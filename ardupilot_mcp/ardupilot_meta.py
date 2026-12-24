@@ -637,7 +637,7 @@ def err_subsystem_name(subsys: int) -> str:
 
 # What a non-zero ERR ECode means, by subsystem. LogErrorCode, AP_Logger.h (Copter-4.6.3).
 _ERR_CODES: dict[tuple[int, int], str] = {
-    (1, 1): "slow IMU start",  # MAIN: INS_DELAY, Copter-3.6 ArduCopter/defines.h
+    (1, 1): "INS delay",  # MAIN: INS_DELAY, Copter-3.6 ArduCopter/defines.h
     (2, 2): "late frame from the receiver",
     (3, 1): "failed to initialise",
     (3, 2): "no reading",  # FAILED_TO_READ, until Copter 3.6
