@@ -39,6 +39,7 @@ from .consequences import (
     fault_of_the_moment_first,
     flown_through_warnings,
     is_shifted_accelerometer,
+    join_overload_to_gps_loss,
     link_attitude_loss_to_airspeed_jumps,
     link_attitude_loss_to_control_setup,
     link_attitude_loss_to_missing_tune,
@@ -78,6 +79,7 @@ from .consequences import (
     link_velocity_rejections_to_gps_loss,
     link_velocity_rejections_to_late_vz,
     link_vibration_to_oscillation,
+    name_the_motor_that_kept_it_down,
     note_oscillation_on_power_loss,
     note_steady_error_without_integrator,
     recovered_loss_first,
@@ -185,6 +187,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = downgrade_voltage_drop_after_loss_of_control(findings)
     # A GPS and a compass that stopped at one moment explain what the EKF and the firmware did next.
     findings = link_faults_to_stopped_unit(findings)
+    findings = join_overload_to_gps_loss(findings)
     # Rejections on an external position whose axes do not match the heading are its effect.
     findings = link_rejections_to_turned_external_nav(findings)
     findings = link_lane_jump_to_yaw_source(findings)
@@ -209,6 +212,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # A yaw spin, a failed transition or an in-flight disarm that begins inside the fault behind it names it.
     findings = downgrade_manual_throttle_drop_after_failure(findings)
     findings = link_to_running_cause(findings)
+    findings = name_the_motor_that_kept_it_down(findings)
     findings = link_thrust_loss_to_falling_pack(findings, log)
     # The EKF rejects a compass that motor current moves.
     findings = link_compass_rejection_to_interference(findings)

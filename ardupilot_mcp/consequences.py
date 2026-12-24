@@ -76,6 +76,7 @@ from .checks.health import FROZEN_TITLE
 from .checks.integrity import CUT_UNDER_CONTROL_TITLE
 from .checks.motors import (
     NO_HEADROOM_TITLE,
+    NO_LIFT_TITLE,
     SPIN_IN_FLIGHT_TITLE,
     UNDERPOWERED_TITLE,
     VANE_TITLE,
@@ -97,6 +98,7 @@ from .checks.power import (
     FEED_CUT_TITLE,
     LEVEL_NEVER_READ_TITLE,
     LOW_VOLTAGE_TITLE,
+    OVERLOAD_TITLE,
     PER_CELL_CRIT_V,
 )
 from .checks.rcin import (
@@ -1020,6 +1022,35 @@ def link_faults_to_stopped_unit(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
+# The receiver's last message is up to one frame old and POWR is written at 10 Hz. Design choice: the overcurrent shows at most this
+# long after that message; on the forum logs with both it is 0.1 to 0.8 s.
+OVERLOAD_SEEN_S = 1.0
+
+
+def join_overload_to_gps_loss(findings: list[Finding]) -> list[Finding]:
+    """A GPS that went silent as the supply of the peripheral ports went into overcurrent: one event, told by the GPS finding."""
+    over = next((f for f in findings if f.title == OVERLOAD_TITLE), None)
+    if over is None or over.evidence.time_start_s is None:
+        return findings
+    seen = over.evidence.time_start_s
+    lost = [
+        f
+        for f in findings
+        if f.check_id == "gps"
+        and (f.title.endswith(STOPPED_TITLE) or "lost 3D fix" in f.title)
+        and f.evidence.time_start_s is not None
+        and 0 <= seen - f.evidence.time_start_s <= OVERLOAD_SEEN_S
+    ]
+    if not lost:
+        return findings
+    host = min(lost, key=lambda f: not f.title.endswith(STOPPED_TITLE))
+    host.explanation += f" {over.explanation}"
+    host.recommendation = " ".join(filter(None, (host.recommendation, over.recommendation)))
+    host.related.append(f"power: {over.title} at t={seen:.1f}s")
+    host.evidence.message_types.append("POWR")
+    return [f for f in findings if f is not over]
+
+
 # Design choice: the compass variance was last high at most this long before the rejection. In 140808_0 it had been calm
 # for 29 s when the satellites went; in 144128_0, a compass fault, it was high at that moment.
 COMPASS_RECENT_S = 10.0
@@ -1542,6 +1573,28 @@ def link_thrust_loss_to_falling_pack(findings: list[Finding], log: FlightLog) ->
                 "earlier: a pack that gives way takes thrust from every motor, and the one driven hardest runs out first. Fix "
                 "the power before looking at that motor."
             )
+    return findings
+
+
+def name_the_motor_that_kept_it_down(findings: list[Finding]) -> list[Finding]:
+    """No lift-off with one motor alone at its maximum, and that motor showed the thrust-loss pattern as well: look at it first."""
+    for f in findings:
+        if f.title != NO_LIFT_TITLE:
+            continue
+        for m in findings:
+            motor, t = m.evidence.samples.get("motor"), m.evidence.time_start_s
+            if m.check_id != "thrust_loss" or motor is None or t is None:
+                continue
+            if f"1 stood at the maximum (motor{motor:.0f})" in f.explanation:
+                f.explanation += (
+                    f" Motor {motor:.0f} also showed the thrust-loss pattern at t={t:.1f}s (see that finding). It ran at its maximum both times "
+                    "and the craft did not go up, so it is the first suspect."
+                )
+                f.recommendation = (
+                    f"Check motor {motor:.0f} first: its propeller, its three phase wires, connectors and solder joints, and its ESC. "
+                    f"{f.recommendation or ''}"
+                )
+                break
     return findings
 
 

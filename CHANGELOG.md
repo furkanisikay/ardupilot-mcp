@@ -1008,6 +1008,21 @@ All notable changes to this project are documented here. The format is based on
   (EK3_SRC1_YAW 0) the resets go on. It said that the EKF corrects the offset with every reading and never gets there (forum log 119838).
 - **The advice names the right gains of a plane before 4.1.** That release turned the old D into P and most of the old P into the feed-forward, so RLL_RATE_P
   is called RLL2SRV_D there, not RLL2SRV_P (PTCH the same). `recommend_tuning` names the feed-forward and P of a plane instead of P and D, and all gains AutoTune sets.
+- `esc`: **a current sensor that reads nothing while the craft flies on** no longer makes a critical "Motors lost power while still commanded"
+  (forum log 69850: 0 A in the hover and 130 A at idle).
+- `power`: **a battery feed that opens under a light craft** (from 3 A on, before 15 A) is named as such, and the thrust loss of "one motor" that
+  follows it points back at it (forum log 50267: 8.6 A in the hover).
+- `power`: **an overcurrent of the peripheral ports in flight** (POWR.Flags) is reported, and a GPS or compass that stopped with it says so (forum logs
+  16834, 79582, 91009 and 50142).
+- `motors`: **one spin direction that works harder** is told apart from a balance problem on six and eight motors too, and where two motors run as
+  hard as each other no single one is blamed (forum logs 99459, 53951 and 60077).
+- `power`: **a battery current limiter that holds the throttle down** (MOT_BAT_CURR_MAX, or a pack under MOT_BAT_VOLT_MIN) is reported, critical when
+  the craft sinks meanwhile (forum logs 31874 and 81810).
+- `thrust_loss`, `motors`, `attitude`: **a motor that failed is named, and from the moment it began**:
+  - a motor that dropped its corner once before it was pinned at its maximum is dated from that drop (forum log 17775: 228.7 s, not 234.4 s);
+  - "No lift-off at full throttle" names the motor that stood alone at its maximum when it showed the thrust-loss pattern as well (forum log 28770);
+  - a craft that went over and whose target the firmware then set onto it is no "brief spike" any more, and the motor it fell toward is named
+    (forum log 17584).
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).

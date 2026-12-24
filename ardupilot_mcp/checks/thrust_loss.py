@@ -51,7 +51,7 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
-from ..motor_geometry import FRAME_DEFAULT, FRAME_GEOMETRY
+from ..motor_geometry import FRAME_DEFAULT, FRAME_GEOMETRY, FRAME_YAW, FRAME_YAW_DEFAULT
 from .attitude import airborne_mask
 from .base import Check, register_check
 from .firmware import VERDICTS
@@ -289,6 +289,14 @@ def frame_geometry(log: FlightLog) -> tuple[tuple[float, float], ...] | None:
         return None
     geo = FRAME_GEOMETRY.get((int(fc), int(ft if ft is not None else 1)))
     return geo if geo is not None else FRAME_DEFAULT.get(int(fc))
+
+
+def frame_yaw(log: FlightLog) -> tuple[float, ...] | None:
+    """Per-motor yaw factors for this frame (above 0: turns counter-clockwise), or None if it is not a known matrix."""
+    fc, ft = _frame(log)
+    if fc is None:
+        return None
+    return FRAME_YAW.get((int(fc), int(ft if ft is not None else 1)), FRAME_YAW_DEFAULT.get(int(fc)))
 
 
 def corner_geometry(log: FlightLog) -> tuple[tuple[float, float], ...] | None:
@@ -876,7 +884,18 @@ class ThrustLossCheck(Check):
                 or self._sinking_findings(log)
                 or self._weak_motor_findings(log, wide=True)
             )
-        return [self._lost_control_finding(min(lost, key=lambda e: e["start"]))]
+        found = self._lost_control_finding(min(lost, key=lambda e: e["start"]))
+        since = found.evidence.time_start_s or 0.0
+        for first in self._fallen_corner_findings(log):
+            began, over = first.evidence.time_start_s, first.evidence.time_end_s
+            if first.title == found.title and began is not None and over is not None and over < since:
+                # The craft caught itself once before that motor turned it over (17775_1).
+                found.evidence.time_start_s = began
+                found.explanation += (
+                    f" It began before that: at t={began:.1f}s the same corner had dropped with its motor driven far above the opposite "
+                    "one (RCOU, RATE), and the craft caught itself."
+                )
+        return [found]
 
     def _weak_motor_findings(self, log: FlightLog, wide: bool = False) -> list[Finding]:
         """Copter: it fell toward the motor that ran highest, with the opposite one at idle (FALL_M) or far below it (``wide``)."""

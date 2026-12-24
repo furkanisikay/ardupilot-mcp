@@ -28,7 +28,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .attitude import height_over_takeoff, no_lift_spans
 from .base import Check, register_check
-from .util import intervals_above, make_finding, safe_max, throttle_shares
+from .util import intervals_above, make_finding, runs_above, safe_max, throttle_shares
 
 # Per-cell voltage thresholds used to derive failsafe levels when the vehicle's
 # BATT_*_VOLT parameters aren't set (LiPo: ~3.5 V/cell low, ~3.3 V/cell critical).
@@ -91,10 +91,11 @@ RECOVERED_S = 10.0
 # (57299_0: 1.6 V per cell; no other forum log but 140954_0, whose pack gave out too).
 COLLAPSE_CELL_V, COLLAPSE_S, COLLAPSE_A = 2.5, 1.5, 15.0
 # A pack whose load goes away rises; one whose voltage falls with its current was cut off, and what is read is the
-# capacitors behind the break running down. Design choice: from COLLAPSE_A or more to under half of it, with the voltage
-# under FEED_CUT_V of what it was for the next second (or to the end of the log). On the 331 forum logs six do (54% at
+# capacitors behind the break running down. Design choice: from FEED_CUT_LOAD_A or more, what the
+# motors of a small craft draw (esc.MIN_FLIGHT_CURRENT_A; 50267_0 hovered on 8 A), to under half of it, with the voltage under
+# FEED_CUT_V of what it was for the next second (or to the end of the log). On the 331 forum logs six do (54% at
 # most, three of them in the impact); the next highest keeps 95%.
-FEED_CUT_V, FEED_CUT_A = 0.75, 0.5
+FEED_CUT_V, FEED_CUT_A, FEED_CUT_LOAD_A = 0.75, 0.5, 3.0
 # A second later the current is gone: what capacitors give is over by then, a collapsing pack still delivers.
 FEED_CUT_LEFT_A, FEED_CUT_LEFT = 5.0, 0.25
 # Without power a copter falls 40 m in 3 s. One that is still CARRIED_ON_M up then and sank slower than CARRIED_ON_MS on the
@@ -103,6 +104,14 @@ CARRIED_ON_S, CARRIED_ON_M, CARRIED_ON_MS = 3.0, 2.0, 10.0
 BEFORE_CUT_S = 3.0  # a connection that is opening drags the voltage down for a moment before the cut
 MOT_OPTIONS_RAW_VOLTAGE = 1  # MOT_OPTIONS bit 0, BATT_RAW_VOLTAGE (AP_MotorsMulticopter.h)
 FEED_CUT_TITLE = "Sudden voltage drop: the battery feed was cut"
+# POWR.Flags (AP_HAL::AnalogIn::PowerStatusFlag).
+PERIPH_OVERCURRENT, HIPOWER_OVERCURRENT, POWER_CHANGED = 8, 16, 32
+# AP_MotorsMulticopter::get_current_limit_max_throttle: with MOT_BAT_CURR_MAX set, no more throttle than hover + (1 - hover) * MOTB.ThLimit
+# reaches the motors. Design choice: reported when the throttle asked for was CAPPED_BY above that for CAPPED_S of the flight, and
+# critical when the craft sank through CAPPED_RUN_S of it without a break. Two of the forum logs pass (6.3 and 7.6 s), the next has 0.7 s.
+CAPPED_BY, CAPPED_S, CAPPED_RUN_S = 0.02, 2.0, 3.0
+CAPPED_TITLE = "Battery current limiter held the throttle down in flight"
+OVERLOAD_TITLE = "Supply of the peripheral ports overloaded in flight"
 
 # Current (A) at or above which the pack counts as loaded.
 HIGH_CURRENT_A = 20.0
@@ -323,6 +332,10 @@ class PowerCheck(Check):
             notes[0].explanation += f" The same goes for battery {others}."
         findings.extend(self._vcc_findings(log))
         findings.extend(_servo_rail_findings(log))
+        findings.extend(_capped_findings(log))
+        # Behind an opened feed the board itself runs down, and its flags with it (97012_0).
+        if not any(f.title.startswith(FEED_CUT_TITLE) for f in findings):
+            findings.extend(_overload_findings(log))
         return findings
 
     # -- a monitor that does not read the flight pack --------------------------
@@ -1276,6 +1289,104 @@ def _servo_rail_findings(log: FlightLog) -> list[Finding]:
     ]
 
 
+def _capped_findings(log: FlightLog) -> list[Finding]:
+    """The battery current limiter (MOT_BAT_CURR_MAX, MOT_BAT_VOLT_MIN) kept back throttle that was asked for."""
+    prefix = "Q_M_" if log.meta.vehicle_kind == "plane" else "MOT_"
+    most, least = (log.params.get(prefix + name, 0.0) for name in ("BAT_CURR_MAX", "BAT_VOLT_MIN"))
+    src = next((name for name in _BATTERY_SOURCES if log.has(name)), None)
+    ctun = "QTUN" if log.meta.vehicle_kind == "plane" else "CTUN"
+    if most <= 0 or not src or not log.has_all("MOTB", ctun) or "ThLimit" not in log.fields("MOTB"):
+        return []
+    if not {"ThO", "ThH", "CRt"} <= set(log.fields(ctun)) or not {"Volt", "Curr"} <= set(log.fields(src)):
+        return []
+    t, limit = log.series("MOTB", "ThLimit")
+    tc, (asked, hover, climb) = log.series_many(ctun, ["ThO", "ThH", "CRt"])
+    idx = int(log.params.get(prefix + "BAT_IDX", 0))
+    tb, (volts, amps) = log.series_many(src, ["Volt", "Curr"], idx if idx in log.instances(src) else None)
+    flying = log.flying_mask(t)
+    if flying is None or min(t.size, tc.size, tb.size) < 2:
+        return []
+    hover = np.interp(t, tc, hover)
+    cap = hover + (1 - hover) * limit
+    held = flying & (np.interp(t, tc, asked) > cap + CAPPED_BY)
+    runs = runs_above(t, held.astype(float), 0.5)
+    total = sum(s for _, s in runs)
+    if total < CAPPED_S:
+        return []
+    start, longest = max(runs, key=lambda r: r[1])
+    sank = float(np.median(np.interp(t[(t >= start) & (t < start + longest)], tc, climb)))
+    falls = np.flatnonzero(flying[1:] & (np.diff(limit) < 0) & (t[1:] <= runs[-1][0] + runs[-1][1])) + 1
+    volts, amps = np.interp(t, tb, volts), np.interp(t, tb, amps)
+    by_volts = np.count_nonzero(volts[falls] < least) > np.count_nonzero(amps[falls] > most)
+    fell = longest >= CAPPED_RUN_S and sank < 0
+    names = f"{prefix}BAT_VOLT_MIN", f"{prefix}BAT_CURR_MAX"
+    return [
+        make_finding(
+            "power",
+            Severity.CRITICAL if fell else Severity.WARN,
+            CAPPED_TITLE,
+            f"For {total:.0f} s of the flight, first at t={runs[0][0]:.1f}s, more throttle was asked for than the firmware let through to "
+            f"the motors ({ctun}.ThO against MOTB.ThLimit), at the lowest {100 * float(cap[held].min()):.0f}%. "
+            + (
+                f"The pack was under {names[0]} ({least:.1f} V; it read {float(volts[flying].min()):.1f} V at the lowest)"
+                if by_volts
+                else f"The current was above {names[1]} ({most:.0f} A; it read {float(amps[flying].max()):.0f} A at the most)"
+            )
+            + f", and with {names[1]} set the firmware then takes throttle away until {'the voltage' if by_volts else 'the current'} is back, "
+            "down to a fifth of the way from hover to full."
+            + (
+                f" From t={start:.1f}s the craft sank for {longest:.0f} s, {-sank:.1f} m/s at the median, with no way to stop it."
+                if fell
+                else ""
+            ),
+            recommendation=(
+                f"Land before the pack is that empty: set the battery failsafe above {names[0]}, and {names[0]} to 3.3 V x cells or lower. "
+                if by_volts
+                else f"Set {names[1]} to what the battery and the ESCs can really give. "
+            )
+            + f"{names[1]} = 0 turns this limiter off.",
+            time_start_s=runs[0][0],
+            time_end_s=runs[-1][0] + runs[-1][1],
+            message_types=["MOTB", ctun, src],
+            samples={"held_back_s": round(total, 1), "lowest_cap": round(float(cap[held].min()), 2)},
+        )
+    ]
+
+
+def _overload_findings(log: FlightLog) -> list[Finding]:
+    """The supply of the peripheral ports goes into overcurrent in flight (POWR.Flags)."""
+    t, flags = log.series("POWR", "Flags")
+    flying = log.flying_mask(t)
+    known = (flags >= 0) & (flags < 2 * POWER_CHANGED)  # 11283_0 has one record of 65535
+    if flying is None:
+        return []
+    t, bits, flying = t[known], flags[known].astype(int), flying[known]
+    over = (bits & (PERIPH_OVERCURRENT | HIPOWER_OVERCURRENT)) > 0
+    # Set from the first record on, it is a pin that the board does not use or reads upside down.
+    rises = np.flatnonzero(over[1:] & ~over[:-1] & flying[1:]) + 1
+    if not rises.size:
+        return []
+    first = float(t[rises[0]])
+    hipower = not (bits[rises] & PERIPH_OVERCURRENT).any()
+    times = f"{rises.size} times in flight, first at" if rises.size > 1 else "in flight, at"
+    return [
+        make_finding(
+            "power",
+            Severity.WARN,
+            OVERLOAD_TITLE,
+            f"The flight controller reported an overcurrent on the 5 V supply of its {'high-power ' if hipower else ''}peripheral ports "
+            f"{times} t={first:.1f}s (POWR.Flags). A device or a cable on those ports drew more than the port gives, or was shorted for a "
+            "moment. While that lasts the supply breaks down for everything on it, such as the GPS, the compass, a rangefinder or telemetry.",
+            recommendation="Look for a crushed cable, a loose plug or water at the devices on those ports, and move each cable while you watch "
+            "whether the GPS and the compass stay. Give a device that draws much its own 5 V regulator.",
+            time_start_s=first,
+            time_end_s=float(t[np.flatnonzero(over & flying)[-1]]),
+            message_types=["POWR"],
+            samples={"overcurrents": float(rises.size)},
+        )
+    ]
+
+
 def _feed_cuts(log: FlightLog, src: str, inst: int) -> list[tuple[float, float]]:
     """(start, voltage back or end of the log) of each time the voltage and the current of a loaded pack fell together."""
     if not {"Volt", "Curr"} <= set(log.fields(src)):
@@ -1295,7 +1406,7 @@ def _feed_cuts(log: FlightLog, src: str, inst: int) -> list[tuple[float, float]]
         v0, a0 = np.median(volts[before]), np.median(amps[before])
         if (
             v0 >= PLAUSIBLE_MIN_V
-            and a0 >= COLLAPSE_A
+            and a0 >= FEED_CUT_LOAD_A
             and volts[after].max() < FEED_CUT_V * v0
             and amps[after].max() < FEED_CUT_A * a0
             and amps[after][-1] < max(FEED_CUT_LEFT_A, FEED_CUT_LEFT * a0)

@@ -53,6 +53,13 @@ WARN_DEG = 15.0
 BRIEF_WARN_DEG = 30.0
 # Design choice: a tracking error past a quarter turn is an aircraft on its side or beyond, not a gust.
 GUST_MAX_DEG = 90.0
+# An error that ends within a sample with the target within TARGET_ON_CRAFT_DEG of a craft that leans past LEAN_CRIT_DEG was not
+# corrected: AC_AttitudeControl::relax_attitude_controllers puts the target onto the craft. Design choice: a motor is named when it
+# ran highest and the opposite one lowest while the error grew from WENT_OVER_FROM_DEG past 30 deg, and the craft fell within 45 deg
+# of it. Five forum copters end so. It names four motors: the one of the label in 17584_2 and 58505_0, and in 41956_0 that of the
+# thrust loss found by itself.
+TARGET_ON_CRAFT_DEG, WENT_OVER_FROM_DEG, WENT_OVER_COS = 5.0, 10.0, 0.7
+WENT_OVER_TITLE = "The craft went over"
 COPTER_STUNT_MODES = {1, 14}  # ACRO and FLIP (ArduCopter/mode.h)
 # Checks whose findings are settings: parameters, calibration, what is wired or reversed.
 SETTING_CHECKS = {"param_audit", "calibration", "config"}
@@ -1162,8 +1169,9 @@ class AttitudeTrackingCheck(Check):
             worst = max(brief, key=lambda iv: iv.peak) if brief else None
             if axis_errs is not None and worst is not None:
                 axis = _dominant_axis(times, axis_errs, worst)
-            sev = Severity.INFO
-            title = f"Brief attitude tracking spike ({axis})"
+            fell = _went_over_note(log, worst) if rule == "lean" and worst is not None else None
+            sev = Severity.WARN if fell else Severity.INFO
+            title = f"{WENT_OVER_TITLE if fell else 'Brief attitude tracking spike'} ({axis})"
             dur = worst.duration_s if worst else 0.0
             msg = (
                 f"{axis.capitalize()} tracking error briefly spiked to {peak_err:.0f} deg "
@@ -1174,7 +1182,10 @@ class AttitudeTrackingCheck(Check):
                 and log.meta.vehicle_kind in ("copter", "heli")
                 and bool(log.mode_mask(np.array([worst.start_s]), COPTER_STUNT_MODES)[0])
             )
-            if stunt:
+            if fell:
+                msg += fell[0]
+                rec = fell[1]
+            elif stunt:
                 msg += (
                     "It came in ACRO or FLIP, where the craft is asked to turn at a rate and may go right over: near the "
                     "vertical and upside down the roll and pitch angles jump, and their error with them, without any loss of control."
@@ -3234,6 +3245,48 @@ def corner_note(log: FlightLog, t0: float | None) -> tuple[str, dict[str, float]
         "corner_demand_dps": round(float(demand[mask].max()), 0),
     }
     return text, samples, name
+
+
+def _went_over_note(log: FlightLog, spike: Interval) -> tuple[str, str] | None:
+    """(text, advice) when an attitude error ended because the target jumped to the leaning craft, and not because it came back."""
+    from .thrust_loss import frame_geometry, motor_channel, on_motor_range, opposite_side
+
+    t, (roll, des_roll, pitch, des_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    err = np.vstack([wrap_180(roll - des_roll), pitch - des_pitch])
+    first, last = np.searchsorted(t, spike.start_s), np.searchsorted(t, spike.end_s, side="right")
+    if last >= t.size or t[last] - spike.end_s > SWING_GAP_S:
+        return None
+    lean = float(np.hypot(wrap_180(roll[last : last + 1])[0], pitch[last]))
+    if np.hypot(*err[:, last]) > TARGET_ON_CRAFT_DEG or lean <= LEAN_CRIT_DEG:
+        return None
+    text = (
+        f"The craft did not come back: it leaned {lean:.0f} deg when the target jumped to its own attitude, as the firmware sets it once "
+        "the motors are shut down (ATT). So it went over, and the error only looks short."
+    )
+    advice = "Look at the motor outputs in the second before this moment."
+    geo = frame_geometry(log)
+    chans = [motor_channel(log, k + 1) for k in range(len(geo))] if geo else []
+    if geo and set(chans) <= set(log.fields("RCOU")):
+        to, pwm = log.series_many("RCOU", chans)
+        level = np.flatnonzero(np.hypot(*err[:, :first]) <= WENT_OVER_FROM_DEG)
+        during = (to >= (t[level[-1]] if level.size else t[0])) & (to <= t[first + 1])
+        if during.any():
+            out = [float(np.mean(on_motor_range(log, c, v)[during])) for c, v in zip(chans, pwm, strict=True)]
+            high, low = int(np.argmax(out)), int(np.argmin(out))
+            # A motor's corner goes down when the error is opposite to its roll and pitch factors.
+            toward = -float(
+                np.dot(geo[high], err[:, first]) / (np.hypot(*geo[high]) * np.hypot(*err[:, first]))
+            )
+            if low in opposite_side(geo, high) and toward >= WENT_OVER_COS:
+                text += (
+                    f" It fell toward motor {high + 1}, which was driven hardest of all as it began to lean, with motor "
+                    f"{low + 1} opposite it lowest (RCOU): the controller pushed against the fall and that corner went down all the same."
+                )
+                advice = (
+                    f"Check motor {high + 1} first: its propeller, its three phase wires, connectors and solder joints, and its ESC. "
+                    "Something that held that corner down, such as a leg caught on the ground, looks the same."
+                )
+    return text, advice
 
 
 def _body_axes(roll: np.ndarray, pitch: np.ndarray, yaw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

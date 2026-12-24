@@ -185,7 +185,7 @@ class EscCheck(Check):
         if armed is None:
             armed = np.ones(times.shape, dtype=bool)
 
-        from .thrust_loss import on_motor_range
+        from .thrust_loss import airborne_mask, on_motor_range
 
         setup = _motor_setup(log)
         if setup is None:
@@ -203,6 +203,7 @@ class EscCheck(Check):
             return None
         out_t = per_channel[0][0]
         out_mean = np.mean([np.interp(out_t, rt, rv) for rt, rv in per_channel], axis=0)
+        aloft, asked = airborne_mask(log, times), np.interp(times, out_t, out_mean)
 
         low = np.flatnonzero(armed & (curr <= max(CUT_FLOOR_A, CUT_FLOOR_SHARE * float(np.max(curr)))))
         checked_until = -np.inf
@@ -240,6 +241,10 @@ class EscCheck(Check):
             if _held_up(log, t) or _still_aloft(log, t):
                 return None  # the monitor does not see the motors' current, so it cannot show a cut either
             outs = out_mean[commanded].tolist()
+            # Nor does one that had read as little before, at the same outputs, while the craft flew on (69850_0).
+            unseen = (times < t) & (curr <= floor) & (asked >= np.mean(outs))
+            if aloft is not None and float(np.diff(times)[(unseen & aloft)[:-1]].sum()) >= CUT_MIN_DURATION_S:
+                return None
             return self._cut_finding(
                 log,
                 src,

@@ -24,7 +24,7 @@ from ardupilot_mcp.checks.thrust_loss import (
     spin_pairs_at_limit,
 )
 from ardupilot_mcp.model import Severity
-from ardupilot_mcp.motor_geometry import FRAME_GEOMETRY
+from ardupilot_mcp.motor_geometry import FRAME_GEOMETRY, FRAME_YAW
 from ardupilot_mcp.timeline import build_timeline
 from tests.helpers import build_series, make_flight_log
 
@@ -76,6 +76,13 @@ def _flight(
 def test_geometry_table_covers_the_common_frames():
     for key, count in {(1, 0): 4, (1, 1): 4, (2, 1): 6, (3, 1): 8, (14, 1): 10}.items():
         assert len(FRAME_GEOMETRY[key]) == count
+
+
+def test_yaw_table_goes_with_the_geometry():
+    assert set(FRAME_YAW) == set(FRAME_GEOMETRY)
+    assert all(len(FRAME_YAW[k]) == len(FRAME_GEOMETRY[k]) for k in FRAME_GEOMETRY)
+    assert FRAME_YAW[(1, 1)] == (1.0, 1.0, -1.0, -1.0)  # quad X: 1 and 2 turn counter-clockwise
+    assert FRAME_YAW[(2, 1)] == (-1.0, 1.0, -1.0, 1.0, 1.0, -1.0)  # hexa X: 2, 4 and 5 do
 
 
 def test_opposite_motor_follows_the_frame():
@@ -907,6 +914,43 @@ def test_a_motor_that_fails_after_an_earlier_loss_was_recovered():
     # Past 30 deg again after 3 s: still the same loss (58812_0, a landing without GPS into trees).
     assert run(3.0) == []
     assert run(12.0, height=0.2) == []  # the wreck rolls over
+
+
+def test_a_motor_that_dropped_its_corner_before_it_was_pinned_began_to_fail_then():
+    """Forum log 17775_1: motor 4 let its corner fall at 228.7 s, the craft caught itself and went over at 238 s."""
+
+    def run(first):
+        n = 200
+        ts = [i / 10 for i in range(n)]
+        drop = [first and 8.0 <= t < 8.6 for t in ts]  # motor 2 (rear left): rolls left and pitches up
+        pinned = [13.0 <= t < 15.5 for t in ts]
+        tilt = [35.0 if d and t >= 8.3 else 60.0 if t >= 14.5 else 0.0 for t, d in zip(ts, drop, strict=True)]
+        msgs = {
+            "ATT": build_series(
+                0.0, 10.0, DesRoll=[0.0] * n, Roll=[-0.7 * x for x in tilt], DesPitch=[0.0] * n,
+                Pitch=[0.7 * x for x in tilt],
+            ),
+            "RATE": build_series(
+                0.0, 10.0, R=[-90.0 * d for d in drop], RDes=[90.0 * d for d in drop], ROut=[0.0] * n,
+                P=[90.0 * d for d in drop], PDes=[-90.0 * d for d in drop], POut=[0.0] * n,
+            ),
+            "RCOU": build_series(
+                0.0, 10.0, C1=[1120.0 if d or p else 1600.0 for d, p in zip(drop, pinned, strict=True)],
+                C2=[1950.0 if d or p else 1600.0 for d, p in zip(drop, pinned, strict=True)],
+                C3=[1600.0] * n, C4=[1600.0] * n,
+            ),
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "CTUN": build_series(0.0, 10.0, ThO=[0.4] * n),
+        }  # fmt: skip
+        params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0}
+        (f,) = ThrustLossCheck().run(make_flight_log(msgs, params=params, vehicle_kind="copter"))
+        assert (f.severity, f.title) == (Severity.CRITICAL, "Thrust loss on motor 2")
+        return f
+
+    early, late = run(True), run(False)
+    assert early.evidence.time_start_s == 8.0 and "It began before that: at t=8.0s" in early.explanation
+    assert late.evidence.time_start_s == 13.0 and "It began before that" not in late.explanation
+    assert early.evidence.time_end_s == late.evidence.time_end_s
 
 
 def test_the_frame_class_of_an_old_quadplane():
