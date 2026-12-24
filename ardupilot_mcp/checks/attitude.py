@@ -1221,7 +1221,7 @@ class AttitudeTrackingCheck(Check):
             if closed := _throttle_closed_before(log, t0):
                 msg += (
                     f" The throttle had been closed for {closed:.1f} s by then (CTUN.ThO), and in STABILIZE the motors then only "
-                    "idle, so nothing steered the copter: find out why the throttle was closed before you look for a failed part."
+                    "idle, so little was left to steer the copter with."
                 )
             if worst is not None and t0 < worst.start_s:
                 msg += f" It first left its target at {t0:.1f} s; the figures are from the worst excursion, at {worst.start_s:.1f} s."
