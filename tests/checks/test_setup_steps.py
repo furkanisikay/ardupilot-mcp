@@ -145,6 +145,8 @@ def test_a_batch_sampler_option_the_firmware_does_not_know():
         f.severity == Severity.INFO
         and f.title.startswith("INS_LOG_BAT_OPT 4")
         and "4.1 ignores" in f.explanation
+        and "two flights" in f.recommendation
     )
+    assert run(4, "ArduCopter V3.6.12")[0].recommendation == "Update the firmware."
     assert run(4, "ArduCopter V4.3.0") == [] and run(4, None) == []
     assert run(2, "ArduCopter V4.1.5") == [] and run(4, "ArduCopter V4.1.5", mask=0) == []

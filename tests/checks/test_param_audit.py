@@ -83,6 +83,8 @@ def test_rate_gains_are_read_under_their_copter_3_3_names():
 def test_the_old_name_of_an_integrator_limit_and_of_the_charge_left():
     (f,) = _run({"RATE_RLL_IMAX": 0.0, "RATE_RLL_I": 0.1, "RATE_PIT_IMAX": 2000.0, "RATE_PIT_I": 0.1})
     assert "RATE_RLL_IMAX is 0" in f.title and "2000" in f.recommendation
+    (f,) = _run({"ATC_RAT_RLL_IMAX": 0.0, "ATC_RAT_RLL_I": 0.1}, "heli")
+    assert "default for this vehicle (0.4)" in f.recommendation  # 1 up to 4.1
     pack = {"BATT_CAPACITY": 5000.0, "FS_BATT_MAH": 4000.0}
     (f,) = _run(pack | {"FS_BATT_ENABLE": 1.0})
     assert "FS_BATT_MAH=4000" in f.explanation

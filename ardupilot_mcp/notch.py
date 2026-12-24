@@ -194,6 +194,13 @@ def _is_vtol(log: FlightLog) -> bool:
     return log.meta.vehicle_kind == "plane" and float(log.params.get("Q_ENABLE", 0)) > 0
 
 
+def batch_sampler(log: FlightLog) -> str:
+    """The setting that logs the raw gyro, or that this firmware has none."""
+    if not log.params or "INS_LOG_BAT_MASK" in log.params:
+        return "INS_LOG_BAT_MASK 1"
+    return "INS_LOG_BAT_MASK 1, which this firmware does not have (new in Copter 3.6, and small boards leave it out)"
+
+
 def raw_gyro_flight(log: FlightLog) -> str:
     """How this vehicle has its motors at their working speed for a raw gyro log: a fixed wing cannot hover."""
     if log.meta.vehicle_kind == "rover":
@@ -563,9 +570,7 @@ def analyze_notch(log: FlightLog) -> TuningRecommendation | None:
         if doubt := _imu_doubt(log, peak, agrees):
             title = f"Noise peak at {freq:.0f} Hz, not confirmed as the motors'"
             withheld = True
-            doubt += (
-                " No values are suggested: log the raw gyro with the batch sampler (INS_LOG_BAT_MASK 1) in "
-            )
+            doubt += f" No values are suggested: log the raw gyro with the batch sampler ({batch_sampler(log)}) in "
             doubt += "level flight first." if raw_gyro_flight(log) == "Fly level" else "a hover first."
         parts = [
             f"{'The logged gyro' if doubt else 'Motor noise'} peaks at {peak.hz:.0f} Hz ({peak.source}{ratio_txt}). {peak.detail}",

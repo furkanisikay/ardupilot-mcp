@@ -36,7 +36,7 @@ from .limits import (
     wide_mission_corners,
 )
 from .motors import OVERPOWERED_HOVER, THST_HOVER_MIN, measured_hover
-from .plane_settings import plane_settings
+from .plane_settings import plane_settings, since
 from .position_setup import position_setup
 from .setup_steps import setup_steps
 from .util import Interval, intervals_above, make_finding, wrap_180
@@ -1401,6 +1401,7 @@ class ParamAuditCheck(Check):
         if not dead:
             return []
         names = ", ".join(dead)
+        heli = log.meta.vehicle_kind == "heli"
         return [
             make_finding(
                 self.id,
@@ -1412,8 +1413,12 @@ class ParamAuditCheck(Check):
                 "that grows with the disturbance.",
                 recommendation="Set it back to the firmware's default for this vehicle ("
                 + (
-                    "2000 for roll and pitch, 1000 for yaw"  # ArduCopter/config.h, Copter 3.3
+                    (
+                        "4500" if heli else "2000 for roll and pitch, 1000 for yaw"
+                    )  # ArduCopter/config.h, Copter 3.3
                     if dead[0].startswith("RATE_")
+                    else ("0.4" if since(log, (4, 2)) else "1")  # AC_AttitudeControl_Heli.h
+                    if heli
                     else "0.5 on multicopters and QuadPlanes"
                 )
                 + ") and check how it came to be 0 (a parameter file, a slip while editing) before flying.",

@@ -116,7 +116,12 @@ def _batch_option_unknown(log: FlightLog) -> Finding | None:
         f"INS_LOG_BAT_OPT {options} asks for something this firmware cannot do",
         f"The value {BATCH_PRE_POST} in INS_LOG_BAT_OPT logs the gyro before and after the filters together. That came with firmware 4.3; "
         f"{m[1]}.{m[2]} ignores it, so this log cannot show what the filters do.",
-        recommendation="Update the firmware, or make two flights: INS_LOG_BAT_OPT 0 for the gyro before the filters and 2 for after them.",
+        recommendation="Update the firmware"
+        + (
+            ", or make two flights: INS_LOG_BAT_OPT 0 for the gyro before the filters and 2 for after them."
+            if int(m[1]) >= 4  # the option to log after the filters is new in 4.0
+            else "."
+        ),
         message_types=["PARM"],
         samples={"INS_LOG_BAT_OPT": float(options)},
     )
@@ -198,7 +203,7 @@ def _internal_compass_first(log: FlightLog) -> Finding | None:
         "param_audit",
         Severity.INFO,
         f"Internal compass used before the external one (compass {first[0]} before compass {external[0]})",
-        f"Compass {first[0]} sits inside the autopilot and is the first in use, so the EKF takes its heading from it; compass "
+        f"Compass {first[0]} sits inside the autopilot and is the first in use, so the EKF starts with it where the heading comes from a compass; compass "
         f"{external[0]} is external and {'only the reserve' if external[2] else 'switched off'}. Inside, next to the wiring and the "
         "power, a compass reads the motor current along with the earth's field.",
         recommendation=f"Put the external compass first ({'COMPASS_PRIO1_ID' if 'COMPASS_PRIO1_ID' in log.params else 'COMPASS_PRIMARY'}), "

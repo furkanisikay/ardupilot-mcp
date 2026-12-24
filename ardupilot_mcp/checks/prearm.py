@@ -362,8 +362,9 @@ class StartupMessagesCheck(Check):
                 f'The firmware logged: "{text}". '
                 + _again_text(log, text, ts, again)
                 + (
-                    "Copter holds the motors at idle until every ESC reports an RPM between TKOFF_RPM_MIN and TKOFF_RPM_MAX, and it never "
-                    "left the ground after this. Compare ESC.RPM of each motor with those limits; no ESC record at all means no "
+                    "Copter holds the motors at idle until every ESC reports TKOFF_RPM_MIN or more"
+                    + (", and TKOFF_RPM_MAX at most" if log.params.get("TKOFF_RPM_MAX") else "")
+                    + ", and it never left the ground after this. Compare ESC.RPM of each motor with that; no ESC record at all means no "
                     "telemetry. TKOFF_RPM_MIN 0 switches the check off."
                     if sev is Severity.WARN and _blocks_takeoff(text)
                     else "This is a pre-arm / configuration / health message the autopilot "
@@ -549,6 +550,16 @@ def _tail(log: FlightLog, t: float) -> int:
     return int(np.unique(np.floor(times[times > t])).size)
 
 
+def _checks_repeat(log: FlightLog) -> bool:
+    """Whether the arming checks speak on their own: Copter always, the others from 4.3 on (AP_Arming::update)."""
+    version = re.search(r"(\d+)\.(\d+)\.", log.meta.firmware_version or "")
+    return (
+        log.meta.vehicle_kind in ("copter", "heli")
+        or version is None
+        or (int(version[1]), int(version[2])) >= (4, 3)
+    )
+
+
 def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]]:
     """(one finding on what still kept the vehicle from arming at its last refusal, the lines it speaks for).
 
@@ -592,8 +603,9 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
         return [], notable & {text for ts, text in lines if ts < last - ROUND_S}
     tail = _tail(log, last)
     # An "Arm:" refusal comes only with an attempt, so silence after it tells nothing.
-    gone = tail >= GONE_AFTER_S and any(tag == "PreArm" and ts >= last - ROUND_S for ts, tag, _ in said)
-    attempts = sorted({round(ts) for ts, tag, _ in said if tag == "Arm"})
+    by_attempt = ("Arm",) if _checks_repeat(log) else ("Arm", "PreArm")
+    gone = tail >= GONE_AFTER_S and any(tag not in by_attempt and ts >= last - ROUND_S for ts, tag, _ in said)
+    attempts = sorted({round(ts) for ts, tag, _ in said if tag in by_attempt})
     # Said in one round only, before the next was due, while the craft had just come down: nothing shows that it lasted.
     once = (
         bool(arms)

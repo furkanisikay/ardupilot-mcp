@@ -385,6 +385,13 @@ def test_a_refusal_the_checks_stopped_reporting_is_a_note():
     # "Arm:" comes only with an attempt: silence after it clears nothing.
     (f,) = StartupMessagesCheck().run(_bench((15, "Arm: Throttle too high")))
     assert f.severity == Severity.WARN and "1 attempt(s) to arm" in f.explanation
+    # Before 4.3 Plane's checks spoke only to somebody who tried to arm.
+    log = _bench(line)
+    log.meta.vehicle_kind, log.meta.firmware_version = "plane", "ArduPlane V4.0.7 (f0d8ca5e)"
+    (f,) = StartupMessagesCheck().run(log)
+    assert f.severity == Severity.WARN and "1 attempt(s) to arm" in f.explanation
+    log.meta.firmware_version = "ArduPlane V4.3.7 (2d1a8a28)"
+    assert StartupMessagesCheck().run(log)[0].severity == Severity.INFO
 
 
 def test_numbers_in_a_refusal_do_not_make_it_another():

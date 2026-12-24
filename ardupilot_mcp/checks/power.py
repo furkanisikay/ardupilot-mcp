@@ -371,6 +371,7 @@ class PowerCheck(Check):
             measured = _flight_current_elsewhere(log, src, inst)
             if measured is not None:
                 other, amps = measured
+                own = ", ".join(n for n in (f"{prefix}LOW_MAH", f"{prefix}CRT_MAH") if n in log.params)
                 return [
                     make_finding(
                         self.id,
@@ -378,7 +379,7 @@ class PowerCheck(Check):
                         "Battery monitor reads no current in flight",
                         f"While the vehicle flew ({flying.sum() * dt:.0f} s) this monitor ({label}) never showed more than "
                         f"{cmax:.2f} A. Battery {other + 1} measured the flight current, up to {amps:.0f} A, so the current is on "
-                        f"record; only what counts on this monitor alone ({prefix}LOW_MAH, {prefix}CRT_MAH) has nothing to work with.",
+                        f"record; only what counts on this monitor alone {f'({own}) ' if own else ''}has nothing to work with.",
                         recommendation="Nothing to do if no motor draws its current through this monitor; otherwise check its current "
                         f"wiring{_and_params(log, prefix, *CURR_PARAMS)}.",
                         time_start_s=span[0],

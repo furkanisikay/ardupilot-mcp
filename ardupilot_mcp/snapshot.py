@@ -216,8 +216,8 @@ def moment(log: FlightLog, time_s: float, before_s: float, after_s: float) -> Mo
             sources[name] += (
                 ", 0 in STABILIZE whatever the pilot does: the stick is added to the surfaces"  # mode_stabilize.cpp
             )
-    firmware = re.search(r"V(\d+)", log.meta.firmware_version or "")
-    if "asked_yaw" in sources and firmware and int(firmware[1]) >= 4:
+    firmware = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    if "asked_yaw" in sources and firmware and (int(firmware[1]), int(firmware[2])) >= (3, 6):
         # AC_AttitudeControl::thrust_heading_rotation_angles limits the yaw error by moving the target.
         sources["asked_yaw"] += (
             ", kept near yaw by the firmware: when the craft cannot turn, or turns by itself, this goes along"
