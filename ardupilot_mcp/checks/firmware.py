@@ -32,6 +32,7 @@ from ..ardupilot_meta import MODE_REASONS, least_cell_voltage, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .known_bugs import known_bug_findings
 from .rcin import RECOVERED_TXT, radio_failsafe_on_ground, radio_failsafe_recovered
 from .util import make_finding, wrap_180
 from .vibration import NOT_VIBRATION, trigger_note
@@ -261,6 +262,7 @@ class FirmwareVerdictsCheck(Check):
             + self._failsafe_modes(log)
             + self._battery_failsafe_overridden(log)
             + self._transition_restarts(log)
+            + known_bug_findings(log)
         )
 
     def _transition_restarts(self, log: FlightLog) -> list[Finding]:

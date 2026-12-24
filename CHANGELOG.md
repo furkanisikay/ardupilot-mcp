@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `firmware`: **bugs of the installed ArduPilot release that could cost the flight**, from a table of eight fixed bugs (CRSF receiver frames, I2C interrupt
+  storm, bidirectional DShot after 71.6 minutes, MS5525 airspeed driver, ground steering in the landing, height after DO_VTOL_TRANSITION, GPS yaw
+  without a wind estimate). A warning when the log holds the bug's trace, a note when only the setup fits, nothing for the release alone
+  (forum logs 47335, 47439, 86431, gh7188, 71030, 103142, 125871).
 - `param_audit`: AutoTune started without the setup for propeller and battery (gyro filter, acceleration limits and battery range at
   their defaults) is a warning, also in logs before 4.3, which hold no defaults (forum logs 60455, 50541, 49140).
 - EKF compass, velocity and position rejections during a stretch flown on a wrong heading name that finding, so it comes first (forum log 88482).
