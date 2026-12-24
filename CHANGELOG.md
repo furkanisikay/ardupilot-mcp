@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format is based on
 - `attitude`: **a QuadPlane thrown over by turn-rate swings that grow** is reported as a growing oscillation also when it went too fast for four swings
   of the angle. The motor that stood at its maximum at the last peak is then a warning that names the swing, and its ESC, not a failed motor for certain
   (forum log 138573, fixed-wing ESCs on the lift motors).
+- `sensors`: **an airspeed sensor in use that the firmware dropped once and flew on without** is reported with what it read against the GPS speed
+  meanwhile (forum log 93970, 135 s). Until now only a sensor dropped twice or more was.
 - **What the log shows and no finding said**:
   - `baro`: a barometer that rises by metres as the motors stop under a craft that stands still (forum log 121399). The check now runs without a GPS
     too, for the parts that need none.

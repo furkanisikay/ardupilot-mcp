@@ -92,8 +92,10 @@ GRAVITY = 9.80665
 # AP_Airspeed::check_sensor_ahrs_wind_max_failures (AP_Airspeed_Health.cpp, Plane-4.6.2) stops using a sensor that
 # disagrees with the GPS speed by more than ARSPD_WIND_MAX, or with the EKF by more than ARSPD_WIND_GATE, and takes it back
 # when it agrees again. Once is a gust, a stall or a crash; design choice: two times in one flight are a sensor that does not fit.
+# Once is enough when the sensor was in use and the plane flew on without it for AIRSPEED_OFF_S: 93970_0, 100 s (121573_0: 1.5 s, in its crash).
 AIRSPEED_DISABLED = re.compile(r"Airspeed sensor (\d+) failure\. Disabling")
-AIRSPEED_DISABLED_MIN = 2
+AIRSPEED_BACK = re.compile(r"Airspeed sensor (\d+) now OK\. Re-enabled")
+AIRSPEED_DISABLED_MIN, AIRSPEED_OFF_S = 2, 20.0
 
 # A reading that moves faster than the craft can, while another source stays, is wrong. All four below are design choices
 # read off the forum logs; the changes are taken within JUMP_WITHIN_S.
@@ -312,6 +314,35 @@ class SensorsCheck(Check):
         return None
 
 
+def _flown_without_airspeed(log: FlightLog, number: int, since: float) -> tuple[float, str] | None:
+    """(flight s until the sensor in use was taken back, what it read meanwhile), from AIRSPEED_OFF_S on."""
+    if not log.params.get("ARSPD_USE" if number == 1 else f"ARSPD{number}_USE"):
+        return None
+    back = [
+        float(r["timestamp"])
+        for r in log.get("MSG")
+        if (m := AIRSPEED_BACK.search(str(r.get("Message", ""))))
+        and int(m[1]) == number
+        and float(r.get("timestamp") or 0.0) > since
+    ]
+    inst = number - 1 if len(log.instances("ARSP")) > 1 else None
+    t, speed = log.series("ARSP", "Airspeed", inst)
+    flying = log.flying_mask(t)
+    if flying is None:
+        return None
+    off = flying & (t >= since) & (t < min(back, default=np.inf))
+    if not off.any() or float(t[off][-1]) - since < AIRSPEED_OFF_S:
+        return None
+    text = ""
+    tg, ground = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    if tg.size:
+        text = (
+            f" From then on it read {float(np.median(speed[off])):.0f} m/s (median) with "
+            f"{float(np.median(np.interp(t[off], tg, ground))):.0f} m/s over the ground (ARSP, GPS)."
+        )
+    return float(t[off][-1]) - since, text
+
+
 def _airspeed_disabled_finding(log: FlightLog) -> Finding | None:
     """Plane stopped using an airspeed sensor again and again in flight because it disagreed with the other speeds."""
     said: dict[int, list[float]] = {}
@@ -322,24 +353,37 @@ def _airspeed_disabled_finding(log: FlightLog) -> Finding | None:
     for number, times in sorted(said.items(), key=lambda kv: -len(kv[1])):
         flying = log.flying_mask(np.array(times))
         at = [t for t, up in zip(times, flying, strict=True) if up] if flying is not None else times
-        if len(at) < AIRSPEED_DISABLED_MIN:
+        dropped = _flown_without_airspeed(log, number, at[0]) if len(at) == 1 else None
+        if len(at) < AIRSPEED_DISABLED_MIN and dropped is None:
             continue
         limits = {k: v for k in ("ARSPD_WIND_MAX", "ARSPD_WIND_GATE") if (v := log.params.get(k))}
         return make_finding(
             SensorsCheck.id,
             Severity.WARN,
-            f"Airspeed sensor {number} disabled in flight {len(at)} times",
-            f"Between t={at[0]:.0f}s and t={at[-1]:.0f}s the firmware stopped using airspeed sensor {number} {len(at)} times "
-            '("Airspeed sensor failure. Disabling"). It does so when the measured airspeed stays too far from the GPS speed or '
+            f"Airspeed sensor {number} disabled in flight"
+            + (f" {len(at)} times" if dropped is None else f": flown on without it for {dropped[0]:.0f} s"),
+            (
+                f"Between t={at[0]:.0f}s and t={at[-1]:.0f}s the firmware stopped using airspeed sensor {number} {len(at)} times "
+                if dropped is None
+                else f"At t={at[0]:.0f}s the firmware stopped using airspeed sensor {number} "
+            )
+            + '("Airspeed sensor failure. Disabling"). It does so when the measured airspeed stays too far from the GPS speed or '
             "from what the EKF expects"
             + (f" ({', '.join(f'{k}={v:g}' for k, v in limits.items())})" if limits else "")
-            + ". A sensor that is dropped again and again reads wrong most of the time: its ratio is off, the pitot tube "
+            + "."
+            + (dropped[1] if dropped is not None else "")
+            + (
+                " A sensor that is dropped again and again reads wrong most of the time"
+                if dropped is None
+                else " The autopilot then flies on an estimate from the GPS speed and the wind. Causes"
+            )
+            + ": its ratio is off, the pitot tube "
             "or a hose leaks, is blocked or sits in disturbed air, or the sensor fails. A strong wind above the limit does it too.",
             recommendation="Compare ARSP.Airspeed with the GPS speed over a full circle. If it is off by a constant factor, "
             "calibrate the ratio (ARSPD_AUTOCAL, ARSPD_RATIO); otherwise check the tube, the hoses and the zero offset on the "
             "ground. If the readings are right, raise ARSPD_WIND_MAX to more than the strongest wind you fly in.",
             time_start_s=at[0],
-            time_end_s=at[-1],
+            time_end_s=at[-1] if dropped is None else at[0] + dropped[0],
             message_types=["MSG"],
             samples={"sensor": float(number), "disabled_count": float(len(at))},
         )
