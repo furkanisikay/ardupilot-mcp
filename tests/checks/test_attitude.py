@@ -1749,6 +1749,38 @@ def test_a_rate_loop_that_oscillates_by_itself_names_the_gain():
     assert _tone_log(kind="copter", size=9.0, out=0.021) and not _tone_log(kind="copter", size=9.0, out=0.012)
 
 
+def test_a_short_swing_of_roll_and_pitch_at_one_frequency():
+    # Forum logs 144691_1 and 54349_0: 2.4 Hz on both axes for a few seconds, too short for the rate loop's own rule.
+    def found(roll=2.0, pitch=2.0, hz=2.4, pitch_hz=2.4, asked=0.0, on=(20.0, 26.0), kind="copter"):
+        t = [i / 10 for i in range(400)]
+
+        def swing(size, f):
+            return [size * math.sin(2 * math.pi * f * x) if on[0] <= x < on[1] else 0.0 for x in t]
+
+        r, p, still = swing(roll, hz), swing(pitch, pitch_hz), [0.0] * 400
+        att = build_series(
+            0.0,
+            10.0,
+            DesRoll=[asked * x for x in r],
+            Roll=r,
+            DesPitch=still,
+            Pitch=p,
+            DesYaw=still,
+            Yaw=still,
+        )
+        rate = build_series(0.0, 10.0, RDes=still, R=still, ROut=still, PDes=still, P=still, POut=still)
+        return _tone_log(kind=kind, ATT=att, RATE=rate, PIDR=[])
+
+    (f,) = found()
+    assert f.title == "Uncommanded roll and pitch oscillation" and f.severity == Severity.WARN
+    assert "about 2.4 times a second" in f.explanation and 18 <= (f.evidence.time_start_s or 0) <= 22
+    assert found(kind="heli") and not found(kind="plane")  # a wing's gusts excite its own slow swing
+    assert found(pitch=0.0) == [] and found(roll=0.3) == []  # one axis alone; too small
+    assert found(pitch_hz=3.6) == []  # two frequencies: not one loop or part
+    assert found(asked=0.5) == []  # the target moved with it
+    assert found(on=(20.0, 20.5)) == []  # one bump
+
+
 def test_a_yaw_oscillation_needs_more_output_than_a_roll_oscillation():
     # Forum logs 135787_0 and 80581_0 swing in yaw on 1 to 2% of full output, both with another fault.
     def found(out):

@@ -65,6 +65,10 @@ CLIP_LANDING_S = 1.0
 # labelled with vibration, and 6812_1 (AccX, 28%), which has no label; 44767_0 has 7% at most and 37003_0 5%.
 ACCEL_RANGE = {"AccX": (-3.0, 3.0), "AccY": (-3.0, 3.0), "AccZ": (-15.0, -5.0)}
 
+LEVEL_ADVICE = (
+    "Tighten the arms, motors and frame, balance the props and free the flight controller of wires that pull on it; "
+    "then improve its damping. The harmonic notch filter does not lower this: it filters the gyros, not the accelerometers."
+)
 # Where to look first for each axis: https://ardupilot.org/copter/docs/common-measuring-vibration.html
 AXIS_HINTS = {
     "Z": "Vibration along the vertical points to a propeller or rotor blade that is bent or runs out of track, or to vertical "
@@ -328,6 +332,7 @@ class VibrationCheck(Check):
                 and (main is None or side.severity.rank > main.severity.rank)
             ):
                 out.append(side)
+        self._raise_shared_level(log, primary, [f for f in out if f.evidence.samples["imu"] == primary])
         # Those above the normal level; a passing peak carries no advice.
         raised = [f for f in out if f.recommendation]
         high = {a for a in "XYZ" for f in raised if f"Vibe{a}" in f.title}
@@ -336,6 +341,25 @@ class VibrationCheck(Check):
             key = "Z" if "VibeZ" in f.title else "XY" if {"X", "Y"} <= high else "X or Y"
             f.recommendation = f"{f.recommendation} {AXIS_HINTS[key]}"
         return out
+
+    def _raise_shared_level(self, log: FlightLog, imu: int, notes: list[Finding]) -> None:
+        """A craft that shakes on several axes in turn: the share of the flight above WARN_MS2 counts whichever axis it is on."""
+        if not notes or any(f.severity != Severity.INFO for f in notes):
+            return
+        times, axes = log.series_many("VIBE", ["VibeX", "VibeY", "VibeZ"], imu)
+        flying = log.flying_mask(times)
+        above = np.any(np.array(axes) > WARN_MS2, axis=0)
+        share = float((above if flying is None else above[flying]).mean())
+        if share < SUSTAINED_FRACTION:
+            return
+        worst = max(notes, key=lambda f: f.evidence.samples[f"frac_above_{int(WARN_MS2)}"])
+        worst.severity = Severity.WARN
+        worst.explanation = (
+            f"One axis or another was above {WARN_MS2:.0f} m/s^2 for {share:.0%} of the flight, though no single axis was for "
+            f"{SUSTAINED_FRACTION:.0%} of it. {worst.explanation}"
+        )
+        worst.recommendation = LEVEL_ADVICE
+        worst.evidence.samples["any_axis_above_30"] = round(share, 3)
 
     def _axis_finding(self, log: FlightLog, axis: str, imu: int, *, multi: bool) -> Finding | None:
         times, vals = log.series("VIBE", axis, imu)
@@ -378,11 +402,7 @@ class VibrationCheck(Check):
                 f"{axis} vibration{where} is elevated: peak {vmax:.0f} m/s^2, "
                 f"{frac_warn * 100:.0f}% of the flight above {WARN_MS2:.0f} m/s^2."
             )
-            rec = (
-                "Tighten the arms, motors and frame, balance the props and free the flight controller of wires that pull on it; "
-                "then improve its damping. The harmonic notch filter does not lower this: it filters the gyros, not the "
-                "accelerometers."
-            )
+            rec = LEVEL_ADVICE
         elif typical > VIBE_NORMAL_MS2:
             sev = Severity.INFO
             msg = (
