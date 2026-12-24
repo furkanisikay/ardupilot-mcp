@@ -122,7 +122,8 @@ SPIN_IN_FLIGHT_TITLE = "Yaw spin against the controller in flight"
 # output past TIP_OUT of full, which rose by TIP_OUT_RISE over the last TIP_WINDOW_S while rate and output
 # mirrored each other (correlation under TIP_CORR), in a log that never spent FLOWN_S above FLOWN_M.
 # Forum logs: the six copters wired or oriented wrong that tipped past TIP_ERR_DEG all match, and no
-# other copter does: the rest had flown before, and 135358_0, an untuned one, stays under TIP_OUT.
+# other copter does: the rest had flown before, and 135358_0, an untuned one, stays under TIP_OUT. Every time the lean passes
+# TIP_ERR_DEG is judged: 62779_0 and 144952_0 (both a frame set wrong) had passed it once before the fall.
 TIP_ERR_DEG, TIP_RATE_DPS, TIP_OUT, TIP_OUT_RISE, TIP_CORR = 25.0, 30.0, 0.4, 0.3, -0.8
 TIP_WINDOW_S, TIP_LAG_S = 1.0, 0.15
 FLOWN_M, FLOWN_S, HOVERED_M = 2.0, 2.0, 1.0
@@ -479,6 +480,30 @@ def _tipped_toward(log: FlightLog, start: float, at: float) -> tuple[int, str, f
     return k + 1, chans[k], float(out[k])
 
 
+def _tip_at(
+    t: np.ndarray, rates: list[np.ndarray], ta: np.ndarray, off: np.ndarray, k: int
+) -> tuple[float, float, int, float, float] | None:
+    """(begin, time, axis, rate, correction) when the craft turned over against its rate controller at sample ``k`` of ``ta``."""
+    axis = int(np.argmax(np.abs(off[:, k])))
+    side, at = float(np.sign(off[axis, k])), float(ta[k])
+    # A slow log's last sample within the lag may come after the tumble, with the output already turned round. Without the
+    # lag it has to be a plain runaway, fastest at the end and never turning back: at 10 Hz an oscillation looks mirrored too.
+    for lag in (TIP_LAG_S, 0.0):
+        near = (t >= at - TIP_WINDOW_S) & (t <= at + lag) & (rates[4] > 0.0)
+        rate, out = side * rates[2 * axis][near], side * rates[2 * axis + 1][near]
+        if (
+            rate.size >= 4
+            and float(np.max(rate)) >= TIP_RATE_DPS
+            and out[-1] <= -TIP_OUT
+            and out[-1] - out[0] <= -TIP_OUT_RISE
+            and float(np.corrcoef(rate, out)[0, 1]) <= TIP_CORR
+            and (lag or (rate[-1] == np.max(rate) and np.min(rate) > -TIP_RATE_DPS / 3))
+        ):
+            began = t[near][np.flatnonzero(rate < TIP_RATE_DPS / 3)[-1:]]
+            return float(began[0]) if began.size else at, at, axis, float(np.max(rate)), float(-out[-1])
+    return None
+
+
 def _tip_over_finding(log: FlightLog) -> Finding | None:
     """A copter that never flew and tips over while its rate controller pushes the other way."""
     if not log.has("RATE") or not log.has("ATT"):
@@ -498,25 +523,11 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
         over = np.flatnonzero(np.abs(off).max(axis=0) > TIP_ERR_DEG)
         if not over.size:
             continue
-        axis = int(np.argmax(np.abs(off[:, over[0]])))
-        side, at = float(np.sign(off[axis, over[0]])), float(ta[here][over[0]])
-        # A slow log's last sample within the lag may come after the tumble, with the output already turned round. Without the
-        # lag it has to be a plain runaway, fastest at the end and never turning back: at 10 Hz an oscillation looks mirrored too.
-        for lag in (TIP_LAG_S, 0.0):
-            near = (t >= at - TIP_WINDOW_S) & (t <= at + lag) & (rates[4] > 0.0)
-            rate, out = side * rates[2 * axis][near], side * rates[2 * axis + 1][near]
-            if (
-                rate.size >= 4
-                and float(np.max(rate)) >= TIP_RATE_DPS
-                and out[-1] <= -TIP_OUT
-                and out[-1] - out[0] <= -TIP_OUT_RISE
-                and float(np.corrcoef(rate, out)[0, 1]) <= TIP_CORR
-                and (lag or (rate[-1] == np.max(rate) and np.min(rate) > -TIP_RATE_DPS / 3))
-            ):
-                began = t[near][np.flatnonzero(rate < TIP_RATE_DPS / 3)[-1:]]
-                tips.append(
-                    (float(began[0]) if began.size else at, at, axis, float(np.max(rate)), float(-out[-1]))
-                )
+        entries = over[np.flatnonzero(np.diff(over, prepend=-2) > 1)]
+        for k in entries:
+            tip = _tip_at(t, rates, ta[here], off, int(k))
+            if tip is not None:
+                tips.append(tip)
                 break
     if not tips:
         return None

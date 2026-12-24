@@ -808,6 +808,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `motors`: the tip-over at takeoff against the controller was missed when the attitude had already been off once, as in a log that starts
+  armed while the filter settles (forum logs 62779, 144952).
 - `integrity`: a recording that ends armed but level at its takeoff height is no longer called typical of a crash or a power loss in flight.
 - `calibration`: ailerons held over while the plane lies on its back after a crash are not taken for a roll that does not answer.
 - `motors`: the overpowered finding says how far PSC_ACCZ_P is above the hover throttle and what the initial setup would set.
