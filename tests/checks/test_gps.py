@@ -849,3 +849,30 @@ def test_no_fix_is_reported_without_a_flight_when_arming_waits_for_it():
     assert (f.severity, f.title) == (Severity.WARN, "GPS never achieved a 3D fix")
     assert "no satellites in view" in f.explanation and "85 deg" in f.explanation
     assert run("PreArm: Compass not calibrated") == [] and run(status=3) == [] and run(seconds=10) == []
+
+
+def test_a_gps_height_that_left_the_origin_before_takeoff():
+    from ardupilot_mcp.checks.gps import ORIGIN_TITLE
+
+    def found(alt, baro=3.0, source=3.0, origin=148.0):
+        log = make_flight_log(
+            {
+                "GPS": build_series(
+                    0.0, 5.0, Status=[6] * 200, NSats=[25] * 200, HDop=[0.6] * 200, Alt=[alt] * 200
+                ),
+                "BARO": build_series(0.0, 10.0, Alt=[baro] * 400),
+                "ORGN": [
+                    {"TimeUS": 200_000, "Type": 0, "Alt": origin},
+                    {"TimeUS": 200_004, "Type": 1, "Alt": 0.0},
+                ],
+                "EV": [{"TimeUS": 10_000_000, "Id": 10}, {"TimeUS": 35_000_000, "Id": 11}],
+            },
+            params={"EK3_SRC1_POSZ": source},
+        )
+        return [f for f in GpsCheck().run(log) if f.title == ORIGIN_TITLE]
+
+    (f,) = found(92.0)  # 142294_0: the RTK base sent a wrong height
+    assert "too high" in f.explanation and f.evidence.samples["height_error_m"] == -59.0
+    assert found(145.0) == []
+    assert found(92.0, source=1.0) == []  # the barometer has the height, whatever the receiver says
+    assert found(178.0, baro=30.0) == []  # armed on a roof: both say so

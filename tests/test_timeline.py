@@ -401,6 +401,14 @@ def test_the_report_leads_with_the_best_ranked_finding_and_no_symptom():
     timeline = build_timeline(log, [setting, late])
     assert timeline.onset_s == 50.0 and leading_finding([setting, late], timeline) is setting
     assert leading_finding([late, setting], timeline) is None  # the onset is the leading finding
+    # With an impact the leading finding is one of the flight that ended there; a cut recording after it is what the wreck left.
+    crash = build_timeline(log, [setting, late])
+    crash.impact_s, crash._impact_flight = 60.0, (40.0, 70.0)
+    other = warn("Motor imbalance", "motors", start=5.0)
+    other.evidence.time_end_s = 20.0
+    cut = warn("Log ends abruptly", "integrity", start=65.0)
+    assert leading_finding([other, cut, late], crash) is None
+    assert leading_finding([other, cut, setting, late], crash) is setting
     after = warn("After-flight warning: PreArm: GPS glitching", "prearm")
     assert leading_finding([after, late], timeline) is None
     # That the attitude missed its target tells how it showed; with a word on why, or once the craft is lost, it is an event.

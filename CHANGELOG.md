@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format is based on
 - EKF compass, velocity and position rejections during a stretch flown on a wrong heading name that finding, so it comes first (forum log 88482).
 - `timing`: the finding on long loops tells the rate the main loop really ran at. It is a warning when that is under 90 % of SCHED_LOOP_RATE
   (forum log 122250), else a note, as healthy flights show long loops too.
+- `gps`: **the receiver's altitude moved away from the EKF origin before takeoff**: with GPS as the height source every height is then flown
+  that much too high or too low (forum log 142294: 56 m after a wrong height from the RTK base).
 - `prearm`: a refusal after the last flight about a used pack, the motor interlock, a compass calibration or a mission is a note.
 - `events`: a finished AutoTune whose gains were not saved is a warning.
 - `ekf`: **the attitude estimate jumped at an EKF lane switch**: the new core held another attitude, so the craft was steered against a turn

@@ -296,6 +296,11 @@ RTK_FLOAT_SHARE = 0.5
 # GUIDED_NOGPS, SYSTEMID, AUTOROTATE. LAND, AUTOTUNE and FLOWHOLD are left out: they hold a position when they have one.
 NO_POSITION_MODES = {0, 1, 2, 13, 14, 20, 25, 26}
 POSZ_GPS = 3  # AP_NavEKF_Source::SourceZ::GPS
+# With GPS as the EKF's height source (EK3_SRC1_POSZ 3) its height is the receiver's altitude less that of the EKF origin (ORGN). Design
+# choice: ORIGIN_OFF_M or more apart as the vehicle is armed, the barometer's own height taken off. Of 933 forum logs only 142294_0 (56 m)
+# passes 8 m with that source.
+ORIGIN_OFF_M = 20.0
+ORIGIN_TITLE = "GPS altitude moved away from the EKF origin before takeoff"
 EK2_ALT_GPS = 2  # EK2_ALT_SOURCE: 0 Baro, 1 rangefinder, 2 GPS
 
 
@@ -396,7 +401,56 @@ class GpsCheck(Check):
             ):
                 if extra is not None:
                     findings.append(extra)
-        return findings
+        off = self._origin_height_finding(log, receivers[0])
+        return [*findings, off] if off is not None else findings
+
+    def _origin_height_finding(self, log: FlightLog, inst: int) -> Finding | None:
+        """Armed with an EKF height that is wrong by as much as the receiver's altitude moved since the origin was set."""
+        if log.params.get("EK3_SRC1_POSZ") != 3 or flies_on_ekf2(log):
+            return None
+        origins = [
+            (float(r["timestamp"]), float(r["Alt"]))
+            for r in log.get("ORGN")
+            if r.get("Type") == 0 and "Alt" in r
+        ]
+        t, (alt, status) = log.series_many("GPS", ["Alt", "Status"], inst)
+        tb, baro = log.series("BARO", "Alt", min(log.instances("BARO"), default=None))
+        if not t.size or not tb.size:
+            return None
+        for armed_at, _ in log.armed_intervals():
+            k = max(int(np.searchsorted(t, armed_at, side="right")) - 1, 0)
+            # The records of one arming carry times a few hundredths of a second apart.
+            origin = next((a for at, a in reversed(origins) if at <= armed_at + 0.5), None)
+            if origin is None or status[k] < FIX_3D:
+                continue
+            seen = float(np.interp(armed_at, tb, baro))
+            off = float(alt[k]) - origin - seen
+            if abs(off) < ORIGIN_OFF_M:
+                continue
+            way = "below" if off < 0 else "above"
+            return make_finding(
+                self.id,
+                Severity.WARN,
+                ORIGIN_TITLE,
+                f"As the vehicle was armed at t={armed_at:.1f}s the receiver gave an altitude of {alt[k]:.0f} m, while the EKF origin had been set at "
+                f"{origin:.0f} m and the barometer read {seen:.0f} m: the GPS height is {abs(off):.0f} m {way} where the vehicle stands. "
+                "EK3_SRC1_POSZ is 3 (GPS), so the EKF takes its height from that receiver, and a height above the origin or home is "
+                f"flown {abs(off):.0f} m too {'high' if off < 0 else 'low'}. The receiver's altitude changes like that when an RTK base sends another or a wrong "
+                "position for itself, or when the origin was set on a poor fix.",
+                recommendation="Compare the altitude shown with the real one before each takeoff. Enter the base station's surveyed position, height "
+                "included, and restart the autopilot after the RTK fix has settled. The barometer (EK3_SRC1_POSZ = 1) does not have this fault.",
+                time_start_s=armed_at,
+                time_end_s=armed_at,
+                message_types=["GPS", "ORGN", "BARO", "PARM"],
+                samples={
+                    "gps_alt_m": round(float(alt[k]), 1),
+                    "origin_alt_m": round(origin, 1),
+                    "baro_height_m": round(seen, 1),
+                    "height_error_m": round(off, 1),
+                    "threshold_m": ORIGIN_OFF_M,
+                },
+            )
+        return None
 
     def _no_date_finding(self, log: FlightLog, inst: int, label: str) -> Finding | None:
         """A receiver that gave a position and the time of week all flight, but never the week."""
