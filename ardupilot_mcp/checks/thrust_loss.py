@@ -102,8 +102,8 @@ FALLEN_MIN_HEIGHT_M = (
 # before the run started (the motor failed first, not a tumble that pinned it).
 LOST_AFTER_S = 1.0
 # The firmware's conditions in the outputs, without its message: once they held this long the craft came down with that motor.
-# Design choice: of the three forum logs with it, 1.3 s was an underpowered copter that flew on for 140 s (29795_0), 3.6 s and 16 s
-# were the falls of 29701_0 and 29778_0, on firmware 3.x that has no such check yet.
+# Design choice, three times the second the firmware's check takes. Two forum logs have it: 1.3 s on an underpowered copter that flew
+# on for 140 s (29795_0), and 16 s in the fall of 29778_0, on a firmware that has no such check yet.
 PATTERN_LASTS_S = 3.0
 CONTROL_BEFORE_S = 0.5
 # Design choice: a motor that grips again after such an episode throws the craft the other way. That counts too

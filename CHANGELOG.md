@@ -1454,7 +1454,7 @@ All notable changes to this project are documented here. The format is based on
 - **A log that was never armed is no flight**: "PreArm: ..." lines without any arm, disarm or takeoff record mean the vehicle stayed disarmed, so bench
   logs opened at boot get no onset and no in-flight findings (forum logs 100173, 102950).
 - `thrust_loss`: a "Potential Thrust Loss" while every motor stood at idle (interlock off, stick up) is no motor failure (65833); a motor at its
-  maximum because the copter had just hit something does not count (32040); a firmware pattern of 3 s or more on one motor is critical (29778);
+  maximum because a copter that was following its target had just hit something does not count (32040); a firmware pattern of 3 s or more on one motor is critical (29778);
   two motors that sit opposite each other, named in turn during an oscillation, are the oscillation (81810).
 - Ranking: a radio failsafe the vehicle flew on from comes after the motor that failed later (29778), and a bare loss of attitude in an earlier
   flight after the motor failure of the flight that crashed (103707). A battery feed cut in the fall of a failed motor is a warning.
