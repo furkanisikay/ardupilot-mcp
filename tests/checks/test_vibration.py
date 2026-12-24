@@ -423,6 +423,22 @@ def test_a_level_above_normal_is_not_called_mostly_fine():
     assert found([18.0] * 100) == []
 
 
+def test_vertical_vibration_that_grows_with_the_speed_says_so():
+    # Forum log 13607_0: 6 m/s^2 in the hover, 37 above 8 m/s, for 4% of the flight.
+    def found(fast, speed=9.0, kind="copter"):
+        level = [6.0] * 950 + [fast] * 50
+        msgs = {
+            "VIBE": build_series(0.0, 10.0, VibeX=[5.0] * 1000, VibeY=[5.0] * 1000, VibeZ=level),
+            "GPS": build_series(0.0, 10.0, Spd=[0.5] * 950 + [speed] * 50),
+        }
+        return VibrationCheck().run(make_flight_log(msgs, vehicle_kind=kind))
+
+    (f,) = found(37.0)
+    assert f.severity == Severity.WARN and "6 m/s^2 below 2 m/s and 37 above 8 m/s" in f.explanation
+    for other in (found(37.0, speed=5.0), found(37.0, kind="plane")):
+        assert other[0].severity == Severity.INFO and "grows with the speed" not in other[0].explanation
+
+
 def test_a_shake_that_moves_between_the_axes_counts_as_one():
     # Forum log 141422_1: 7% above 30 m/s^2 on X and 7% on Y, at different moments.
     def found(x, y):
