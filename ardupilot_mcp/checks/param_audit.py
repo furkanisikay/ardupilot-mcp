@@ -147,10 +147,12 @@ NOTCH_THROTTLE_PER_MOTOR = (4, 6)
 # motors through ordinary flight. On the real copter logs with a throttle notch REF is 0.7-1.4 times
 # the hover throttle, except forum 139585_0 (1.0 against 0.31), whose helper named the reference.
 NOTCH_REF_HOVER_RATIO = 2.0
-# Design choice: MOT_THST_HOVER at this many times the measured hover throttle or more doubles the thrust when an
-# altitude-holding mode takes over (1 g of climb until the integrator catches up). Of 132 forum copters with a level
-# hover in the log and the value above its floor, five are at 2.7-4.2 and every other one at 1.65 or less.
+# Design choice: MOT_THST_HOVER at this many times the measured hover throttle or more doubles the thrust the
+# middle of the stick gives in Stabilize. Of 132 forum copters with a level hover in the log and the value above its
+# floor, five are at 2.7-4.2 and every other one at 1.65 or less.
 HOVER_SET_RATIO = 2.0
+# Firmware default of PSC_ACCZ_IMAX, in tenths of a percent of throttle (POSCONTROL_ACC_Z_IMAX, AC_PosControl.cpp).
+ACCZ_IMAX = 800.0
 # MOT_SPIN_MIN: the parameter documentation calls 0.15 the default and 0.25 "High"; above 0.3 the firmware refuses to
 # arm (AP_MotorsMulticopter.cpp). Design choice: reported only when a motor sat on that floor for this share of the
 # flight, a second at least, while the others carried the craft and it was not tumbling, so that the lost room is seen and not assumed. All
@@ -431,10 +433,11 @@ def _wide_motor_notches(log: FlightLog) -> list[Finding]:
 
 
 def _hover_throttle_too_high(log: FlightLog) -> list[Finding]:
-    """MOT_THST_HOVER far above the throttle the copter hovers on: it climbs away in every altitude-holding mode.
+    """MOT_THST_HOVER far above the throttle the copter hovers on.
 
-    AC_PosControl::update_z_controller adds the vertical acceleration PID to the hover throttle, so the excess
-    is thrust the integrator first has to take away again.
+    Mode::get_pilot_desired_throttle gives it at mid stick. AC_PosControl::update_z_controller adds the vertical
+    acceleration PID to it; at a mode change set_accel_throttle_I_from_pilot_throttle hands the flown throttle to the
+    integrator, so no jump follows unless the difference is over the integrator's limit.
     """
     hover, param = measured_hover(log), _p(log.params, "MOT_THST_HOVER")
     # At OVERPOWERED_HOVER or less the motors check reports the copter itself: no setting reaches that low.
@@ -447,9 +450,17 @@ def _hover_throttle_too_high(log: FlightLog) -> list[Finding]:
             Severity.WARN,
             f"Hover throttle set too high: MOT_THST_HOVER is {param:.2f}, it hovers at {level:.2f}",
             f"The copter hovers at {level:.0%} throttle (median CTUN.ThO in level flight), but MOT_THST_HOVER says "
-            f"{param:.0%}. AltHold, Loiter, Auto, RTL and Land add their corrections to that value, so each of them starts "
-            f"with {param / level:.1f} times the thrust it needs and the copter shoots up until the integrator has caught "
-            "up. The firmware corrects the value only in a level hover in one of these modes, so it stays wrong after "
+            f"{param:.0%}. In Stabilize the middle of the throttle stick gives that value, "
+            f"{param / level:.1f} times the thrust it needs, so the copter climbs hard there. AltHold, Loiter, Auto, RTL and "
+            "Land add their corrections to it, and "
+            + (
+                "the first correction they may make is smaller than the difference, so the copter shoots up until the "
+                "integrator has caught up. "
+                if param - level > (_p(log.params, "PSC_ACCZ_IMAX") or ACCZ_IMAX) / 1000.0
+                else "their integrator has to hold the difference. A mode change in flight hands it the throttle flown, so the "
+                "change itself need not show a jump. "
+            )
+            + "The firmware corrects the value only in a level hover in one of these modes, so it stays wrong after "
             "flights in Stabilize or short ones.",
             recommendation=f"Set MOT_THST_HOVER to {max(level, THST_HOVER_MIN):.3g} and keep MOT_HOVER_LEARN at 2, then hover in AltHold for "
             "half a minute and land; the learned value is saved on disarm.",

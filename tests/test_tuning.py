@@ -319,6 +319,12 @@ def test_pid_advice_never_asks_for_gain_against_an_oscillation():
     title = "Rate controller output oscillates (roll)"
     (rec,) = analyze_tuning(log, "pid", [_finding("vibration", title, 1.0)])
     assert "under-tuned" not in rec.explanation and title in rec.explanation
+    # Forum log 91334_4: 0.9 deg of error beside 150 deg/s of roll oscillation read as nothing to review.
+    notes: list[str] = []
+    steady = make_flight_log({"ATT": _att_records(50.0, 600, roll_err_deg=1.0)})
+    analyze_tuning(steady, "pid", [_finding("attitude", "Uncommanded roll oscillation", 12.0)], notes)
+    assert "analyze_log reports 'Uncommanded roll oscillation'" in notes[0]
+    assert "reports" not in notes[1]  # the pitch axis
 
 
 def test_an_empty_answer_says_why():

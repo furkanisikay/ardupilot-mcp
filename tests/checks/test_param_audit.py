@@ -899,15 +899,19 @@ def test_an_angle_gain_below_the_documented_range_is_a_warning():
 
 
 def test_a_hover_throttle_set_far_above_the_flown_one_is_named():
-    def found(param, flown):
+    def found(param, flown, attr="title"):
         msgs = {
             "CTUN": build_series(0.0, 10.0, ThO=[flown] * 200, CRt=[0.0] * 200),
             "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [5.0] * 190),
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
         log = make_flight_log(msgs, params={"MOT_THST_HOVER": param}, vehicle_kind="copter")
-        return [f.title for f in ParamAuditCheck().run(log) if f.title.startswith("Hover throttle")]
+        return [getattr(f, attr) for f in ParamAuditCheck().run(log) if f.title.startswith("Hover throttle")]
 
+    # A mode change hands over the flown throttle, so no jump is promised (73296_1) unless the value is out of the
+    # integrator's reach (62151_0: 37 for 0.37).
+    assert "shoots up" not in found(0.66, 0.20, "explanation")[0]
+    assert "shoots up" in found(37.0, 0.38, "explanation")[0]
     # Forum log 101196_0: it climbed away in AltHold until the value was corrected.
     assert found(0.49, 0.18) == ["Hover throttle set too high: MOT_THST_HOVER is 0.49, it hovers at 0.18"]
     assert found(0.35, 0.21) == []

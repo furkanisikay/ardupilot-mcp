@@ -990,6 +990,11 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `param_audit`: the finding on a hover throttle set far too high no longer promises a jump at the change to an altitude-holding mode: the firmware hands
+  the flown throttle over there. It says what the middle of the stick gives in Stabilize instead, and keeps the jump for a value the integrator cannot
+  reach (forum logs 73296, 62151).
+- `recommend_tuning`: the note on a small tracking error names the oscillation `analyze_log` reports on that axis, instead of reading as nothing to
+  review (forum log 91334).
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).
