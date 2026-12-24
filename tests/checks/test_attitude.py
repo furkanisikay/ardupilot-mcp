@@ -781,7 +781,7 @@ def test_a_loss_that_swings_up_during_autotune_names_autotune():
         (f,) = [x for x in AttitudeTrackingCheck().run(log) if x.severity == Severity.CRITICAL]
         assert f.title.endswith("during AutoTune") is named
         assert ("an oscillation the rate loop did not damp" in f.explanation) is named
-        assert (f.evidence.time_start_s == 10.0) is named
+        assert f.evidence.time_start_s == 10.0
 
 
 def test_copter_oscillation_note_keeps_a_warning_a_warning():

@@ -52,6 +52,7 @@ import numpy as np
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..motor_geometry import FRAME_DEFAULT, FRAME_GEOMETRY
+from .attitude import airborne_mask
 from .base import Check, register_check
 from .firmware import VERDICTS
 from .motors import HOVER_UNDERPOWERED, hover_thrust, yaws_by_torque
@@ -105,7 +106,8 @@ LOST_AFTER_S = 1.0
 # Design choice, three times the second the firmware's check takes. Two forum logs have it: 1.3 s on an underpowered copter that flew
 # on for 140 s (29795_0), and 16 s in the fall of 29778_0, on a firmware that has no such check yet.
 PATTERN_LASTS_S = 3.0
-CONTROL_BEFORE_S = 0.5
+# Any value from 1 to 5 s judges all 1036 logs alike; at 0.5 s a tumble that passes level for a moment counted as control (15871_0).
+CONTROL_BEFORE_S = 2.0
 # Design choice: a motor that grips again after such an episode throws the craft the other way. That counts too
 # when the opposite motor had been within SPIN_MIN_MARGIN of its minimum, so no correction was left to make.
 SPIN_MIN_MARGIN = 0.03
@@ -559,7 +561,7 @@ def not_that_motor(log: FlightLog, start: float, channel: str) -> bool:
     t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
     a, b = start + LEVEL_FROM_S, start + LEVEL_TO_S
     later = (t >= a) & (t <= b)
-    flying = log.flying_mask(t)
+    flying = airborne_mask(log, t)
     if not later.any() or t[-1] < b or flying is None or not flying[later].all():
         return False
     level_height = height_over_takeoff(log, t[later])
@@ -602,7 +604,7 @@ def _calm_fall_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, floa
     if geo is None or not log.has_all("RATE", "RCOU", "ATT"):
         return None
     t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
-    flying = log.flying_mask(t)
+    flying = airborne_mask(log, t)
     err = np.vstack([(r - dr + 180.0) % 360.0 - 180.0, p - dp])
     size = np.hypot(*err)
     tipped = np.flatnonzero((size > CALM_TILT_DEG) & (True if flying is None else flying))
@@ -703,7 +705,7 @@ def _unanswered_note(log: FlightLog, lost_at: float) -> tuple[str, dict[str, flo
     err = np.vstack([wrap_180(r - dr), p - dp])
     size = np.hypot(*err)
     tr, rates = log.series_many("RATE", ["R", "P"])
-    flying = log.flying_mask(ta)
+    flying = airborne_mask(log, ta)
     if flying is None:
         return None
     found = []
@@ -876,7 +878,7 @@ class ThrustLossCheck(Check):
 
         geo = frame_geometry(log)
         t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
-        flying = log.flying_mask(t)
+        flying = airborne_mask(log, t)
         if geo is None or flying is None or t.size < 10:
             return []
         chans = [motor_channel(log, k + 1) for k in range(len(geo))]
@@ -999,7 +1001,7 @@ class ThrustLossCheck(Check):
         if not set(chans) <= set(log.fields("RCOU")):
             return []
         t, pwm = log.series_many("RCOU", chans)
-        flying = log.flying_mask(t)
+        flying = airborne_mask(log, t)
         if flying is None:
             return []
         low, high = pwm_range(log)
@@ -1100,7 +1102,7 @@ class ThrustLossCheck(Check):
         from .motors import _tip_over_finding
 
         t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
-        flying = log.flying_mask(t)
+        flying = airborne_mask(log, t)
         lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)
         lost = np.flatnonzero(
             lean_err > LEAN_CRIT_DEG if flying is None else flying & (lean_err > LEAN_CRIT_DEG)
@@ -1172,7 +1174,7 @@ class ThrustLossCheck(Check):
         if not set(chans) <= set(log.fields("RCOU")):
             return []
         t, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
-        flying = log.flying_mask(t)
+        flying = airborne_mask(log, t)
         if flying is None:
             return []
         flying = flying & ~log.mode_mask(t, {COPTER_AUTOTUNE, *TUMBLING_MODES})
@@ -1263,8 +1265,14 @@ class ThrustLossCheck(Check):
     @staticmethod
     def _firmware_evidence(log: FlightLog) -> dict | None:
         """The detection as the log records it. The check still runs while the motors are held (held_motors), and
-        a craft falling at full demand passes it: what comes then says nothing about a motor."""
-        held = held_motors(log)
+        a craft falling at full demand passes it, and so does one that lies where it crashed: what comes then says nothing
+        about a motor."""
+        from ..timeline import lying_after_hits  # late: the timeline reads the checks
+
+        motors_held, down = held_motors(log), lying_after_hits(log)
+
+        def held(t: float) -> bool:
+            return motors_held(t) or any(hit + THRUST_LOSS_CHECK_TRIGGER_SEC < t <= end for hit, end in down)
 
         def stopped(t: object) -> bool:
             return isinstance(t, (int, float)) and held(float(t))
@@ -1500,6 +1508,9 @@ class ThrustLossCheck(Check):
             [(on_motor_range(log, c, cols[c]) - pmin) / (pmax - pmin) for c in chans]
         )  # motors x samples
 
+        from ..timeline import lying_after_hits  # late: the timeline reads the checks
+
+        wrecked = lying_after_hits(log)
         ta, aa = log.aligned("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
         dr, r, dp, p = (_hold(ta, aa[k], t) for k in ("DesRoll", "Roll", "DesPitch", "Pitch"))
         gate = np.ones(t.shape, dtype=bool)
@@ -1539,6 +1550,8 @@ class ThrustLossCheck(Check):
                 )
             mask = gate & sat & room & lowest
             for iv in intervals_above(t, mask.astype(float), 0.5, THRUST_LOSS_CHECK_TRIGGER_SEC):
+                if any(hit + THRUST_LOSS_CHECK_TRIGGER_SEC < iv.start_s <= end for hit, end in wrecked):
+                    continue  # it lies on the ground, where a motor may well sit at its maximum (65966_0)
                 near = (t >= iv.start_s) & (t <= iv.end_s + LOST_AFTER_S)
                 with np.errstate(invalid="ignore"):
                     peak = float(np.nanmax(lean_err[near])) if np.isfinite(lean_err[near]).any() else 0.0
@@ -1594,7 +1607,7 @@ class ThrustLossCheck(Check):
             return []
         t, (yaw, demand, out, thr) = log.series_many("RATE", ["Y", "YDes", "YOut", "AOut"])
         ta, (r, dr, p, dp) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
-        flying = log.flying_mask(t)
+        flying = airborne_mask(log, t)
         if flying is None or t.size < 2 or ta.size < 2:
             return []
         lean = np.interp(t, ta, np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp))

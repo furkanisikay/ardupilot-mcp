@@ -1057,6 +1057,35 @@ def _full_throttle_on_the_ground(low_v=8.8, wobble=0.1, height=0.0):
     )
 
 
+def test_motors_that_cut_out_as_the_throttle_rises_are_told_from_a_weak_pack():
+    # Forum log 22273_0: 124 A and 12.5 V of 16.7 V on the way up, then 0 A at full output for 26 s.
+    def found(amps_up, amps_full):
+        log = _full_throttle_on_the_ground(low_v=12.6)
+        ramp = [2.0 <= i / 10.0 < 3.0 for i in range(100)]
+        full = [3.0 <= i / 10.0 < 8.0 for i in range(100)]
+        idle = [
+            0.0 if i < 20 else 0.5 if r else 1.0 if f else 0.0
+            for i, (r, f) in enumerate(zip(ramp, full, strict=True))
+        ]
+        amps = [amps_up if r else amps_full if f else 1.0 for r, f in zip(ramp, full, strict=True)]
+        volts = [9.4 if r else 12.6 for r in ramp]
+        msgs = {m: log.get(m) for m in ("ATT", "BARO", "RCOU", "EV")}
+        msgs |= {
+            "CTUN": build_series(0.0, 10.0, ThO=idle),
+            "BAT": build_series(0.0, 10.0, Volt=volts, Curr=amps),
+        }
+        fs = diagnose(make_flight_log(msgs, params={"FRAME_CLASS": 1}, vehicle_kind="copter")).findings
+        return next((f.check_id, f.title, f.explanation) for f in fs if f.title.startswith("No lift-off"))
+
+    check, title, text = found(120.0, 0.0)
+    assert (check, title) == ("motors", "No lift-off at full throttle: the motors cut out together")
+    assert "120 A" in text and "9.4 V" in text
+    assert (
+        found(30.0, 28.0)[1] == "No lift-off at full throttle: the battery gives way"
+    )  # still running: the pack sags
+    assert found(3.0, 0.0)[1] != title  # a monitor that hardly reads a current tells nothing
+
+
 def test_a_copter_that_stays_on_the_ground_at_full_throttle():
     # Forum log 25282_0: 3S pack down to 2.94 V per cell; 134598_0: the ESCs were set up for another motor.
     def found(**kw):

@@ -29,12 +29,14 @@ import numpy as np
 from .checks.attitude import (
     LEAN_CRIT_DEG,
     LEVEL_AGAIN_S,
+    NO_LIFT_FLOWN_M,
     NOISE_TITLE,
     OSC_AT_LOSS,
     SLUGGISH_TITLE,
     STALL_TITLE,
     TONE_TITLE,
     flew_on_level,
+    height_over_takeoff,
 )
 from .checks.calibration import (
     BOARD_WRONG_TITLE,
@@ -830,10 +832,8 @@ def link_compass_rejection_to_interference(findings: list[Finding]) -> list[Find
             if f.check_id == "ekf" and turned is not None and f.severity != Severity.INFO:
                 f.explained_by.append(cause.title)
                 f.explanation += (
-                    f" {turned:.1f} s before, the EKF had turned its heading to a compass that no longer agreed with the gyro "
-                    '("ground mag anomaly, yaw re-aligned"), and the motor current moves that compass by '
-                    f"{cause.evidence.samples['interference_pct']:.0f}% of its field (see that finding). With a wrong "
-                    "heading the predicted velocity points the wrong way and the GPS seems to be at fault."
+                    f" The motor current moves that compass by {cause.evidence.samples['interference_pct']:.0f}% of its field "
+                    "(see that finding)."
                 )
     return findings
 
@@ -1660,7 +1660,24 @@ def airspeed_sensor_before_its_limits(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
-def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding]:
+# Design choice: a flight this long shows that the craft holds its attitude with the settings it has.
+PROVEN_FLIGHT_S = 20.0
+
+
+def _flew_well_before(log: FlightLog, t: float) -> bool:
+    """Whether an earlier flight of the same log, with the same settings, was in the air for PROVEN_FLIGHT_S."""
+    for start, end in log.armed_intervals():
+        if end >= t:
+            return False
+        over = height_over_takeoff(log, np.arange(start, end, 1.0))
+        if over is not None and np.count_nonzero(over > NO_LIFT_FLOWN_M) >= PROVEN_FLIGHT_S:
+            return True
+    return False
+
+
+def link_attitude_loss_to_control_setup(
+    findings: list[Finding], log: FlightLog | None = None
+) -> list[Finding]:
     """The first attitude CRITICAL names a control path set up wrong: a dead integrator, a
     reversed surface, no cyclic, an elevator or ailerons hardly used. A fault measured at one moment is named by the first loss on its own
     axis that was under way then."""
@@ -1711,6 +1728,9 @@ def link_attitude_loss_to_control_setup(findings: list[Finding]) -> list[Finding
     axis = "YAW" if "(yaw)" in first.title else "RLL" if "(roll)" in first.title else "PIT"
     if wrong[0].title.startswith(DEAD_INTEGRATOR_TITLE) and f"_{axis}_IMAX" not in wrong[0].title:
         return findings
+    if wrong[0].title.startswith(DEAD_INTEGRATOR_TITLE) and log is not None:
+        if _flew_well_before(log, first.evidence.time_start_s or 0.0):
+            return findings  # the same setting had carried it through a flight (98276_0: five)
     if wrong[0].title.startswith(WEAK_ROLL_TITLE) and axis != "RLL":
         return findings
     demand = wrong[0].evidence.samples.get(f"{first.title.partition('(')[2].rstrip(')')}_demand_deg", 0.0)

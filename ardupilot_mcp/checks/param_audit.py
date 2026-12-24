@@ -1657,20 +1657,30 @@ class ParamAuditCheck(Check):
         p = log.params
         out: list[Finding] = []
         low_mah = log.param_name("BATT_LOW_MAH")
-        pack, left = _p(p, "BATT_CAPACITY"), _p(p, low_mah)
+        pack = _p(p, "BATT_CAPACITY") or 0.0
+        # Both levels count what is left (AP_BattMonitor::update_failsafes), so the higher one acts first.
+        early = sorted(
+            ((left, name) for name in (low_mah, "BATT_CRT_MAH") if (left := _p(p, name) or 0.0)),
+            reverse=True,
+        )
+        early = [(left, name) for left, name in early if pack and left >= LOW_MAH_SHARE * pack]
         # Up to Copter 3.5 FS_BATT_ENABLE 0 switched the whole failsafe off.
-        if pack and left and left >= LOW_MAH_SHARE * pack and p.get("FS_BATT_ENABLE") != 0:
+        if early and p.get("FS_BATT_ENABLE") != 0:
+            left, name = early[0]
+            kind = "critical" if name == "BATT_CRT_MAH" else "low"
             out.append(
                 make_finding(
                     self.id,
                     Severity.WARN,
                     LOW_MAH_TITLE,
-                    f"{low_mah}={left:.0f} is the charge still in the pack when the low-battery failsafe fires, not the "
+                    f"{name}={left:.0f} is the charge still in the pack when the {kind}-battery failsafe fires, not the "
                     f"charge used. With BATT_CAPACITY={pack:.0f} mAh it fires after {max(pack - left, 0):.0f} mAh, early in "
-                    "the flight, and can take the vehicle away from the pilot with a nearly full battery.",
-                    recommendation=f"Set {low_mah} to the reserve to land with, about 20% of BATT_CAPACITY.",
+                    "the flight, and can take the vehicle away from the pilot with a nearly full battery."
+                    + "".join(f" {n}={v:.0f} is too high in the same way." for v, n in early[1:]),
+                    recommendation=f"Set {low_mah} to the reserve to land with, about 20% of BATT_CAPACITY"
+                    + (", and BATT_CRT_MAH below it." if name == "BATT_CRT_MAH" or early[1:] else "."),
                     message_types=["PARM"],
-                    samples={low_mah: left, "BATT_CAPACITY": pack},
+                    samples={"BATT_CAPACITY": pack} | {n: v for v, n in early},
                 )
             )
         crt, low = _p(p, "BATT_CRT_VOLT"), _p(p, "BATT_LOW_VOLT")

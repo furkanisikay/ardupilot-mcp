@@ -916,6 +916,21 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- **Ground time that counted as flight.** Copter's land detector reports no landing for a craft that tips over at idle or lies armed where it crashed.
+  `attitude`, `motors`, `thrust_loss`, `events` and `rcin` now leave that time out (forum logs 66455, 65966, 20928, 67240, 55598): no loss of attitude, no
+  "disarmed in flight" and no lost motor from a wreck. Motor averages count the time in the air alone, from 6 s of it on, and are critical past 400 PWM (was 300); the share of time a motor spends at its maximum is taken over the time in the air as well, and is a warning at most (was critical past 50%).
+- `timeline`: a copter that climbs away from a bounce was not ended by it (forum log 69639).
+- `thrust_loss`: a motor that reaches its maximum while the copter already tumbles is no longer named as the one that failed (forum log 15871).
+- `attitude`: a loss of attitude is dated from its first swing past the limit, not from the one that lasts a second, which was often the tumble or the
+  wreck (forum logs 55598, 19550, 109349).
+- `firmware`: "Crash: Disarming" on a craft that stood level is a warning that says so (forum log 20928).
+- `motors`, `power`: **no lift-off because the motors cut out together** is told from a weak battery (forum log 22273).
+- `param_audit`: BATT_CRT_MAH set as the charge used is named as BATT_LOW_MAH was (forum log 141786).
+- `prearm`: a battery refusal while the monitor reads no pack no longer asks to charge it (forum logs 84469, 89333).
+- `compass`: single wrong readings are told from motor interference; interference on a compass the EKF does not use no longer explains a rejection. `ekf`: a
+  velocity or position rejection after "yaw re-aligned" says so and names the jump of the heading, with or without interference (forum log 47031).
+- `firmware`: a terrain failsafe says so when it was the rangefinder that did not see the ground (forum log 47549).
+- A switched-off rate integrator no longer explains a loss of attitude after an earlier flight that went well with it (forum log 98276).
 - `query_timeseries`: **a long window keeps its peaks.** It used to show every n-th record and lost the moment that mattered: 58812_0 rolled to -121 deg
   and read as -32, 142574_0 sagged to 11.8 V and read as 22.5 V, and 69 of 366 logs lost over a quarter of their VibeZ range. It now shows the
   records that hold each field's lowest and highest value in every stretch, and says that they are not to be averaged.

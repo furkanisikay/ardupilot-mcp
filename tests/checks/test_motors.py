@@ -75,11 +75,11 @@ def test_warn_imbalance():
 
 
 def test_critical_imbalance():
-    # C1 mean ~1850 vs others ~1500 -> spread ~350 PWM (>300) -> CRITICAL.
+    # C1 mean ~1950 vs others ~1500 -> spread ~450 PWM (>400) -> CRITICAL.
     recs = build_series(
         0.0,
         10.0,
-        C1=[1850.0] * 50,
+        C1=[1950.0] * 50,
         C2=[1500.0] * 50,
         C3=[1500.0] * 50,
         C4=[1500.0] * 50,
@@ -88,12 +88,12 @@ def test_critical_imbalance():
     imb = [f for f in findings if "imbalance" in f.title.lower()]
     assert imb, "expected an imbalance finding"
     assert imb[0].severity == Severity.CRITICAL
-    assert imb[0].evidence.samples["mean_C1"] == 1850.0
-    assert imb[0].evidence.samples["imbalance_pwm"] >= 300.0
+    assert imb[0].evidence.samples["mean_C1"] == 1950.0
+    assert imb[0].evidence.samples["imbalance_pwm"] >= 400.0
 
 
-def test_critical_saturation_all_pinned():
-    # All four motors pinned at 1990 -> 100% above 1950 -> CRITICAL saturation.
+def test_saturation_with_all_pinned_is_a_warning():
+    # All four motors pinned at 1990 -> 100% above 1950 -> a saturation warning each.
     # (They are balanced with one another, so the only findings are saturation.)
     recs = build_series(
         0.0,
@@ -106,7 +106,7 @@ def test_critical_saturation_all_pinned():
     findings = MotorsCheck().run(_log(recs))
     sat = [f for f in findings if "saturation" in f.title.lower()]
     assert sat, "expected saturation findings"
-    assert all(f.severity == Severity.CRITICAL for f in sat)
+    assert all(f.severity == Severity.WARN for f in sat)
     # One saturation finding per active motor.
     assert len(sat) == 4
     c1 = next(f for f in sat if "C1" in f.title)
@@ -178,7 +178,7 @@ def test_a_motor_held_exactly_at_the_saturation_pwm_counts():
     findings = MotorsCheck().run(
         _log(build_series(0.0, 10.0, C1=[1950.0] * n, C2=[1500.0] * n, C3=[1500.0] * n, C4=[1500.0] * n))
     )
-    assert any(f.title == "Motor saturation (C1)" for f in findings)
+    assert [f.severity for f in findings if f.title == "Motor saturation (C1)"] == [Severity.WARN]
 
 
 def test_tri_tail_servo_is_not_a_motor():
