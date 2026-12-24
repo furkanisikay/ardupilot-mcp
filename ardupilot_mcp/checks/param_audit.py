@@ -22,7 +22,7 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
-from .attitude import COPTER_AUTOTUNE, vtol_motors_on
+from .attitude import COPTER_AUTOTUNE, NOISE_WARN, TONE_TRUE_HZ, _jump_level, vtol_motors_on
 from .base import Check, register_check
 from .limits import (
     attitude_lost_at_zero_throttle,
@@ -136,6 +136,9 @@ NOTCH_MODE_ESC = 3
 # be half the frequency" then but start at a quarter, "else oscillation and a poorer tune will result" (ArduPilot wiki,
 # Throttle Based and ESC Telemetry Based Harmonic Notch Setup). Only half of FREQ and more is reported.
 NOTCH_OPT_PER_MOTOR = 1 << 1
+# Design choice: with this much flight the output's jump (NOISE_WARN) backs the wide notches. Of the twelve forum copters that have them
+# 104971_2 does (0.17 over 8 s, labelled with these notches); the next has 0.02.
+NOTCH_FLOWN_S = 5.0
 # In throttle mode the option does nothing before 4.6 (AP_Vehicle::update_throttle_notch; its release notes: "Harmonic notch
 # supports per-motor throttle-based harmonic notch").
 NOTCH_THROTTLE_PER_MOTOR = (4, 6)
@@ -357,6 +360,21 @@ def _throttle_notch_reference(log: FlightLog) -> list[Finding]:
     return out
 
 
+def _output_swung(log: FlightLog) -> tuple[str, float, float] | None:
+    """(axis, rms jump, logging rate) of a copter's roll or pitch output over NOISE_WARN, from NOTCH_FLOWN_S of flight on."""
+    if log.meta.vehicle_kind != "copter":
+        return None  # a QuadPlane's outputs also cover the wing
+    found = []
+    for axis, field in (("roll", "ROut"), ("pitch", "POut")):
+        t, out = log.series("RATE", field)
+        flying = log.flying_mask(t)
+        if flying is not None and flying.any():
+            jump = _jump_level(t[flying], out[flying], NOTCH_FLOWN_S)
+            if jump is not None and jump >= NOISE_WARN:
+                found.append((axis, jump, 1.0 / float(np.median(np.diff(t)))))
+    return max(found, key=lambda f: f[1], default=None)
+
+
 def _wide_motor_notches(log: FlightLog) -> list[Finding]:
     """A harmonic notch on every motor with the bandwidth meant for a single one."""
     p = log.params
@@ -364,6 +382,7 @@ def _wide_motor_notches(log: FlightLog) -> list[Finding]:
     m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
     throttle_per_motor = m is not None and (int(m[1]), int(m[2])) >= NOTCH_THROTTLE_PER_MOTOR
     out: list[Finding] = []
+    swung = _output_swung(log)
     for pre in ("INS_HNTCH_", "INS_HNTC2_"):
         freq, width, mode = _p(p, pre + "FREQ"), _p(p, pre + "BW"), _p(p, pre + "MODE")
         per_motor = int(_p(p, pre + "OPTS") or 0) & NOTCH_OPT_PER_MOTOR
@@ -384,15 +403,27 @@ def _wide_motor_notches(log: FlightLog) -> list[Finding]:
         out.append(
             make_finding(
                 "param_audit",
-                Severity.INFO,
+                Severity.INFO if swung is None else Severity.WARN,
                 f"Notch on every motor too wide: {pre}BW is {width:.0f} at {pre}FREQ {freq:.0f}",
                 f"{pre}OPTS puts a notch on each motor, and {pre}BW is half of {pre}FREQ or more, the width for a single notch. Every "
                 "notch delays the gyro signal, a wide one more, so together they take away the margin the rate controller needs: "
-                "the craft can wobble or oscillate on gains that were fine before.",
+                "the craft can wobble or oscillate on gains that were fine before."
+                + (
+                    f" In this flight the {swung[0]} output of the rate controller did jump, by {swung[1]:.0%} of its range (rms) from one 0.1 s "
+                    "to the next. That fits, but gains that are too high look the same"
+                    + (
+                        f", and RATE at {swung[2]:.0f} Hz is too slow to tell the frequency."
+                        if swung[2] < TONE_TRUE_HZ
+                        else "."
+                    )
+                    if swung
+                    else ""
+                ),
                 recommendation=f"Set {pre}BW to a quarter of {pre}FREQ ({freq / 4:.0f}) and check the noise and the delay again with a "
                 "post-filter log in the ArduPilot Filter Tool.",
-                message_types=["PARM"],
-                samples={"bandwidth_hz": width, "frequency_hz": freq},
+                message_types=["PARM"] if swung is None else ["PARM", "RATE"],
+                samples={"bandwidth_hz": width, "frequency_hz": freq}
+                | ({"output_jump": round(swung[1], 3)} if swung else {}),
             )
         )
     return out

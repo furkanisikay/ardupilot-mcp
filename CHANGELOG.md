@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format is based on
   (forum log 124060: 42 s).
 - `events`, `firmware`: an arming by force names **what the arming checks had just refused with**, and a battery failsafe says when the craft was armed by
   force afterwards although the battery still stopped it (forum log 120347).
+- `param_audit`: notches on every motor that are too wide are a **warning when the rate controller output also swung in that flight**, with the
+  measured jump, also in a flight too short for the oscillation rule (forum log 104971: 17% over 8 s, logged at 10 Hz).
 - **What the log shows and no finding said**:
   - `baro`: a barometer that rises by metres as the motors stop under a craft that stands still (forum log 121399). The check now runs without a GPS
     too, for the parts that need none.

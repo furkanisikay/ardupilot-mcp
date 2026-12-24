@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from ardupilot_mcp.checks.param_audit import (
@@ -1024,6 +1025,23 @@ def test_a_notch_on_every_motor_needs_a_narrow_bandwidth():
     assert run(INS_HNTCH_OPTS=4) == []  # one notch
     assert run(msgs={}) == run(msgs=one_esc) == []  # a notch per motor needs the speed of each
     assert run(INS_HNTCH_REF=0) == []  # static
+
+    def flown(jump, seconds=8, kind="copter"):
+        swing = np.random.default_rng(1).normal(0.0, jump, seconds * 10).tolist()
+        flight = {
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * len(swing)),
+            "RATE": build_series(0.0, 10.0, ROut=[0.0] * len(swing), POut=swing),
+        }
+        [f] = run(kind=kind, msgs={**esc, **flight})
+        return f
+
+    f = flown(0.17)  # the 8 s that 104971_2 flew
+    assert f.severity == Severity.WARN and "pitch output of the rate controller did jump" in f.explanation
+    assert f.evidence.samples["output_jump"] == pytest.approx(0.15, abs=0.02)
+    assert "10 Hz is too slow" in f.explanation
+    for calm in (flown(0.02), flown(0.17, seconds=3), flown(0.17, kind="plane")):
+        assert calm.severity == Severity.INFO and "did jump" not in calm.explanation
     assert run("heli") == []
 
 
