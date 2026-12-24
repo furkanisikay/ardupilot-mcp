@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format is based on
   `related` list and in the timeline (forum logs 133051, 103180).
 - `motors`: **a yaw imbalance on a craft that hovers on little throttle**: a constant yaw output is weighed against the throttle too, because 0.07 is
   much on a throttle of 0.12 (forum logs 87353, 59540).
+- `firmware`: **bugs of the installed ArduPilot release that could cost the flight**, from a table of eight fixed bugs (CRSF receiver frames, I2C interrupt
+  storm, bidirectional DShot after 71.6 minutes, MS5525 airspeed driver, ground steering in the landing, height after DO_VTOL_TRANSITION, GPS yaw
+  without a wind estimate). A warning when the log holds the bug's trace, a note when only the setup fits, nothing for the release alone
+  (forum logs 47335, 47439, 86431, gh7188, 71030, 103142, 125871).
 - `param_audit`: AutoTune started without the setup for propeller and battery (gyro filter, acceleration limits and battery range at
   their defaults) is a warning, also in logs before 4.3, which hold no defaults (forum logs 60455, 50541, 49140).
 - EKF compass, velocity and position rejections during a stretch flown on a wrong heading name that finding, so it comes first (forum log 88482).

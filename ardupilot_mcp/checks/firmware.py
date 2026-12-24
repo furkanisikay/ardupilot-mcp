@@ -11,6 +11,8 @@ reports them as they are instead of re-deriving them. The thrust-loss message is
 matched here (timeline, prearm dedupe) but reported by the ``thrust_loss`` check,
 which adds the motor's output channel and the motor-output evidence.
 
+The findings about bugs of the installed release come from the table in ``known_bugs.py``.
+
 Sources (Copter-4.6.3):
 - ArduCopter/crash_check.cpp: "Potential Thrust Loss (%d)" (motor index + 1),
   "Yaw Imbalance %0.0f%%", "Crash: Disarming: ..."
@@ -32,6 +34,7 @@ from ..ardupilot_meta import MODE_REASONS, least_cell_voltage, mode_name
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .known_bugs import known_bug_findings
 from .rcin import RECOVERED_TXT, radio_failsafe_on_ground, radio_failsafe_recovered
 from .util import make_finding, wrap_180
 from .vibration import NOT_VIBRATION, trigger_note
@@ -252,7 +255,8 @@ class FirmwareVerdictsCheck(Check):
     description = (
         "In-flight conclusions the autopilot logged itself: crash disarm, EKF "
         "failsafe, yaw imbalance, vibration compensation, failsafe-driven mode changes (MODE.Rsn) and a battery "
-        "failsafe the pilot overrode."
+        "failsafe the pilot overrode. Also bugs of the installed release that were fixed later, when the setup or the flight fits "
+        "them (known_bugs.py)."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -261,6 +265,7 @@ class FirmwareVerdictsCheck(Check):
             + self._failsafe_modes(log)
             + self._battery_failsafe_overridden(log)
             + self._transition_restarts(log)
+            + known_bug_findings(log)
         )
 
     def _transition_restarts(self, log: FlightLog) -> list[Finding]:
