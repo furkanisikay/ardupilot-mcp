@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format is based on
   - `firmware`: the table of fixed bugs has the speed command that Copter 4.2 to 4.4 ignores right after the takeoff (forum logs 90119, 97012, 115945).
 - `prearm`: refusals that waiting for a position does not cure (GPS yaw, GPS_PRIMARY, GPS_AUTO_SWITCH, a second receiver without a fix, a receiver that stopped answering, the radio's end points, battery failsafe levels) get their own meaning and advice.
 - Ranking: a launch or setting fault that began just before a loss of attitude without another reason is listed in front of it (forum logs 37840, 60455, 68125).
+- `motors`: **a craft that turns the same way at every takeoff** is a yaw imbalance too, although the correction is too small and too short for the
+  whole flight to show it (forum log 146567); a QuadPlane's hover is weighed without the time its lift motors spin up (forum log 146414).
 - `param_audit`: **an acceleration limit so low that every turn is slow** (ATC_ACCEL_R_MAX, P_MAX, Y_MAX; forum logs 28273, 126196).
 - `rcin`: **the receiver lost the link and sent its own preset values**: sticks and switches jump together to the same values again and again and
   stand still there. Critical when the flight ended on them (forum log 13560, which flew away in Stabilize with the throttle at the middle).
