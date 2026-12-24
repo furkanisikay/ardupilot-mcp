@@ -76,6 +76,15 @@ def test_a_single_low_current_sample_is_a_glitch():
     assert EscCheck().run(_flight(curr, [14.9] * N, [1300] * N)) == []
 
 
+def test_a_current_that_read_nothing_before_while_the_craft_flew_on_shows_no_cut():
+    # Forum log 69850_0: 0 A for a second at the hover output, 130 A at a lower one, and then "0 A for 1.4 s".
+    curr = [8.5] * 50 + ([0.0] * 8 + [40.0] * 12) * 5 + [0.0] * 150
+    assert EscCheck().run(_flight(curr, [14.9] * N, [1300] * N)) == []
+    # At a lower output a craft may draw as little and still fly: the cut stands.
+    out = [1300] * 50 + ([1100] * 8 + [1300] * 12) * 5 + [1300] * 150
+    assert len(EscCheck().run(_flight(curr, [14.9] * N, out))) == 1
+
+
 def test_a_cut_that_the_end_of_the_recording_cuts_short_counts():
     # Forum log 29310_0: five samples at 0.1 A before the log ends, the outputs at up to 1950 us.
     curr, volt = [20.0] * 150 + [0.1] * 6, [23.6] * 150 + [24.5] * 6

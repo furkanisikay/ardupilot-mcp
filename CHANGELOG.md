@@ -990,6 +990,8 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `esc`: **a current sensor that reads nothing while the craft flies on** no longer makes a critical "Motors lost power while still commanded"
+  (forum log 69850: 0 A in the hover and 130 A at idle).
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).
