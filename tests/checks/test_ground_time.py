@@ -12,6 +12,7 @@ from ardupilot_mcp.checks.motors import MotorsCheck
 from ardupilot_mcp.checks.rcin import THROTTLE_CUT_TITLE, RCInputCheck
 from ardupilot_mcp.checks.thrust_loss import ThrustLossCheck
 from ardupilot_mcp.model import Severity
+from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.timeline import _climbed_away, lying_after_hits
 from tests.helpers import build_series, make_flight_log
 
@@ -128,6 +129,20 @@ def test_a_crash_check_on_a_craft_that_stands_level_is_no_crash():
     assert told(throttle=0.0) == (Severity.WARN, True)
     assert told(throttle=0.0, lean=np.where(T < 30.0, 0.0, 50.0)) == (Severity.CRITICAL, False)
     assert told(throttle=0.3) == (Severity.CRITICAL, False)
+
+    # The firmware writes the ERR record with the message: neither makes it a crash again.
+    def report(**kw):
+        error = [{"TimeUS": 38_000_000, "Subsys": 12, "ECode": 1}]
+        return diagnose(
+            _log(**{"height": 0.0, "want": 34.0, "MSG": message, "ERR": error, "throttle": 0.0} | kw)
+        )
+
+    calm = report()
+    assert calm.critical_count == 0 and not (calm.incident and calm.incident.impact_s)
+    assert not any(flight.ended_badly for flight in calm.flights)
+    only_err = report(MSG=[])  # the message was not logged
+    assert only_err.critical_count == 0 and "had not tipped over" in only_err.findings[0].explanation
+    assert report(lean=np.where(T < 30.0, 0.0, 50.0)).incident.impact_s is not None
 
 
 def test_a_copter_that_climbs_away_from_a_bounce_was_not_ended_by_it():
