@@ -459,6 +459,14 @@ def test_a_missing_position_names_what_the_ekf_lacked():
     assert _position(3, good | 1 << 9).title == plain
     assert "external navigation" in _position(1, none, params={"EK3_SRC1_POSXY": 6}).title
     assert _position(3, none | 1 << 9, params={"EK3_SRC1_POSXY": 6}).title == plain
+    # Forum log 117116_0 opens after the EKF's start; a compass that was never found gives no heading at all.
+    lost = {"COMPASS_USE": 1, "COMPASS_DEV_ID": 0}
+    bare = _bench((90, "PreArm: Compass not healthy"), params=lost)
+    (f,) = StartupMessagesCheck().run(bare)
+    assert "every COMPASS_DEV_ID is 0" in f.explanation and "SDA and SCL" in f.recommendation
+    # Forum log 133536_0: the position came from nowhere by the settings, with a good GPS.
+    nowhere = _position(3, good, params={"EK3_SRC1_POSXY": 0, "EK3_SRC1_VELXY": 5})
+    assert nowhere.title.endswith("(EK3_SRC1_POSXY is 0)") and "Optical flow" in nowhere.explanation
     assert _position(0, none).title.endswith("(the GPS does not answer)")
     for seconds, said in (
         (100, " (the GPS does not answer)"),
@@ -467,6 +475,17 @@ def test_a_missing_position_names_what_the_ekf_lacked():
         old = build_series(0.0, 5.0, I=[0] * 200, Status=[3] * 200, NSats=[17] * 200)
         log = _bench((90, "PreArm: Need Position Estimate"), seconds=seconds, params={"GPS_TYPE": 1}, GPS=old)
         assert StartupMessagesCheck().run(log)[0].title == plain + said
+
+
+def test_a_primary_gps_that_is_not_there_makes_every_receiver_unhealthy():
+    # Forum log 133536_0: a steady 5 Hz and 9 satellites, GPS_PRIMARY 1 and GPS_TYPE2 0 (AP_GPS::is_healthy).
+    def said(**params):
+        (f,) = StartupMessagesCheck().run(_bench((90, "PreArm: GPS 1: not healthy"), params=params))
+        return f.explanation + f.recommendation
+
+    assert "names receiver 2, and GPS_TYPE2 is 0" in said(GPS_PRIMARY=1, GPS_TYPE=1, GPS_TYPE2=0)
+    assert "Set GPS_PRIMARY to 0" in said(GPS_PRIMARY=1, GPS1_TYPE=1, GPS2_TYPE=0)
+    assert "data come late" in said(GPS_PRIMARY=0, GPS_TYPE=1, GPS_TYPE2=0)
 
 
 def test_a_refusal_is_not_answered_with_waiting_for_a_position_that_is_there():
@@ -488,6 +507,11 @@ def test_a_refusal_is_not_answered_with_waiting_for_a_position_that_is_there():
     ):
         said = advice(text)
         assert word in said and "ait for a GPS position" not in said, text
+    # Forum log 44928_0: the numbers in the way, not only that there are some.
+    assert "RC4_MIN is 1387, and the firmware wants at most 1300" in advice(
+        "Yaw radio min too high", RC4_MIN=1387
+    )
+    assert "RC4_MAX is 1664" in advice("Yaw radio max too low", RC4_MAX=1664)
     assert "BRD_SAFETYENABLE 0" in advice("Hardware safety switch", BRD_SAFETYENABLE=1)
     assert "Stabilize" in advice("Need Position Estimate")
     assert "Stabilize" not in advice(

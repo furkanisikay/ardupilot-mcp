@@ -13,6 +13,7 @@ import numpy as np
 
 from .checks.param_audit import YAW_SOURCE_NAMES
 from .checks.thrust_loss import SATURATED_MARGIN, SPIN_MAX_DEFAULT, pwm_range
+from .checks.util import no_compass_why
 from .flight_log import FlightLog
 from .flights import FIX_3D
 from .profile import PLAUSIBLE_MIN_V
@@ -78,15 +79,9 @@ def _compasses(p: dict[str, float]) -> list[str]:
     return said
 
 
-def _compass_or_off(p: dict[str, float]) -> str:
-    compasses = _compasses(p)
-    if compasses and all("switched off" in c for c in compasses):
-        return "set to come from the compass, but none is in use"
-    return "from compass"
-
-
-def _estimator(p: dict[str, float]) -> str | None:
-    """What the flying EKF takes its height and its heading from, by the parameters."""
+def _estimator(p: dict[str, float], no_compass: str | None) -> str | None:
+    """What the flying EKF takes its height and its heading from, by the parameters; ``no_compass``: why no compass can give it."""
+    compass = f"set to come from the compass, but {no_compass}" if no_compass else "from compass"
     ekf = p.get("AHRS_EKF_TYPE")
     if ekf not in (2, 3):
         return None  # DCM or an external AHRS, or a firmware older than the choice
@@ -100,10 +95,10 @@ def _estimator(p: dict[str, float]) -> str | None:
         )
     if ekf == 3 and yaw is not None:
         name = YAW_SOURCE_NAMES.get(int(yaw), "source")
-        said.append(f"heading {_compass_or_off(p) if yaw == 1 else f'from {name}'} (EK3_SRC1_YAW {yaw:g})")
+        said.append(f"heading {compass if yaw == 1 else f'from {name}'} (EK3_SRC1_YAW {yaw:g})")
     elif ekf == 3 and "EK3_MAG_CAL" in p:
         other = OLD_YAW_SOURCES.get(int(mag_cal))
-        said.append(f"heading {f'from {other}' if other else _compass_or_off(p)} (EK3_MAG_CAL {mag_cal:g})")
+        said.append(f"heading {f'from {other}' if other else compass} (EK3_MAG_CAL {mag_cal:g})")
     return f"EKF{ekf:.0f}: " + ", ".join(said) if said else None
 
 
@@ -218,7 +213,7 @@ def setup_lines(log: FlightLog, impact_s: float | None = None) -> list[str]:
     lines = []
     params = {name: value for name, value in log.params.items() if np.isfinite(value)}
     compasses = "; ".join(_compasses(params))
-    sources = [_estimator(params), f"Compasses: {compasses}" if compasses else None]
+    sources = [_estimator(params, no_compass_why(log)), f"Compasses: {compasses}" if compasses else None]
     if told := ". ".join(filter(None, sources)):
         lines.append(told + ".")
     if gains := _gains(params):

@@ -64,3 +64,8 @@ def test_the_filters_of_the_imu_are_settings_and_its_calibration_is_not():
         NOT_FLOWN.search(n)
         for n in ("INS_GYROFFS_X", "INS_GYR2OFFS_Y", "INS_ACC3SCAL_Z", "INS_ACC1_CALTEMP", "INS_ACC_ID")
     )
+
+
+def test_class_zero_of_a_quadplane_is_a_quad():
+    log = make_flight_log({}, params={"Q_FRAME_CLASS": 0.0}, vehicle_kind="plane")  # forum log 17512_0
+    assert unusual_settings(log) == []

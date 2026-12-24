@@ -23,6 +23,7 @@ HMNCS_DEFAULT = 3  # INS_HNTCH_HMNCS: the first and the second harmonic
 VERTICAL_GAIN_FAR = 2.0
 NOTCH_MODE_FFT = 4  # HarmonicNotchDynamicMode::UpdateGyroFFT
 # INS_LOG_BAT_OPT bit 2, BATCH_OPT_PRE_POST_FILTER (AP_InertialSensor.h): in Plane-4.3.0 and Copter-4.3.8, not in 4.0.7 to 4.2.2.
+BATCH_POST = 2  # BATCH_OPT_POST_FILTER, since 4.0
 BATCH_PRE_POST, BATCH_PRE_POST_SINCE = 4, (4, 3)
 
 
@@ -127,6 +128,37 @@ def _batch_option_unknown(log: FlightLog) -> Finding | None:
     )
 
 
+def _batch_before_filters_only(log: FlightLog) -> Finding | None:
+    """A notch is on and the batch sampler logs the gyro before the filters, so the notch cannot be seen at work in this log."""
+    p = log.params
+    options = int(p.get("INS_LOG_BAT_OPT") or 0)
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    if (
+        not p.get("INS_LOG_BAT_MASK")
+        or not any(p.get(k) for k in ("INS_HNTCH_ENABLE", "INS_HNTC2_ENABLE", "INS_NOTCH_ENABLE"))
+        or options & (BATCH_POST | BATCH_PRE_POST)
+        or m is None
+        or int(m[1]) < 4  # the option to log after the filters is new in 4.0
+        or not any(b.post_filter is False for b in log.batches)
+    ):
+        return None
+    both = (int(m[1]), int(m[2])) >= BATCH_PRE_POST_SINCE
+    return make_finding(
+        "param_audit",
+        Severity.INFO,
+        "The noise spectrum of this log shows the gyro before the notch, not after it",
+        f"INS_LOG_BAT_OPT is {options}, so the batch sampler takes the gyro before the filters. A spectrum made from it looks the same with "
+        "the notch on and off, and does not tell whether the notch works.",
+        recommendation=(
+            f"Set INS_LOG_BAT_OPT to {BATCH_PRE_POST}, which logs the gyro before and after the filters, and fly a hover again."
+            if both
+            else f"Set INS_LOG_BAT_OPT to {BATCH_POST} for a second hover, which logs the gyro after the filters, and compare the two logs."
+        ),
+        message_types=["PARM", "ISBH"],
+        samples={"INS_LOG_BAT_OPT": float(options)},
+    )
+
+
 def _no_notch(log: FlightLog) -> Finding | None:
     """Copter: a line in the raw gyro spectrum and no filter set up against it."""
     p = log.params
@@ -214,7 +246,7 @@ def _internal_compass_first(log: FlightLog) -> Finding | None:
 
 
 def setup_steps(log: FlightLog) -> list[Finding]:
-    found = [_internal_compass_first(log), _batch_option_unknown(log)]
+    found = [_internal_compass_first(log), _batch_option_unknown(log), _batch_before_filters_only(log)]
     if log.meta.vehicle_kind in ("copter", "plane"):
         found.append(_notch_without_fft(log))
     if log.meta.vehicle_kind == "copter":

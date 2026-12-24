@@ -62,7 +62,7 @@ from .attitude import (
 )
 from .base import Check, register_check
 from .param_audit import HAND_MODES
-from .util import intervals_above, make_finding, wrap_180
+from .util import intervals_above, make_finding, no_compass_found, wrap_180
 
 # Hard-iron offset magnitude (mGauss) above which calibration is "large": poor
 # calibration or strong onboard magnetic interference. A healthy compass is < ~300.
@@ -317,7 +317,7 @@ class CalibrationCheck(Check):
             comps = [params.get(ofs_prefix + a) for a in ("X", "Y", "Z")]
             # Only consider this compass if at least one OFS param is present, and not
             # when it is switched off: the EKF never reads an unused compass.
-            if all(c is None for c in comps) or self._is_disabled(log, use_key):
+            if all(c is None for c in comps) or self._is_disabled(log, use_key) or no_compass_found(log):
                 continue
             dia_prefix = ofs_prefix.replace("OFS", "DIA")
             scale = [params.get(dia_prefix + a, 1.0) for a in ("X", "Y", "Z")]

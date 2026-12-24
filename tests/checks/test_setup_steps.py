@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from ardupilot_mcp.checks import setup_steps as steps
 from ardupilot_mcp.checks.setup_steps import setup_steps
+from ardupilot_mcp.flight_log import ImuBatch
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.notch import NoisePeak
 from tests.helpers import build_series, make_flight_log
@@ -150,3 +153,21 @@ def test_a_batch_sampler_option_the_firmware_does_not_know():
     assert run(4, "ArduCopter V3.6.12")[0].recommendation == "Update the firmware."
     assert run(4, "ArduCopter V4.3.0") == [] and run(4, None) == []
     assert run(2, "ArduCopter V4.1.5") == [] and run(4, "ArduCopter V4.1.5", mask=0) == []
+
+
+def test_a_batch_log_from_before_the_filters_does_not_show_the_notch_at_work():
+    def run(options, firmware="ArduCopter V4.3.0", post=False, enable=1):
+        # Forum log 74340_0: the spectra before and after the notch was set up looked the same.
+        params = {
+            "INS_LOG_BAT_MASK": 1,
+            "INS_LOG_BAT_OPT": options,
+            "INS_HNTCH_ENABLE": enable,
+            "INS_HNTCH_MODE": 1,
+        }
+        log = make_flight_log(params=params, vehicle_kind="copter", firmware_version=firmware)
+        zero = np.zeros(4)
+        log.batches = [ImuBatch(1.0, "gyro", 0, post, 1000.0, zero, zero, zero)]
+        return [f.recommendation for f in setup_steps(log) if f.title.startswith("The noise spectrum")]
+
+    assert "INS_LOG_BAT_OPT to 4" in run(0)[0] and "INS_LOG_BAT_OPT to 2" in run(0, "ArduCopter V4.0.7")[0]
+    assert run(2, post=True) == run(4) == run(0, enable=0) == run(0, "ArduCopter V3.6.12") == []

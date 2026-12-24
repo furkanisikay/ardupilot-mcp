@@ -62,6 +62,11 @@ def test_batt_monitor_zero_info():
     assert batt[0].evidence.samples["BATT_MONITOR"] == 0
 
 
+def test_a_pack_measured_by_a_later_monitor_is_not_unmeasured():
+    # Forum log 143530_0: BATT_MONITOR 0, BATT3_MONITOR 9, and BAT holds 13.6 to 16.4 V.
+    assert _run({"BATT_MONITOR": 0, "BATT2_MONITOR": 0, "BATT3_MONITOR": 9}) == []
+
+
 def test_batt_monitor_configured_no_finding():
     findings = _run({"BATT_MONITOR": 4})
     assert findings == []

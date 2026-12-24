@@ -1198,6 +1198,19 @@ def test_rejections_as_the_gps_fix_is_lost_name_the_gps():
     )
     assert not explained(75.3, tumble)
 
+    # Forum log 101332_0: two receivers lost it together, and the report said the same sentence twice.
+    pair = [
+        make_finding(
+            "gps", Severity.CRITICAL, f"GPS{n} lost 3D fix during the flight", "x", time_start_s=76.3
+        )
+        for n in (2, 1)
+    ]
+    ekf = make_finding("ekf", Severity.CRITICAL, "EKF position variance (SP)", "x.", time_start_s=76.3)
+    link_velocity_rejections_to_gps_loss([ekf, *pair])
+    assert len(ekf.explained_by) == 2
+    assert ekf.explanation.count("so look at the GPS first") == 1
+    assert ekf.explanation.endswith("GPS1 lost its fix at t=76.3s as well.")
+
 
 def test_a_rejection_at_its_worst_as_the_gps_fix_is_lost_names_the_gps():
     # Forum log 103657_1: brief rejections from 26 s on, the 14 s one while the fix was gone (337 to 352 s).

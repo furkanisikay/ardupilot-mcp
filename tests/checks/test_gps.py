@@ -1074,3 +1074,28 @@ def test_a_position_that_drifts_while_the_speed_stands_still():
     assert f.severity == Severity.INFO
     assert not run(speed=1.4)  # it really flew there
     assert not run(mode=2)  # AltHold follows no position
+
+
+def test_a_heading_from_the_gps_that_stops_while_armed():
+    def run(source, gap, *, kind="copter", said=()):
+        # 60 s armed at 5 Hz, and no heading from t=20 on for ``gap`` seconds.
+        yaw = [0.0 if 20 <= i / 5 < 20 + gap else 90.0 for i in range(300)]
+        gps = build_series(
+            0.0, 5.0, I=[0] * 300, Status=[6] * 300, NSats=[20] * 300, HDop=[0.6] * 300, Yaw=yaw
+        )
+        messages = {
+            "GPS": gps,
+            "EV": [{"TimeUS": 0, "Id": 10}],
+            "MSG": [{"TimeUS": int(t * 1e6), "Message": m} for t, m in said],
+        }
+        log = make_flight_log(messages, params={"EK3_SRC1_YAW": source}, vehicle_kind=kind)
+        return [f for f in GpsCheck().run(log) if "no heading while armed" in f.title]
+
+    (f,) = run(2, 13)  # forum log 74197_0
+    assert f.severity == Severity.WARN and "no other source" in f.explanation
+    assert f.evidence.samples["no_heading_s"] == 13.2
+    assert not run(2, 8) and not run(1, 13)
+    assert run(3, 25)[0].severity == Severity.WARN
+    (f,) = run(3, 25, said=[(30.1, "EKF3 IMU0 yaw fallback active")])
+    assert f.severity == Severity.INFO and "went over to the compass" in f.explanation
+    assert run(3, 25, kind="plane")[0].severity == Severity.INFO

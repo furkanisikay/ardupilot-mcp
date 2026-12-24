@@ -143,6 +143,15 @@ def test_climb_stopped_by_the_height_limit_of_optical_flow():
     in_use = {**rangefinder, "XKFS": build_series(0, 1.0, SS=np.ones(60))}
     assert not _titles(_climb(second, top=27.0, extra=rangefinder), "Climb stopped")
     assert _titles(_climb(second, top=27.0, extra=in_use), "Climb stopped")
+    # Forum log 10869_0: Copter 3.4 without a flow sensor, the reading only in CTUN.
+    old = {"AHRS_EKF_TYPE": 2.0, "EK2_GPS_TYPE": 3.0, "RNGFND_MAX_CM": 400.0}
+    log = _climb(
+        old,
+        top=2.1,
+        extra={"CTUN": build_series(0, RATE, Alt=np.minimum(np.arange(600) / RATE, 2.1), SAlt=[2.1] * 600)},
+    )
+    (f,) = _titles(log, "Climb stopped")
+    assert "EK2_GPS_TYPE 3 (no GPS)" in f.explanation and "1.8 m" in f.explanation
     low = {**params, "RNGFND1_MAX_CM": 200.0}  # a limit of 1 m, and the rangefinder reads 2.5 m
     above = {"RFND": build_series(0, RATE, Dist=np.full(600, 2.5))}
     assert not _titles(_climb(low, top=2.5, extra=above), "Climb stopped")

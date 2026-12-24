@@ -59,6 +59,8 @@ PM_SLOW_PCT = 6.0
 SLOW_LOOP_SHARE = 0.9
 USUAL_LOOP_SHARE = 0.96
 LOST_RECORD_FIT = 0.05
+LOG_DOWNLOAD = "Log download in progress"
+LOG_DOWNLOAD_ASK_S = 30.0  # design choice: the ground station of forum log 44928_0 asked again every 26 s while a log came down
 SLOW_LOOP_TITLE = "Main loop far slower than SCHED_LOOP_RATE"
 
 
@@ -111,6 +113,12 @@ class TimingCheck(Check):
         # without a time field are timed by the record before them, i.e. the gap's start.
         arms = [float(r["timestamp"]) for r in log.get("EV") if r.get("Id") == 10 and "timestamp" in r]
         arms += [float(r["timestamp"]) for r in log.get("ARM") if r.get("ArmState") == 1 and "timestamp" in r]
+        # The logger writes nothing while a ground station downloads a log (DataFlash_Class::should_log, in_log_download).
+        asked = [
+            float(r["timestamp"])
+            for r in log.get("MSG")
+            if r.get("Message") == LOG_DOWNLOAD and "timestamp" in r
+        ]
         gaps: list[tuple[float, float, float]] = []  # (gap_s, start_s, end_s)
         for i in range(dt.size):
             if dt[i] > threshold:
@@ -118,6 +126,8 @@ class TimingCheck(Check):
                 if armed and not any(a <= start < b for a, b in armed):
                     continue
                 if any(start - median_dt <= t <= float(times[i + 1]) for t in arms):
+                    continue
+                if asked and asked[0] <= float(times[i + 1]) and start <= asked[-1] + LOG_DOWNLOAD_ASK_S:
                     continue
                 gaps.append((float(dt[i]), start, float(times[i + 1])))
         if not gaps:

@@ -848,8 +848,9 @@ class FlightLog:
         """
         if self.meta.arming_recorded:
             return True
+        # Copter 3 wrote EV ARMED for every arm as well (init_arm_motors, 3.6.12): forum log 44928_0.
         m = re.search(r"V(\d+)\.", self.meta.firmware_version or "")
-        if m is None or int(m.group(1)) < 4:
+        if m is None or int(m.group(1)) < (3 if self.meta.vehicle_kind in ("copter", "heli") else 4):
             return False
         return self.params.get("LOG_DISARMED") in (1, 3) or self._only_refused_to_arm()
 

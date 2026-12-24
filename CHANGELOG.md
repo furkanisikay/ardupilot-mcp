@@ -14,6 +14,33 @@ All notable changes to this project are documented here. The format is based on
   median in fast flight is above 30 m/s^2, however short that was (forum log 13607).
 - `attitude`: a heading lost right over the mission's region of interest says that the heading target itself jumped (forum log 133473).
 - `param_audit`: a roll or pitch rate gain above the documented range (0.5) is a warning now, not a note (forum log 32272).
+- **A compass that the autopilot never found** (every COMPASS_DEV_ID 0, no compass data) is told as such in the setup lines, as a finding of its own on a
+  copter or helicopter, and as the reason for "Compass not healthy" and for a refused position mode, with its two I2C wires to check (forum log 117116).
+- `ekf`: **a plane without a compass whose heading said that it flew backwards**: the heading drifted off on a long straight leg, and the rejected GPS is a
+  consequence of it (forum logs 74035, 73868 and 98076).
+- `events`: a refused mode names in its title what the position lacked, and a refused AUTO on Copter up to 3.6 what it needs: a position and a stored
+  mission (forum log 60087).
+- `prearm`: "GPS 1: not healthy" with **GPS_PRIMARY on a receiver that is switched off** names that setting, not the wiring, and a position that
+  EK3_SRC1_POSXY 0 keeps from the EKF names that one (forum log 133536).
+- `gps`: **the GPS gave no heading while armed, and the EKF takes its heading from it** (EK3_SRC1_YAW 2 or 3, longer than the 10 s EKF3
+  waits; forum log 74197). An unhealthy compass that is switched off is no longer sent to repair.
+- `integrity`: a recording that stops in the air under control quotes the board's 5 V supply (forum log 63350: 4.69 V).
+- `config`: "No battery monitor configured" no longer comes when a later monitor (BATT2_MONITOR to BATT9_MONITOR) measures the pack.
+- EKF rejections name two receivers that lost their fix together once, not with the same sentence twice. Q_FRAME_CLASS 0 is a quad and
+  no unusual setting.
+- `sensors`: **Optical flow scale too large**: the flow sensor shows more than the craft's own turning on both axes; the report gives the
+  FLOW_FXSCALER and FLOW_FYSCALER that correct it (forum logs 102698, 116877, 118260 and three more).
+- `param_audit`: **MOT_PWM_MIN far over 1000** (forum log 70128), **a negative MOT_THST_EXPO** (forum log 42348) and **a batch log from before
+  the filters**, which cannot show the notch at work (forum log 74340). MOT_SPIN_MIN from 0.20 on is named when a motor sat on it for a
+  fifth of the flight (forum log 134455). The notch that does not track is
+  told with its frequency.
+- `rcin`: **a stick that never gives its full calibrated travel**, as with dual rates in the transmitter, with the bank FBWA can still ask for
+  (forum log 63452).
+- `prearm`: "radio min too high" and "radio max too low" name the RCx value and the bound of the firmware. `timing`: the pause while a ground
+  station downloads a log is no longer a stalled main loop. A Copter 3 log recorded while disarmed that holds no arming is a log that never
+  armed, so its EKF on the bench is not judged as in flight (forum log 44928).
+- `param_audit`: the climb that stops at 0.7 times the rangefinder's maximum less 1 m is also found with EKx_GPS_TYPE 3 and no flow sensor, and on
+  Copter 3.4, which logs the reading only in CTUN. "Rangefinder configured but no data logged" is no longer said there (forum log 10869).
 - `calibration`: **negative COMPASS_DIA_X/Y/Z**, which turn the measured field round and the heading by about 180 degrees (forum logs 27480, 26675).
 - `attitude`: a copter that **sinks at full throttle in a hard lean** is told, with its lean, speed and height loss; a warning from 10 m on (forum logs
   60077, 115598).

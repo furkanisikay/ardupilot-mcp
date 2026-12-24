@@ -185,6 +185,7 @@ def _stops_flying(
     if not findings:
         return None
     (f,) = findings
+    assert ("stood at 4.70 V in this flight" in f.explanation) == ("POWR" in more)
     assert ("no arming" in f.explanation) == (not log.has("EV"))
     assert ("The file goes on" in f.explanation) == unread
     return f.severity, "under control" in f.title
@@ -196,6 +197,7 @@ def test_a_recording_that_stops_while_the_craft_still_flies_as_told_is_critical(
     assert _stops_flying() == controlled
     assert _stops_flying(kind="plane") == controlled
     assert _stops_flying(imu2=True) == controlled
+    assert _stops_flying(POWR=build_series(0.0, 10.0, Vcc=[4.7] * 300)) == controlled  # forum log 63350_0
     # Helicopter 45544_0 shook itself apart, the attitude still near its target: 430 deg/s against the 12 asked for.
     zero = [0.0] * 300
 

@@ -673,6 +673,7 @@ def test_the_mode_timeline_says_who_changed_the_mode():
         ("ArduCopter V4.5.7", "copter", 5, "", "LOITER"),
         ("ArduCopter V4.6.3", "copter", 27, "Mode change to AUTO RTL failed: No landing sequence found", "AUTO_RTL, No landing sequence found"),
         ("ArduPlane V4.5.7", "plane", 22, "No such mode 22", "QAUTOTUNE, this firmware build does not have it"),
+        ("ArduCopter V3.2.1", "copter", 3, "", "AUTO, it needs a position estimate (GPS) and a stored mission"),  # 60087_0
         ("ArduCopter V4.0.7", "copter", 3, "Auto: Missing Takeoff Cmd", "AUTO, the mission does not start with a takeoff"),
     ],
 )  # fmt: skip
@@ -877,7 +878,7 @@ def test_a_refused_mode_tells_what_the_position_lacked():
         "NKF4": build_series(0.0, 5.0, C=[0] * n, SS=[word] * n, GPS=[0] * n),
     }
     (f,) = [x for x in EventsCheck().run(make_flight_log(msgs)) if x.title.startswith("Mode refused")]
-    assert f.title.endswith("it needs a position estimate (GPS)")
+    assert f.title.endswith("the EKF had not started on the GPS")
     assert "had not started to use it (NKF4.SS" in f.explanation
 
 

@@ -25,6 +25,41 @@ def vertical_gains(log: FlightLog) -> tuple[str, str, float]:
     return p, i, 0.1 if p == "PSC_D_ACC_P" else 1.0
 
 
+COMPASS_USES = ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3")
+COMPASS_IDS = ("COMPASS_DEV_ID", "COMPASS_DEV_ID2", "COMPASS_DEV_ID3")
+NO_COMPASS_WIRING = (
+    "Check the compass and its two I2C wires (SDA and SCL, often crossed or missing in the cable of the GPS module), then see that "
+    "COMPASS_DEV_ID is not 0 any more. To fly without a compass on purpose, set COMPASS_USE 0 and choose another EK3_SRC1_YAW."
+)
+
+
+def no_compass_found(log: FlightLog) -> bool:
+    """Whether the autopilot detected no compass when it started.
+
+    Compass::init sets COMPASS_DEV_IDn to 0 for each one it did not detect (AP_Compass.cpp, Copter-3.6.12 to 4.6.3), unless
+    the whole library is off (COMPASS_ENABLE 0), and MAG holds a line for each it did.
+    """
+    ids = [log.params[k] for k in COMPASS_IDS if k in log.params]
+    return bool(ids) and not any(ids) and not log.has("MAG") and log.param("COMPASS_ENABLE") != 0
+
+
+def no_compass_why(log: FlightLog) -> str | None:
+    """Why the EKF has no compass to take a heading from, None where it has one or the log does not tell."""
+    switch = log.param_name("COMPASS_ENABLE")
+    if log.params.get(switch) == 0:
+        return f"{switch} is 0"
+    uses = [k for k in COMPASS_USES if k in log.params]
+    if uses and not any(log.params[k] for k in uses):
+        return " and ".join(filter(None, [", ".join(uses[:-1]), uses[-1]])) + (
+            " are 0" if uses[1:] else " is 0"
+        )
+    return (
+        "none was found when the autopilot started (every COMPASS_DEV_ID is 0)"
+        if no_compass_found(log)
+        else None
+    )
+
+
 @dataclass
 class Interval:
     start_s: float

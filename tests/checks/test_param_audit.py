@@ -352,6 +352,17 @@ def test_a_compassless_plane_is_not_flagged():
     assert "No EKF yaw source for compass-less flight" not in [x.title for x in ParamAuditCheck().run(log)]
 
 
+def test_a_compass_that_was_never_found_is_told():
+    # Forum log 117116_0: COMPASS_USE is 1, and the firmware sets the COMPASS_DEV_ID of a compass it does not detect to 0.
+    def found(**params):
+        fs = ParamAuditCheck().run(_yaw_log(EK3_SRC1_YAW=1, COMPASS_USE=1, **params))
+        return [x for x in fs if x.title.startswith("The autopilot found no compass")]
+
+    (f,) = found(COMPASS_DEV_ID=0, COMPASS_DEV_ID2=0)
+    assert f.severity == Severity.WARN and "SDA and SCL" in f.recommendation
+    assert found(COMPASS_DEV_ID=0, COMPASS_DEV_ID2=7) == []
+
+
 def _yaw_reset_log(reset_s: float):
     yaw = [10.0] * 50 + [180.0] * 50  # 10 s at 10 Hz; the heading jumps 170 deg at 5 s
     events = [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 2_000_000, "Id": 28}]
@@ -932,6 +943,22 @@ def test_a_hover_throttle_below_the_firmware_minimum_is_a_warning():
     assert found(0.125) == [] and found(0.3) == [] and found(0) == [] and found(0.05, "heli") == []
 
 
+def test_motor_range_and_thrust_curve_that_no_motor_has():
+    def titles(**params):
+        return {f.title: f for f in _run(params)}
+
+    # Forum log 70128_0: the ESCs saw half throttle before arming.
+    f = titles(MOT_PWM_MIN=1520.0, MOT_PWM_MAX=1940.0)[
+        "Lowest motor output set far too high: MOT_PWM_MIN is 1520"
+    ]
+    assert f.severity == Severity.WARN and "52% throttle" in f.explanation
+    assert not titles(MOT_PWM_MIN=1100.0, MOT_PWM_MAX=1940.0)
+    # Forum logs 42348_0 and 34559_0.
+    f = titles(MOT_THST_EXPO=-0.42)["Thrust curve bent the wrong way: MOT_THST_EXPO is -0.42"]
+    assert f.severity == Severity.INFO
+    assert not titles(MOT_THST_EXPO=0.65) and not titles(MOT_THST_EXPO=0.0)
+
+
 def test_a_high_minimum_motor_output_that_motors_sat_on_is_named():
     def found(spin_min, low, kind="copter", prefix="MOT_", others=1500.0, roll=5.0, up=5.0):
         motors = {f"C{n}": [1500.0] * 100 + [others] * 100 for n in range(1, 5)}
@@ -951,6 +978,9 @@ def test_a_high_minimum_motor_output_that_motors_sat_on_is_named():
 
     # Forum log 83840_0: MOT_SPIN_MIN 0.3, and motors that sat at 1300 us while the X8 swung.
     assert found(0.3, 1300.0) == ["Minimum motor output set high: MOT_SPIN_MIN is 0.30"]
+    # Forum log 134455_0: 0.24, with a motor on the floor for a third of the flight.
+    assert found(0.24, 1240.0) == ["Minimum motor output set high: MOT_SPIN_MIN is 0.24"]
+    assert found(0.17, 1170.0) == []
     assert found(0.3, 1300.0, "plane", "Q_M_") == ["Minimum motor output set high: Q_M_SPIN_MIN is 0.30"]
     assert found(0.3, 1400.0) == []  # high, but no motor ever needed less
     assert found(0.3, 1000.0) == []  # stopped, not held at the floor

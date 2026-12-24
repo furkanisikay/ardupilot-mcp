@@ -2334,8 +2334,12 @@ def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Findin
             begins, peaks = (lost - GPS_LEAD_S <= x <= (gps.evidence.time_end_s or lost) for x in (t, worst))
             if begins or peaks:
                 f.explained_by.append(gps.title)
+                name = gps.title.split(" ")[0]  # "GPS" alone, or "GPS1" of several
+                if (told := " lost its fix at t=") in f.explanation:  # by the other receiver
+                    f.explanation += f" {name}{told}{lost:.1f}s as well."
+                    continue
                 f.explanation += (
-                    f" The receiver lost its fix at t={lost:.1f}s, "
+                    f" {'The receiver' if name == 'GPS' else name}{told}{lost:.1f}s, "
                     + (
                         "around the same moment"
                         if begins

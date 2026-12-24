@@ -813,7 +813,9 @@ class EventsCheck(Check):
         return make_finding(
             self.id,
             Severity.WARN,
-            f"{REFUSED_TITLE}{mode}" + (f", {why}" if why else ""),
+            f"{REFUSED_TITLE}{mode}"
+            + (f", {why}" if why else "")
+            + (f": {lacked[0]}" if lacked and not setup else ""),
             f"The vehicle could not switch to {mode}"
             + (f" at t={ts:.1f}s" if ts is not None else "")
             + f": the firmware refused the change (ERR FLIGHT_MODE, ECode {ecode}) and the vehicle "
@@ -824,8 +826,12 @@ class EventsCheck(Check):
             if switched_off
             else setup.recommendation
             if setup
-            else "Fly only with a good GPS fix where that mode is the way out of trouble, and look at the GPS and EKF "
-            "findings for why there was no position; have a mode without GPS (AltHold, Stabilize) on the switch too."
+            else (
+                f"{lacked[2]} "
+                if lacked
+                else "Look at the GPS and EKF findings for why there was no position. "
+            )
+            + "Have a mode without GPS (AltHold, Stabilize) on the switch too."
             if position
             else "Correct what it lacked before relying on that mode; the mode switch does not try again by itself.",
             time_start_s=ts,
@@ -1526,9 +1532,7 @@ def _refusal(log: FlightLog, t: float, mode: int) -> str | None:
         if any(text in m for m in near):
             return why
     said = [m for text in near if (m := _REFUSED.match(text))]
-    if not said:
-        return None
-    text = (said[0]["a"] or said[0]["b"] or "").strip()
+    text = (said[0]["a"] or said[0]["b"] or "").strip() if said else ""
     if text and not text.startswith(
         "init"
     ):  # "init failed", "initialisation failed" (cut short in the log): no reason
@@ -1536,10 +1540,23 @@ def _refusal(log: FlightLog, t: float, mode: int) -> str | None:
     kind = log.meta.vehicle_kind
     version = re.search(r"V(\d+)\.", log.meta.firmware_version or "")
     old = version is not None and int(version[1]) < 4
-    if kind == "copter" and old and mode in POSITION_ONLY_MODES:
+    if kind != "copter" or version is None or not (said or old):  # Copter 3.2 writes no message at all
+        return None
+    if old and mode in POSITION_ONLY_MODES:
         return REFUSED_WHY["requires position"]
-    if kind == "copter" and version and not old and mode == MODE_AUTO_COPTER:
-        # ModeAuto::init: more than one stored command, and on the ground one that starts with a takeoff.
+    if mode == MODE_AUTO_COPTER:
+        # ModeAuto::init: more than one stored command (the first is home), on the ground one that starts with a takeoff, and up to
+        # 3.6 a position as well.
+        stored = log.params.get("MIS_TOTAL")
+        empty = (
+            f" (MIS_TOTAL {stored:g} at the start of the log)" if stored is not None and stored <= 1 else ""
+        )
+        if old or empty:
+            return (
+                ("it needs a position estimate (GPS) and " if old else "it needs ")
+                + "a stored mission"
+                + empty
+            )
         return "no mission is loaded, or on the ground one that does not start with a takeoff"
     return None
 

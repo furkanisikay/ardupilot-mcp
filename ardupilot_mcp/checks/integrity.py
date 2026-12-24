@@ -117,6 +117,14 @@ class IntegrityCheck(Check):
         if not (log_ended_armed(log, ivs) if recorded else controlled or shaking):
             return []
         start = ivs[-1][0]
+        t, vcc = log.series("POWR", "Vcc")
+        vcc = vcc[t >= start]
+        rail = (
+            f" The board's 5 V supply (POWR.Vcc) stood at {np.median(vcc):.2f} V in this flight, {np.min(vcc):.2f} V at the lowest "
+            f"and {vcc[-1]:.2f} V in the last sample."
+            if vcc.size and np.max(vcc) > 0
+            else ""
+        )
         landed = ended_after_landing(log)
         low = not (landed or controlled or shaking) and _level_near_ground(log)
         return [
@@ -148,6 +156,7 @@ class IntegrityCheck(Check):
                         if dropping
                         else "Most often it lost its supply (battery lead, power module or its connector, regulator); a "
                         "firmware reset looks the same in the log, and so does a card that failed or was full."
+                        + rail
                     )
                     if controlled
                     else "In its last second the vehicle was well above its takeoff height and still near its roll and pitch "

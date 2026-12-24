@@ -59,7 +59,16 @@ from .ekf import (
 from .position_setup import no_position_setup
 from .rcin import FLEW_ON_S, flew_on_after
 from .sensors import GPS_MODES
-from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
+from .util import (
+    NO_COMPASS_WIRING,
+    intervals_above,
+    longest_run_above,
+    make_finding,
+    no_compass_found,
+    no_compass_why,
+    safe_max,
+    safe_min,
+)
 from .vibration import flies_on_ekf2
 
 # LogErrorSubsystem: a radio, battery or ground station failsafe and a refused flight mode (AP_Logger.h).
@@ -243,10 +252,15 @@ EKF_GPS_CHECKS = (
 )
 NO_FIX = "no 3D GPS fix"
 SRC_POSXY_GPS = 3  # EK3_SRC1_POSXY
+SRC_VELXY_FLOW = 5  # EK3_SRC1_VELXY
 OTHER_POSITION_SOURCES = {4: "beacon system", 6: "external navigation system"}
 NO_GPS_STATUS = 0  # AP_GPS::GPS_Status NO_GPS: no receiver heard
 NO_POSITION_WINDOW_S = 5.0  # design choice: the records this close before a refusal tell the state it met
 YAW_GSF, YAW_COMPASS = 8, 1  # EK3_SRC1_YAW
+YAW_GPS, YAW_GPS_FALLBACK = 2, 3
+# Without a heading from the GPS for this long EKF3 goes over to the compass with EK3_SRC1_YAW 3, and to nothing with 2 (SelectMagFusion,
+# AP_NavEKF3_MagFusion.cpp, Copter-4.3.8 and 4.6.3).
+GPS_YAW_LOST_S = 10.0
 _YAW_ALIGNED = re.compile(r"EKF[23] IMU\d+ .*yaw.*align", re.IGNORECASE)
 
 
@@ -271,6 +285,18 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
     source = p.get("EK3_SRC1_POSXY", SRC_POSXY_GPS)
     if source != SRC_POSXY_GPS and p.get("AHRS_EKF_TYPE", 3) == 3:
         name = OTHER_POSITION_SOURCES.get(int(source))
+        if source == 0 and not has_position:
+            flow = p.get("EK3_SRC1_VELXY") == SRC_VELXY_FLOW
+            return (
+                "EK3_SRC1_POSXY is 0",
+                "EK3_SRC1_POSXY is 0: the EKF is set to take its position from nothing, so it does not use the GPS for it, however good the GPS is."
+                + (
+                    " Optical flow (EK3_SRC1_VELXY 5) gives it a speed and only a rough position from where it started."
+                    if flow
+                    else ""
+                ),
+                "Set EK3_SRC1_POSXY to 3 to use the GPS, or switch off what needs a position, such as the fence (FENCE_ENABLE 0).",
+            )
         if name is None or has_position:
             return None
         return (
@@ -329,17 +355,20 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             f"The GPS had a 3D fix, but the EKF's own checks still failed it ({ekf}.GPS: {', '.join(names)}).",
             "Leave the vehicle still under a clear sky until the EKF says that it is using the GPS.",
         )
-    said = [str(r.get("Message") or "") for r in log.get("MSG")]
-    # Only a log that holds the EKF's start can tell that no yaw alignment came.
+    said = [str(r.get("Message") or "") for r in log.get("MSG") if float(r.get("timestamp", t)) <= t]
+    aligned = any(_YAW_ALIGNED.search(m) for m in said)
+    yaw = p.get("EK3_SRC1_YAW")
+    off = no_compass_why(log)
+    waiting = bool(words >> SS_CONST_POS_BIT & 1)
+    # Only a log that holds the EKF's start can tell that no yaw alignment came. Without a compass none comes on the ground.
     if (
-        any("tilt alignment complete" in m for m in said)
-        and not any(_YAW_ALIGNED.search(m) for m in said)
-        and passed
-    ):
-        yaw = p.get("EK3_SRC1_YAW")
-        off = log.param("COMPASS_ENABLE") == 0 or (
-            "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
+        passed
+        and not aligned
+        and (
+            any("tilt alignment complete" in m for m in said)
+            or (waiting and off and yaw in (None, YAW_COMPASS))
         )
+    ):
         why, do = (
             (
                 " EK3_SRC1_YAW is 8 (GSF): the estimator behind it finds the heading from the motion the GPS and the IMU see, and it runs only in flight, "
@@ -353,10 +382,14 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             )
             if yaw == YAW_GSF
             else (
-                " EK3_SRC1_YAW is 1 (compass), but no compass is in use.",
-                "Switch a calibrated compass on, or choose another EK3_SRC1_YAW.",
+                " The heading has to come from the compass"
+                + (" (EK3_SRC1_YAW 1)" if yaw else "")
+                + f", but no compass is in use: {off}.",
+                NO_COMPASS_WIRING
+                if no_compass_found(log)
+                else "Switch a calibrated compass on, or choose another EK3_SRC1_YAW.",
             )
-            if yaw == YAW_COMPASS and off
+            if yaw in (None, YAW_COMPASS) and off
             else ("", "Look at the source of the heading: the compass, or EK3_SRC1_YAW.")
         )
         return (
@@ -365,7 +398,7 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             f"without a heading the EKF does not use the GPS.{why}",
             do,
         )
-    if passed and words >> SS_CONST_POS_BIT & 1:
+    if passed and waiting:
         return (
             "the EKF had not started on the GPS",
             f"The GPS was good ({seen} satellites, the EKF's own checks passed), but the EKF had not started to use it "
@@ -604,6 +637,7 @@ class GpsCheck(Check):
             self._origin_height_finding(log, receivers[0]),
             self._worse_receiver_finding(log, receivers),
             self._primary_changes_finding(log, receivers),
+            _heading_missing(log, receivers),
         )
         return findings + [f for f in whole if f is not None]
 
@@ -1775,3 +1809,56 @@ def _ekf_position_onsets(log: FlightLog) -> np.ndarray:
         high = (sp > WARN_RATIO).astype(int)
         onsets += list(t[1:][np.diff(high) == 1])
     return np.array(sorted(onsets))
+
+
+def _heading_missing(log: FlightLog, receivers: list[int]) -> Finding | None:
+    """The EKF takes its heading from the GPS, and while armed no receiver gave one for longer than EKF3 waits."""
+    source = log.params.get("EK3_SRC1_YAW")
+    if source not in (YAW_GPS, YAW_GPS_FALLBACK) or "Yaw" not in log.fields("GPS"):
+        return None
+    times, yaw = log.series("GPS", "Yaw")
+    given = times[yaw != 0]  # Write_GPS logs 0 where gps_yaw_deg has no heading
+    if not given.size or not receivers:
+        return None
+    holes = []
+    for a, b in log.armed_intervals():
+        edges = np.r_[a, given[(given > a) & (given < b)], min(b, float(times[-1]))]
+        holes += [(float(e), float(d)) for e, d in zip(edges[:-1], np.diff(edges), strict=True)]
+    holes = [(at, long) for at, long in holes if long > GPS_YAW_LOST_S]
+    if not holes:
+        return None
+    at, longest = max(holes, key=lambda h: h[1])
+    fell_back = [
+        float(r["timestamp"])
+        for r in log.get("MSG")
+        if "yaw fallback active" in str(r.get("Message")) and "timestamp" in r
+    ]
+    covered = source == YAW_GPS_FALLBACK and any(
+        s <= t <= s + long + 1.0 for s, long in holes for t in fell_back
+    )
+    effect = (
+        "The EKF said that it went over to the compass meanwhile."
+        if covered
+        else "With 2 the EKF has no other source to go to. The heading then runs on the gyro and drifts, and only the GPS velocity "
+        "corrects it while the vehicle speeds up or turns."
+        if source == YAW_GPS
+        else "With 3 the EKF goes over to the compass after 10 s in flight, but only a compass that agreed with the GPS before. "
+        "It did not say that it did. The heading then runs on the gyro and drifts, and only the GPS velocity corrects it while the "
+        "vehicle speeds up or turns."
+    )
+    return make_finding(
+        "gps",
+        # A plane never stops, so its GPS velocity keeps the heading: 143682_0 flew well through five holes of up to 26 s.
+        Severity.INFO if covered or log.meta.vehicle_kind == "plane" else Severity.WARN,
+        "The GPS gave no heading while armed, and the EKF takes its heading from it",
+        f"EK3_SRC1_YAW is {source:.0f}, which takes the heading from the GPS. From t={at:.1f}s no receiver gave one for {longest:.0f} s"
+        + (f", and {len(holes)} times in all for over {GPS_YAW_LOST_S:.0f} s" if len(holes) > 1 else "")
+        + f" (GPS.Yaw is 0). {effect} Loiter, RTL and Auto steer by that heading.",
+        recommendation="The heading of two antennas needs an RTK fixed solution between them (GPS.Status 6 on the one that gives it). Give both "
+        "antennas a clear sky, a ground plane and distance from transmitters, and check their spacing and the link between the receivers. Do not take "
+        "off while the heading is missing. If a compass on this vehicle can be calibrated, set EK3_SRC1_YAW 3 and COMPASS_USE 1 as a fallback.",
+        time_start_s=at,
+        time_end_s=at + longest,
+        message_types=["GPS", "PARM"],
+        samples={"no_heading_s": round(longest, 1), "times": len(holes)},
+    )
