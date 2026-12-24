@@ -997,7 +997,7 @@ All notable changes to this project are documented here. The format is based on
 - `consequences`: a climb with the throttle closed no longer says that MOT_THST_HOVER can lift the craft alone: it only sets how far the mixer may raise the motors.
 - `param_audit`: a switched-off yaw acceleration limit is answered with its own default (27000 cdeg/s/s), not with that of roll and pitch.
 - `attitude`, `param_audit`: **a Y6 starts on a rate P of 0.1 and a D of 0.006**, on every firmware but 3.4. Its own defaults are no longer called too low, and are recognised as the
-  defaults when it oscillates (forum log 11562).
+  defaults when it oscillates.
 - `attitude`: how far the heading target of a QuadPlane before 4.5 can lead is worked out from Q_A_ANG_YAW_P, as it was from ATC_ANG_YAW_P on a copter.
 - `vehicle_profile`: a power margin that comes from the stored MOT_THST_HOVER says so, instead of "not measured" in front of a number.
 - Telemetry logs without a firmware banner call a beta or a release candidate that, not a development build, so the known firmware bugs are looked up for them too.
