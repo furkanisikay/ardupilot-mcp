@@ -2,13 +2,13 @@
  "summary": {
   "logs": 743,
   "scored": 622,
-  "top1_hits": 395,
-  "top3_hits": 476,
+  "top1_hits": 398,
+  "top3_hits": 484,
   "logs_with_false_critical": 175,
-  "false_criticals_total": 258,
+  "false_criticals_total": 255,
   "false_criticals_by_check": {
    "attitude": 130,
-   "ekf": 44,
+   "ekf": 41,
    "vibration": 19,
    "events": 11,
    "thrust_loss": 10,
@@ -20,14 +20,14 @@
    "integrity": 4,
    "compass": 1
   },
-  "false_criticals_before_impact": 256,
-  "false_criticals_explained": 153,
+  "false_criticals_before_impact": 253,
+  "false_criticals_explained": 151,
   "cause_scored": 646,
-  "cause_top1": 413,
-  "cause_top3": 478,
+  "cause_top1": 419,
+  "cause_top3": 484,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "9a076e9"
+   "revision": "3d7d6a4"
   },
   "unavailable": [
    "144203_1",
@@ -1800,7 +1800,7 @@
    "top_check": "ekf",
    "hit": true,
    "top3": true,
-   "onset_check": null,
+   "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
@@ -5751,12 +5751,10 @@
    "top3": true,
    "onset_check": "gps",
    "false_criticals": [
-    "ekf",
-    "ekf",
     "ekf"
    ],
-   "false_criticals_before_impact": 3,
-   "false_criticals_explained": 3,
+   "false_criticals_before_impact": 1,
+   "false_criticals_explained": 1,
    "cause_top1": true,
    "cause_top3": true
   },
@@ -6096,11 +6094,10 @@
    "onset_check": "ekf",
    "false_criticals": [
     "ekf",
-    "ekf",
     "power"
    ],
-   "false_criticals_before_impact": 3,
-   "false_criticals_explained": 2,
+   "false_criticals_before_impact": 2,
+   "false_criticals_explained": 1,
    "cause_top1": false,
    "cause_top3": false
   },
@@ -6128,13 +6125,13 @@
    ],
    "top_check": "compass",
    "hit": false,
-   "top3": false,
-   "onset_check": null,
+   "top3": true,
+   "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "146551_0",
@@ -6651,8 +6648,8 @@
     "circling",
     "compass"
    ],
-   "top_check": "compass",
-   "hit": true,
+   "top_check": "ekf",
+   "hit": false,
    "top3": true,
    "onset_check": null,
    "false_criticals": [],
@@ -7857,13 +7854,13 @@
    ],
    "top_check": "ekf",
    "hit": false,
-   "top3": false,
+   "top3": true,
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "79903_1",
@@ -7954,7 +7951,7 @@
    ],
    "top_check": "vibration",
    "hit": false,
-   "top3": false,
+   "top3": true,
    "onset_check": "vibration",
    "false_criticals": [
     "vibration"
@@ -8484,15 +8481,15 @@
    "expected": [
     "attitude"
    ],
-   "top_check": "prearm",
-   "hit": false,
-   "top3": false,
-   "onset_check": null,
+   "top_check": "attitude",
+   "hit": true,
+   "top3": true,
+   "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "72976_0",
@@ -9684,15 +9681,15 @@
     "gps",
     "sensors"
    ],
-   "top_check": "prearm",
-   "hit": false,
-   "top3": false,
-   "onset_check": null,
+   "top_check": "gps",
+   "hit": true,
+   "top3": true,
+   "onset_check": "gps",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "23699_1",
@@ -9809,13 +9806,13 @@
    ],
    "top_check": "gps",
    "hit": false,
-   "top3": false,
+   "top3": true,
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": false
+   "cause_top3": true
   },
   {
    "id": "144054_0",
@@ -10344,15 +10341,15 @@
     "attitude",
     "motors"
    ],
-   "top_check": "config",
-   "hit": false,
-   "top3": false,
+   "top_check": "motors",
+   "hit": true,
+   "top3": true,
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "98577_2",
@@ -10381,15 +10378,15 @@
     "attitude",
     "motors"
    ],
-   "top_check": "compass",
-   "hit": false,
-   "top3": false,
+   "top_check": "motors",
+   "hit": true,
+   "top3": true,
    "onset_check": "ekf",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
-   "cause_top3": false
+   "cause_top1": true,
+   "cause_top3": true
   },
   {
    "id": "19650_0",
@@ -11201,7 +11198,7 @@
    "id": "gh7188_0",
    "category": "firmware_bug",
    "expected": [],
-   "top_check": "attitude",
+   "top_check": "sensors",
    "hit": null,
    "top3": null,
    "onset_check": "attitude",
@@ -11210,8 +11207,8 @@
     "attitude"
    ],
    "false_criticals_before_impact": 2,
-   "false_criticals_explained": 1,
-   "cause_top1": false,
+   "false_criticals_explained": 2,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -11383,7 +11380,7 @@
    "expected": [
     "attitude"
    ],
-   "top_check": "prearm",
+   "top_check": "param_audit",
    "hit": false,
    "top3": false,
    "onset_check": null,
@@ -11826,14 +11823,14 @@
    "id": "83297_1",
    "category": "firmware_bug",
    "expected": [],
-   "top_check": "attitude",
+   "top_check": "integrity",
    "hit": null,
    "top3": null,
    "onset_check": null,
    "false_criticals": [],
    "false_criticals_before_impact": 0,
    "false_criticals_explained": 0,
-   "cause_top1": false,
+   "cause_top1": true,
    "cause_top3": true
   },
   {
@@ -11944,7 +11941,7 @@
    "false_criticals_before_impact": 1,
    "false_criticals_explained": 0,
    "cause_top1": false,
-   "cause_top3": true
+   "cause_top3": false
   },
   {
    "id": "63807_0",
@@ -12919,7 +12916,7 @@
     "attitude",
     "motors"
    ],
-   "top_check": null,
+   "top_check": "param_audit",
    "hit": false,
    "top3": false,
    "onset_check": null,
@@ -13039,7 +13036,7 @@
    "top_check": "power",
    "hit": true,
    "top3": true,
-   "onset_check": null,
+   "onset_check": "power",
    "false_criticals": [
     "events"
    ],
