@@ -101,7 +101,7 @@ All notable changes to this project are documented here. The format is based on
   accuracy of the GPS as reasons (forum log 91518).
 - `gps`: **one of two receivers far less accurate than the other** in flight: its median speed accuracy is past what the EKF starts on, the other's under
   half of it (forum logs 107842, 73859).
-- `power` (Plane, heli): **the servo rail voltage (VServo) collapses under load** (forum log 117790).
+- `power` (Plane, heli): **the servo rail voltage (VServo) dips far under its usual level in flight** (forum log 117790).
 - `motors` (Copter): **little thrust headroom**: a hover at half of the thrust or more with a motor at its maximum for 5% of the flight (forum log 55480),
   or at 55% of the thrust or more with a motor at its maximum for 0.5% of it (forum logs 141765, 47139, 50541). An uncalibrated ESC range
   leaves the hover share out (forum log 115162).

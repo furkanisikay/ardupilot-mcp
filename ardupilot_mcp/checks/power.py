@@ -139,7 +139,7 @@ VCC_CORRUPT_V = (
 # feeds the rail (29310_0, 143710_0), which is a switch or a plug and not a load.
 SERVO_RAIL_MIN_V, SERVO_RAIL_OFF_V = 4.0, 1.0
 SERVO_RAIL_LOW_RATIO, SERVO_RAIL_LOW_PCT = 0.75, 1.0
-SERVO_RAIL_TITLE = "Servo rail voltage (VServo) collapses under load"
+SERVO_RAIL_TITLE = "Servo rail voltage (VServo) dips far under its usual level in flight"
 
 # Plausible pack-voltage range (V). Outside this the log has no real battery
 # monitor or an odd scale (e.g. raw ADC reading thousands), and any "drop" is
@@ -1113,7 +1113,7 @@ class PowerCheck(Check):
 
 
 def _servo_rail_findings(log: FlightLog) -> list[Finding]:
-    """Plane, heli: the supply of the servos gives way each time they work."""
+    """Plane, heli: the supply of the servos gives way again and again in flight."""
     if log.meta.vehicle_kind not in ("plane", "heli"):
         return []
     t, rail = log.series("POWR", "VServo")
@@ -1136,8 +1136,9 @@ def _servo_rail_findings(log: FlightLog) -> list[Finding]:
             SERVO_RAIL_TITLE,
             f"The supply of the servos (POWR.VServo) stands at {usual:.1f} V in flight and fell more than "
             f"{(1 - SERVO_RAIL_LOW_RATIO) * 100:.0f}% under that {dips} times, to {rail.min():.1f} V at the lowest and under "
-            f"{least:.1f} V for {SERVO_RAIL_LOW_PCT:.0f}% of the flight. A servo on such a rail loses force and speed just when it "
-            "is asked to work, so the control surface or the swashplate lags or does not hold.",
+            f"{least:.1f} V for {SERVO_RAIL_LOW_PCT:.0f}% of the flight. A servo loses force and speed with its "
+            "supply, so the control surface or the swashplate may lag or not hold. Servos that draw more than their regulator gives "
+            "do this; so does a loose plug.",
             recommendation="Feed the servos from a regulator (BEC) rated for the stall current of all of them together, with short, thick "
             "wires and a capacitor at the rail; look for a servo that binds and draws too much. Then watch POWR.VServo on the ground "
             "while you move all sticks at once.",

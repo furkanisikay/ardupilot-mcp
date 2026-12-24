@@ -182,7 +182,7 @@ ALT_DOUBT_SACC = 1.5
 # Two receivers on one craft see the same sky. EKF3 starts on a GPS only while its speed accuracy (GPA.SAcc) is within 1.0 m/s
 # (gpsSpdAccFail in NavEKF3_core::calcGpsGoodToAlign, AP_NavEKF3_VehicleStatus.cpp, Copter-4.6.3). Design choice: a receiver whose
 # median in flight is past that, with the other within it and at less than half, is the one at fault. Of 110 forum logs with two receivers
-# that report it 107842_0 (1.11 against 0.30, labelled so) and 73859_0 (1.15 against 0.21) do; no other has a poor one past 0.6. In 102616_0 both are poor.
+# that report it 107842_0 (1.11 against 0.30, labelled so) and 73859_0 (1.15 against 0.21) do; no other at that ratio has a poor one past 0.6. In 102616_0 both are poor.
 PAIR_POOR_SACC, PAIR_RATIO = 1.0, 0.5
 PAIR_TITLE = "is far less accurate than"
 
@@ -593,7 +593,7 @@ class GpsCheck(Check):
             f"{log.param_name('GPS_PRIMARY')}). Swap the places of the two receivers: if the poor accuracy moves with the unit, replace "
             "it; if it stays at the place, look for the electronics that radiate there (video transmitter, companion computer, "
             "camera, ESC wires) or for what covers the antenna.",
-            # A property of the installation, not an event: no time, so it does not lead the report.
+            # A property of the installation, not an event: no time.
             message_types=["GPA", "GPS"],
             samples={
                 "gps_instance": poor[3],
