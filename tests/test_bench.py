@@ -34,7 +34,9 @@ def test_manifest_entries_are_complete_and_unique():
     assert len(ids) == len(set(ids))
     for e in entries:
         assert len(e["sha256"]) == 64 and e["source_url"].startswith("https://")
-        assert e["label_post"].startswith("https://discuss.ardupilot.org/t/")
+        assert e["label_post"].startswith(
+            ("https://discuss.ardupilot.org/t/", "https://github.com/ArduPilot/ardupilot/issues/")
+        )
         assert e["category"] in CATEGORY_CHECKS
         assert all(s in CATEGORY_CHECKS for s in e["secondary"])
         assert e["confidence"] in ("confirmed", "expert")
@@ -53,6 +55,16 @@ def test_info_findings_do_not_count_as_the_top():
     assert s.hit
 
 
+def test_a_reversed_yaw_spin_names_a_configuration_cause():
+    title = "Yaw spin against the controller right after takeoff"
+    assert finding_categories("motors", title) == {
+        "configuration",
+        "thrust_loss_motor_esc",
+        "mechanical_frame",
+    }
+    assert "configuration" not in finding_categories("motors", "Motor 3 saturated")
+
+
 def test_events_finding_is_judged_by_its_subsystem():
     assert finding_categories("events", "Error: EKFCHECK (ECode 2)") == {"ekf"}
     assert finding_categories("events", "Error: FAILSAFE_RADIO (ECode 1)") == {"rc_failsafe_link"}
@@ -65,6 +77,16 @@ def test_secondary_cause_is_not_a_false_critical():
     entry = {"id": "x", "category": "configuration", "secondary": ["ekf"]}
     s = score_report(entry, _report(_f("ekf", Severity.CRITICAL)))
     assert not s.hit and s.false_criticals == []
+
+
+def test_a_finding_that_states_the_labelled_cause_is_not_a_false_critical():
+    entry = {"id": "x", "category": "pilot_error", "secondary": [], "cause": [["launch", "steep"]]}
+    stall = _f("attitude", Severity.CRITICAL)
+    stall.explained_by.append("Launched too steeply to fly")
+    launch = _f("launch", Severity.CRITICAL, "Launched too steeply to fly")
+    s = score_report(entry, _report(launch, stall))
+    assert s.hit is None and s.cause_top1
+    assert s.false_criticals == ["attitude"] and s.false_criticals_explained == 1
 
 
 def test_not_a_fault_counts_every_critical_and_is_not_scored():
@@ -148,3 +170,36 @@ def test_title_routed_categories_cover_dead_reckoning_internal_error_and_brownou
     assert finding_categories("events", "Error: INTERNAL_ERROR (ECode 1)") == {"firmware_bug"}
     assert finding_categories("integrity", "Recording ended while armed") == {"power_brownout"}
     assert finding_categories("integrity", "Log truncated") == set()
+
+
+def test_the_strict_score_needs_the_finding_that_names_the_labelled_cause():
+    entry = {
+        "id": "x",
+        "category": "configuration",
+        "secondary": [],
+        "cause": [["param_audit", "AIRSPEED_MAX"]],
+    }
+    right = score_report(entry, _report(_f("param_audit", Severity.WARN, "Flew far above AIRSPEED_MAX")))
+    same_category = score_report(
+        entry, _report(_f("prearm", Severity.WARN, "Startup warning: PreArm: Bad fix"))
+    )
+    assert (right.cause_top1, right.cause_top3) == (True, True)
+    assert same_category.hit is True and (same_category.cause_top1, same_category.cause_top3) == (
+        False,
+        False,
+    )
+    unlabelled = score_report({"id": "y", "category": "configuration", "secondary": []}, _report())
+    assert unlabelled.cause_top1 is None
+    out = summarize([right, same_category, unlabelled])
+    assert (out["cause_scored"], out["cause_top1"], out["cause_top3"]) == (2, 1, 1)
+
+
+def test_cause_patterns_are_valid():
+    import re
+
+    with open(_MANIFEST, encoding="utf-8") as fh:
+        entries = json.load(fh)["entries"]
+    for e in entries:
+        for check, pattern in e.get("cause", []):
+            re.compile(check)
+            re.compile(pattern)

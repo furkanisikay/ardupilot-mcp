@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+import pytest
 from pymavlink.dialects.v20 import ardupilotmega as mav
 
 from ardupilot_mcp.checks.integrity import IntegrityCheck
+from ardupilot_mcp.checks.power import PowerCheck
 from ardupilot_mcp.checks.timing import TimingCheck
 from ardupilot_mcp.model import CheckStatus
 from ardupilot_mcp.server import analyze_log, log_summary
@@ -211,3 +214,155 @@ def test_a_failsafe_announced_while_disarmed_is_not_a_verdict(tmp_path):
 
     assert run(False) == []  # on the bench: changes nothing
     assert run(True) == ["Firmware triggered a radio failsafe"]
+
+
+def _beats(tmp_path, *extra, seconds: int = 4, source=None, **kw):
+    msgs = [(float(t), heartbeat(0, True, **kw)) for t in range(seconds)]
+    return parse_tlog(build_tlog(str(tmp_path / "f.tlog"), [*msgs, *extra], source))
+
+
+def test_the_heartbeat_names_vehicle_and_frame_when_nothing_else_does(tmp_path):
+    """No parameter list and no firmware banner (forum log 74787: a tricopter whose tail servo was read as a motor)."""
+    tri = _beats(tmp_path, kind=mav.MAV_TYPE_TRICOPTER)
+    assert (tri.meta.vehicle_type, tri.meta.vehicle_kind, tri.frame()[0]) == ("ArduCopter", "copter", 7)
+    assert _beats(tmp_path, kind=mav.MAV_TYPE_QUADROTOR).frame()[0] == 1
+    sub = _beats(tmp_path, kind=mav.MAV_TYPE_SUBMARINE)
+    assert (sub.meta.vehicle_type, sub.meta.vehicle_kind) == ("ArduSub", "sub")
+    # A hexa and a Y6 send the same type: unknown, unless the firmware names the frame.
+    assert _beats(tmp_path, kind=mav.MAV_TYPE_HEXAROTOR).frame()[0] is None
+    said = (0.5, mav.MAVLink_statustext_message(6, b"Frame: Y6"))
+    assert _beats(tmp_path, said, kind=mav.MAV_TYPE_HEXAROTOR).frame()[0] == 5
+    # The parameter wins over the heartbeat.
+    param = (0.5, mav.MAVLink_param_value_message(b"FRAME_CLASS", 2, 2, 2, 1))
+    assert _beats(tmp_path, param).frame()[0] == 2
+
+
+def test_the_tail_servo_of_a_tricopter_without_parameters_is_not_a_weak_motor(tmp_path):
+    def imbalance(kind, *channels):
+        msgs = [(1.0 + 0.1 * i, mav.MAVLink_servo_output_raw_message(0, 0, *channels, 0)) for i in range(300)]
+        beats = [(float(t), heartbeat(0, True, kind=kind)) for t in range(32)]
+        report = analyze_log(build_tlog(str(tmp_path / "f.tlog"), [*beats, *msgs]))
+        return any("Motor output imbalance" in f.title for f in report.findings)
+
+    assert not imbalance(mav.MAV_TYPE_TRICOPTER, 1600, 1600, 0, 1600, 0, 0, 1150, 0)
+    assert imbalance(mav.MAV_TYPE_QUADROTOR, 1800, 1500, 1500, 1500, 0, 0, 0, 0)
+
+
+def test_another_autopilot_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="not from ArduPilot"):
+        _beats(tmp_path, autopilot=mav.MAV_AUTOPILOT_PX4)
+    # A PX4 companion on the link of an ArduPilot vehicle is only left out.
+    other = [(t + 0.5, heartbeat(9, False, autopilot=mav.MAV_AUTOPILOT_PX4)) for t in range(9)]
+    log = _beats(tmp_path, *other, source={4 + i: (2, 1) for i in range(9)})
+    assert [r["ArmState"] for r in log.get("ARM")] == [1]
+
+
+def test_an_antenna_tracker_on_the_link_is_not_the_vehicle(tmp_path):
+    tracker = [
+        (t / 2, heartbeat(10, False, kind=mav.MAV_TYPE_ANTENNA_TRACKER)) for t in range(20)
+    ]  # it sends more heartbeats than the plane
+    log = _beats(tmp_path, *tracker, kind=mav.MAV_TYPE_FIXED_WING, source={4 + i: (2, 1) for i in range(20)})
+    assert log.meta.vehicle_kind == "plane"
+    assert _beats(tmp_path, kind=mav.MAV_TYPE_ANTENNA_TRACKER).meta.vehicle_kind == "tracker"
+
+
+def test_rc_channels_raw_is_read_only_without_rc_channels(tmp_path):
+    """Copter 3.3 and older firmware sends only RC_CHANNELS_RAW (forum log 9744)."""
+    raw = [(t + 0.1, mav.MAVLink_rc_channels_raw_message(0, 0, *[1500 + t] * 8, 255)) for t in range(3)]
+    other_port = (3.0, mav.MAVLink_rc_channels_raw_message(0, 1, *[900] * 8, 255))
+    log = _beats(tmp_path, *raw, other_port)
+    assert log.series("RCIN", "C3")[1].tolist() == [1500, 1501, 1502]
+    full = (3.5, mav.MAVLink_rc_channels_message(0, 16, *[1700] * 18, 255))
+    assert _beats(tmp_path, *raw, full).series("RCIN", "C3")[1].tolist() == [1700]
+
+
+def test_the_heartbeat_tells_flying_from_armed_on_the_ground(tmp_path):
+    """Attitude after the landing or the crash is not flight (forum log 12728)."""
+    states = [(3, 4), (4, 8), (5, 10), (3, 14)]  # standby, active, a failsafe in the air, standby again
+
+    def fly(kind, states=states):
+        msgs, t = [], 0
+        for status, until in states:
+            while t < until:
+                msgs.append((float(t), heartbeat(0, True, kind=kind, status=status)))
+                msgs.append((t + 0.9, mav.MAVLink_attitude_message(0, 0, 0, 0, 0, 0, 0)))
+                t += 1
+        log = parse_tlog(build_tlog(str(tmp_path / "f.tlog"), msgs))
+        return log.flying_mask(np.arange(14) + 0.5)
+
+    for kind in (mav.MAV_TYPE_QUADROTOR, mav.MAV_TYPE_FIXED_WING):
+        assert np.flatnonzero(fly(kind)).tolist() == list(range(4, 10))
+    # A failsafe from before the take-off hides it: armed is all that is known.
+    assert fly(mav.MAV_TYPE_QUADROTOR, [(3, 2), (5, 14)])[2:].all()
+    # A rover's status says Hold, not standing still: armed is all that is known.
+    assert fly(mav.MAV_TYPE_GROUND_ROVER).all()
+
+
+@pytest.mark.parametrize("rolled, severity", [(0.0, "CRITICAL"), (45.0, None)])
+def test_a_pack_under_its_level_as_a_falling_craft_leaves_the_link(tmp_path, rolled, severity):
+    """The voltage of a craft already falling when it dropped came back in the onboard log (95901); of one that
+    held its attitude, the pack was empty."""
+    msgs = [(0.0, mav.MAVLink_param_value_message(b"BATT_CRT_VOLT", 10.0, 9, 1, 0))]
+    for i in range(160):
+        t = 0.25 * i
+        if i % 4 == 0:
+            msgs.append((t, heartbeat(0, True)))
+        volts = 9_100 if t >= 37 else 11_800
+        roll = math.radians(rolled if t >= 36 else 0.0)
+        msgs.append((t, mav.MAVLink_nav_controller_output_message(0, 0, 0, 0, 0, 0, 0, 0)))
+        msgs.append((t, mav.MAVLink_attitude_message(0, roll, 0, 0, 0, 0, 0)))
+        msgs.append((t, mav.MAVLink_sys_status_message(0, 0, 0, 500, volts, 1_500, 80, 0, 0, 0, 0, 0, 0)))
+    result = PowerCheck().execute(parse_tlog(build_tlog(str(tmp_path / "f.tlog"), msgs)))
+    found = [f.severity.name for f in result.findings if "critical voltage" in f.title]
+    assert found == ([severity] if severity else [])
+
+
+@pytest.mark.parametrize("rolled, known", [(170.0, True), (60.0, False)])
+def test_a_tumble_while_the_demand_is_missing_is_measured_against_the_demand_around_it(
+    tmp_path, rolled, known
+):
+    """The link dropped NAV_CONTROLLER_OUTPUT for 2.6 s as the craft rolled over (142533)."""
+
+    def nav(t):
+        return (t, mav.MAVLink_nav_controller_output_message(2.0, 0, 0, 0, 0, 0, 0, 0))
+
+    def att(t, deg):
+        return (t, mav.MAVLink_attitude_message(0, math.radians(deg), 0, 0, 0, 0, 0))
+
+    msgs = [att(0.5, 2.0), nav(0.6), nav(1.0), att(1.4, 40.0), att(2.0, rolled), att(3.0, 40.0), nav(3.6)]
+    demand = [r.get("DesRoll") for r in _beats(tmp_path, *msgs).get("ATT")]
+    assert demand == ([None, *[pytest.approx(2.0)] * 3] if known else [None] * 4)
+
+
+def test_a_plane_has_its_throttle_in_percent_as_onboard(tmp_path):
+    # 10124: median 0.51 in the tlog, 49 in the .bin of the same flight.
+    hud = [(1.0 + i, mav.MAVLink_vfr_hud_message(15, 15, 90, 51, 5.0, 0)) for i in range(5)]
+    plane = _beats(tmp_path, *hud, kind=mav.MAV_TYPE_FIXED_WING)
+    assert plane.get("CTUN")[0]["ThO"] == 51.0
+    assert _beats(tmp_path, *hud).get("CTUN")[0]["ThO"] == 0.51
+
+
+def test_the_version_message_names_the_firmware_without_a_banner(tmp_path):
+    def version(number: int):
+        return (
+            0.5,
+            mav.MAVLink_autopilot_version_message(0, number, 0, 0, 0, [0] * 8, [0] * 8, [0] * 8, 0, 0, 0),
+        )
+
+    assert _beats(tmp_path, version(0x040505FF)).meta.firmware_version == "ArduCopter V4.5.5"
+    assert _beats(tmp_path, version(0x04070000)).meta.firmware_version == "ArduCopter V4.7.0-dev"
+    # Copter's V4.7.4-beta1 sends 128 (ArduCopter/version.h); the number behind "beta" is only in the banner.
+    assert _beats(tmp_path, version(0x04070480)).meta.firmware_version == "ArduCopter V4.7.4-beta"
+    assert _beats(tmp_path, version(0x030600C0)).meta.firmware_version == "ArduCopter V3.6.0-rc"
+    assert _beats(tmp_path, version(0)).meta.firmware_version is None  # 15598_0 sends no number
+
+
+def test_the_log_lasts_as_long_as_its_heartbeats(tmp_path):
+    # 46729_3: attitude for the first 26 s, heartbeats for 1270 s; 12242_1 has one record 12 000 years ahead.
+    msgs = [(i * 0.1, mav.MAVLink_attitude_message(i * 100, 0, 0, 0, 0, 0, 0)) for i in range(20)]
+    msgs += [(float(i), heartbeat(0, i > 5)) for i in range(60)]
+    log = parse_tlog(build_tlog(str(tmp_path / "f.tlog"), msgs))
+    assert log.meta.duration_s == 59.0
+    assert log.armed_intervals() == [(6.0, 59.0)]
+    log = parse_tlog(build_tlog(str(tmp_path / "g.tlog"), [*msgs, (3.8e9, heartbeat(0, True))]))
+    assert log.meta.duration_s == 59.0

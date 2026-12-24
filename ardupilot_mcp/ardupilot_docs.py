@@ -133,6 +133,22 @@ DOC_URLS: dict[str, tuple[str, str]] = {
         "Complete parameter list",
         "https://ardupilot.org/copter/docs/parameters.html",
     ),
+    "esc_telemetry": (
+        "ESC Telemetry",
+        "https://ardupilot.org/copter/docs/common-esc-telemetry.html",
+    ),
+    "watchdog": (
+        "Independent Watchdog and Crash Dump",
+        "https://ardupilot.org/copter/docs/common-watchdog.html",
+    ),
+    "automatic_takeoff": (
+        "Automatic Takeoff",
+        "https://ardupilot.org/plane/docs/automatic-takeoff.html",
+    ),
+    "automatic_landing": (
+        "Automatic Landing",
+        "https://ardupilot.org/plane/docs/automatic-landing.html",
+    ),
 }
 
 # check id -> ordered topic keys (most specific first).
@@ -146,8 +162,14 @@ CHECK_TOPICS: dict[str, list[str]] = {
     "rcin": ["radio_failsafe"],
     "motors": ["thrust_loss", "motor_order", "esc_calibration"],
     "thrust_loss": ["thrust_loss", "motor_order", "esc_calibration"],
+    "esc": ["esc_telemetry", "thrust_loss"],
+    "circling": ["compass_interference", "compass_calibration"],
+    "baro": ["ekf_overview"],
     "events": ["log_diagnosis_general"],
     "timing": ["log_diagnosis_general"],
+    "health": ["watchdog", "log_diagnosis_general"],
+    "launch": ["automatic_takeoff"],
+    "landing": ["automatic_landing"],
     "integrity": ["log_diagnosis_general"],
     "config": ["prearm_checks", "parameters_reference"],
     "param_audit": ["parameters_reference", "tuning"],
@@ -163,13 +185,45 @@ TUNING_TOPICS: dict[str, list[str]] = {
     "autotune": ["autotune"],
 }
 
-# common-*.html pages exist under every vehicle path; swap the segment so a plane
-# log links to the plane copy. Vehicle-specific (non-common) pages stay on copter.
+# common-*.html pages and parameters.html exist under every vehicle path; swap the segment so a
+# plane log links to the plane copy. Other vehicle-specific pages stay on copter unless
+# PLANE_PAGES names the Plane page on the same subject.
+_SHARED_PAGES = ("/common-", "/parameters.html")
 _VEHICLE_PATH = {"copter": "copter", "heli": "copter", "plane": "plane", "rover": "rover", "sub": "sub"}
 
 
+# Copter topic -> the Plane wiki page on the same subject (each URL checked, HTTP 200). Copter's
+# GPS-failsafe, thrust-loss and motor-order pages have no Plane counterpart.
+_PLANE_FAILSAFE = ("Plane failsafe function", "https://ardupilot.org/plane/docs/apms-failsafe-function.html")
+PLANE_PAGES: dict[str, tuple[str, str]] = {
+    "battery_failsafe": _PLANE_FAILSAFE,
+    "radio_failsafe": _PLANE_FAILSAFE,
+    "ekf_failsafe": _PLANE_FAILSAFE,
+    "autotune": (
+        "Automatic Tuning with AUTOTUNE",
+        "https://ardupilot.org/plane/docs/automatic-tuning-with-autotune.html",
+    ),
+    "tuning_process": ("Tuning Quickstart", "https://ardupilot.org/plane/docs/tuning-quickstart.html"),
+    "esc_calibration": ("ESC calibration", "https://ardupilot.org/plane/docs/common-esc-calibration.html"),
+}
+
+
+# The multirotor tuning pages set gains that do not suit a helicopter; its own guides (each URL checked, HTTP 200).
+HELI_PAGES: dict[str, tuple[str, str]] = {
+    "tuning": (
+        "Traditional Helicopter: Manual Tuning",
+        "https://ardupilot.org/copter/docs/traditional-helicopter-manual-tuning.html",
+    ),
+    "autotune": (
+        "Traditional Helicopter: AutoTune",
+        "https://ardupilot.org/copter/docs/traditional-helicopter-autotune.html",
+    ),
+}
+_VEHICLE_PAGES = {"plane": PLANE_PAGES, "heli": HELI_PAGES}
+
+
 def _vehicle_url(url: str, vehicle_kind: str | None) -> str:
-    if not vehicle_kind or "/common-" not in url:
+    if not vehicle_kind or not any(page in url for page in _SHARED_PAGES):
         return url
     seg = _VEHICLE_PATH.get(vehicle_kind)
     if not seg or seg == "copter":
@@ -180,7 +234,7 @@ def _vehicle_url(url: str, vehicle_kind: str | None) -> str:
 def _refs(topics: list[str], vehicle_kind: str | None) -> list[Reference]:
     out: list[Reference] = []
     for key in topics:
-        entry = DOC_URLS.get(key)
+        entry = _VEHICLE_PAGES.get(vehicle_kind or "", {}).get(key) or DOC_URLS.get(key)
         if entry:
             title, url = entry
             out.append(Reference(title=title, url=_vehicle_url(url, vehicle_kind)))

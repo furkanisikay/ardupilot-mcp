@@ -7,28 +7,33 @@ Adding a check = create a module here and add it to ``_CHECK_MODULES`` below.
 
 from __future__ import annotations
 
-from .base import Check, clear_registry, get_check, get_checks, register_check
+from .base import Check, clear_registry, get_check, get_checks, order_registry, register_check
 
 # Check modules to import for their registration side effects. Order here is the
-# order checks appear in the catalogue.
+# order the checks run and appear in the catalogue, and of two findings that sort alike the one of the earlier check comes first.
 _CHECK_MODULES = [
     "integrity",
-    "events",
-    "firmware",
-    "ekf",
-    "vibration",
     "power",
+    "rcin",
+    "vibration",
+    "firmware",
+    "events",
+    "ekf",
     "gps",
     "compass",
+    "circling",
     "attitude",
+    "launch",
+    "landing",
     "motors",
     "thrust_loss",
-    "rcin",
+    "esc",
     "timing",
-    # configuration / setup checks (params, calibration, sensors, startup messages)
+    "health",
     "config",
     "calibration",
     "sensors",
+    "baro",
     "prearm",
     "param_audit",
 ]
@@ -49,6 +54,7 @@ def load_checks() -> None:
             importlib.import_module(f"{__name__}.{name}")
         except Exception as exc:  # noqa: BLE001 - never let one check break import
             print(f"ardupilot_mcp: skipping check module {name!r}: {exc}", file=sys.stderr)
+    order_registry(_CHECK_MODULES)  # one module may import another before its turn
 
 
 load_checks()

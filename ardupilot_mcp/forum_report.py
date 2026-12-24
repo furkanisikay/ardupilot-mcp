@@ -22,8 +22,10 @@ import numpy as np
 from . import __version__
 from .checks.thrust_loss import motor_channel
 from .flight_log import FlightLog
+from .flights import flight_of_impact
 from .model import CheckStatus, DiagnosisReport, Finding, IncidentTimeline, Severity
 from .profile import build_profile
+from .timeline import closest_to_impact, is_setting, leading_finding, seen_again_until
 
 # Design choices: how much of the report a forum post can carry.
 MAX_FINDINGS = 6
@@ -57,7 +59,7 @@ def _series_for(log: FlightLog, f: Finding) -> list[tuple[str, str, int | None, 
                 # Pre-4.0 layout: one VIBE stream with a Clip0/Clip1/Clip2 counter per IMU.
                 return [("VIBE", f"Clip{inst or 0}", None, np.max)]
             return [("VIBE", "Clip", inst, np.max)]
-        axis = next((a for a in ("VibeX", "VibeY", "VibeZ") if a in title), "VibeZ")
+        axis = next((a for a in ("VibeX", "VibeY", "VibeZ") if f"max_{a}" in f.evidence.samples), "VibeZ")
         return [("VIBE", axis, inst, np.max)]
     if cid == "attitude":
         m = _AXIS.search(title)
@@ -70,7 +72,7 @@ def _series_for(log: FlightLog, f: Finding) -> list[tuple[str, str, int | None, 
         src = "BAT" if log.has("BAT") else "CURR"
         return [(src, "Volt", inst, np.min), (src, "Curr", inst, np.max)]
     if cid == "rcin":
-        return [("RCIN", "C3", None, np.min)]
+        return [("RCIN", f"C{int(log.params.get('RCMAP_THROTTLE', 3))}", None, np.min)]
     if cid == "gps":
         return [("GPS", "NSats", inst, np.min), ("GPS", "HDop", inst, np.max)]
     if cid == "ekf":
@@ -138,6 +140,8 @@ def _plot(log: FlightLog, f: Finding) -> list[str]:
     for mtype, name, inst, agg in _series_for(log, f):
         # A multi-instance stream is never read as one series: an instance the log
         # lacks gets no plot rather than every instance interleaved.
+        if inst is None and len(log.instances(mtype)) > 1:
+            inst = log.instances(mtype)[0]
         if inst is not None and inst not in log.instances(mtype):
             continue
         times, vals = log.series(mtype, name, inst)
@@ -189,7 +193,7 @@ def _vehicle_line(log: FlightLog) -> str:
     if log.meta.duration_s is not None:
         parts.append(f"log {log.meta.duration_s / 60:.1f} min")
     if log.meta.max_altitude_m is not None:
-        parts.append(f"max {log.meta.max_altitude_m:.0f} m above home")
+        parts.append(f"max {log.meta.max_altitude_m:.0f} m above where it armed")
     return " · ".join(parts)
 
 
@@ -197,6 +201,8 @@ def _when(f: Finding) -> str:
     t0, t1 = f.evidence.time_start_s, f.evidence.time_end_s
     if t0 is None:
         return ""
+    if f._repeats_s:
+        return f" (t={t0:.1f}s, again until t={f._repeats_s[-1]:.1f}s)"
     if t1 is not None and t1 - t0 >= 0.5:
         return f" (t={t0:.1f}–{t1:.1f}s)"
     return f" (t={t0:.1f}s)"
@@ -211,25 +217,54 @@ def build_forum_report(
     name = os.path.basename(log.path) if log.path else "log"
     out = [f"### Log review: `{name}`", "", f"**Vehicle:** {_vehicle_line(log)}"]
     if log.meta.flight_modes:
-        out.append(f"**Modes:** {' → '.join(log.meta.flight_modes)}")
+        out.append(f"**Modes used:** {', '.join(log.meta.flight_modes)}")
     out.append("")
 
     out.append("#### What went wrong first")
-    if timeline is not None and (timeline.onset_s is not None or timeline.impact_s is not None):
+    first = leading_finding(report.findings, timeline) if timeline is not None else None
+    if timeline is not None and (first or timeline.onset_s is not None or timeline.impact_s is not None):
+        if first:
+            t, again = first.evidence.time_start_s, seen_again_until(first, timeline)
+            when = (
+                ""
+                if t is None
+                else f" at t={t:.1f}s"
+                if again is None
+                else f", last seen at t={again:.1f}s, first at t={t:.1f}s"
+            )
+            what = "Leading finding"
+            if timeline.onset_s is None and is_setting(first, log.armed_intervals()):
+                what = "No event stands out; the best-ranked setting, statistic or state from the start"
+            out.append(f"- **{what}**{when}: {first.title}")
         if timeline.onset_s is not None:
-            out.append(f"- **First anomaly** at t={timeline.onset_s:.1f}s: {timeline.onset_basis}")
+            out.append(f"- **Leading event** at t={timeline.onset_s:.1f}s: {timeline.onset_basis}")
+        if late := closest_to_impact(report.findings, timeline):
+            out.append(f"- **Closest to the impact** at t={late.evidence.time_start_s:.1f}s: {late.title}")
         if timeline.impact_s is not None:
             out.append(f"- **Impact** at t={timeline.impact_s:.1f}s: {timeline.impact_basis}")
         out.append("- _Order in time is not proof of cause._")
     else:
-        out.append("- No in-flight anomaly or crash was found in this log.")
+        out.append("- No start of a fault and no crash was found in this log.")
+    if report.flights:
+        last = len(report.flights) - 1
+        told = {flight_of_impact(report.flights, timeline.impact_s if timeline else None)}
+        if report.flights[last].ended_badly:  # a later flight that went wrong too
+            told.add(last)
+        for n in sorted(told):
+            which = "Last flight" if n == last else f"Flight {n + 1} of {len(report.flights)}"
+            out.append(f"- **{which}:** {report.flights[n].ended}")
     out.append("")
 
     ranked = [f for f in report.findings if f.severity != Severity.INFO and not f.after_impact]
     if timeline is not None:
-        # Flight-long conditions are listed once, in their own context section below: they
-        # are not events, and as numbered findings they would take the slots of events.
-        flight_long = set(timeline.conditions)
+        # Flight-long conditions are listed once, in their own section below: as numbered findings they would take the
+        # slots of events. The first finding, a CRITICAL and what another finding names as its cause stay here.
+        causes = {title for f in report.findings for title in f.explained_by}
+        flight_long = {
+            f.title
+            for f in ranked[1:]
+            if f.title in timeline.conditions and f.severity != Severity.CRITICAL and f.title not in causes
+        }
         ranked = [f for f in ranked if f.title not in flight_long]
     after = [f for f in report.findings if f.after_impact and f.severity != Severity.INFO]
     errored = [r for r in report.results if r.status == CheckStatus.ERROR]
@@ -256,10 +291,14 @@ def build_forum_report(
             f"_After the impact ({len(after)}, most likely consequences of the crash):_ "
             + ", ".join(dict.fromkeys(f.title for f in after))
         )
-    if timeline is not None and timeline.conditions:
+    listed = {f.title for f in ranked + after}
+    conditions = [c for c in timeline.conditions if c not in listed] if timeline is not None else []
+    if conditions:
         out.append("")
-        out.append("#### Present for the whole flight (context, not the cause)")
-        out.extend(f"- {c}" for c in timeline.conditions)
+        out.append(
+            "#### Settings and whole-flight conditions (no moment of their own; one can still be the cause)"
+        )
+        out.extend(f"- {c}" for c in conditions)
 
     # Every skip but a vehicle-kind one is data the log lacks (each check words its own reason).
     missing = [s for s in report.checks_skipped if not s.reason.startswith("not applicable")]

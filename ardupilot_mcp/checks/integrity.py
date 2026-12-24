@@ -21,6 +21,8 @@ in the evidence ``detail`` so a human can see exactly what the parser observed.
 
 from __future__ import annotations
 
+import numpy as np
+
 from ..flight_log import FlightLog
 from ..model import Finding, LogIntegrity, Severity
 from .base import Check, register_check
@@ -31,6 +33,46 @@ from .util import make_finding
 _TRUNCATED_FLAG = 1.0
 _PARTIAL_FLAG = 2.0
 _UNKNOWN_FLAG = 9.0
+# Design choice: level, at the takeoff height and with the throttle closed in the last seconds, after a flight without a hard hit or a
+# tumble, so the craft stood there (39211_0, 146624_0; not 102892_0, a plane that had stalled 19 s before).
+NEAR_GROUND_M, NEAR_GROUND_LEAN_DEG, NEAR_GROUND_S = 2.5, 10.0, 3.0
+STOOD_THROTTLE_SHARE, TUMBLE_LEAN_DEG = 0.25, 60.0
+# Design choice: a logger that refused this many records a second at the end could not write any more. The forum logs that stop in
+# the air under control refused none to 44 a second, but for two: about 1000 (144427_0, its board supply had sagged too) and 2840.
+DROPPING_HZ = 100.0
+CUT_UNDER_CONTROL_TITLE = "Recording ended while armed, in the air and under control"
+
+
+def _level_near_ground(log: FlightLog) -> bool:
+    """The last seconds are level, near the takeoff height and with the throttle closed, and nothing hit or tumbled before."""
+    from ..timeline import hard_hits
+    from .attitude import height_over_takeoff
+
+    start = log.armed_intervals()[-1][0]
+    end = log.meta.duration_s or 0.0
+    t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    last = t > end - NEAR_GROUND_S
+    up = height_over_takeoff(log, t[last]) if last.any() else None
+    tc, throttle = log.series("CTUN", "ThO")
+    throttle, closing = throttle[tc >= start], tc[tc >= start] > end - NEAR_GROUND_S
+    return (
+        up is not None
+        and bool(closing.any())
+        and float(np.median(throttle[closing])) <= STOOD_THROTTLE_SHARE * float(np.max(throttle))
+        and not bool(np.any(np.hypot(roll, pitch)[t >= start] >= TUMBLE_LEAN_DEG))
+        and not any(h >= start for h in hard_hits(log))
+        and bool(np.all(np.abs(up) <= NEAR_GROUND_M))
+        and bool(np.all(np.hypot(roll, pitch)[last] <= NEAR_GROUND_LEAN_DEG))
+    )
+
+
+def _records_dropped_at_end(log: FlightLog) -> float:
+    """Records a second the logger refused between its last two reports (DSF.Dp counts them), or 0 under DROPPING_HZ."""
+    t, dropped = log.series("DSF", "Dp")
+    if t.size < 2 or t[-1] <= t[-2]:
+        return 0.0
+    rate = float((dropped[-1] - dropped[-2]) / (t[-1] - t[-2]))
+    return rate if rate >= DROPPING_HZ else 0.0
 
 
 @register_check
@@ -60,30 +102,104 @@ class IntegrityCheck(Check):
         ivs = log.armed_intervals()
         if not ivs or log.meta.duration_s is None:
             return []
-        # A log recorded only while armed (LOG_DISARMED=0) with no arm/disarm
-        # record at all says nothing about how it ended.
-        if not log.has("EV") and not log.has("ARM"):
-            return []
-        from ..timeline import log_ended_armed  # local: timeline imports the checks package
+        from ..timeline import (
+            ended_after_landing,
+            log_ended_armed,
+            stopped_under_control,
+        )  # local: timeline imports the checks package
 
-        if not log_ended_armed(log, ivs):
+        controlled = stopped_under_control(log)
+        dropping = _records_dropped_at_end(log)
+        shaking = not controlled and stopped_under_control(log, shaking=True)
+        # A log recorded only while armed (LOG_DISARMED=0) with no arm/disarm record at all says nothing about how it
+        # ended, unless it stops in the middle of the flight.
+        recorded = log.has("EV") or log.has("ARM")
+        if not (log_ended_armed(log, ivs) if recorded else controlled or shaking):
             return []
         start = ivs[-1][0]
+        t, vcc = log.series("POWR", "Vcc")
+        vcc = vcc[t >= start]
+        rail = (
+            f" The board's 5 V supply (POWR.Vcc) stood at {np.median(vcc):.2f} V in this flight, {np.min(vcc):.2f} V at the lowest "
+            f"and {vcc[-1]:.2f} V in the last sample."
+            if vcc.size and np.max(vcc) > 0
+            else ""
+        )
+        landed = ended_after_landing(log)
+        low = not (landed or controlled or shaking) and _level_near_ground(log)
         return [
             make_finding(
                 "integrity",
-                Severity.WARN,
-                "Recording ended while armed",
-                f"The vehicle armed at t={start:.0f}s and the log stops at t={log.meta.duration_s:.0f}s "
-                "without a disarm. A flight normally ends with a disarm, so the recording was cut while "
-                "the motors were armed — typical of an in-flight power loss, brown-out or crash.",
-                recommendation=(
-                    "Look at the last seconds of the log (power, attitude, motor outputs); check battery "
+                Severity.INFO
+                if landed
+                else Severity.CRITICAL
+                if (controlled and not dropping) or shaking
+                else Severity.WARN,
+                CUT_UNDER_CONTROL_TITLE
+                if controlled
+                else "Recording ended while armed" + (", in the air and shaking" if shaking else ""),
+                (
+                    f"The vehicle armed at t={start:.0f}s and the log stops at t={log.meta.duration_s:.0f}s "
+                    "without a disarm. "
+                    if recorded
+                    else f"The log stops at t={log.meta.duration_s:.0f}s and holds no arming or disarming record. "
+                )
+                + (
+                    "By then it had landed, so either the power was unplugged without disarming, or the recording closed before the "
+                    "disarm was written."
+                    if landed
+                    else "In its last second the vehicle was off the ground, followed its roll and pitch targets, did not "
+                    "fall and was not jolted: this is not the end of a flight. If the file is complete, the autopilot stopped in "
+                    "the air. "
+                    + (
+                        f"But the logger was refusing {dropping:.0f} records a second by then (DSF.Dp): the card or the flash could not "
+                        "keep up, so the recording may have stopped while the vehicle flew on. The stop says little about the supply."
+                        if dropping
+                        else "Most often it lost its supply (battery lead, power module or its connector, regulator); a "
+                        "firmware reset looks the same in the log, and so does a card that failed or was full."
+                        + rail
+                    )
+                    if controlled
+                    else "In its last second the vehicle was well above its takeoff height and still near its roll and pitch "
+                    "targets, but it turned back and forth far faster than the controller asked for. A craft that shakes like that "
+                    "breaks up or loses its supply in the air, so the recording most likely stopped with the crash."
+                    if shaking
+                    else "The file goes on after this point, but what follows could not be read, so this is where the reading "
+                    "stopped and not where the recording did."
+                    if log.meta.end_unread
+                    else "In its last seconds the vehicle was level, about as high as where it took off and with the throttle closed, "
+                    "and nothing hit or tumbled it in this flight, so it most likely stood on the ground. Either the power was unplugged without disarming, or the autopilot "
+                    "lost its supply or restarted at that moment."
+                    if low
+                    else "A flight normally ends with a disarm, so the recording was cut while "
+                    "the motors were armed — typical of an in-flight power loss, brown-out or crash."
+                ),
+                recommendation="Disarm before unplugging the battery."
+                if landed
+                else (
+                    "Replace or format the card, turn off the fast logging options you do not need (LOG_BITMASK), and compare "
+                    "with what was seen in the air before looking for a power fault."
+                    if controlled and dropping
+                    else "First compare the file's size with the one on the autopilot: an incomplete download ends like this. Then "
+                    "pull on and inspect the battery lead, the power module's solder joints and its cable to the autopilot, "
+                    "and add a second supply. If the vehicle flew on, look for a second log written after a restart, and "
+                    "check the SD card."
+                    if controlled
+                    else "Look for the cause of the shaking first: the oscillation and vibration findings, the rate gains and the "
+                    "airframe. Then check the battery connector and the power module."
+                    if shaking
+                    else "Download the log again, or copy it straight from the SD card, and analyse the whole file."
+                    if log.meta.end_unread
+                    else "If nobody unplugged the battery, check its connector, the power module and the SD card, and look for a second "
+                    "log written after a restart."
+                    if low
+                    else "Look at the last seconds of the log (power, attitude, motor outputs); check battery "
                     "connector, power module and the SD card."
                 ),
-                time_start_s=start,
+                # The event is the end of the recording, not the arming.
+                time_start_s=log.meta.duration_s,
                 time_end_s=log.meta.duration_s,
-                message_types=["EV"],
+                message_types=["EV"] if recorded else ["ATT"],
                 samples={"armed_at_s": round(start, 1), "log_end_s": round(log.meta.duration_s, 1)},
             )
         ]

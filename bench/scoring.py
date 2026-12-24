@@ -7,12 +7,13 @@ impact, most severe first) comes from one of those checks; *top-3* counts a hit 
 first three. A CRITICAL finding from any other check is a *false critical*: on a flight
 whose cause was something else, it would send the reader down the wrong path. Findings
 that only record the crash itself (ERR CRASH_CHECK, the crash-check disarm) name no
-cause and are never false. For ``not_a_fault`` flights every other CRITICAL is false. ``pilot_error`` and ``firmware_bug``
+cause and are never false; nor is one that states the labelled cause itself (``cause``). For ``not_a_fault`` flights every other CRITICAL is false. ``pilot_error`` and ``firmware_bug``
 have no check that could name them; they only count towards false criticals.
 """
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -22,14 +23,15 @@ from ardupilot_mcp.model import DiagnosisReport, Severity
 CATEGORY_CHECKS: dict[str, set[str]] = {
     "vibration": {"vibration"},
     "power_brownout": {"power"},
-    "thrust_loss_motor_esc": {"thrust_loss", "motors"},
-    "compass_interference": {"compass", "calibration"},
+    "thrust_loss_motor_esc": {"thrust_loss", "motors", "esc"},
+    "compass_interference": {"compass", "calibration", "circling"},
     "gps": {"gps", "sensors"},
-    "ekf": {"ekf"},
+    "ekf": {"ekf", "baro"},
     "rc_failsafe_link": {"rcin"},
     "tuning_oscillation": {"attitude"},
     "mechanical_frame": {"motors", "attitude"},
-    "configuration": {"config", "param_audit", "calibration", "prearm", "sensors"},
+    # landing: a flare that left the sink in place names the flare timing parameters.
+    "configuration": {"config", "param_audit", "calibration", "prearm", "sensors", "landing"},
     "not_a_fault": set(),
     "pilot_error": set(),
     "firmware_bug": set(),
@@ -61,10 +63,17 @@ _TITLE_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("DEADRECKON", "ekf"),
     ("DEADRECKON", "gps"),
     ("INTERNAL_ERROR", "firmware_bug"),
+    # A mission that disarms the vehicle in the air is a setup error.
+    ("mission item", "configuration"),
     # A recording that stops mid-flight is the brown-out signature (integrity check).
     ("ended while armed", "power_brownout"),
 )
 _TITLE_ROUTED = ("events", "firmware", "integrity")
+# Findings of other checks whose title names a cause beyond their check's categories.
+_TITLE_EXTRA: tuple[tuple[str, str, str], ...] = (
+    # motors: a yaw loop turning the wrong way is a frame type or motor direction set wrong.
+    ("motors", "against the controller", "configuration"),
+)
 # Events/firmware titles that mark the crash itself (ERR CRASH_CHECK, the crash-check
 # disarm, ModeReason 19). They name no cause, so they are never a false critical.
 _IMPACT_TITLES: tuple[str, ...] = ("CRASH_CHECK", "crash and disarmed", "crash failsafe")
@@ -74,7 +83,8 @@ def finding_categories(check_id: str, title: str) -> set[str]:
     """Label categories a finding points at."""
     if check_id in _TITLE_ROUTED:
         return {cat for key, cat in _TITLE_CATEGORIES if key.lower() in title.lower()}
-    return {cat for cat, checks in CATEGORY_CHECKS.items() if check_id in checks}
+    extra = {cat for check, key, cat in _TITLE_EXTRA if check == check_id and key.lower() in title.lower()}
+    return extra | {cat for cat, checks in CATEGORY_CHECKS.items() if check_id in checks}
 
 
 def is_impact_marker(check_id: str, title: str) -> bool:
@@ -93,6 +103,17 @@ class Score:
     onset_check: str | None
     false_criticals: list[str] = field(default_factory=list)
     false_criticals_before_impact: int = 0
+    false_criticals_explained: int = 0  # the report itself names another finding as their cause
+    cause_top1: bool | None = None  # None = no cause pattern for this entry
+    cause_top3: bool | None = None
+
+
+def names_cause(entry: dict, check_id: str, title: str) -> bool:
+    """True when a finding states the entry's labelled cause (its ``cause`` patterns)."""
+    return any(
+        re.fullmatch(check, check_id) and re.search(pattern, title, re.IGNORECASE)
+        for check, pattern in entry.get("cause", [])
+    )
 
 
 def score_report(entry: dict, report: DiagnosisReport) -> Score:
@@ -113,6 +134,7 @@ def score_report(entry: dict, report: DiagnosisReport) -> Score:
         if f.severity == Severity.CRITICAL
         and not (finding_categories(f.check_id, f.title) & accepted)
         and not is_impact_marker(f.check_id, f.title)
+        and not names_cause(entry, f.check_id, f.title)
     ]
     false_crit = [f.check_id for f in false_findings]
     primary = CATEGORY_CHECKS.get(cat, set())
@@ -127,6 +149,13 @@ def score_report(entry: dict, report: DiagnosisReport) -> Score:
         onset_check=onset,
         false_criticals=false_crit,
         false_criticals_before_impact=sum(1 for f in false_findings if not f.after_impact),
+        false_criticals_explained=sum(1 for f in false_findings if f.explained_by),
+        cause_top1=names_cause(entry, ranked[0].check_id, ranked[0].title)
+        if "cause" in entry and ranked
+        else (False if "cause" in entry else None),
+        cause_top3=any(names_cause(entry, f.check_id, f.title) for f in ranked[:3])
+        if "cause" in entry
+        else None,
     )
 
 
@@ -142,4 +171,8 @@ def summarize(scores: list[Score]) -> dict:
         "false_criticals_total": sum(len(s.false_criticals) for s in scores),
         "false_criticals_by_check": dict(fc.most_common()),
         "false_criticals_before_impact": sum(s.false_criticals_before_impact for s in scores),
+        "false_criticals_explained": sum(s.false_criticals_explained for s in scores),
+        "cause_scored": sum(1 for s in scores if s.cause_top1 is not None),
+        "cause_top1": sum(1 for s in scores if s.cause_top1),
+        "cause_top3": sum(1 for s in scores if s.cause_top3),
     }

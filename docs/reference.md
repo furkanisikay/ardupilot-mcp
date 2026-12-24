@@ -2,7 +2,7 @@
 
 # Reference
 
-ardupilot-mcp 1.0.0: 12 MCP tools and 18 checks. Every tool is read-only.
+ardupilot-mcp 1.0.0: 13 MCP tools and 24 checks. Every tool is read-only.
 
 ## Tools
 
@@ -12,7 +12,7 @@ Run the full deterministic diagnostic suite over an ArduPilot .bin log (or a gro
 
 A .tlog is the telemetry the ground station received: a few Hz, the primary sensor and EKF core only, and gaps where the radio link dropped. Checks that would read a link dropout as a vehicle fault (log integrity, timing) are skipped on it; prefer the onboard .bin when the user has it.
 
-Returns severity-ranked findings (each with concrete evidence AND official ArduPilot doc links), per-check results, a plain-language summary, and `guidance`. Read the cited references for the log's firmware version, call `vehicle_profile` for the airframe's physical configuration, and fold in any real-world details the user gives — then explain and cite sources. Every finding is grounded in the log; do not invent causes beyond them.
+Returns severity-ranked findings (each with concrete evidence AND official ArduPilot doc links), a plain-language summary, `setup` (height and heading sources, gains, settings few other craft have, and extremes: the first place to look when no finding explains what the user saw), and `guidance`. Read the cited references for the log's firmware version, call `vehicle_profile` for the airframe's physical configuration, and fold in any real-world details the user gives — then explain and cite sources. Every finding is grounded in the log, but they do not name every cause: when none explains what the user saw, read the seconds before it with `list_events` and `query_timeseries` and call the result your own reading, with the records it rests on.
 
 | Argument | Type | Default |
 |---|---|---|
@@ -20,7 +20,7 @@ Returns severity-ranked findings (each with concrete evidence AND official ArduP
 
 ### `incident_timeline(path)`
 
-What went wrong first, and what followed: the onset (first anomaly while armed), the impact (crash check, crash disarm, or the log ending while armed), and every firmware verdict, error, failsafe mode change and finding in time order, each tagged before_onset / onset / after_onset / impact / after_impact. Use it to answer "what failed first, and is the rest just the crash?". Time order only — never causation.
+What went wrong first, and what followed: the onset (where the best-ranked finding that is an event began), the impact (crash check, crash disarm, or the log ending while armed), and every firmware verdict, error, failsafe mode change and finding in time order, each tagged before_onset / onset / after_onset / impact / after_impact (no_onset when nothing stands out as the start). Use it to answer "what failed first, and is the rest just the crash?". Time order only — never causation.
 
 | Argument | Type | Default |
 |---|---|---|
@@ -55,15 +55,15 @@ Cheap orientation: vehicle, firmware, duration, message counts, flight modes, ma
 
 Physical / architecture profile of the aircraft inferred from the log.
 
-Frame class & type, motor count, battery cells/capacity, and — the key physical insight — the hover throttle and resulting power margin / thrust-to-weight. Use this to reason about the craft physically and to combine with real-world details the user gives (weight, prop diameter, motor KV, wind).
+Frame class & type, motor count, battery cells/capacity, and — the key physical insight — the hover throttle and resulting power margin / thrust-to-weight. `unusual_settings` lists the parameters set to a value that few of several hundred other craft of this kind have. Most are meant that way: look for one that bears on what the user saw, and check it with `get_params` and the flight. Use this to reason about the craft physically and to combine with real-world details the user gives (weight, prop diameter, motor KV, wind).
 
 | Argument | Type | Default |
 |---|---|---|
 | `path` | `str` | required |
 
-### `list_events(path, kinds?, start_s?, end_s?)`
+### `list_events(path, kinds?, start_s?, end_s?, contains?)`
 
-Decoded ERR/MODE/EV/MSG timeline. ``kinds`` filters families (ERR, MODE, EV, MSG); times are seconds.
+Decoded timeline of errors, modes, events, messages and the commands that changed the flight, with who gave them. ``kinds`` filters families (ERR, MODE, EV, MSG, ARM, MAVC, AUXF); times are seconds; ``contains`` keeps the events whose text has it (any case). Of the records that say the same, the third carries how many more there are (``more``) and when the last came (``last_s``): narrow ``start_s``/``end_s`` to see each one. Mode changes and arming are always all listed.
 
 | Argument | Type | Default |
 |---|---|---|
@@ -71,12 +71,26 @@ Decoded ERR/MODE/EV/MSG timeline. ``kinds`` filters families (ERR, MODE, EV, MSG
 | `kinds` | `list[str]` | `null` |
 | `start_s` | `float` | `null` |
 | `end_s` | `float` | `null` |
+| `contains` | `str` | `null` |
+
+### `event_snapshot(path, time_s?, before_s?, after_s?)`
+
+The seconds around one moment in a single table of 20 rows: mode, altitude (barometer, EKF, asked), sink and speed, asked and actual roll/pitch/yaw, sticks, every motor and control surface by name, battery and shake, with the events logged in the same seconds. The first call to make when the findings do not explain an event: it shows whether the craft followed what it was told, and which output was at its limit before it stopped to.
+
+Without ``time_s`` it takes the impact, else a disarm in the air, else the first critical finding, else the onset. Widen ``before_s`` for a slow change; ``query_timeseries`` gives every sample of one message.
+
+| Argument | Type | Default |
+|---|---|---|
+| `path` | `str` | required |
+| `time_s` | `float` | `null` |
+| `before_s` | `float` | `6.0` |
+| `after_s` | `float` | `2.0` |
 
 ### `query_timeseries(path, message_type, fields, start_s?, end_s?, max_points?, instance?)`
 
 Numeric time series for a message type and fields, for drilling into a finding.
 
-Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BAT per battery, XKF* per EKF core) are returned one instance at a time: pass ``instance`` (default: the first one; see ``available_instances``). Values are aligned with ``times_s`` by index. Downsamples (decimates) to at most ``max_points`` points.
+Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BAT per battery, XKF* per EKF core) are returned one instance at a time: pass ``instance`` (default: the first one; see ``available_instances``). Values are aligned with ``times_s`` by index, in the units of current firmware whatever the log's own scale (m, m/s, deg, deg/s, V, A, CTUN.ThO 0 to 1 on a copter and percent on a plane). A window with more than ``max_points`` records is thinned to the ones that hold each field's lowest and highest value, stretch by stretch: every peak stays, but the times are uneven and an average of the answer is not the average of the flight. One answer never holds more than 5000 numbers, so narrow ``start_s``/``end_s`` to see every sample.
 
 | Argument | Type | Default |
 |---|---|---|
@@ -88,16 +102,17 @@ Multi-instance messages (VIBE/IMU per IMU, GPS per receiver, MAG per compass, BA
 | `max_points` | `int` | `1000` |
 | `instance` | `int` | `null` |
 
-### `get_params(path, name_glob?)`
+### `get_params(path, name_glob?, changed_only?)`
 
 Parameter values recorded in the log's PARM dump. ``name_glob`` is a case-insensitive glob, e.g. 'INS_HNTCH_*'.
 
-Includes `total` (full param count), `metadata_url` (version-specific definitions to interpret values), and a `note` if the snapshot looks incomplete (truncated log) — in which case ask the user for their exported .param file and read it with `load_param_file`. `documented` gives each returned param's documented range, units, listed values and bitmask bits for the log's firmware (bundled, offline); a value outside the documented range or list is not necessarily wrong (some defaults, e.g. 0 = disabled, lie outside). `undocumented` names params that release does not document.
+Includes `total` (full param count), `metadata_url` (version-specific definitions to interpret values), and a `note` if the snapshot looks incomplete (truncated log) — in which case ask the user for their exported .param file and read it with `load_param_file`. `documented` gives each returned param's documented range, units, listed values and bitmask bits for the log's firmware (bundled, offline); a value outside the documented range or list is not necessarily wrong (some defaults, e.g. 0 = disabled, lie outside). `undocumented` names params that release does not document. `changed_from_default` gives the firmware default of each returned param that was set to something else (logs from firmware 4.3 or later); `changed_only` returns only those params.
 
 | Argument | Type | Default |
 |---|---|---|
 | `path` | `str` | required |
 | `name_glob` | `str` | `null` |
+| `changed_only` | `bool` | `false` |
 
 ### `load_param_file(path, name_glob?, firmware?)`
 
@@ -131,20 +146,26 @@ Each check runs only when its messages are in the log and the vehicle and log ty
 | Check | Category | Vehicles | Logs | Needs | What it reports |
 |---|---|---|---|---|---|
 | `integrity` | integrity | all | `.bin` | — | Reports whether the log parsed cleanly, was truncated/partial, or stopped while armed. |
-| `events` | events | all | `.bin`, `.tlog` | — | Errors, failsafes and the flight mode/event timeline from ERR/MODE/EV. |
-| `firmware` | events | all | `.bin`, `.tlog` | — | In-flight conclusions the autopilot logged itself: crash disarm, EKF failsafe, yaw imbalance, vibration compensation, and failsafe-driven mode changes (MODE.Rsn). |
-| `ekf` | estimator | all | `.bin`, `.tlog` | — | EKF innovation/variance test ratios (XKF4/NKF4) per sensor. |
-| `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE. |
 | `power` | power | all | `.bin`, `.tlog` | — | Per-battery voltage vs failsafe thresholds, sudden brown-out drops and sag under load (BAT/CURR), plus flight-controller board voltage (POWR.Vcc). |
-| `gps` | gps | all | `.bin`, `.tlog` | `GPS` | GPS fix quality, satellite count and HDOP from the GPS message. |
-| `compass` | compass | all | `.bin`, `.tlog` | `MAG` | Per-compass field-strength stability and throttle-correlated interference from MAG + CTUN (offsets are covered by the calibration check). |
+| `rcin` | rc | all | `.bin`, `.tlog` | `RCIN` | Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels dropping to a low/no-pulse value together. Plane: also the firmware's own radio failsafe in flight. |
+| `vibration` | vibration | all | `.bin`, `.tlog` | `VIBE` | Per-axis vibration magnitude and accelerometer clipping from VIBE (without it, the accelerometers' own range), an accelerometer whose average vibration shifts, a helicopter collective that swings end to end, and a helicopter that shakes at one fast frequency its rate controller does not make (RATE). |
+| `firmware` | events | all | `.bin`, `.tlog` | — | In-flight conclusions the autopilot logged itself: crash disarm, EKF failsafe, yaw imbalance, vibration compensation, failsafe-driven mode changes (MODE.Rsn) and a battery failsafe the pilot overrode. Also bugs of the installed release that were fixed later, when the setup or the flight fits them (known_bugs.py). |
+| `events` | events | all | `.bin`, `.tlog` | — | Errors, failsafes and the flight mode/event timeline from ERR/MODE/EV. |
+| `ekf` | estimator | all | `.bin`, `.tlog` | — | EKF innovation/variance test ratios (XKF4/NKF4) per sensor; an external navigation position turned against the heading. |
+| `gps` | gps | all | `.bin`, `.tlog` | `GPS` | GPS fix quality, satellite count and HDOP; update rate, reported accuracy, a vertical velocity lagging the altitude, and a GPS and compass that stop together. |
+| `compass` | compass | all | `.bin`, `.tlog` | `MAG` | Per-compass field-strength stability from MAG, and the field the motor current adds from MAG + IMU + BAT/CTUN (offsets are covered by the calibration check); on a copter or helicopter also a heading that does not fit the way it moves when it leans. |
+| `circling` | compass | copter, plane | `.bin`, `.tlog` | `MODE`, `PSCE`, `PSCN` | Toilet bowling: the position error turning the same way, orbit after orbit, in LOITER / POSHOLD / QLOITER, the circling a heading (compass) error causes. |
 | `attitude` | attitude | copter, heli, plane | `.bin`, `.tlog` | `ATT` | Compares demanded vs achieved roll/pitch/yaw from ATT to catch loss of control. |
-| `motors` | motors | copter | `.bin`, `.tlog` | `RCOU` | Per-motor PWM output balance and saturation from RCOU (multirotor only). |
-| `thrust_loss` | motors | copter, heli | `.bin`, `.tlog` | — | Firmware thrust-loss detection (message, ERR, MOTB thrust boost) and the same signature in the motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle. |
-| `rcin` | rc | all | `.bin`, `.tlog` | `RCIN` | Detects RC link loss while armed: RCI2.Flags 'no valid input' (4.x), else all primary channels dropping to a low/no-pulse value together. |
+| `launch` | launch | plane | `.bin`, `.tlog` | `ATT`, `BARO`, `IMU` | A hand or bungee launch so nose-high or so slow that the plane never gained flying speed and came straight back down. |
+| `landing` | landing | copter, plane | `.bin`, `.tlog` | `MSG` | Automatic landings: an approach steeper than the plane can flare out of, and flares (the firmware's Flare message) that left most of the sink rate in place, so the aircraft met the ground at nearly its approach descent rate. Copter: a landing the firmware did not notice because the craft shook. |
+| `motors` | motors | copter, plane | `.bin`, `.tlog` | `RCOU` | Per-motor PWM output balance and saturation from RCOU, a constant yaw correction, a yaw loop reversed at takeoff, a tip-over at takeoff against the full correction, and a hover throttle above the usual range (multirotors; of these a QuadPlane gets the yaw, tip-over, lift-motor and hover-headroom tests). |
+| `thrust_loss` | motors | copter, heli, plane | `.bin`, `.tlog` | — | Firmware thrust-loss detection (message, ERR, MOTB thrust boost) and the same signature in the motor outputs: one motor at maximum, its geometric opposite lowest, sinking at high throttle, or the same outputs on a controlled vehicle that then tips toward that motor outside the firmware's gates. Also a corner that drops with its motor at maximum and comes back. |
+| `esc` | motors | copter, heli, plane | `.bin`, `.tlog` | — | Motors losing power while still commanded (battery current collapses, voltage holds, the log continues), a plane's forward motor included, and ESC temperatures against the ESC firmware's thermal-protection range. |
 | `timing` | performance | all | `.bin` | — | Logging gaps / main-loop stalls (IMU/ATT/VIBE timing) and PM scheduler long-loop overruns. |
-| `config` | config | all | `.bin`, `.tlog` | — | Risky safety configuration in parameters (ARMING_CHECK, BATT_MONITOR, FS_THR_ENABLE). |
-| `calibration` | calibration | all | `.bin`, `.tlog` | — | Compass offset magnitudes and accelerometer calibration from parameters. |
-| `sensors` | sensors | all | `.bin`, `.tlog` | — | Configured-but-silent sensors and unhealthy sensors from params + RFND/GPS/MAG. |
+| `health` | integrity | all | `.bin`, `.tlog` | — | The autopilot's own record of a watchdog reset (WDOG / WDG:), a stalled main loop (MON) and internal errors (PM.InE, 'Internal errors 0x..'); motor outputs that froze in flight. |
+| `config` | config | all | `.bin`, `.tlog` | — | Risky safety configuration in parameters (ARMING_CHECK or ARMING_SKIPCHK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm switch on a stick channel, a switch function on the flight mode channel, one function on two switches, a throttle failsafe level at the lowest stick, a QuadPlane without Q_ASSIST_SPEED or with lift motors that ARMING_REQUIRE 0 leaves off, an arm/disarm switch that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low, a gimbal or script switch that nothing in the firmware drives). |
+| `calibration` | calibration | all | `.bin`, `.tlog` | — | Compass offset magnitudes and accelerometer calibration from parameters (missing, or hiding a wrong board orientation); radio stick centres; a plane attitude mirrored against the GPS motion (board orientation) or a rudder that yaws it backwards; compasses that point different ways (compass orientation); a plane that does not answer its ailerons or elevator. |
+| `sensors` | sensors | all | `.bin`, `.tlog` | — | Configured-but-silent sensors, unhealthy sensors, a gyro that failed, an accelerometer whose average is wrong or that fails in flight, an airspeed sensor disabled in flight, and barometer, airspeed and rangefinder readings no craft can produce, from params + RFND/GPS/MAG/IMU/BARO/ARSP/MSG. |
+| `baro` | sensors | copter, plane | `.bin`, `.tlog` | `BARO` | Barometer altitude that follows the throttle or jumps at take-off (Copter), or steps with the airspeed (Plane), against the GPS altitude, or rises as the motors stop: prop wash, duct airflow or the slipstream on the barometer. |
 | `prearm` | config | all | `.bin`, `.tlog` | — | Notable startup / pre-arm status lines the firmware logged in MSG/STATUSTEXT. |
-| `param_audit` | config | all | `.bin`, `.tlog` | — | Flags self-contradictory, disabled or implausible parameter settings. |
+| `param_audit` | config | all | `.bin`, `.tlog` | — | Flags self-contradictory, disabled or implausible parameter settings, and Plane and QuadPlane settings the flight shows to be wrong (Q_ASSIST_SPEED, Q_TRANS_DECEL, the roll limit, STALL_PREVENTION, the loiter radius, Q_TILT_YAW_ANGLE, ACRO_YAW_RATE in AUTOTUNE). |

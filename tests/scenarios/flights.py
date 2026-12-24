@@ -83,12 +83,23 @@ BASE_PARAMS: dict[str, float] = {
     "INS_ACCOFFS_X": 0.02,
     "INS_ACCOFFS_Y": -0.05,
     "INS_ACCOFFS_Z": 0.11,
+    "SCHED_LOOP_RATE": 400,
     "SERVO1_FUNCTION": 33,
     "SERVO2_FUNCTION": 34,
     "SERVO3_FUNCTION": 35,
     "SERVO4_FUNCTION": 36,
     "SERVO5_FUNCTION": 0,
 }
+
+
+def _alt(t: float, wave: float = 0.0) -> float:
+    """Height above home: climb at 2 m/s to 20 m, hover, descend; ``wave`` m of 8 s bob in the hover."""
+    if not ARM_S + 3 <= t < DISARM_S - 3:
+        return 0.0
+    alt = min(20.0, (t - ARM_S - 3) * 2.0, (DISARM_S - 3 - t) * 2.0)
+    if ARM_S + 13 <= t < DISARM_S - 13:  # the 64 s hover: 8 whole cycles, no step at either end
+        alt += wave * math.sin(2 * math.pi * (t - ARM_S - 13) / 8.0)
+    return alt
 
 
 def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, seed: int = 1) -> None:
@@ -104,6 +115,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
     w.write("MODE", TimeUS=_us(0.1), Mode=0, ModeNum=0, Rsn=0)
 
     att_err: Callable[[float], float] = inject.get("att_err", lambda _t: 0.0)
+    pm_loops: int = inject.get("pm_loops", 400)
     pm_nlon: Callable[[float], int] = inject.get("pm_nlon", lambda _t: rng.randint(0, 3))
     dt = 0.01  # 100 Hz master tick
     clip = [0, 0, 0]
@@ -121,7 +133,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
             w.write("EV", TimeUS=_us(t), Id=18)  # LAND_COMPLETE
             w.write("EV", TimeUS=_us(t), Id=11)  # DISARMED
             disarmed_logged = True
-        alt = min(20.0, (t - ARM_S - 3) * 2.0, (DISARM_S - 3 - t) * 2.0) if flying else 0.0
+        alt = _alt(t, inject.get("alt_wave", 0.0))
         thr = 0.0 if not armed else (0.38 if flying else 0.12)
         if flying:
             thr += 0.04 * math.sin(t * 0.7)
@@ -144,6 +156,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                 AEKF=3,
             )
             for inst in range(3):
+                off = inject.get("accel_off", {}).get(inst, 0.0) if t >= 50.0 else 0.0
                 w.write(
                     "IMU",
                     TimeUS=_us(t),
@@ -151,7 +164,7 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                     GyrX=rng.gauss(0, 0.02),
                     GyrY=rng.gauss(0, 0.02),
                     GyrZ=rng.gauss(0, 0.01),
-                    AccX=rng.gauss(0, 0.3),
+                    AccX=rng.gauss(0, 0.3) + off,
                     AccY=rng.gauss(0, 0.3),
                     AccZ=-9.81 + rng.gauss(0, 0.5),
                     T=45 + inst,
@@ -180,18 +193,18 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                 Clip=clip[inst],
             )
         for inst, (field_mg, ofs) in enumerate(((480.0, (45, -80, 120)), (300.0, (10, 22, -35)))):
-            m = field_mg
+            motors = 0.0  # the motor current adds a vector fixed in the body
             ci = inject.get("compass_interference")
             if ci and inst == ci["inst"] and armed:
-                m = field_mg * (1 + ci["gain"] * (thr - 0.12) / 0.3)
+                motors = field_mg * ci["gain"] * (thr - 0.12) / 0.3
             hdg = math.radians((t * 3) % 360)
             w.write(
                 "MAG",
                 TimeUS=_us(t),
                 I=inst,
-                MagX=m * 0.45 * math.cos(hdg) + rng.gauss(0, 3),
-                MagY=m * 0.45 * math.sin(hdg) + rng.gauss(0, 3),
-                MagZ=m * 0.89 + rng.gauss(0, 3),
+                MagX=field_mg * 0.45 * math.cos(hdg) + motors + rng.gauss(0, 3),
+                MagY=field_mg * 0.45 * math.sin(hdg) + rng.gauss(0, 3),
+                MagZ=field_mg * 0.89 + rng.gauss(0, 3),
                 OfsX=ofs[0],
                 OfsY=ofs[1],
                 OfsZ=ofs[2],
@@ -266,6 +279,9 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
             Alt=alt + rng.gauss(0, 0.1),
             BAlt=alt + rng.gauss(0, 0.2),
         )
+        if "baro_spike" in inject:
+            wrong = inject["baro_spike"] if 60.0 <= t < 60.1 else 0.0
+            w.write("BARO", TimeUS=_us(t), I=0, Alt=alt + rng.gauss(0, 0.2) + wrong, Press=1e5, Health=1)
         w.write("POS", TimeUS=_us(t), Lat=LAT0, Lng=LNG0, Alt=AMSL0 + alt, RelHomeAlt=alt, RelOriginAlt=alt)
 
         if i % 20 == 0:  # 5 Hz GPS x2
@@ -274,6 +290,10 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                 for gi in inject.get("gps", []):
                     if inst == gi["inst"] and gi["t0"] <= t <= gi["t1"]:
                         status, sats, hdop = gi["status"], gi["sats"], gi["hdop"]
+                # Vertical velocity (NED, down positive), late by vz_lag[inst] s against the altitude.
+                tv = t - inject.get("vz_lag", {}).get(inst, 0.0)
+                wave = inject.get("alt_wave", 0.0)
+                vz = -(_alt(tv + 0.05, wave) - _alt(tv - 0.05, wave)) / 0.1
                 w.write(
                     "GPS",
                     TimeUS=_us(t),
@@ -287,10 +307,11 @@ def write_flight(path: str, inject: dict[str, Any], *, duration: float = END_S, 
                     Lng=LNG0,
                     Alt=AMSL0 + alt,
                     Spd=0.3,
+                    VZ=vz,
                     U=1,
                 )
         if i % 100 == 0:  # 1 Hz PM: a few long loops per window is normal on a busy H7
-            w.write("PM", TimeUS=_us(t), LR=400, NLon=pm_nlon(t), NL=400, MaxT=3100, Mem=65535, Load=420)
+            w.write("PM", TimeUS=_us(t), LR=400, NLon=pm_nlon(t), NL=pm_loops, MaxT=3100, Mem=65535, Load=420)
     for when, (subsys, ecode) in inject.get("err", []):
         w.write("ERR", TimeUS=_us(when), Subsys=subsys, ECode=ecode)
     w.close()
@@ -337,6 +358,14 @@ SCENARIOS: tuple[Scenario, ...] = (
         {"gps": [{"inst": 0, "t0": 50, "t1": 60, **_NO_FIX}, {"inst": 1, "t0": 50, "t1": 60, **_NO_FIX}]},
         (Expect("gps", "critical", "GPS1"), Expect("gps", "critical", "GPS2")),
     ),
+    # 1 m of altitude bob in the hover: the receiver's VZ follows its altitude, nothing to report.
+    Scenario("clean_altitude_bob", {"alt_wave": 1.0}),
+    # Benchmark 145422_0: GPS2 relayed by a RemoteID module, its VZ about 0.4 s behind its altitude.
+    Scenario(
+        "fault_gps2_vz_lag",
+        {"alt_wave": 1.0, "vz_lag": {1: 0.6}},
+        (Expect("gps", "warn", "GPS2 vertical velocity lags", max_severity="warn"),),
+    ),
     Scenario(
         "fault_compass_interference",
         {"compass_interference": {"inst": 0, "gain": 0.9}},
@@ -347,6 +376,24 @@ SCENARIOS: tuple[Scenario, ...] = (
         {"ekf": {"core": 0, "t0": 55, "t1": 58, "ratio": 1.6}},
         (Expect("ekf", "critical", "velocity"),),
     ),
+    # Forum log 26675_0: one accelerometer of the board goes wrong in flight. On the third unit, which no core runs on, a note.
+    Scenario(
+        "fault_accelerometer_fails",
+        {"accel_off": {1: 20.0}, "params": {"EK3_IMU_MASK": 3}},
+        (Expect("sensors", "warn", "Accelerometer of IMU1"),),
+    ),
+    Scenario(
+        "spare_accelerometer_fails",
+        {"accel_off": {2: 20.0}, "params": {"EK3_IMU_MASK": 3}},
+        (Expect("sensors", "info", "Accelerometer of IMU2", max_severity="info"),),
+    ),
+    # One wrong barometer value the flight did not answer, and a gust on the barometer.
+    Scenario(
+        "barometer_spike_without_effect",
+        {"baro_spike": -2200.0},
+        (Expect("sensors", "info", "Barometer height jumped", max_severity="info"),),
+    ),
+    Scenario("clean_barometer_gust", {"baro_spike": 4.0}),
     # Same rejection on the standby core: informational only.
     Scenario(
         "standby_ekf_core_strains",
@@ -364,7 +411,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         "fault_motor1_hot",
-        {"motor_hot": {"motor": 0, "extra": 320}},
+        {"motor_hot": {"motor": 0, "extra": 420}},
         (Expect("motors", "critical", "imbalance"),),
     ),
     Scenario(
@@ -373,7 +420,11 @@ SCENARIOS: tuple[Scenario, ...] = (
         (Expect("attitude", "critical"),),
     ),
     Scenario("fault_fc_vcc_brownout", {"vcc_dip": (60.0, 61.5, 4.25)}, (Expect("power", "warn", "Vcc"),)),
-    Scenario("fault_cpu_overload", {"pm_nlon": lambda _t: 120}, (Expect("timing", "warn", "long loop"),)),
+    Scenario(
+        "fault_cpu_overload",
+        {"pm_nlon": lambda _t: 120, "pm_loops": 200},
+        (Expect("timing", "warn", "slower"),),
+    ),
     Scenario("fault_crash_err", {"err": [(80.0, (12, 1))]}, (Expect("events", "critical", "CRASH"),)),
     # Power lost at t=70 s in flight: the log simply stops while armed.
     Scenario(

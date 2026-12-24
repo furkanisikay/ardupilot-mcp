@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 class Severity(str, Enum):
@@ -83,6 +83,18 @@ class Finding(BaseModel):
         description="Other findings that recorded the same event (an ERR, a failsafe mode change, a "
         "firmware message), folded into this one so the event is reported once.",
     )
+    explained_by: list[str] = Field(
+        default_factory=list,
+        description="Titles of other findings in this report that this one names as its explanation "
+        "(a loss of control that began where a configuration finding says the aircraft was flying). "
+        "The report lists each of those before this one.",
+    )
+    # When the same warning came again (dedupe.join_repeats), for the timeline.
+    _repeats_s: list[float] = PrivateAttr(default_factory=list)
+    # Every stretch the finding counted, where its evidence is the worst one (rcin), for dedupe.merge_duplicates.
+    _windows: list[tuple[float, float]] = PrivateAttr(default_factory=list)
+    # What joined it from another core, IMU or axis (dedupe.join_twins), for the timeline.
+    _twins: list[tuple[float, str]] = PrivateAttr(default_factory=list)
 
 
 class CheckStatus(str, Enum):
@@ -128,7 +140,8 @@ class LogSummary(BaseModel):
     message_counts: dict[str, int] = Field(default_factory=dict)
     flight_modes: list[str] = Field(default_factory=list)
     max_altitude_m: float | None = Field(
-        default=None, description="Highest altitude above home/take-off (m) — not AMSL."
+        default=None,
+        description="Highest it rose above where it armed (m), the largest `max_height_m` of `flights` - not AMSL.",
     )
     integrity: LogIntegrity = LogIntegrity.OK
     integrity_detail: str | None = None
@@ -149,20 +162,33 @@ class TimelineEvent(BaseModel):
     source: str = Field(description="firmware (MSG verdict), err, mode, event, or finding:<check_id>.")
     label: str
     severity: Severity | None = None
-    phase: str = Field(description="before_onset | onset | after_onset | impact | after_impact")
+    phase: str = Field(
+        description="before_onset | onset | after_onset | impact | after_impact; no_onset: this log has none to be before or after"
+    )
+    more: int = Field(
+        default=0, description="How many later ones of the same phase say the same and were left out."
+    )
+    last_s: float | None = Field(default=None, description="When the last of those left out was logged.")
 
 
 class IncidentTimeline(BaseModel):
     """What went wrong first, and what followed. Order in time only — never causation."""
 
     path: str
-    onset_s: float | None = Field(default=None, description="Time of the first anomaly while armed.")
+    onset_s: float | None = Field(
+        default=None,
+        description="When the best-ranked finding that is an event began, while armed and before the impact; without one the "
+        "earliest error or failsafe. Earlier anomalies are tagged before_onset.",
+    )
     onset_basis: str | None = Field(default=None, description="The event that marks the onset.")
     impact_s: float | None = Field(
         default=None, description="Time of the crash/impact, when the log shows one."
     )
     impact_basis: str | None = None
-    log_ended_armed: bool = False
+    log_ended_armed: bool = Field(
+        default=False,
+        description="The recording stops with no disarm on record; when it records no arming at all, only if it stops 10 m or more up.",
+    )
     first_anomaly_check_id: str | None = Field(
         default=None, description="Check (or 'firmware'/'err'/'mode') of the onset event."
     )
@@ -173,6 +199,8 @@ class IncidentTimeline(BaseModel):
         "parameters, boot messages, flight-long windows): context, never the onset.",
     )
     caveats: list[str] = Field(default_factory=list)
+    # The armed stretch that ended in the impact (or in the next takeoff after it).
+    _impact_flight: tuple[float, float] | None = PrivateAttr(default=None)
 
 
 class ForumReport(BaseModel):
@@ -194,15 +222,38 @@ class LoggingAdvice(BaseModel):
     bitmask_bit: int | None = None
 
 
+class Flight(BaseModel):
+    """One armed stretch of the log."""
+
+    armed_s: float
+    disarmed_s: float = Field(description="The end of the log when it stops armed.")
+    in_the_air_s: float = Field(
+        description="Off the ground by the vehicle's own records (STAT, land detector); without them all of the armed time."
+    )
+    max_height_m: float | None = Field(
+        default=None,
+        description="Above where it armed: the middle one of the autopilot's estimate, the barometer and the GPS. None when they do not tell.",
+    )
+    ended: str = Field(description="How it ended, as far as the log shows.")
+    ended_badly: bool = Field(description="It hit the ground, or was disarmed or cut off in the air.")
+
+
 class DiagnosisReport(BaseModel):
     """Top-level structured output of ``analyze_log`` — the reliable backbone."""
 
     log_summary: LogSummary
     findings: list[Finding] = Field(
-        default_factory=list, description="All findings, sorted by severity (most severe first)."
+        default_factory=list,
+        description="All findings: before the impact first, most severe first, and each finding that another names as its explanation just before it.",
+    )
+    setup: list[str] = Field(
+        default_factory=list,
+        description="What the estimator takes height and heading from, the gains, the settings few other craft have, and the largest speed, lean "
+        "and current of the log. Facts, not findings: compare them with what the user saw.",
     )
     results: list[CheckResult] = Field(
-        default_factory=list, description="Per-check outcomes, including skipped/errored checks."
+        default_factory=list,
+        description="Per-check outcomes. The analyze_log tool gives only the checks that failed to run.",
     )
     checks_skipped: list[SkippedCheck] = Field(default_factory=list)
     critical_count: int = 0
@@ -218,6 +269,9 @@ class DiagnosisReport(BaseModel):
     logging_advice: list[LoggingAdvice] = Field(
         default_factory=list,
         description="Copter/Heli: LOG_BITMASK bits that are off and whose data a check needed.",
+    )
+    flights: list[Flight] = Field(
+        default_factory=list, description="Every armed stretch: how long, how high and how it ended."
     )
     incident: IncidentTimeline | None = Field(
         default=None,
@@ -240,12 +294,38 @@ class EventRecord(BaseModel):
     kind: str = Field(description="Event family: ERR, MODE, EV, MSG, FAILSAFE.")
     name: str = Field(description="Decoded human-readable event, e.g. 'GPS glitch cleared'.")
     raw: dict[str, float | int | str] = Field(default_factory=dict)
+    more: int = Field(
+        default=0,
+        description="How many later records say the same (numbers in the text aside) and were left out.",
+    )
+    last_s: float | None = Field(default=None, description="When the last of those left out was logged.")
+    last_name: str | None = Field(default=None, description="Its text, when the numbers in it differ.")
 
 
 class EventTimeline(BaseModel):
     path: str
     events: list[EventRecord] = Field(default_factory=list)
-    total: int = 0
+    total: int = Field(default=0, description="Records that matched, those left out included.")
+
+
+class MomentTable(BaseModel):
+    """The seconds around one moment, every signal on the same rows."""
+
+    path: str
+    time_s: float = Field(description="The moment the table was built around.")
+    basis: str = Field(default="", description="Why this moment: asked for, or what the log shows there.")
+    columns: list[str] = Field(default_factory=list)
+    rows: list[list[float | str | None]] = Field(
+        default_factory=list,
+        description="A value per column (the median from t_s to the next row); null where nothing was logged.",
+    )
+    sources: dict[str, str] = Field(
+        default_factory=dict,
+        description="Message, field and unit of each column. A signal without a column was not logged.",
+    )
+    events: list[EventRecord] = Field(
+        default_factory=list, description="Errors, mode changes, events and messages in the same seconds."
+    )
 
 
 class TimeseriesResult(BaseModel):
@@ -289,6 +369,10 @@ class ParamResult(BaseModel):
     matched: int = Field(default=0, description="Params returned after the name filter.")
     total: int = Field(default=0, description="Total params available in the source (before filtering).")
     source: str = Field(default="log", description="'log' (PARM dump) or 'file' (exported .param).")
+    changed_from_default: dict[str, float] = Field(
+        default_factory=dict,
+        description="Firmware default, as the log records it, of each returned param set to something else.",
+    )
     metadata_url: str | None = Field(
         default=None,
         description="Version-specific parameter definitions (apm.pdef.xml) — meanings, ranges, values and "
@@ -336,11 +420,16 @@ class LogComparison(BaseModel):
     )
     learned_changed: list[ParamChange] = Field(
         default_factory=list,
-        description="Values the autopilot learns or counts itself (STAT_*, MOT_THST_HOVER, gyro offsets...).",
+        description="Values the autopilot learns or counts itself, or the ground station sets (STAT_*, MOT_THST_HOVER, gyro "
+        "offsets, SRn_* stream rates...).",
     )
     added: list[str] = Field(default_factory=list, description="Parameters only in log B.")
     removed: list[str] = Field(default_factory=list, description="Parameters only in log A.")
-    metrics: dict[str, MetricPair] = Field(default_factory=dict, description="Flight metrics side by side.")
+    metrics: dict[str, MetricPair] = Field(
+        default_factory=dict,
+        description="Flight metrics side by side. max_Vibe* are of the time in the air, a crash included; hover_throttle is "
+        "CTUN.ThO in level hover, the throttle asked for, else learned (MOT_THST_HOVER).",
+    )
     notes: list[str] = Field(default_factory=list)
 
 
@@ -381,6 +470,17 @@ class CheckCatalog(BaseModel):
     total: int = 0
 
 
+class UnusualSetting(BaseModel):
+    """A parameter value that few other craft of the same kind fly with."""
+
+    name: str
+    value: float
+    most_common: float = Field(description="The value most craft of this kind have.")
+    usual_ranges: list[list[float]] = Field(
+        description="[low, high] ranges in which at least 5% of the craft have a value close by; low equals high for a code."
+    )
+
+
 class VehicleProfile(BaseModel):
     """Physical / architecture profile of the aircraft, inferred from the log.
 
@@ -397,12 +497,19 @@ class VehicleProfile(BaseModel):
     frame_type: int | None = None
     frame_type_name: str | None = None
     motor_count: int | None = Field(default=None, description="Number of lift motors implied by the frame.")
+    outputs: dict[str, str] = Field(
+        default_factory=dict,
+        description="What each servo/motor output drives, with the place of a lift motor: the RCOU field that logs it.",
+    )
     battery_cells: int | None = Field(default=None, description="Estimated LiPo cell count (S).")
     battery_capacity_mah: float | None = None
     nominal_voltage_v: float | None = None
     max_voltage_v: float | None = None
     hover_throttle: float | None = Field(
-        default=None, description="Throttle (0..1) needed to hover; from MOT_THST_HOVER or measured."
+        default=None,
+        description="What it hovers on (0..1), measured in level hover: the share of full thrust the motor outputs give, else "
+        "CTUN.ThO, the throttle asked for before the firmware's corrections for battery voltage and air density; else "
+        "MOT_THST_HOVER. `assessment` says which.",
     )
     power_margin_pct: float | None = Field(
         default=None, description="Spare throttle above hover (100*(1-hover)); low = underpowered."
@@ -410,8 +517,20 @@ class VehicleProfile(BaseModel):
     thrust_to_weight_estimate: float | None = Field(
         default=None, description="Rough max-thrust/weight (~1/hover_throttle)."
     )
+    yaw_output_median: float | None = Field(
+        default=None,
+        description="Copter, QuadPlane: median yaw controller output in flight (RATE.YOut, -1 to 1, positive clockwise). 0 is a craft "
+        "in balance; a steady one means one spin direction works harder than the other (a tilted motor, unlike motors or props, or "
+        "wind on the fin). The motors check reports it from 0.12 on, held for 90% of the flight, or less on a craft that hovers on little.",
+    )
     assessment: list[str] = Field(
         default_factory=list, description="Plain-language physical observations (e.g. 'underpowered')."
+    )
+    unusual_settings: list[UnusualSetting] = Field(
+        default_factory=list,
+        description="Parameters set to a value few of several hundred other craft of this kind have, the most telling "
+        "first and 15 at most. Not wrong for that: check those that bear on what the user saw. Empty for rovers, boats and "
+        "subs, which have no table.",
     )
     notes: list[str] = Field(default_factory=list)
     references: list[Reference] = Field(default_factory=list)

@@ -136,9 +136,11 @@ class DiagnosisReport:
 class Check(Protocol):
     id: str
     title: str
-    requires: set[str]           # gerekli mesaj tipleri (ör. {"ATT"})
-    requires_params: set[str]    # gerekli parametreler (opsiyonel)
+    requires: set[str]  # gerekli mesaj tipleri (ör. {"ATT"})
+    requires_params: set[str]  # gerekli parametreler (opsiyonel)
+
     def run(self, log: FlightLog) -> list[Finding]: ...
+
 
 @register_check
 class AttitudeTrackingCheck: ...

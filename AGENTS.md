@@ -64,6 +64,8 @@ ardupilot_mcp/
   param_file.py    parse a user-exported .param / .params file
   param_meta.py    documented parameter metadata per firmware release, bundled in
                    data/params/ (facts only; regenerate with scripts/gen_param_meta.py)
+  usual_params.py  settings few other craft fly with, against data/usual/ (made from the
+                   logs of several hundred craft by scripts/gen_usual_params.py)
   ardupilot_meta.py  ArduPilot reference data (modes, ERR/EV enums, frame classes)
   ardupilot_docs.py  curated, verified ArduPilot doc URLs attached to findings
   server.py        MCPServer (MCP Python SDK 2) + the read-only MCP tools; tools run on
@@ -74,7 +76,7 @@ tests/scenarios/   labelled fault-injection flights in Copter-4.6.3's exact log 
                    (tests/test_scenarios.py: expected findings fire, clean flights stay clean)
 bench/             real-crash benchmark: labelled forum flights (URL + sha256 + label, no
                    logs) and an offline scorer, `python -m bench.run --logs DIR`
-scripts/          gen_docs.py (generated docs, manifests, README regions), gen_param_meta.py, gen_motor_geometry.py
+scripts/          gen_docs.py (generated docs, manifests, README regions), gen_param_meta.py, gen_usual_params.py, gen_motor_geometry.py
 docs/              SOURCES.md (every assumption, audited and cited), reference.md (generated),
                    clients.md (client setup), design/ (dated design records)
 .github/           CONTRIBUTING, SECURITY, CLA, issue/PR templates, workflows
@@ -93,17 +95,17 @@ A check is one module + one test. The registry makes it a drop-in.
 
    THRESHOLD = 60.0  # source: <authoritative URL for this value>
 
+
    @register_check
    class MyCheck(Check):
        id = "my_check"
        title = "My check"
-       category = "vibration"          # grouping
-       requires = {"VIBE"}             # message types needed (auto-skip if absent)
-       vehicles = None                 # or {"copter", "heli"} to gate by vehicle kind
+       category = "vibration"  # grouping
+       requires = {"VIBE"}  # message types needed (auto-skip if absent)
+       vehicles = None  # or {"copter", "heli"} to gate by vehicle kind
        description = "One line for list_checks."
 
-       def run(self, log: FlightLog) -> list[Finding]:
-           ...                         # deterministic; cite numbers in the explanation
+       def run(self, log: FlightLog) -> list[Finding]: ...  # deterministic; cite numbers in the explanation
    ```
 2. Add `"my_check"` to `_CHECK_MODULES` in `ardupilot_mcp/checks/__init__.py`.
 3. (Optional) map it to doc references in `CHECK_TOPICS` in `ardupilot_mcp/ardupilot_docs.py`.
