@@ -438,7 +438,7 @@ WING_WARN_DPS = 25.0
 # LEAN_TARGET_DEG rms. 126920_0 has a share of 0.95 at 7 Hz; no other forum copter passes 0.2.
 LEAN_TARGET_MIN_HZ, LEAN_TARGET_DEG, LEAN_TARGET_WINDOWS = 2.5, 0.5, 2
 POSITION_MODES = {3, 4, 5, 6, 7, 16, 17, 21}  # AUTO, GUIDED, LOITER, RTL, CIRCLE, POSHOLD, BRAKE, SMART_RTL
-HOLD_MODES = (5, 16, 17)  # LOITER, POSHOLD, BRAKE: with the stick at rest no path asks for a lean
+HOLD_MODES = {5, 16, 17}  # LOITER, POSHOLD, BRAKE: with the stick at rest no path asks for a lean
 # Design choice (docs/SOURCES.md): GROW_SWINGS crossings of the lean target in a row, each from GROW_MIN_DEG up and none smaller than the
 # one before, the last GROW_END_DEG or more and GROW_BY times the first; a crossing takes GROW_HALF_S at most, the stick stays within
 # GROW_STICK of its middle, and the craft within WARN_DEG of the target. One that does not follow has lost its attitude, and then the
@@ -1151,15 +1151,15 @@ class AttitudeTrackingCheck(Check):
                     "crash check does not count it. On its own this is not a loss of control."
                 )
             )
-            over = _over_the_roi(log, worst.start_s)
-            if over is not None:
+            roi_m = _over_the_roi(log, worst.start_s)
+            if roi_m is not None:
                 msg += (
-                    f" In this mission the nose follows a region of interest (DO_SET_ROI), and the craft was {over:.1f} m from the point below or above "
+                    f" In this mission the nose follows a region of interest (DO_SET_ROI), and the craft was {roi_m:.1f} m from the point below or above "
                     "it. There a few decimetres of movement turn the bearing round, so the heading target itself jumped."
                 )
             rec = (
                 "Move the region of interest or the waypoints so that the path does not pass over it, or end it with an empty DO_SET_ROI first."
-                if over is not None
+                if roi_m is not None
                 else "Check the tail first: its linkage, servo or motor, blade pitch range and direction, and that the rotor held its speed. "
                 "If it is in order, tune the yaw rate loop, the feed-forward (ATC_RAT_YAW_FF) before P and I."
                 if heli
@@ -1480,19 +1480,15 @@ def _over_the_roi(log: FlightLog, at: float) -> float | None:
     if log.meta.vehicle_kind != "copter" or not log.mode_mask(np.array([at]), {COPTER_AUTO})[0]:
         return None
     # The list of the mission is logged at the start too, before the arming.
-    roi = [
-        r
-        for r in log.get("CMD")
-        if r.get("CId") == CMD_SET_ROI and r["timestamp"] <= at and log.was_armed_at(r["timestamp"])
-    ]
+    tc, (item, roi_lat, roi_lng) = log.series_many("CMD", ["CId", "Lat", "Lng"])
+    given = np.flatnonzero((item == CMD_SET_ROI) & (tc <= at) & log.armed_mask(tc))
     t, (lat, lng) = log.series_many("GPS", ["Lat", "Lng"], min(log.instances("GPS"), default=None))
-    if not roi or not roi[-1].get("Lat") or not t.size:
+    if not given.size or not roi_lat[given[-1]] or not t.size:
         return None
-    north = (float(np.interp(at, t, lat)) - roi[-1]["Lat"]) * M_PER_DEG
-    east = (
-        (float(np.interp(at, t, lng)) - roi[-1]["Lng"]) * M_PER_DEG * math.cos(math.radians(roi[-1]["Lat"]))
-    )
-    away = math.hypot(north, east)
+    lat0, lng0 = float(roi_lat[given[-1]]), float(roi_lng[given[-1]])
+    north = float(np.interp(at, t, lat)) - lat0
+    east = (float(np.interp(at, t, lng)) - lng0) * math.cos(math.radians(lat0))
+    away = M_PER_DEG * math.hypot(north, east)
     return away if away <= ROI_NEAR_M else None
 
 

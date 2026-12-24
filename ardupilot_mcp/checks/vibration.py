@@ -524,7 +524,7 @@ class VibrationCheck(Check):
             msg += (
                 f" It grows with the speed: the median is {slow:.0f} m/s^2 below {HOVER_SPEED_MS:.0f} m/s and {fast:.0f} above {FAST_SPEED_MS:.0f} m/s "
                 "(GPS.Spd). In fast flight a blade meets faster air on one side of its circle than on the other, so its lift pulses. "
-                "A test in the hover does not show it."
+                "Judge a repair at that speed, not in the hover."
             )
         ivs = intervals_above(times, vals, WARN_MS2)
         samples = {

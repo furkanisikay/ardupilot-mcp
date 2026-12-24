@@ -1510,12 +1510,7 @@ def _mode_answered(log: FlightLog, name: str, t: float) -> bool:
 
 def _no_pack_volts(log: FlightLog) -> float | None:
     """The highest voltage of the log when every battery monitor in it read less than a pack can have, else None."""
-    volts = [
-        log.series(src, "Volt", inst)[1]
-        for src in ("BAT", "CURR")
-        if log.has(src)
-        for inst in (log.instances(src) or [None])
-    ]
+    volts = [log.series(src, "Volt", i)[1] for src in ("BAT", "CURR") for i in (None, *log.instances(src))]
     top = max((float(v.max()) for v in volts if v.size), default=math.inf)
     return top if top < NO_PACK_V else None
 
