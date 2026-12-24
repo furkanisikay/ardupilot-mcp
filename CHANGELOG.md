@@ -16,7 +16,9 @@ All notable changes to this project are documented here. The format is based on
     is reported (forum log 87408); and a loss below AIRSPEED_MIN says that the plane can stall when the whole flight was that slow (forum log 63860).
   - `rcin`, `events`: RC glitches say how often the mode and arm switches jumped with them, and a disarm in the air that such a jump of the arm switch
     made is critical and says so (forum log 129676).
-  - `events`: motor tests from a ground station, with the motor, its output, the time and the current, also in the summary (forum log 88454).
+  - `events`: motor tests from a ground station, with the motor, its output, the time and the current, also in the summary (forum log 88454). `list_events` shows
+    the arm/disarm switch among the AUXF records, and the throttle and seconds of a motor test.
+  - `event_snapshot`: the airspeed column says when the autopilot does not use the sensor (ARSPD_USE 0; forum log 109568).
   - `motors`: a copter that does not lift off at full throttle and hardly draws current says that its motors were not loaded, when the current
     sensor can be believed (forum logs 123689, 134598).
 - `thrust_loss`: **a fall toward the hardest-driven motor close to the ground, or with the opposite motor cut but not to idle**, is a warning: the

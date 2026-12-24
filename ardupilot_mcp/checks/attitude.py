@@ -3026,13 +3026,15 @@ def _slow_note(log: FlightLog, f: Finding) -> None:
     vmin, t0 = log.params.get(name), f.evidence.time_start_s
     if not vmin or t0 is None:
         return
-    grid = np.arange(t0 - STALL_PRIOR_S, t0 + 1e-6, STALL_GRID_S)
+    grid = np.arange(max(t0 % STALL_GRID_S, float(log.times("ATT")[0])), t0 + 1e-6, STALL_GRID_S)
     speed, source, types = _plane_speed(log, grid)
     flying = log.flying_mask(grid)
-    if flying is None or not flying.all():
+    if flying is None:
         return
+    wing = flying & ~log.mode_mask(grid, PLANE_Q_MODES) & ~vtol_motors_on(log, grid)
     at = grid > t0 - STALL_WINDOW_S
-    if log.mode_mask(grid[at], PLANE_Q_MODES).any() or vtol_motors_on(log, grid[at]).any():
+    before = speed[wing & ~at & np.isfinite(speed)]
+    if not wing[at].all() or before.size * STALL_GRID_S < STALL_PRIOR_S or np.median(before) > vmin:
         return
     v = float(np.nanmedian(speed[at])) if np.isfinite(speed[at]).any() else 0.0
     if not SLOW_DEAD_SHARE * vmin < v < SLOW_SHARE * vmin:
@@ -3041,10 +3043,7 @@ def _slow_note(log: FlightLog, f: Finding) -> None:
         f" It began at {v:.1f} m/s, below {name} ({vmin:.0f} m/s): that slow the wing can stall and the surfaces have little grip, so "
         f"a plane in order can break away like this too. The speed is {source}."
     )
-    f.recommendation = (
-        f"Fly faster before looking for a fault: keep the speed above {name}, and check that this value and the speed reading are right. "
-        + (f.recommendation or "")
-    )
+    f.recommendation = f"{f.recommendation or ''} Keep the speed above {name} as well, and check that this value and the speed reading are right."
     f.evidence.samples["airspeed_mps"] = round(v, 1)
     f.evidence.message_types += [m for m in types if m not in f.evidence.message_types]
 

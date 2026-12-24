@@ -161,7 +161,7 @@ def moment(log: FlightLog, time_s: float, before_s: float, after_s: float) -> Mo
     add("sink", [("GPS", "VZ")], "m/s, down positive")
     add("ground_speed", [("GPS", "Spd")], "m/s")
     # A sensor the autopilot does not fly on (ARSPD_USE 0) can read anything: 2-7 m/s at 18-26 m/s over the ground in 109568_0.
-    unused = log.params.get("ARSPD_USE") == 0
+    unused = log.params.get("ARSPD_USE") == 0 and log.has("ARSP")
     speeds = [("ARSP", "Airspeed"), ("CTUN", "As")]
     add("airspeed", speeds[::-1] if unused else speeds, "m/s")
     if unused and "airspeed" in sources:

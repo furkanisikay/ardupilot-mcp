@@ -343,6 +343,7 @@ def test_list_events_says_who_gave_a_command(monkeypatch):
             "AUXF": [
                 rec(4, function=65, pos=2, source=1, result=1),
                 rec(5, function=9, pos=2, source=1, result=1),
+                rec(5.5, function=154, pos=0, source=1, result=1),
             ],
             "MAVC": [
                 rec(6, Cmd=176, P1=1.0, P2=4.0, Res=0),
@@ -359,12 +360,13 @@ def test_list_events_says_who_gave_a_command(monkeypatch):
         "Mode -> LOITER (by pilot)",
         "Mode -> LAND (by ground station or companion computer)",
         "GPS disable HIGH (by RC switch)",
+        "ArmDisarm with AirMode LOW (by RC switch)",
         "MAVLink command: mode GUIDED (done)",
         "MAVLink command: disarm (failed)",
         "MAVLink command: disarm, forced (done)",
         "Disarmed (by MAVLink command), forced",
     ]
-    assert [e.kind for e in list_events("x.bin", kinds=["auxf"]).events] == ["AUXF"]
+    assert [e.kind for e in list_events("x.bin", kinds=["auxf"]).events] == ["AUXF", "AUXF"]
 
     # Each arming stands for itself; a command sent again and again and a switch that flutters are folded.
     msgs = {

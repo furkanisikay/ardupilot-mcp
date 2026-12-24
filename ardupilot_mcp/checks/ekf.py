@@ -174,10 +174,11 @@ SRC_BARO = 1  # AP_NavEKF_Source::SourceZ::BARO
 HEIGHT_AWAY_S = 2.0
 HEIGHT_NOISE_M, HEIGHT_GATE = 3.0, 500.0  # the largest defaults, for a log without the parameters
 IPD_FULL_M = 327.0  # IPD is logged as centimetres in 16 bits (format c, AP_NavEKF3/LogStructure.h) and wraps past 327.67 m
-# Design choice: a barometer step this large in this time, near the peak of the height test, twice what the EKF's climb rate makes of it or
-# more. Of the 67 forum logs with a rejected height 19 have one, among them all four whose label names air on the barometer.
+# Design choice: a barometer step this large in this time, near the peak of the height test, three times what the EKF's climb
+# rate makes of it or more (at twice, 11778_1 was among them, whose EKF climbed on vibration). Of the 67 forum logs with a rejected
+# height 17 have one, among them all four whose label names air on the barometer and none whose label names vibration.
 # The firmware lets the barometer be off by 4 m in the ground effect (EK3_GND_EFF_DZ, AP_NavEKF3.cpp, Copter-4.6.3).
-BARO_STEP_M, BARO_STEP_S, BARO_STEP_NEAR_S = 5.0, 0.5, 2.0
+BARO_STEP_M, BARO_STEP_S, BARO_STEP_NEAR_S, BARO_STEP_OVER = 5.0, 0.5, 2.0, 3.0
 HEIGHT_AWAY_TITLE = "EKF height diverged from the height sensor"
 
 
@@ -937,7 +938,7 @@ def _note_baro_step(log: FlightLog, f: Finding, core: int) -> None:
     )
     f.recommendation = (
         "Look at the barometer: the air that hits it as the craft turns or speeds up, light, or a loose or failing sensor. Cover it with "
-        "open-cell foam and close the body around it."
+        "open-cell foam and close the body around it. " + (f.recommendation or "")
     )
     f.evidence.samples["barometer_step_m"] = round(moved, 1)
 
@@ -964,7 +965,7 @@ def _baro_step(log: FlightLog, t: float, core: int | None) -> tuple[float, float
             continue  # one wild sample is no step
         moved = float(np.median(after) - np.median(before))
         rose = float(np.diff(np.interp([tb[a], tb[b]], tv, climbed))[0])
-        if abs(moved) >= max(BARO_STEP_M, 2 * abs(rose)):
+        if abs(moved) >= max(BARO_STEP_M, BARO_STEP_OVER * abs(rose)):
             if best is None or abs(moved - rose) > abs(best[1] - best[2]):
                 best = float(tb[a]), moved, rose
     return best
