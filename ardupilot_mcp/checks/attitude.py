@@ -317,6 +317,15 @@ TONE_GAP_S = 0.2  # a gap in the record that hides no more than a part of one sw
 # term leads: there a lower rate P makes it grow (see docs/SOURCES.md for the simulation behind it).
 TONE_SLOW, ANGLE_STEP_DEG = 1.2, 0.02
 TONE_TITLE = "Uncommanded {} oscillation"
+# A shake of a few seconds, too short for TONE_MIN_WINDOWS and too weak for a burst, counts when roll and pitch both do it at one
+# frequency in the same TONE_WIN_S: a pilot, a gust or a path does not make that. Read from ATT, so it needs no RATE. What is
+# slower than TONE_MIN_HZ / 2 (turns, braking) is left out. Design choice: PAIR_HZ or more and PAIR_RATE_DPS rms on both axes, with
+# TONE_SHARE of the motion, the targets under PAIR_TARGET_SHARE of it, in PAIR_WINDOWS windows sliding by TONE_STEP_S. Of 995 forum
+# logs 11 copters and helicopters have it, nine with a label: eight name an oscillation as the cause or a part of it, one a tilted
+# motor. Five of them have an oscillation finding already; the other six are 129104_0, 143910_0, 144691_1 and 54349_0, whose
+# labels name one, and two without a label. With one window, or from 1.2 Hz on, other labels join (18 logs with 11, 12 with 9).
+PAIR_HZ, PAIR_RATE_DPS, PAIR_TARGET_SHARE, PAIR_WINDOWS = 1.5, 8.0, 0.2, 2
+PAIR_TITLE = TONE_TITLE.format("roll and pitch")
 # A wing damps and gusts excite its own slow pitch and roll, and turns break a run, so the fixed-wing controller is judged on
 # windows anywhere in the flight, WING_WINDOWS of them, at WING_MIN_HZ or faster with WING_OUTPUT of full deflection (2.3 deg
 # rms: a surface seen to flutter). Design choices: 73403_0 (its owner's twitching surfaces) has 26 in pitch and 23 in roll,
@@ -1387,6 +1396,8 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
     tones = [_tone_finding(log, check_id, a, lost) for a in quiet]
     if tones[-1] is None:
         tones[-1] = _yaw_swing_finding(log, check_id, lost)
+    if noise is None and tones[0] is None and tones[1] is None:
+        tones.append(_pair_finding(log, check_id, lost))
     more = (
         *tones,
         _lean_target_finding(log, check_id, lost),
@@ -1781,6 +1792,74 @@ def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None)
     pid, gains = ("PIQ", "Q_A_RAT_") if plane else ("PID", "ATC_RAT_")
     return _tone_report(
         log, check_id, axis, run, peak, f"{pid}{letter}", f"{gains}{name}_", t, BURST_WIN_S, source
+    )
+
+
+def _pair_windows(log: FlightLog, lost: float | None) -> list[tuple[float, float, float, float, float]]:
+    """(start, roll Hz, pitch Hz, roll and pitch rate in deg/s rms) where both swing at one frequency nobody asked for (PAIR_*)."""
+    t, (des_roll, roll, des_pitch, pitch) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+    flying = log.flying_mask(t)
+    if flying is None or t.size < TONE_MIN_SAMPLES:
+        return []
+    flying = flying & ~_twitched(log, t) & ~log.mode_mask(t, COPTER_STUNT_MODES | {COPTER_SYSTEMID})
+    if lost is not None:
+        flying &= t < lost
+    out = []
+    for start in np.arange(t[0], t[-1] - TONE_WIN_S, TONE_STEP_S):
+        win = slice(*np.searchsorted(t, [start, start + TONE_WIN_S]))
+        if not flying[win].all():
+            continue
+        found = []
+        for target, angle in ((des_roll[win], roll[win]), (des_pitch[win], pitch[win])):
+            tone = _tone(t[win], angle, floor=TONE_MIN_HZ / 2)
+            if tone is None or tone[0] < PAIR_HZ or tone[2] < TONE_SHARE:
+                break
+            hz, size, _ = tone
+            asked, rate = _tone(t[win], target, hz), 2 * math.pi * hz * size
+            if asked is None or asked[1] > PAIR_TARGET_SHARE * size or rate < PAIR_RATE_DPS:
+                break
+            if float(np.max(np.abs(angle - target))) >= LEAN_CRIT_DEG:
+                break
+            found.append((hz, rate))
+        if len(found) == 2 and abs(found[0][0] - found[1][0]) <= TONE_BAND_MIN_HZ:
+            out.append((float(start), found[0][0], found[1][0], found[0][1], found[1][1]))
+    return out
+
+
+def _pair_finding(log: FlightLog, check_id: str, lost: float | None) -> Finding | None:
+    """Copter, heli: roll and pitch swing together at one frequency for some seconds, while their targets do not (PAIR_*)."""
+    if log.meta.vehicle_kind not in LEAN_KINDS:
+        return None
+    windows = _pair_windows(log, lost)
+    if len(windows) < PAIR_WINDOWS:
+        return None
+    start, roll_hz, _, roll, pitch = max(windows, key=lambda w: min(w[3:]))
+    heli = log.meta.vehicle_kind == "heli"
+    names = [f"ATC_RAT_{a}_{g}" for a in ("RLL", "PIT") for g in "PID"]
+    gains = ", ".join(f"{n} {log.params[n]:.3g}" for n in names if n in log.params)
+    logged = 1.0 / float(np.median(np.diff(log.times("ATT"))))
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        PAIR_TITLE,
+        f"From t={start:.0f}s to t={start + TONE_WIN_S:.0f}s, at its worst, roll and pitch both swung back and forth about {roll_hz:.1f} times a "
+        f"second{' or faster' if logged < TONE_TRUE_HZ else ''} (ATT, logged {logged:.0f} times a second), {roll:.0f} and {pitch:.0f} deg/s rms, while neither target asked for it. A pilot or "
+        "a gust moves the two axes differently; one frequency on both is the attitude control swinging by itself, or a loose or "
+        "flexing part that feeds back into it."
+        + (" A rotor out of balance or track can look like this too." if heli else "")
+        + (f" The rate gains are {gains}." if gains else ""),
+        recommendation="Before the next flight check for a loose battery, "
+        + ("mount or linkage, and the blade tracking and balance" if heli else "arm, mount or propeller")
+        + ". If all is in order, lower the P, I and D rate gains of roll and pitch by a quarter and fly a short hover. If the swing gets worse, the rate loop is too slow for the "
+        "angle loop around it: put them back and lower ATC_ANG_RLL_P and ATC_ANG_PIT_P instead.",
+        time_start_s=start,
+        time_end_s=start + TONE_WIN_S,
+        message_types=["ATT"],
+        samples={
+            "osc_hz": round(roll_hz, 2),
+            "roll_rate_rms_dps": round(roll, 1),
+            "pitch_rate_rms_dps": round(pitch, 1),
+        },
     )
 
 

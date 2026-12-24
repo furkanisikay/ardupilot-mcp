@@ -398,6 +398,21 @@ def test_a_level_above_normal_is_not_called_mostly_fine():
     assert found([18.0] * 100) == []
 
 
+def test_a_shake_that_moves_between_the_axes_counts_as_one():
+    # Forum log 141422_1: 7% above 30 m/s^2 on X and 7% on Y, at different moments.
+    def found(x, y):
+        recs = build_series(0.0, 10.0, VibeX=x, VibeY=y, VibeZ=[5.0] * 100)
+        return {f.title: f for f in VibrationCheck().run(_log(recs))}
+
+    early, late = [35.0] * 7 + [20.0] * 93, [20.0] * 92 + [36.0] * 8
+    apart = found(early, late)
+    assert apart["Elevated VibeY vibration"].severity == Severity.WARN
+    assert "15% of the flight" in apart["Elevated VibeY vibration"].explanation
+    assert apart["Elevated VibeX vibration"].severity == Severity.INFO
+    together = found([20.0] * 92 + [35.0] * 8, late)  # the same moments: 8% of the flight
+    assert {f.severity for f in together.values()} == {Severity.INFO}
+
+
 def test_without_vibe_the_accelerometers_are_judged():
     # Forum logs 17266_0 and 36836_0, Copter 3.2.1: no VIBE yet, and the copter fell out of ALT_HOLD.
     def found(x=0.0, z=-9.8, kind="copter", **more):

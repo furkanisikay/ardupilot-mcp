@@ -32,6 +32,11 @@ All notable changes to this project are documented here. The format is based on
   detector from the quiet second it needs (forum log 15558).
 - `sensors`: **a rangefinder whose distance does not follow the height** while the craft climbs and sinks over one spot. Copter slows its landing by that
   distance, so it can land hard (forum logs 120288, 47984).
+- `attitude`: **a short oscillation of roll and pitch at one frequency** that neither target asked for, on copters and helicopters, read from ATT. The
+  other rules want 15 s of it or a very hard shake (forum logs 144691, 129104, 54349, 143910: the four labelled ones of the six
+  among 995 that get it).
+- `vibration`: **vibration that moves between the axes** counts as one level: above 30 m/s^2 on one axis or another for 10% of the flight is a warning,
+  also when no single axis is that long (forum logs 141422, 96442). Benchmark, cause named: first 443 to 445, first three 514 to 518 of 688.
 - `attitude`: **a height that swings slowly in the hover together with its target and the rangefinder**, with the test that tells a late rangefinder from
   too much vertical gain (forum logs 93876, 100101).
 - `vibration`: logs without VIBE (before Copter 3.3) are judged by the range the wiki gives for the accelerometers (forum logs 17266, 36836).

@@ -994,7 +994,8 @@ def link_shaking_stop_to_oscillation(findings: list[Finding]) -> list[Finding]:
         (
             f
             for f in findings
-            if f.check_id == "attitude" and f.title in (TONE_TITLE.format(a) for a in ("roll", "pitch"))
+            if f.check_id == "attitude"
+            and f.title in (TONE_TITLE.format(a) for a in ("roll", "pitch", "roll and pitch"))
         ),
         None,
     )
