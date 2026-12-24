@@ -829,3 +829,26 @@ def test_an_ekf_failsafe_on_a_craft_that_has_not_moved_is_a_warning():
     assert severity() == Severity.WARN and severity(baro="CTUN") == Severity.WARN
     assert severity(height=6.0) == Severity.CRITICAL  # a calm climb
     assert severity(lean=8.0) == Severity.CRITICAL
+
+
+def _refused(*mavc, height=0.0, **extra):
+    msgs = {"CTUN": build_series(0.0, 10.0, Alt=[height] * 600), "MAVC": list(mavc)}
+    log = make_flight_log(msgs | {"EV": [_at(10.0, Id=10), _at(50.0, Id=11)]} | extra, vehicle_kind="copter")
+    return [f for f in EventsCheck().run(log) if f.title == "Take-off command refused while armed"]
+
+
+def test_a_takeoff_command_that_the_armed_copter_turns_down():
+    # Forum log 119838_0: 3 m asked for while the height estimate, without a position, had run away to 853 m.
+    asked = {"Cmd": 22, "Z": 3.0}
+    (f,) = _refused(_at(12.0, Res=4, **asked), height=853.0)
+    assert f.severity == Severity.WARN and "asked for 3.0 m" in f.explanation and "853.0 m" in f.explanation
+    (f,) = _refused(_at(12.0, Res=4, **asked))
+    assert f.severity == Severity.INFO and "motor interlock" in f.explanation
+    # With a position the firmware compares the height above home, not the one above its start.
+    (f,) = _refused(
+        _at(12.0, Res=4, **asked), height=853.0, POS=build_series(0.0, 10.0, RelHomeAlt=[0.0] * 600)
+    )
+    assert "853" not in f.explanation
+    assert _refused(_at(5.0, Res=4, **asked)) == []  # not armed: that is the reason (80581_0, 133132_0)
+    assert _refused(_at(12.0, Res=0, **asked)) == []
+    assert _refused(_at(12.0, Res=4, **asked), _at(14.0, Res=0, **asked)) == []  # the next one worked

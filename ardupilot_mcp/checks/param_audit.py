@@ -124,6 +124,9 @@ SETUP_DEFAULTS = {
     "INS_GYRO_FILTER": 20.0, "MOT_BAT_VOLT_MAX": 0.0,
     "ATC_ACCEL_R_MAX": 110000.0, "ATC_ACCEL_P_MAX": 110000.0, "ATC_ACCEL_Y_MAX": 27000.0,
 }  # fmt: skip
+# PTUN.Param (the TUNE number) of the knob functions that write a rate P gain: 4 both, 49 roll, 46 pitch (ArduCopter/defines.h, 3.6.12
+# to 4.6.3). Before 4.0 TUNE_LOW and TUNE_HIGH 0 write a 0 (Copter::tuning, 3.6.12); from 4.0 on both 0 switch the knob off.
+TUNE_RATE_P = {"roll": (4, 49), "pitch": (4, 46)}
 # INS_HNTCH_MODE 1: the notch follows the throttle (HarmonicNotchDynamicMode::UpdateThrottle).
 NOTCH_MODE_THROTTLE = 1
 NOTCH_MODE_ESC = 3
@@ -1612,14 +1615,27 @@ class ParamAuditCheck(Check):
             shown = log.params[param]
             default = RATE_DEFAULTS_3_3["P"] if param.startswith("RATE_") else RATE_P_DEFAULT
             if v == 0.0:
+                knob = any(
+                    r.get("Param") in TUNE_RATE_P[axis] and r.get("TunVal") == 0.0 for r in log.get("PTUN")
+                )
                 out.append(
                     make_finding(
                         self.id,
                         Severity.WARN,
                         f"{axis.capitalize()} rate gain is zero",
                         f"{param}=0 means there is no {axis} rate-loop P term — the autopilot has no "
-                        "control authority on this axis, which makes stable flight impossible.",
-                        recommendation=f"Restore a sane rate P gain (copter default ~{default}) and re-tune.",
+                        "control authority on this axis, which makes stable flight impossible."
+                        + (
+                            f" The tuning knob on the transmitter wrote it: TUNE is {log.params.get('TUNE', 0):.0f}, and the log "
+                            "shows the firmware setting this gain to 0 from it (PTUN)."
+                            if knob
+                            else ""
+                        ),
+                        recommendation=(
+                            "Set TUNE to 0 first, or the knob writes the 0 again. " if knob else ""
+                        )
+                        + f"Restore a sane rate P gain (copter default ~{default}) and re-tune.",
+                        message_types=["PARM", "PTUN"] if knob else None,
                         samples={param: 0.0},
                     )
                 )
@@ -1699,6 +1715,25 @@ class ParamAuditCheck(Check):
                     samples={"batt_crt_volt": round(crt, 2), "batt_low_volt": round(low, 2)},
                 )
             )
+        if (
+            _p(p, "BATT_FS_LOW_ACT")
+            and _p(p, "BATT_MONITOR")
+            and _p(p, "BATT_LOW_VOLT") == 0.0
+            and _p(p, "BATT_LOW_MAH") == 0.0
+        ):
+            # AP_BattMonitor_Backend::check_failsafe_types looks at a level only when it is above 0.
+            out.append(
+                make_finding(
+                    self.id,
+                    Severity.INFO,
+                    "Low-battery failsafe can never fire: it has no level",
+                    f"BATT_FS_LOW_ACT is {p['BATT_FS_LOW_ACT']:.0f}, but BATT_LOW_VOLT and BATT_LOW_MAH are both 0, which switches "
+                    "both limits off. The action is chosen, yet nothing ever starts it.",
+                    recommendation="Set BATT_LOW_VOLT for this pack, BATT_LOW_MAH to the reserve to land with, or both.",
+                    message_types=["PARM"],
+                    samples={"BATT_FS_LOW_ACT": p["BATT_FS_LOW_ACT"]},
+                )
+            )
         if multirotor:
             arm, mn = _p(p, "MOT_SPIN_ARM"), _p(p, "MOT_SPIN_MIN")
             if arm and mn and arm > 0 and mn > 0 and arm > mn:
@@ -1745,6 +1780,19 @@ class ParamAuditCheck(Check):
         if _p(p, "FENCE_ENABLE"):
             # AC_Fence compares with >=, so a limit of 0 is breached on the ground (Copter 4.0 to 4.6). FENCE_TYPE: 1 altitude, 2 circle.
             kinds = int(_p(p, "FENCE_TYPE") or 0)
+            if _p(p, "FENCE_TYPE") == 0.0:
+                out.append(
+                    make_finding(
+                        self.id,
+                        Severity.INFO,
+                        "Geofence switched on without a limit: FENCE_TYPE is 0",
+                        "FENCE_ENABLE is 1, but FENCE_TYPE 0 selects no kind of fence, so nothing holds the vehicle back. The arming "
+                        'checks of current firmware refuse this ("Fences enabled, but none selected").',
+                        recommendation="Select the limits in FENCE_TYPE (1 height, 2 circle, 4 polygon, added up), or set FENCE_ENABLE to 0.",
+                        message_types=["PARM"],
+                        samples={"fence_type": 0.0},
+                    )
+                )
             zero = [
                 name
                 for name, bit in (("FENCE_ALT_MAX", 1), ("FENCE_RADIUS", 2))

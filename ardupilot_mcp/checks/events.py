@@ -138,6 +138,9 @@ SINK_MS, SINK_WINDOW_S, SPUN_DEG = 3.0, 1.0, 180.0
 # past the test that the vehicle has landed. MAVC is written with the command's result (Res 0: done).
 # https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/GCS_MAVLink/GCS_Common.cpp
 RESULT_ACCEPTED = 0
+# MAV_CMD_NAV_TAKEOFF, and the MAV_RESULTs denied and failed. Mode::do_user_takeoff (ArduCopter/takeoff.cpp, 4.0.7 to 4.6.3) names the
+# reasons a refusal has; MAVC exists since 4.0.
+CMD_TAKEOFF, REFUSED_RESULTS = 22, (2, 4)
 # Design choice: a forced disarm needs less height to have dropped a controlled vehicle. The firmware refuses the same command
 # without the force until the vehicle has landed, so whoever sent it knew that it had not.
 FORCED_MIN_HEIGHT_M = 5.0
@@ -284,6 +287,7 @@ class EventsCheck(Check):
         findings.extend(self._mode_finding(log))
         findings.extend(self._contested_mode(log))
         findings.extend(self._flight_commands(log))
+        findings.extend(self._takeoff_refused(log))
         findings.extend(self._forced_arming(log))
         findings.extend(self._invalid_mission(log))
         findings.extend(self._autotune_not_saved(log))
@@ -765,6 +769,53 @@ class EventsCheck(Check):
                 time_end_s=fights[-1][1],
                 message_types=["MODE"],
                 samples={"mode_reason": float(reason), "times": float(len(fights))},
+            )
+        ]
+
+    def _takeoff_refused(self, log: FlightLog) -> list[Finding]:
+        """Copter: a take-off command that the armed vehicle turned down, with none accepted after it."""
+        if log.meta.vehicle_kind != "copter":
+            return []
+        asked = [r for r in log.get("MAVC") if r.get("Cmd") == CMD_TAKEOFF and _is_finite(r.get("timestamp"))]
+        armed = log.armed_mask(np.array([float(r["timestamp"]) for r in asked])) if asked else None
+        if armed is None:
+            return []
+        asked = [r for r, on in zip(asked, armed, strict=True) if on]
+        refused = [r for r in asked if r.get("Res") in REFUSED_RESULTS]
+        if not refused or asked[-1].get("Res") == RESULT_ACCEPTED:
+            return []
+        at, height = float(refused[0]["timestamp"]), float(refused[0].get("Z", math.nan))
+        # The height above home; without a position there is no home, and the firmware takes the height above its start (inertia.cpp).
+        source, field = ("POS", "RelHomeAlt") if log.has("POS") else ("CTUN", "Alt")
+        times, alt = log.series(source, field)
+        before = np.flatnonzero(times <= at)
+        own = float(alt[before[-1]]) if before.size else math.nan
+        # Mode::do_user_takeoff turns down a height that is not above the vehicle's own one.
+        above = own >= height
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN if above else Severity.INFO,
+                "Take-off command refused while armed",
+                f"A MAVLink take-off command came {'at' if len(refused) == 1 else 'first at'} t={at:.1f}s with the motors armed, and the "
+                "firmware turned it down. "
+                + (
+                    f"It asked for {height:.1f} m while the vehicle's own height estimate stood at {own:.1f} m ({source}.{field}), and the "
+                    "firmware refuses a take-off to a height that is not above the present one."
+                    if above
+                    else "It does so when the mode has no take-off by command, the vehicle does not count as landed, the height asked "
+                    "for is not above the present one, or the motor interlock is off."
+                ),
+                recommendation=(
+                    "Find out why the height estimate is wrong on the ground before the next attempt."
+                    if above
+                    else "Send the take-off in GUIDED, with a height above the one the vehicle shows on the ground, and look at the "
+                    "answer (COMMAND_ACK) before the next command."
+                ),
+                time_start_s=at,
+                message_types=["MAVC", source] if above else ["MAVC"],
+                samples={"refused": float(len(refused))}
+                | ({"asked_m": round(height, 1), "own_height_m": round(own, 1)} if above else {}),
             )
         ]
 

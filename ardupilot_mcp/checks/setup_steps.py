@@ -7,6 +7,8 @@ missing or stands still, and an internal compass in front of the external one.
 
 from __future__ import annotations
 
+import re
+
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from ..notch import _motor_speed, from_batches, from_imu
@@ -19,6 +21,9 @@ HMNCS_DEFAULT = 3  # INS_HNTCH_HMNCS: the first and the second harmonic
 # hover throttle on, and only while a rate output oscillates: 17 of 474 forum copters with a hover, against 124 with the gain alone.
 # On 5 of the 17 the thread blames the tune or the basic motor setup and on 12 something else, so it is a note.
 VERTICAL_GAIN_FAR = 2.0
+NOTCH_MODE_FFT = 4  # HarmonicNotchDynamicMode::UpdateGyroFFT
+# INS_LOG_BAT_OPT bit 2, BATCH_OPT_PRE_POST_FILTER (AP_InertialSensor.h): in Plane-4.3.0 and Copter-4.3.8, not in 4.0.7 to 4.2.2.
+BATCH_PRE_POST, BATCH_PRE_POST_SINCE = 4, (4, 3)
 
 
 def _standing_notch(log: FlightLog) -> Finding | None:
@@ -64,6 +69,56 @@ def _standing_notch(log: FlightLog) -> Finding | None:
         "notch meant for a fixed frequency can stay as it is.",
         message_types=["PARM", *(["ESC"] if speed is not None else ["ISBH", "ISBD"])] if missed else ["PARM"],
         samples=samples,
+    )
+
+
+def _notch_without_fft(log: FlightLog) -> Finding | None:
+    """A harmonic notch that is to follow the in-flight FFT while the FFT is off.
+
+    AP_GyroFFT::get_weighted_noise_center_freq_hz answers FFT_MINHZ as long as the analysis is off (AP_GyroFFT.cpp, Copter-4.6.3).
+    INS_HNTCH_REF 0 leaves the notch at INS_HNTCH_FREQ whatever the mode; _standing_notch tells that on a copter.
+    """
+    p = log.params
+    if (
+        not p.get("INS_HNTCH_ENABLE")
+        or p.get("INS_HNTCH_MODE") != NOTCH_MODE_FFT
+        or p.get("FFT_ENABLE") != 0
+        or (log.meta.vehicle_kind == "copter" and p.get("INS_HNTCH_REF") == 0)
+    ):
+        return None
+    return make_finding(
+        "param_audit",
+        Severity.INFO,
+        "Harmonic notch follows an FFT that is switched off",
+        "INS_HNTCH_MODE 4 takes the notch frequency from the in-flight FFT, but FFT_ENABLE is 0. Nothing measures the noise, so the "
+        "notch does not follow the motors.",
+        recommendation="Set FFT_ENABLE to 1 and restart, or choose a source this vehicle has: INS_HNTCH_MODE 3 with ESC telemetry, 1 for "
+        "the throttle (see recommend_tuning).",
+        message_types=["PARM"],
+        samples={"FFT_ENABLE": 0.0},
+    )
+
+
+def _batch_option_unknown(log: FlightLog) -> Finding | None:
+    """The batch sampler asked for the filters' input and output side by side, on a firmware that cannot do it."""
+    options = int(log.params.get("INS_LOG_BAT_OPT") or 0)
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    if (
+        not log.params.get("INS_LOG_BAT_MASK")
+        or not options & BATCH_PRE_POST
+        or m is None
+        or (int(m[1]), int(m[2])) >= BATCH_PRE_POST_SINCE
+    ):
+        return None
+    return make_finding(
+        "param_audit",
+        Severity.INFO,
+        f"INS_LOG_BAT_OPT {options} asks for something this firmware cannot do",
+        f"The value {BATCH_PRE_POST} in INS_LOG_BAT_OPT logs the gyro before and after the filters together. That came with firmware 4.3; "
+        f"{m[1]}.{m[2]} ignores it, so this log cannot show what the filters do.",
+        recommendation="Update the firmware, or make two flights: INS_LOG_BAT_OPT 0 for the gyro before the filters and 2 for after them.",
+        message_types=["PARM"],
+        samples={"INS_LOG_BAT_OPT": float(options)},
     )
 
 
@@ -154,7 +209,9 @@ def _internal_compass_first(log: FlightLog) -> Finding | None:
 
 
 def setup_steps(log: FlightLog) -> list[Finding]:
-    found = [_internal_compass_first(log)]
+    found = [_internal_compass_first(log), _batch_option_unknown(log)]
+    if log.meta.vehicle_kind in ("copter", "plane"):
+        found.append(_notch_without_fft(log))
     if log.meta.vehicle_kind == "copter":
         found += [_standing_notch(log), _no_notch(log), _vertical_gain(log)]
     return [f for f in found if f is not None]

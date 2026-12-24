@@ -110,6 +110,9 @@ FS_THR_MARGIN_US = 10  # RCn_MIN of the throttle channel must be more than this 
 FS_THR_LOWEST_US = (
     910  # under it, FS_THR_VALUE is too close to the 900 us a PPM encoder sends for a lost signal
 )
+# QSTABILIZE, QHOVER, QLOITER, QLAND, QRTL. AP_Arming::is_armed is true with ARMING_REQUIRE 0, but AP_Motors::armed is set only by
+# AP_Arming_Plane::change_arm_state, on arming and disarming; QuadPlane::motors_output writes QTUN while it is (ArduPlane-3.8.3 to 4.6.3).
+QUADPLANE_MODES = {17, 18, 19, 20, 21}
 Q_FRAME_TAILSITTER = 10  # AP_Motors::MOTOR_FRAME_TAILSITTER
 # AP_SerialManager.h: SerialProtocol_AlexMos 7, SerialProtocol_Gimbal 8. MNTx_TYPE (AP_Mount_Params.cpp, Copter-4.6.3): the drivers
 # that look for a port with one of them (AP_Mount_Alexmos.cpp, AP_Mount_Backend_Serial.cpp), and 9, Scripting.
@@ -188,7 +191,7 @@ class ConfigSafetyCheck(Check):
     requires: set[str] = set()  # reads params; always runs, guards each param inside run()
     description = (
         "Risky safety configuration in parameters (ARMING_CHECK or ARMING_SKIPCHK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
-        "switch on a stick channel, a switch function on the flight mode channel, one function on two switches, a throttle failsafe level at the lowest stick, a QuadPlane without Q_ASSIST_SPEED, an arm/disarm switch that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low, a gimbal or script switch "
+        "switch on a stick channel, a switch function on the flight mode channel, one function on two switches, a throttle failsafe level at the lowest stick, a QuadPlane without Q_ASSIST_SPEED or with lift motors that ARMING_REQUIRE 0 leaves off, an arm/disarm switch that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low, a gimbal or script switch "
         "that nothing in the firmware drives)."
     )
 
@@ -205,6 +208,7 @@ class ConfigSafetyCheck(Check):
         findings.extend(self._throttle_failsafe_level(log))
         findings.extend(self._stick_range(log))
         findings.extend(self._assist_not_set(log))
+        findings.extend(self._lift_motors_never_armed(log))
         findings.extend(self._disarm_as_rc_returned(log))
         findings.extend(self._reversed_flap_input(log))
         findings.extend(self._low_return(log))
@@ -687,6 +691,38 @@ class ConfigSafetyCheck(Check):
                 "assistance is left out on purpose.",
                 message_types=["PARM"],
                 samples={"Q_ASSIST_SPEED": 0.0},
+            )
+        ]
+
+    def _lift_motors_never_armed(self, log: FlightLog) -> list[Finding]:
+        """A QuadPlane whose lift motors stay off because ARMING_REQUIRE 0 leaves out the arming that switches them on."""
+        p = log.params
+        if (
+            log.meta.vehicle_kind != "plane"
+            or not p.get("Q_ENABLE")
+            or p.get("ARMING_REQUIRE") != 0
+            or log.has("QTUN")
+            or any(r.get("ArmState") == 1 for r in log.get("ARM"))
+        ):
+            return []
+        ch = int(p.get("RCMAP_THROTTLE", 3))
+        times, stick = log.series("RCIN", f"C{ch}")
+        middle = (p.get(f"RC{ch}_MIN", 1000.0) + p.get(f"RC{ch}_MAX", 2000.0)) / 2
+        raised = times[(stick > middle) & log.mode_mask(times, QUADPLANE_MODES)]
+        if raised.size == 0:
+            return []
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                "Lift motors never armed: ARMING_REQUIRE is 0",
+                "With ARMING_REQUIRE 0 a plane counts as armed from the start, but the lift motors of a QuadPlane are switched on by the "
+                f"arming itself, and nobody armed this one. The throttle stick was raised in a Q mode (first at t={float(raised[0]):.1f}s), "
+                "and the log holds no record of the lift motor controller (QTUN), which writes one whenever these motors are armed.",
+                recommendation="Set ARMING_REQUIRE to 1 and arm before each flight.",
+                time_start_s=float(times[0]),  # they were off from the start, not from the first raised stick
+                message_types=["PARM", "MODE", "RCIN"],
+                samples={"ARMING_REQUIRE": 0.0},
             )
         ]
 

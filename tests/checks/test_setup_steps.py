@@ -115,3 +115,36 @@ def test_an_internal_compass_in_front_of_the_external_one():
     # Before 4.0 COMPASS_PRIMARY names the first.
     assert setup_steps(_log({**TWO, "COMPASS_PRIMARY": 1})) == []
     assert len(setup_steps(_log({**TWO, "COMPASS_PRIMARY": 0}))) == 1
+
+
+def test_a_notch_that_follows_an_fft_that_is_switched_off():
+    fft = {
+        "INS_HNTCH_ENABLE": 1,
+        "INS_HNTCH_MODE": 4,
+        "INS_HNTCH_REF": 1,
+        "INS_HNTCH_FREQ": 80,
+        "FFT_ENABLE": 0,
+    }
+    for kind in ("copter", "plane"):  # 141896_0; 140907_0 and 144054_0
+        (f,) = setup_steps(_log(fft, kind=kind))
+        assert f.severity == Severity.INFO and "FFT that is switched off" in f.title
+        assert setup_steps(_log({**fft, "FFT_ENABLE": 1}, kind=kind)) == []
+        assert setup_steps(_log({**fft, "INS_HNTCH_MODE": 1}, kind=kind)) == []
+    # 145407_0: with REF 0 the notch stands still whatever the mode, which one finding tells.
+    (f,) = setup_steps(_log({**fft, "INS_HNTCH_REF": 0}))
+    assert "stands still" in f.title
+
+
+def test_a_batch_sampler_option_the_firmware_does_not_know():
+    def run(options, firmware, mask=1):
+        params = {"INS_LOG_BAT_MASK": mask, "INS_LOG_BAT_OPT": options}
+        return setup_steps(make_flight_log(params=params, vehicle_kind="copter", firmware_version=firmware))
+
+    (f,) = run(4, "ArduCopter V4.1.5")  # forum log 97071_0
+    assert (
+        f.severity == Severity.INFO
+        and f.title.startswith("INS_LOG_BAT_OPT 4")
+        and "4.1 ignores" in f.explanation
+    )
+    assert run(4, "ArduCopter V4.3.0") == [] and run(4, None) == []
+    assert run(2, "ArduCopter V4.1.5") == [] and run(4, "ArduCopter V4.1.5", mask=0) == []

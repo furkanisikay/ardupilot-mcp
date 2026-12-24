@@ -1132,3 +1132,36 @@ def test_height_source_before_4_1(params, on_gps):
     assert [f.severity for f in found] == ([] if on_gps is None else [Severity.INFO])
     if found:
         assert ("takes its position from the GPS" in found[0].explanation) is on_gps
+
+
+def test_a_rate_gain_that_the_tuning_knob_set_to_zero():
+    # Forum log 11018_0: TUNE 4 with TUNE_LOW and TUNE_HIGH 0 on Copter 3.3.3.
+    params = {"RATE_RLL_P": 0.0, "RATE_PIT_P": 0.0, "FRAME": 2.0, "TUNE": 4.0}
+
+    def told(param, value):
+        knob = {"PTUN": build_series(0.0, 10.0, Param=[param] * 5, TunVal=[value] * 5)}
+        log = make_flight_log(knob, params=params, vehicle_kind="copter")
+        return ["PTUN" in f.explanation for f in ParamAuditCheck().run(log) if "gain is zero" in f.title]
+
+    assert told(4, 0.0) == [True, True]
+    assert told(49, 0.0) == [True, False]  # roll alone
+    assert told(21, 0.0) == told(4, 0.15) == [False, False]  # the D gain; a knob that writes a real value
+
+
+def test_a_battery_failsafe_without_a_level():
+    none = {"BATT_MONITOR": 4.0, "BATT_FS_LOW_ACT": 2.0, "BATT_LOW_VOLT": 0.0, "BATT_LOW_MAH": 0.0}
+    (f,) = _run(none)
+    assert f.severity == Severity.INFO and "can never fire" in f.title
+    for change in (
+        {"BATT_FS_LOW_ACT": 0.0},
+        {"BATT_LOW_VOLT": 14.0},
+        {"BATT_LOW_MAH": 500.0},
+        {"BATT_MONITOR": 0.0},
+    ):
+        assert _run(none | change) == []
+
+
+def test_a_fence_without_a_kind():
+    (f,) = _run({"FENCE_ENABLE": 1.0, "FENCE_TYPE": 0.0, "FENCE_ALT_MAX": 0.0})
+    assert f.severity == Severity.INFO and "FENCE_TYPE is 0" in f.title
+    assert _run({"FENCE_ENABLE": 0.0, "FENCE_TYPE": 0.0}) == []

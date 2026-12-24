@@ -33,6 +33,13 @@ All notable changes to this project are documented here. The format is based on
   - `config`: **a gimbal that nothing drives**: a firmware without gimbal support, a driver without a serial port, or a gimbal left to a script that
     left no trace (forum logs 102950, 100173); a switch for a script while scripting is off is a note.
   - `firmware`: the table of fixed bugs has the speed command that Copter 4.2 to 4.4 ignores right after the takeoff (forum logs 90119, 97012, 115945).
+- **More settings that do nothing or shut each other out**, checked against the ArduPilot source:
+  - `config`: **a QuadPlane whose lift motors are never armed** because ARMING_REQUIRE is 0 (forum log 23293).
+  - `events`: **a take-off command the armed copter turned down**, with the reason when the log shows it: a height estimate above the height asked
+    for (forum log 119838).
+  - `param_audit`: a rate gain of zero says when the transmitter's tuning knob wrote it (TUNE; forum log 11018).
+  - `param_audit`: notes on a harmonic notch that follows an FFT that is switched off, on an INS_LOG_BAT_OPT value that firmware before 4.3 does not know
+    (forum log 97071), on a low-battery failsafe without a level, and on a geofence without a kind.
 - `prearm`: refusals that waiting for a position does not cure (GPS yaw, GPS_PRIMARY, GPS_AUTO_SWITCH, a second receiver without a fix, a receiver that stopped answering, the radio's end points, battery failsafe levels) get their own meaning and advice.
 - `ekf`: a compass rejected for less than a second at a time, under a ratio of 3 and for less than 3 s in all, is a note and no
   longer a warning.

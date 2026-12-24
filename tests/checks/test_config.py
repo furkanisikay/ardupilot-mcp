@@ -434,3 +434,29 @@ def test_stick_channel_calibrated_over_next_to_nothing_is_a_wrong_radio_calibrat
     (f,) = run(1486.0, 1487.0)
     assert f.severity is Severity.WARN and "pitch (RC2)" in f.title and "lies outside" in f.explanation
     assert run(1000.0, 2000.0) == [] and run(1486.0, 1487.0, sent=(1486.0, 1487.0)) == []
+
+
+def _tailsitter(params=None, stick=1900.0, mode=17, **extra):
+    messages = {
+        "MODE": [
+            {"TimeUS": 0, "Mode": 0, "ModeNum": 0},
+            {"TimeUS": 10_000_000, "Mode": mode, "ModeNum": mode},
+        ],
+        "RCIN": build_series(0.0, 10.0, C3=[1000.0] * 150 + [stick] * 150),
+    }
+    params = {"Q_ENABLE": 1, "Q_ASSIST_SPEED": -1, "ARMING_REQUIRE": 0, **(params or {})}
+    log = make_flight_log(messages | extra, params=params, vehicle_kind="plane")
+    return [f for f in ConfigSafetyCheck().run(log) if "never armed" in f.title]
+
+
+def test_a_quadplane_that_leaves_out_arming_never_switches_its_lift_motors_on():
+    # Forum log 23293_0: no throttle in QSTABILIZE and QHOVER.
+    (f,) = _tailsitter()
+    assert f.severity == Severity.WARN and "t=15.0s" in f.explanation
+    assert f.evidence.time_start_s == 0.0  # off from the start
+    assert _tailsitter({"ARMING_REQUIRE": 1}) == []
+    assert _tailsitter({"Q_ENABLE": 0}) == []
+    assert _tailsitter(stick=1100.0) == []  # nobody asked for throttle
+    assert _tailsitter(mode=5) == []  # FBWA: the forward motor needs no arming
+    assert _tailsitter(ARM=[{"TimeUS": 5_000_000, "ArmState": 1}]) == []  # armed all the same
+    assert _tailsitter(QTUN=build_series(0.0, 10.0, ThO=[0.3] * 10)) == []  # the lift motors ran
