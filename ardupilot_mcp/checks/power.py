@@ -34,14 +34,14 @@ PER_CELL_LOW_V = 3.5
 PER_CELL_CRIT_V = 3.3
 
 # At this voltage per cell or less a pack is empty whatever its chemistry (a Li-ion cell is cut off at 2.5-2.8 V, a LiPo at
-# 3.0 V), so a failsafe level under it can never act in time. Of the 491 levels in the forum logs 81 are at 2.71 V per cell
-# or less, nearly all left from a smaller pack; the next is at 2.83.
+# 3.0 V), so a failsafe level under it can never act in time. 83 of the 783 forum logs have
+# such a level, 61 of them the default 10.5 V on four cells or more.
 CELL_EMPTY_V = 2.8
 # The usual cut-off of a LiPo cell; discharging it further damages it (docs/SOURCES.md).
 CELL_CUTOFF_V = 3.0
 CELL_FULL_V = 4.2  # LiPo; docs/SOURCES.md, CELL_CUTOFF_V
 LEVEL_NEVER_READ_TITLE = "Battery failsafe voltage is above anything the pack ever read"
-SMALLER_PACK_TITLE = "Battery failsafe voltage is set for a smaller pack"
+LEVEL_TOO_LOW_TITLE = "Battery failsafe voltage is too low for this pack"
 
 # Battery message names across firmware generations, in preference order.
 _BATTERY_SOURCES = ("BAT", "CURR")
@@ -243,7 +243,7 @@ class PowerCheck(Check):
                         f.evidence.samples["battery_instance"] = inst
                     findings.append(f)
         _packs_fell_together(findings)
-        notes = [f for f in findings if f.title.startswith(SMALLER_PACK_TITLE)]
+        notes = [f for f in findings if f.title.startswith(LEVEL_TOO_LOW_TITLE)]
         for f in notes[1:]:
             findings.remove(f)
         if notes[1:]:
@@ -336,7 +336,8 @@ class PowerCheck(Check):
             make_finding(
                 self.id,
                 Severity.WARN if used else Severity.INFO,
-                "Battery current does not rise when the motors fly the vehicle",
+                # Not "Battery ...": dedupe would merge it with a battery failsafe and make it critical.
+                "Current sensor does not follow the motors in flight",
                 f"On the ground the battery current ({src}.Curr, {label}) stood at {rise[0]:.1f} A, and for 95% of the "
                 f"{flying.sum() * dt:.0f} s in the air it was {rise[1]:.1f} A or less (median {np.nanmedian(c):.1f} A). Motors "
                 "that carry a multirotor draw several amps more than standing ones, so the sensor is not measuring their "
@@ -843,13 +844,13 @@ class PowerCheck(Check):
         times: np.ndarray,
         volts: np.ndarray,
     ) -> Finding:
-        """A voltage failsafe set for a smaller pack: a warning when this one was drained below its cut-off meanwhile."""
+        """A voltage failsafe too low for the pack: a warning when it was drained below its cut-off meanwhile."""
         prefix = "BATT_" if inst == 0 else f"BATT{inst + 1}_"
         cutoff = cells * CELL_CUTOFF_V
         setting = (
             f"The highest battery failsafe level ({prefix}LOW_VOLT / {prefix}CRT_VOLT) is {level:.1f} V, which is "
             f"{level / cells:.2f} V per cell on this pack of {cells} cells or more. At {CELL_EMPTY_V:.1f} V per cell any pack "
-            "is empty, so the voltage failsafe cannot act while there is still charge to land on."
+            "is empty, so the voltage failsafe cannot act while there is still charge to land on. The default of 10.5 V is for 3 cells."
         )
         advice = (
             f"Set {prefix}LOW_VOLT and {prefix}CRT_VOLT for the pack's cell count, about {PER_CELL_LOW_V:.1f} and "
@@ -861,7 +862,7 @@ class PowerCheck(Check):
             return make_finding(
                 self.id,
                 Severity.INFO,
-                SMALLER_PACK_TITLE,
+                LEVEL_TOO_LOW_TITLE,
                 setting,
                 recommendation=advice,
                 message_types=[src, "PARM"],
@@ -871,7 +872,7 @@ class PowerCheck(Check):
         return make_finding(
             self.id,
             Severity.WARN,
-            f"Battery below {CELL_CUTOFF_V:.1f} V per cell in flight, and the failsafe is set for a smaller pack",
+            f"Battery below {CELL_CUTOFF_V:.1f} V per cell in flight, and the failsafe is set too low",
             f"From t={start:.1f}s the pack stayed at or below {cutoff:.1f} V, {CELL_CUTOFF_V:.1f} V per cell, and fell to "
             f"{vmin:.2f} V ({vmin / cells:.2f} V per cell). Discharging a LiPo that far damages it, and the lower the "
             f"voltage, the less thrust the motors have left. {setting}",

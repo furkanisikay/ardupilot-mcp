@@ -208,7 +208,7 @@ All notable changes to this project are documented here. The format is based on
 - `power`: **a battery feed that was cut** is told apart from an empty pack: voltage and current fall together, while an empty pack recovers
   when its load goes (forum log 97012, a burnt switch). A vehicle that flew on lost only its monitor or a pack it could spare (WARN).
   The attitude or thrust that went after the cut names it.
-- `power`: **a battery failsafe voltage set for a smaller pack**, such as the default 10.5 V on four cells or more: a note that the failsafe
+- `power`: **a battery failsafe voltage too low for the pack**, such as the default 10.5 V on four cells or more: a note that the failsafe
   cannot act before the pack is empty, with the levels for this pack. A warning when the pack flew below 3.0 V per cell for BATT_LOW_TIMER
   meanwhile (forum logs 56883, 123680).
 - `power`: **a battery failsafe voltage above anything the pack ever read** is a warning about the voltage scale or the settings, not an
