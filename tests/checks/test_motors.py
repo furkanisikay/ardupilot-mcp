@@ -593,6 +593,9 @@ def test_a_hover_below_the_firmwares_hover_floor_is_overpowered():
     # Renamed in 4.7, and counted in tenths there.
     assert "PSC_D_ACC_P to about 0.013 and PSC_D_ACC_I to about 0.025" in new.recommendation
     assert "PSC_ACCZ_P to about 0.12 and PSC_ACCZ_I to about 0.25" in old.recommendation
+    oldest = found(0.06, RATE_RLL_P=0.15, RATE_PIT_P=0.15, ACCEL_Z_P=0.5, ACCEL_Z_I=1.0)[0].recommendation
+    assert "lower RATE_RLL_P and RATE_PIT_P" in oldest and "ATC_RAT" not in oldest  # up to Copter 3.3
+    assert "ACCEL_Z_P to about 0.12 and ACCEL_Z_I to about 0.25" in oldest
     assert "PSC_ACCZ_P is 0.5, 4.0 times what the initial setup gives it" in old.explanation
     assert "times what the initial" not in found(0.06, PSC_ACCZ_P=0.13, PSC_ACCZ_I=0.26)[0].explanation
 

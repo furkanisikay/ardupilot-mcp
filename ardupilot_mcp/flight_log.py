@@ -16,12 +16,13 @@ the small, event-like message types checks iterate over (ERR/EV/MODE/MSG/...).
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal, TypeVar
 
 import numpy as np
 
@@ -262,6 +263,21 @@ def _time_base(cols: dict[str, np.ndarray], n: int) -> np.ndarray:
     return np.full(n, np.nan)
 
 
+_T = TypeVar("_T")
+
+
+def kept(fn: Callable[[FlightLog], _T]) -> Callable[[FlightLog], _T]:
+    """Work ``fn(log)`` out once per log, for what many checks ask: a log does not change after it is read. Do not edit the result."""
+
+    @functools.wraps(fn)
+    def once(log: FlightLog) -> _T:
+        if once not in log._kept:
+            log._kept[once] = fn(log)
+        return log._kept[once]
+
+    return once
+
+
 class FlightLog:
     """A parsed flight log: messages grouped by type, plus params and metadata."""
 
@@ -291,6 +307,7 @@ class FlightLog:
         # The MCP server runs tools on worker threads that share one parsed log, so the
         # lazily built parts (batches, instance index) are built under this lock.
         self._lazy_lock = threading.RLock()
+        self._kept: dict[Callable, Any] = {}  # see ``kept``
         for mtype, records in (messages or {}).items():
             self._tables[mtype] = _Table.from_records(records)
         for mtype, cols in (columns or {}).items():

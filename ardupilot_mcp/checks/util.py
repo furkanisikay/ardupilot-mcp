@@ -15,6 +15,16 @@ from ..flight_log import FlightLog
 from ..model import Evidence, Finding, Severity
 
 
+def vertical_gains(log: FlightLog) -> tuple[str, str, float]:
+    """(P, I, unit) of Copter's vertical acceleration loop: this firmware's names, and how it counts them (4.7: in tenths).
+
+    The earlier names are those in the parameter lists of the forum logs: 3.6 to 4.6, 3.3 to 3.5 (11018_0), 3.2 (17266_0).
+    """
+    names = ("PSC_D_ACC_", "PSC_ACCZ_", "ACCEL_Z_", "THR_ACCEL_")
+    p, i = (log.param_name(*(n + gain for n in names)) for gain in "PI")
+    return p, i, 0.1 if p == "PSC_D_ACC_P" else 1.0
+
+
 @dataclass
 class Interval:
     start_s: float
@@ -62,25 +72,31 @@ def intervals_above(
     return out
 
 
-def longest_run_above(times: np.ndarray, vals: np.ndarray, threshold: float) -> float:
-    """Longest time ``vals`` stayed above ``threshold``, counting each sample as one period.
+def runs_above(times: np.ndarray, vals: np.ndarray, threshold: float) -> list[tuple[float, float]]:
+    """(start, how long) of each time ``vals`` stayed above ``threshold``, counting each sample as one period.
 
     A run of n samples spans n sample periods (10 checks at 10 Hz is the firmware's 1 s), so
     one median sample spacing is added to the first-to-last-sample time. Samples dropped by a
     mask (on the ground, another core primary) end a run rather than join two.
     """
-    if times.size == 0:
-        return 0.0
     dt = float(np.median(np.diff(times))) if times.size > 1 else 0.0
     idx = np.flatnonzero(vals > threshold)
     if idx.size == 0:
-        return 0.0
+        return []
     t = times[idx]
     # A run breaks where a sample in between was not above, or where time jumps.
     breaks = np.flatnonzero((np.diff(idx) > 1) | (np.diff(t) > 3 * dt)) + 1
     bounds = np.concatenate(([0], breaks, [idx.size]))
-    longest = max(float(t[b - 1] - t[a]) + dt for a, b in zip(bounds[:-1], bounds[1:], strict=True))
-    return round(longest, 6)  # 5 samples at 5 Hz is 1.0 s, not 0.9999999
+    # 5 samples at 5 Hz is 1.0 s, not 0.9999999
+    return [
+        (float(t[a]), round(float(t[b - 1] - t[a]) + dt, 6))
+        for a, b in zip(bounds[:-1], bounds[1:], strict=True)
+    ]
+
+
+def longest_run_above(times: np.ndarray, vals: np.ndarray, threshold: float) -> float:
+    """Longest of the :func:`runs_above`, in seconds."""
+    return max((length for _, length in runs_above(times, vals, threshold)), default=0.0)
 
 
 def fraction_at_or_above(values: np.ndarray, threshold: float) -> float:

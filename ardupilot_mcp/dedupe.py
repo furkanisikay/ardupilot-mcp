@@ -33,6 +33,7 @@ Nothing is dropped: every absorbed finding is named in ``related`` with its time
 
 from __future__ import annotations
 
+import math
 import re
 
 from .checks.ekf import LANE_BARO_TITLE
@@ -199,15 +200,32 @@ def _rank(f: Finding) -> int:
     return _ECHO_RANK.get(f.check_id, 0)
 
 
-def fold_related(related: list[str]) -> list[str]:
-    """The records a finding explains, one that repeats once with its count: 37984_0 has 240 radio failsafes."""
+MAX_REPEATS_LISTED = 10  # design choice: the forum report prints every line
+
+
+def _time_of(at: str) -> float:
+    found = re.match(r" at t=(-?[\d.]+)s", at)
+    return float(found[1]) if found else -math.inf
+
+
+def fold_related(related: list[str], capped: bool = False) -> list[str]:
+    """The records a finding explains, one that repeats once with its count: 37984_0 has 240 radio failsafes.
+
+    ``capped`` keeps the first MAX_REPEATS_LISTED lines, for a finding that repeats itself. Counted first: what is cut off
+    still belongs to the count and the last time.
+    """
     times: dict[str, list[str]] = {}
     for text in related:
         what, at, when = text.partition(" at t=")
         times.setdefault(what, []).append(at + when)
-    return [
-        what + at[0] + (f" ({len(at)} times, last{at[-1]})" if at[1:] else "") for what, at in times.items()
-    ]
+    lines = []
+    for what, whens in times.items():
+        first, last = min(whens, key=_time_of), max(whens, key=_time_of)
+        lines.append(
+            what + first + (f" ({len(whens)} times{', last' + last if last else ''})" if whens[1:] else "")
+        )
+    more = len(lines) - MAX_REPEATS_LISTED
+    return [*lines[:MAX_REPEATS_LISTED], f"and {more} more"] if capped and more > 0 else lines
 
 
 def _absorb(host: Finding, echo: Finding) -> None:
@@ -342,9 +360,6 @@ def _is_twin(f: Finding, host: Finding) -> bool:
     return together and f.severity.rank <= host.severity.rank
 
 
-MAX_REPEATS_LISTED = 10  # design choice: the forum report prints every line
-
-
 def _repeat_size(f: Finding) -> float:
     """How large a repeat is: the angle, distance or difference a startup message names, or the length of a logging gap; else 0.
 
@@ -382,7 +397,7 @@ def join_repeats(findings: list[Finding]) -> list[Finding]:
             continue
         joined |= {id(f) for f in repeats}
         host._repeats_s = [f.evidence.time_start_s or 0.0 for f in repeats]
-        lines = [
+        host.related += [
             line
             for f in repeats
             # Another gap or dip has its own size: its first sentence says it.
@@ -392,9 +407,6 @@ def join_repeats(findings: list[Finding]) -> list[Finding]:
                 *f.related,
             )
         ]
-        host.related += lines[:MAX_REPEATS_LISTED]
-        if len(lines) > MAX_REPEATS_LISTED:
-            host.related.append(f"and {len(lines) - MAX_REPEATS_LISTED} more")
         host.evidence.time_end_s = max(_window(f)[1] for f in (host, *repeats))  # type: ignore[index]
         host.explanation += f" The same came again later, the last time at t={host._repeats_s[-1]:.1f}s."
         top = max((host, *repeats), key=_repeat_size)

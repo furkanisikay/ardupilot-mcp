@@ -12,6 +12,7 @@ from ardupilot_mcp.checks.motors import MotorsCheck
 from ardupilot_mcp.checks.rcin import THROTTLE_CUT_TITLE, RCInputCheck
 from ardupilot_mcp.checks.thrust_loss import ThrustLossCheck
 from ardupilot_mcp.model import Severity
+from ardupilot_mcp.orchestrator import diagnose
 from ardupilot_mcp.timeline import _climbed_away, lying_after_hits
 from tests.helpers import build_series, make_flight_log
 
@@ -129,6 +130,20 @@ def test_a_crash_check_on_a_craft_that_stands_level_is_no_crash():
     assert told(throttle=0.0, lean=np.where(T < 30.0, 0.0, 50.0)) == (Severity.CRITICAL, False)
     assert told(throttle=0.3) == (Severity.CRITICAL, False)
 
+    # The firmware writes the ERR record with the message: neither makes it a crash again.
+    def report(**kw):
+        error = [{"TimeUS": 38_000_000, "Subsys": 12, "ECode": 1}]
+        return diagnose(
+            _log(**{"height": 0.0, "want": 34.0, "MSG": message, "ERR": error, "throttle": 0.0} | kw)
+        )
+
+    calm = report()
+    assert calm.critical_count == 0 and not (calm.incident and calm.incident.impact_s)
+    assert not any(flight.ended_badly for flight in calm.flights)
+    only_err = report(MSG=[])  # the message was not logged
+    assert only_err.critical_count == 0 and "had not tipped over" in only_err.findings[0].explanation
+    assert report(lean=np.where(T < 30.0, 0.0, 50.0)).incident.impact_s is not None
+
 
 def test_a_copter_that_climbs_away_from_a_bounce_was_not_ended_by_it():
     # Forum log 69639_0: a bounce at 0.6 m, 12 m high four seconds later and disarmed there.
@@ -184,3 +199,18 @@ def test_a_throttle_dropped_on_the_ground_is_no_cut_in_the_air():
 
     assert told(0.3)
     assert not told(0.0)
+
+
+def test_a_wreck_that_rests_nearly_level_did_crash():
+    # Forum log 42859_1: a hard hit at 16 s, then 25 s on the ground until the crash check, at 10 deg by then.
+    message = [{"TimeUS": 38_000_000, "Message": "Crash: Disarming"}]
+
+    def told(jolt):
+        t = np.arange(0.0, 40.0, 0.02)
+        z = np.where(np.abs(t - 20.0) < 0.05, jolt, -9.8)
+        imu = build_series(0.0, 50.0, AccX=[0.0] * t.size, AccY=[0.0] * t.size, AccZ=z.tolist())
+        log = _log(height=0.0, want=34.0, throttle=0.0, MSG=message, IMU=imu)
+        return next(f.severity for f in FirmwareVerdictsCheck().run(log) if f.title == CRASH_TITLE)
+
+    assert told(-9.8) == Severity.WARN
+    assert told(-150.0) == Severity.CRITICAL

@@ -314,7 +314,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     for f in findings:
         if not f.references:
             f.references = docs.references_for(f.check_id, kind)
-        f.related = fold_related(f.related)
+        f.related = fold_related(f.related, capped=bool(f._repeats_s))
     version_ref = docs.version_reference(log.meta.firmware_version, kind)
     report_refs = _dedupe_refs(
         [ref for f in findings for ref in f.references]

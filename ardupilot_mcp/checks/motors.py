@@ -40,7 +40,7 @@ from .attitude import (
     no_lift_spans,
 )
 from .base import Check, register_check
-from .util import Interval, fraction_at_or_above, intervals_above, make_finding, wrap_180
+from .util import Interval, fraction_at_or_above, intervals_above, make_finding, vertical_gains, wrap_180
 
 # Channels RCOU may carry; we only inspect the ones present and active.
 MOTOR_CHANNELS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8")
@@ -1721,9 +1721,7 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
     if hover is None or hover[0] > OVERPOWERED_HOVER:
         return None
     level, start, end = hover
-    p_name = log.param_name("PSC_D_ACC_P", "PSC_ACCZ_P")
-    i_name = log.param_name("PSC_D_ACC_I", "PSC_ACCZ_I")
-    unit = 0.1 if p_name == "PSC_D_ACC_P" else 1.0  # 4.7 counts these gains in tenths
+    p_name, i_name, unit = vertical_gains(log)
     learned = max(level, THST_HOVER_MIN)  # what MOT_THST_HOVER can be, and the setup copies that
     gain, start_p, start_i = log.params.get(p_name, 0.0), learned * unit, 2 * learned * unit
     vertical = (
@@ -1740,7 +1738,7 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
         "and may climb away until its integrator has caught up. With so much thrust per output step the default rate and "
         "vertical gains are also too high, and MOT_SPIN_MIN may leave too little room to descend." + vertical,
         recommendation="Add weight or fit smaller props or a battery with fewer cells. Otherwise lower MOT_SPIN_MIN as "
-        "far as the motors still turn reliably, and lower ATC_RAT_RLL_P and ATC_RAT_PIT_P with their I and D, "
+        f"far as the motors still turn reliably, and lower {log.param_name('ATC_RAT_RLL_P')} and {log.param_name('ATC_RAT_PIT_P')} with their I and D, "
         f"and {p_name} to about {start_p:.2g} and {i_name} to about {start_i:.2g} (once and twice MOT_THST_HOVER), before the "
         "first AltHold.",
         time_start_s=start,

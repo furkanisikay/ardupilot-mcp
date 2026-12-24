@@ -949,7 +949,9 @@ All notable changes to this project are documented here. The format is based on
 - `thrust_loss`: a motor that reaches its maximum while the copter already tumbles is no longer named as the one that failed (forum log 15871).
 - `attitude`: a loss of attitude is dated from its first swing past the limit, not from the one that lasts a second, which was often the tumble or the
   wreck (forum logs 55598, 19550, 109349).
-- `firmware`: "Crash: Disarming" on a craft that stood level is a warning that says so (forum log 20928).
+- `firmware`: "Crash: Disarming" on a craft that stood level is a warning that says so (forum log 20928). The ERR record the firmware
+  writes with it no longer makes it critical again, and the timeline and the flight list no longer call it an impact.
+  A craft that hit hard and did not fly again crashed, however level it rests (forum log 42859).
 - `motors`, `power`: **no lift-off because the motors cut out together** is told from a weak battery (forum log 22273).
 - `param_audit`: BATT_CRT_MAH set as the charge used is named as BATT_LOW_MAH was (forum log 141786).
 - `prearm`: a battery refusal while the monitor reads no pack no longer asks to charge it (forum logs 84469, 89333).
@@ -979,6 +981,7 @@ All notable changes to this project are documented here. The format is based on
 - Telemetry logs (.tlog): **a plane's throttle is in percent like its onboard log's** (it read 0.51 for 51 %); the log lasts as long as its heartbeats
   (46729_3 ended at 26 s of 1270 s); a record with a corrupt clock is left out; without a firmware banner the version comes from AUTOPILOT_VERSION.
 - `analyze_log`, `forum_report`: a record that repeats is named once with its count (37984_0 listed 240 radio failsafes, 16 KB in one line).
+  The count and the last time cover every repeat, also those beyond the ten lines listed (58812_0 said 693.8 s for 1047.4 s).
 - `compare_logs`: a parameter that a later firmware renamed is compared across the two names, in today's unit, and no longer listed as removed and added.
 - `incident_timeline`: an ERR record says what its code means (ECode 4 of the fence: "polygon breached").
 - `rcin`: channels that all read 0 are no radio, not a receiver that holds its last frame (76791_0).
@@ -1604,7 +1607,11 @@ All notable changes to this project are documented here. The format is based on
 - `attitude`, `events`: **a copter or helicopter that still stands where it was armed** has not lost its attitude because it does not follow a lean
   demand, and an EKF failsafe there is a warning (forum logs 25518, 80211, 25282, 41956, 20928).
 - `vibration`: short bursts of clipping that each end a flight are hard landings, not a rising count (forum log 131885), and a flight that was calm
-  until the impact has no critical vibration because of the crash (forum log 121336).
+  until the impact has no critical vibration because of the crash (forum log 121336). It is dated from the first stretch that is critical by itself, so
+  a longer one of the wreck does not turn a fault in flight into a warning.
+- `attitude`, `motors`: the advice on a swinging heading, a helicopter's shaking rate and an overpowered copter names the gains as the log's firmware does
+  (RATE_RLL_P, STB_YAW_P up to Copter 3.3), as does the advice on a throttle output that oscillates (ACCEL_Z_P up to 3.5, THR_ACCEL_P on 3.2; forum log 17266), and a heading that swings without RATE in the log no longer claims that yaw control was left.
+- `analyze_log`: large logs with many motor or impact events take less time (135787_0: 4.7 s instead of 11.4 s); hard hits and ground time are worked out once per log.
 - `gps`: a fix lost in the tumble is a warning too when a glitch message came just before the attitude went (forum log 105481).
 - More findings name the fault that was under way when they began: a wrong board orientation, an EKF velocity that ran away on the ground, a closed
   throttle in Stabilize, a throttle jump, a roll or pitch oscillation behind a climb at zero throttle, and critical vibration behind an attitude

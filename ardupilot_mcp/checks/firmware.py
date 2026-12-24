@@ -63,6 +63,10 @@ LEVEL_CRASH_TXT = (
     "lean of {1:.0f} deg. A copter that stands there with the motors idle and a mode that goes on steering ends so (a trial on the "
     "bench, or a landing the firmware did not notice), and that is no crash."
 )
+LEVEL_CRASH_ADVICE = (
+    "Do not look for a failed part because of this message. On the bench test in Stabilize, which asks for no lean of its own, and after a "
+    "landing disarm at once."
+)
 
 
 @dataclass(frozen=True)
@@ -457,7 +461,7 @@ class FirmwareVerdictsCheck(Check):
                 if v.title.startswith("Firmware switched on vibration")
                 else ""
             )
-            level = _level_at_the_crash_check(log, times) if v.title == CRASH_TITLE else None
+            level = level_at_the_crash_check(log, times) if v.title == CRASH_TITLE else None
             if level is not None:
                 sev = Severity.WARN
                 samples["lean_deg"], samples["demand_deg"] = (round(x) for x in level)
@@ -487,6 +491,8 @@ class FirmwareVerdictsCheck(Check):
                     + note,
                     recommendation=NOT_VIBRATION_ADVICE
                     if NOT_VIBRATION in note
+                    else LEVEL_CRASH_ADVICE
+                    if level is not None
                     else "Set Q_ASSIST_ALT below the lowest height planned for fixed-wing flight."
                     if planned
                     else HELI_TAIL_ADVICE.format(
@@ -596,12 +602,16 @@ LOW_LEVEL_TXT = (
 )
 
 
-def _level_at_the_crash_check(log: FlightLog, times: list[float]) -> tuple[float, float] | None:
+def level_at_the_crash_check(log: FlightLog, times: list[float]) -> tuple[float, float] | None:
     """(the craft's lean, the lean asked for) at the crash check of a copter that stood on the ground, within LEVEL_CRASH_DEG of level."""
+    from ..timeline import flew_again, hard_hits  # late: the timeline reads the checks
     from .attitude import standing_mask  # late: attitude imports this module
 
     if log.meta.vehicle_kind != "copter" or not times:
         return None
+    armed = max((a for a, _ in log.armed_intervals() if a <= times[0]), default=0.0)
+    if any(armed <= hit < times[0] and flew_again(log, hit) is None for hit in hard_hits(log)):
+        return None  # a wreck that came to rest nearly level (42859_1)
     t, (roll, want_roll, pitch, want_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
     last = (t > times[0] - CRASH_CHECK_S) & (t <= times[0])
     if not last.any() or not standing_mask(log, t)[last].all():

@@ -485,6 +485,28 @@ def test_the_stretch_that_makes_vibration_critical_is_dated():
     vz = [12.0] * 1000 + [80.0] * 40 + [12.0] * 200
     (f,) = [x for x in VibrationCheck().run(_log(_modern({"VibeZ": vz}, {}, n=1240))) if "VibeZ" in x.title]
     assert f.severity == Severity.CRITICAL and f.evidence.samples["critical_from_s"] == 100.0
+    # The first stretch that is critical by itself counts, not a longer one of the wreck, nor a spike before both.
+    vz = [12.0] * 1000 + [80.0] * 5 + [12.0] * 95 + [80.0] * 25 + [12.0] * 775 + [80.0] * 60 + [12.0] * 1000
+    (f,) = [
+        x for x in VibrationCheck().run(_log(_modern({"VibeZ": vz}, {}, n=len(vz)))) if "VibeZ" in x.title
+    ]
+    assert f.severity == Severity.CRITICAL and f.evidence.samples["critical_from_s"] == 110.0
+
+
+def test_a_collective_that_swings_end_to_end_names_the_vertical_gains():
+    # Forum log 145101_0: the rotor head came loose in AltHold.
+    out = [0.5] * 100 + [0.9 if i // 3 % 2 else 0.1 for i in range(200)]
+    msgs = {
+        "CTUN": build_series(0.0, 10.0, ThO=out),
+        "VIBE": build_series(0.0, 10.0, VibeZ=[5.0] * 300),
+        "MODE": [{"TimeUS": 0, "ModeNum": 2}],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+    }
+    for old in ("PSC_ACCZ_", "ACCEL_Z_"):
+        log = make_flight_log(msgs, vehicle_kind="heli", params={f"{old}P": 0.3, f"{old}I": 0.6})
+        (f,) = [x for x in VibrationCheck().run(log) if x.title.startswith("Collective swings")]
+        assert f.recommendation.startswith("Do not fly it again before the rotor head")
+        assert f.recommendation.endswith(f"If all of it is sound, lower {old}P and {old}I.")
 
 
 def test_a_helicopter_that_only_shakes_sideways_gets_a_note():

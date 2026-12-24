@@ -47,12 +47,12 @@ from .checks.attitude import (
     flew_on_level,
     height_over_takeoff,
 )
-from .checks.firmware import FAILSAFE_REASONS, RESTART_TITLE, verdict_for
+from .checks.firmware import FAILSAFE_REASONS, RESTART_TITLE, level_at_the_crash_check, verdict_for
 from .checks.gps import FIX_3D
 from .checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
 from .checks.thrust_loss import ERR_THRUST_LOSS_CHECK, THRUST_LOSS_MSG, held_motors
 from .checks.util import flown_after, wrap_180
-from .flight_log import FlightLog
+from .flight_log import FlightLog, kept
 from .model import Finding, IncidentTimeline, Severity, TimelineEvent
 
 ERR_CRASH_CHECK = 12  # LogErrorSubsystem::CRASH_CHECK
@@ -414,7 +414,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         label = text.strip()
         events.append(TimelineEvent(time_s=t, source="firmware", label=label, severity=v.severity, phase=""))
         if label.startswith("Crash: Disarming"):
-            impacts.append(_crash_check_hit(log, t, f'firmware "{label}"'))
+            if level_at_the_crash_check(log, [t]) is None:  # else it stood on the ground: no crash
+                impacts.append(_crash_check_hit(log, t, f'firmware "{label}"'))
         elif _in_armed(t, armed, never_armed) and not (THRUST_LOSS_MSG.match(label) and held(t)):
             anomalies.append((t, "firmware", label))
 
@@ -434,7 +435,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         label = f"ERR {err_subsystem_name(int(sub))} (ECode {int(code)}{f': {said}' if said else ''})"
         events.append(TimelineEvent(time_s=t, source="err", label=label, severity=Severity.WARN, phase=""))
         if int(sub) == ERR_CRASH_CHECK and int(code) == ERR_CRASH_CODE_CRASH:
-            impacts.append(_crash_check_hit(log, t, label))
+            if level_at_the_crash_check(log, [t]) is None:
+                impacts.append(_crash_check_hit(log, t, label))
         elif _in_armed(t, armed, never_armed) and not (int(sub) == ERR_THRUST_LOSS_CHECK and held(t)):
             anomalies.append((t, "err", label))
 
@@ -738,6 +740,7 @@ def _jolts(log: FlightLog) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return t, np.abs(np.sqrt(x**2 + y**2 + z**2) - GRAVITY), x
 
 
+@kept
 def hard_hits(log: FlightLog) -> list[float]:
     """When the armed vehicle was hit hard: a jolt of STOP_JOLT_MS2 out of a calm HIT_CALM_S."""
     t, jolt, x = _jolts(log)
@@ -890,6 +893,7 @@ def _left_ground(log: FlightLog, start_s: float) -> bool:
     return not alt.size and not spd.size
 
 
+@kept
 def _flight_ending_hits(log: FlightLog) -> list[float]:
     """Every hard hit or fall that ended a flight, in order, whatever came later."""
     return sorted([h for h in hard_hits(log) if _ended_the_flight(log, h)] + _falls_to_rest(log))

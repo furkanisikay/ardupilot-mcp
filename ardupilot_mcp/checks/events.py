@@ -66,7 +66,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .attitude import never_left
 from .base import Check, register_check
-from .firmware import low_battery_failsafe, vtol_climbed
+from .firmware import LEVEL_CRASH_TXT, level_at_the_crash_check, low_battery_failsafe, vtol_climbed
 from .gps import gps_switched_off, why_no_position
 from .position_setup import no_position_setup
 from .rcin import (
@@ -561,8 +561,12 @@ class EventsCheck(Check):
                 and not log.was_armed_at(ts)
             )
             motors_stopped = ts is not None and held(ts)
+            crash_check = ts is not None and (subsys, ecode) == (ERR_CRASH_CHECK, 1)
+            level = level_at_the_crash_check(log, [ts]) if crash_check and ts is not None else None
             if disarmed or (subsys == ERR_THRUST_LOSS and motors_stopped):
                 sev = Severity.INFO
+            elif level is not None:
+                sev = Severity.WARN  # it stood on the ground, as the "Crash: Disarming" message is judged
             elif (
                 subsys == ERR_FAILSAFE_RADIO
                 and ecode != 0
@@ -613,7 +617,9 @@ class EventsCheck(Check):
                         else ""
                     )
                     + (
-                        " This is a safety-critical failsafe/fault that directly affects flight safety."
+                        LEVEL_CRASH_TXT.format(*level)
+                        if level is not None
+                        else " This is a safety-critical failsafe/fault that directly affects flight safety."
                         if critical and not disarmed
                         else ""
                         if critical

@@ -1075,9 +1075,9 @@ def test_a_corner_that_never_comes_back_is_left_to_the_loss_of_attitude():
 
 def test_a_weak_motor_below_its_maximum_lets_its_side_fall():
     # Forum log 87022_0 (hexa): motor 1 burnt out at 60% output while the opposite motor stood at idle for seconds.
-    def run(lean=30.0, opposite=1150.0, weak=1700.0, before=0.0, alt=30.0):
+    def run(lean=30.0, opposite=1150.0, weak=1700.0, before=0.0, alt=30.0, hover=1450.0):
         n, a, b = 300, 200, 215
-        tilt, out = np.full(n, before), {c: np.full(n, 1450.0) for c in ("C1", "C2", "C3", "C4")}
+        tilt, out = np.full(n, before), {c: np.full(n, hover) for c in ("C1", "C2", "C3", "C4")}
         tilt[a:b] = lean
         tilt[b:] = 0.0
         out["C2"][a:b], out["C1"][a:b] = weak, opposite  # quad X: rear left and front right
@@ -1106,6 +1106,7 @@ def test_a_weak_motor_below_its_maximum_lets_its_side_fall():
     assert run(alt=1.1, opposite=1300.0) == []
     assert run(alt=0.5, weak=1850.0) == []  # tipping over on the ground
     assert run(alt=1.1, weak=1850.0, before=15.0) == []
+    assert run(hover=np.nan, weak=np.nan, opposite=np.nan) == []  # outputs that hold no number
     assert (
         run(lean=-30.0) == []
     )  # it falls away from the motor that works hardest: that is the correction's lag

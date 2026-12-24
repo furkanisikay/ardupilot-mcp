@@ -895,6 +895,8 @@ class ThrustLossCheck(Check):
         err = np.vstack([wrap_180(r - dr), p - dp])
         size = np.hypot(*err)
         to, pwm = log.series_many("RCOU", chans)
+        if not to.size:
+            return []  # the outputs hold no number
         low, high = pwm_range(log)
         out = np.vstack(
             [

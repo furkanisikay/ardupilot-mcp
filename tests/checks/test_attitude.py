@@ -18,6 +18,7 @@ from ardupilot_mcp.checks.attitude import (
     AttitudeTrackingCheck,
     _jump_level,
     _oscillation_findings,
+    _swings,
     _throttle_noise_finding,
 )
 from ardupilot_mcp.checks.util import make_finding
@@ -841,6 +842,15 @@ def test_copter_fast_rate_log_is_averaged_before_counting_swings():
     assert f[0].title == "Attitude tracking failure (roll) after a roll oscillation"
     noise_only = AttitudeTrackingCheck().run(_oscillating_copter(rate_hz=400.0, amp=0.0, noise=40.0))
     assert [x.title for x in noise_only] == ["Attitude tracking failure (roll)"]
+
+
+def test_a_rate_record_a_moment_older_than_the_one_before_it_does_not_stop_the_check():
+    # At 100 Hz, and the second record is stamped 20 ms before the first one.
+    n = 300
+    rate = build_series(1.0, 100.0, R=[40.0 * math.sin(2 * math.pi * i / 100) for i in range(n)])
+    rate[1]["TimeUS"] -= 30_000
+    log = make_flight_log({"RATE": rate, "EV": [{"TimeUS": 0, "Id": 10}]}, vehicle_kind="copter")
+    assert len(_swings(log, "R", 4.0)) >= 3
 
 
 def test_copter_oscillation_without_a_lean_finding_is_not_judged():
@@ -1722,7 +1732,7 @@ def test_a_loss_a_setting_explains_advises_on_the_setting():
 
 
 def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning():
-    def found(jump, mode=2, seconds=40, gain=0.5, steady=True):
+    def found(jump, mode=2, seconds=40, gain=0.5, steady=True, name="PSC_ACCZ_"):
         n = seconds * 10
         sign = [(-1) ** i for i in range(n)] if steady else np.random.default_rng(1).choice([-1, 1], n)
         flat = dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), [0.0] * n)
@@ -1732,9 +1742,7 @@ def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning()
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
         }
-        log = make_flight_log(
-            msgs, params={"PSC_ACCZ_P": gain, "PSC_ACCZ_I": 2 * gain}, vehicle_kind="copter"
-        )
+        log = make_flight_log(msgs, params={f"{name}P": gain, f"{name}I": 2 * gain}, vehicle_kind="copter")
         return [f for f in AttitudeTrackingCheck().run(log) if f.title == THROTTLE_NOISE_TITLE]
 
     # Forum log 113149_0: 0.096 on a quad that hovers at 0.13 with the default vertical gains.
@@ -1743,6 +1751,9 @@ def test_a_throttle_output_that_oscillates_while_holding_altitude_is_a_warning()
     assert "here 0.13 and 0.26" in f.recommendation
     (f,) = found(0.07, gain=0.1)  # no advice to raise gains that are already lower
     assert "Halve PSC_ACCZ_P and PSC_ACCZ_I" in f.recommendation and "0.13" not in f.recommendation
+    (f,) = found(0.07, name="THR_ACCEL_")  # Copter 3.2, forum log 17266_0
+    assert "THR_ACCEL_P 0.5" in f.explanation and "PSC_" not in f.explanation + f.recommendation
+    assert "sets THR_ACCEL_P from the hover throttle" in f.recommendation
     # thrust follows the throttle: 0.25 g is the limit, at this hover 0.033; less than that only as one steady tone
     assert found(0.03) and found(0.05, steady=False) and not found(0.02, steady=False)
     assert found(0.03, seconds=15) == []  # a short spell takes half of every jump at 0.5 g
@@ -1778,7 +1789,18 @@ def test_a_small_steady_throttle_oscillation_is_a_warning():
 
 
 def _tone_log(
-    *, kind="heli", hz=4.0, size=20.0, asked=0.0, out=0.05, seconds=40, on=(0.0, 1e9), p=0.2, d=1.0, **more
+    *,
+    kind="heli",
+    hz=4.0,
+    size=20.0,
+    asked=0.0,
+    out=0.05,
+    seconds=40,
+    on=(0.0, 1e9),
+    p=0.2,
+    d=1.0,
+    params=None,
+    **more,
 ):
     """A flight at 10 Hz of logging whose roll rate swings at ``hz`` between the times ``on``, with a still target."""
     n = seconds * 10
@@ -1800,7 +1822,7 @@ def _tone_log(
         "EV": [{"TimeUS": 0, "Id": 10}],
         **more,
     }
-    log = make_flight_log(msgs, vehicle_kind=kind, params={"ATC_RAT_RLL_D": 0.001})
+    log = make_flight_log(msgs, vehicle_kind=kind, params=params or {"ATC_RAT_RLL_D": 0.001})
     return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Uncommanded")]
 
 
@@ -1854,12 +1876,12 @@ def test_a_short_swing_of_roll_and_pitch_at_one_frequency():
     assert found(on=(20.0, 20.5)) == []  # one bump
 
 
-def _heli_jumps(axis, jump, *, asked=0.0, kind="heli", seconds=60):
+def _heli_jumps(axis, jump, *, asked=0.0, kind="heli", seconds=60, **params):
     """A helicopter whose ``axis`` rate is noise of ``jump`` deg/s rms at 10 Hz, with ``asked`` of it in the target."""
     n = seconds * 10
     rate = {a: [0.0] * n for a in "RPY"} | {axis: list(np.random.default_rng(1).normal(0.0, jump, n))}
     rate |= {f"{a}Des": [asked * v for v in rate[a]] for a in "RPY"} | {f"{a}Out": [0.0] * n for a in "RPY"}
-    return _tone_log(kind=kind, seconds=seconds, RATE=build_series(0.0, 10.0, **rate), PIDR=[])
+    return _tone_log(kind=kind, seconds=seconds, params=params, RATE=build_series(0.0, 10.0, **rate), PIDR=[])
 
 
 def test_a_helicopters_rate_that_jumps_through_the_flight():
@@ -1869,6 +1891,9 @@ def test_a_helicopters_rate_that_jumps_through_the_flight():
     assert "tail servo" in f.recommendation and f.evidence.samples["yaw_rate_jump_dps"] > 45
     (f,) = _heli_jumps("R", 55.0)
     assert f.title == "Uncommanded roll oscillation" and "blade tracking" in f.recommendation
+    old = {f"RATE_YAW_{g}": 0.5 for g in "PID"}  # their names up to Copter 3.3
+    (f,) = _heli_jumps("Y", 55.0, **old)
+    assert "RATE_YAW_P 0.5" in f.explanation and f.recommendation.startswith("Halve RATE_YAW_P, RATE_YAW_I")
     assert _heli_jumps("Y", 25.0) == []
     assert _heli_jumps("Y", 55.0, asked=0.5) == []  # the pilot or the heading loop asked for it
     assert _heli_jumps("Y", 55.0, kind="copter") == []  # NOISE_* judges a copter by its output
@@ -2166,7 +2191,7 @@ def _yaw_log(size=17.0, out=1.0, turn=0.0, mode=5, seconds=30, kind="copter", qt
     zero = [0.0] * n
     msgs = {
         "RATE": build_series(
-            0.0, 10.0, ROut=zero, POut=zero, YDes=zero, Y=zero, YOut=[-out * w for w in wave]
+            0.0, 10.0, ROut=zero, POut=zero, YDes=zero, Y=zero, YOut=[-(out or 0.0) * w for w in wave]
         ),
         "ATT": build_series(
             0.0,
@@ -2181,6 +2206,8 @@ def _yaw_log(size=17.0, out=1.0, turn=0.0, mode=5, seconds=30, kind="copter", qt
         "MODE": [{"TimeUS": 0, "ModeNum": mode}],
         "EV": [{"TimeUS": 0, "Id": 10}],
     }
+    if out is None:
+        del msgs["RATE"]
     if qtun is not None:
         msgs |= {"QTUN": qtun, "STAT": build_series(0.0, 10.0, isFlying=[1] * n)}
     log = make_flight_log(msgs, vehicle_kind=kind, params={"Q_ENABLE": 1.0} | params)
@@ -2197,6 +2224,10 @@ def test_a_heading_that_swings_around_a_still_target_is_an_oscillation():
     assert _yaw_log(mode=15) == []  # AutoTune twitches the yaw on purpose
     old = _yaw_log(ATC_ACCEL_Y_MAX=27000.0)[0].recommendation
     assert "Lower ATC_ACCEL_Y_MAX (27000)" in old  # its name before Copter 4.7
+    old = _yaw_log(out=0.3, STB_YAW_P=4.5, RATE_YAW_P=0.2)[0].recommendation
+    assert "Lower STB_YAW_P (4.5)" in old and "tune RATE_YAW_P (0.2)" in old  # and up to Copter 3.3
+    (f,) = _yaw_log(out=None)
+    assert "never ran to full" not in f.explanation and "not logged" in f.explanation
     lift = build_series(0.0, 10.0, ThO=[0.4] * 300)
     assert len(_yaw_log(kind="plane", mode=20, qtun=lift)) == 1
     assert _yaw_log(kind="plane", mode=22, qtun=lift) == []  # QAUTOTUNE
