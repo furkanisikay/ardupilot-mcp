@@ -713,12 +713,14 @@ def test_a_hexacopter_flown_level_on_a_dead_motor_names_it():
     # Forum log 83521_0: motor 3 at 81% and motor 4 opposite at its minimum for 10 s, the craft level, then it rolls over.
     n, m = 100, 200
 
-    def titles(driven=0.81, low=0.15, seconds=10.0, tilt=0.0, frame=2.0):
+    def flown(driven=0.81, low=0.15, seconds=10.0, tilt=0.0, frame=2.0, jitter=0.0, **more):
         k = int(seconds * 20)
         level = {1: 0.55, 2: 0.6, 3: driven, 4: low, 5: 0.6, 6: 0.53}
         cols = {
             f"C{i}": [1500.0] * n + [1000.0 + 1000.0 * v] * k + [1500.0] * (m - k) for i, v in level.items()
         }
+        for i in range(n, n + k, 20):  # once a second the correction lets go for a moment
+            cols["C3"][i] -= 1000.0 * jitter
         att = build_series(
             0.0,
             20.0,
@@ -727,20 +729,31 @@ def test_a_hexacopter_flown_level_on_a_dead_motor_names_it():
             DesPitch=[0.0] * (n + m),
             Pitch=[0.0] * (n + m),
         )
-        log = make_flight_log(
+        return make_flight_log(
             {"RCOU": build_series(0.0, 20.0, **cols), "ATT": att, "EV": [{"TimeUS": 0, "Id": 10}]}
-            | {"CTUN": build_series(0.0, 20.0, ThO=[0.35] * (n + m), CRt=[-0.5] * (n + m))},
+            | {"CTUN": build_series(0.0, 20.0, ThO=[0.35] * (n + m), CRt=[-0.5] * (n + m))}
+            | more,
             params={"FRAME_CLASS": frame, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0},
             vehicle_kind="copter",
         )
-        return [(f.title, f.severity) for f in ThrustLossCheck()._carried_motor_findings(log)]
+
+    def titles(**flight):
+        return [(f.title, f.severity) for f in ThrustLossCheck()._carried_motor_findings(flown(**flight))]
 
     title = "Thrust loss on motor 3, flown on the other motors"
     assert titles() == [(title, Severity.WARN)]
     assert titles(seconds=9.0, tilt=-60.0) == [(title, Severity.CRITICAL)]
     assert titles(driven=0.68) == []  # an unbalanced load (97012_0)
     assert titles(low=0.3) == []  # the opposite motor still has room: a lean or a gust, held
-    assert titles(seconds=2.4) == []  # a correction (53734_3)
+    assert titles(seconds=2.4) == [] and titles(seconds=4.0) == []  # a correction (53734_3)
+    assert titles(jitter=0.2) == [(title, Severity.WARN)]  # 77581_0: never 3 s without a break
+    # The firmware names the motor late, or another one: only its own long run moves the start.
+    for motor, start in ((3, 5.0), (5, 13.0)):  # 13 s: the second the firmware waits
+        msg = [{"TimeUS": 14_000_000, "Message": f"Potential Thrust Loss ({motor})"}]
+        (f,) = ThrustLossCheck().run(flown(MSG=msg))
+        assert (
+            f.title == f"Thrust loss on motor {motor}" and abs((f.evidence.time_start_s or 0) - start) < 0.6
+        )
     assert titles(frame=1.0) == []  # a quad cannot stay level on three
 
 

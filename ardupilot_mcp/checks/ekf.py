@@ -57,6 +57,11 @@ CRIT_MIN_DURATION_S = 1.0
 # velocity or height ratio stayed between 0.8 and 1.0, none has a label that blames the EKF or the GPS for it.
 BRIEF_SV_RATIO = 2.0
 
+# A core's horizontal velocity (its least over the last seconds before arming) while the first GPS stands still. Design choice:
+# of 933 forum logs two reach it, gh29384_0 (30 m/s, labelled so) and 26675_0 (154 m/s, no label); the next has 2.3 m/s.
+RUNAWAY_TITLE = "EKF velocity ran away on the ground before arming"
+RUNAWAY_MS, RUNAWAY_STANDING_MS, RUNAWAY_WINDOW_S = 5.0, 1.0, 3.0
+
 # EV ids (AP_Logger LogEvent): MOTORS_INTERLOCK_ENABLED as the motors start, NOT_LANDED at takeoff.
 EV_MOTORS_ON, EV_NOT_LANDED = 57, 28
 # Design choices on the 62 forum copters with a measurable spin-up: the time the motors idled before the
@@ -312,6 +317,7 @@ class EKFCheck(Check):
         findings.extend(self._lane_switch(log, mtype))
         findings.extend(self._lane_jump(log, mtype))
         findings.extend(_height_away(log, mtype))
+        findings.extend(_velocity_away_on_ground(log))
         findings.extend(self._spin_up_height_drift(log, mtype))
         findings.extend(self._external_nav_turned(log))
         return findings
@@ -704,6 +710,60 @@ def _firmware_check(log: FlightLog, times: np.ndarray, cols: dict, primary: np.n
         if count >= CRIT_MIN_DURATION_S:
             return float(t)
     return None
+
+
+def _velocity_away_on_ground(log: FlightLog) -> list[Finding]:
+    """An EKF core that flies off at speed while the vehicle stands still, waiting to be armed."""
+    mtype = "XKF1" if log.has("XKF1") else "NKF1"
+    gps = min(log.instances("GPS"), default=None)
+    tg, (speed, fix) = log.series_many("GPS", ["Spd", "Status"], gps)
+    found: list[Finding] = []
+    for armed_at, disarmed_at in log.armed_intervals():
+        standing = (tg > armed_at - RUNAWAY_WINDOW_S) & (tg <= armed_at)
+        if standing.sum() < 2 or fix[standing].min() < 3 or speed[standing].max() > RUNAWAY_STANDING_MS:
+            continue
+        away: dict[int, float] = {}
+        for core in log.instances(mtype):
+            t, (north, east) = log.series_many(mtype, ["VN", "VE"], core)
+            window = (t > armed_at - RUNAWAY_WINDOW_S) & (t <= armed_at)
+            if window.sum() >= 2 and (v := float(np.hypot(north, east)[window].min())) >= RUNAWAY_MS:
+                away[core] = v
+        if not away:
+            continue
+        ratios = PREFERRED_MSG if mtype == "XKF1" else FALLBACK_MSG
+        tp, pi = log.series(ratios, "PI", min(log.instances(ratios), default=None))
+        before = pi[(tp <= armed_at) & np.isfinite(pi)]
+        # Without the primary core's number the one in use is known to be away only when every core is.
+        steered = int(before[-1]) in away if before.size else len(away) == len(log.instances(mtype))
+        t = np.arange(armed_at, disarmed_at, 0.1)
+        flying = log.flying_mask(t)
+        flew = flying is not None and bool(flying.any())
+        cores = ", ".join(f"core {c} at {v:.0f} m/s" for c, v in away.items())
+        found.append(
+            make_finding(
+                "ekf",
+                Severity.CRITICAL if steered and flew else Severity.WARN,
+                RUNAWAY_TITLE,
+                f"In the {RUNAWAY_WINDOW_S:.0f} s before arming at t={armed_at:.0f}s the vehicle stood still (GPS under "
+                f"{RUNAWAY_STANDING_MS:.0f} m/s with a 3D fix), but the EKF had it moving: {cores} ({mtype}.VN, VE). "
+                + (
+                    "The core that was to fly it was among them. "
+                    if steered
+                    else "The core in use is not known to be among them. "
+                )
+                + "A velocity that is not there makes every mode that holds a position lean against it as soon as the vehicle "
+                "leaves the ground, and a switch to such a core throws the estimate. The EKF's own test ratios need not "
+                "show it, and the vehicle could be armed.",
+                recommendation="Do not fly on this estimate: reboot, let the EKF settle with the vehicle still, and compare the "
+                "speed on the ground station with zero before arming. If it runs away again, look for a GPS with a wrong "
+                "velocity or delay, and at each IMU's accelerometer calibration and temperature, and report the log to ArduPilot.",
+                time_start_s=armed_at,
+                message_types=[mtype, "GPS", ratios],
+                samples={"max_velocity_ms": round(max(away.values()), 1), "cores_away": float(len(away))},
+            )
+        )
+    # Once: a filter that has run off stays so for every arming. The one that was flown counts first.
+    return sorted(found, key=lambda f: -f.severity.rank)[:1]
 
 
 def _height_away(log: FlightLog, mtype: str) -> list[Finding]:

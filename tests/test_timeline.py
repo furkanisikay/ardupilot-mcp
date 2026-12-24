@@ -9,7 +9,7 @@ from ardupilot_mcp.checks.power import VCC_UNSTABLE_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.model import Severity
 from ardupilot_mcp.orchestrator import diagnose
-from ardupilot_mcp.timeline import END_DIVE_LABEL, build_timeline
+from ardupilot_mcp.timeline import END_DIVE_LABEL, build_timeline, leading_finding
 from tests.helpers import build_series, make_flight_log
 
 ARMED = [{"TimeUS": 5_000_000, "Id": 10}]
@@ -380,6 +380,33 @@ def test_a_craft_that_follows_late_all_flight_is_a_condition_and_not_the_onset(t
     late = make_finding("attitude", Severity.WARN, title, "x.", time_start_s=30.0, time_end_s=60.0)
     timeline = build_timeline(_crash_log(), [late])
     assert title in timeline.conditions and timeline.onset_s != 30.0
-    late.title = "Sustained attitude tracking error (roll)"  # an event at the same moment is the onset
+    late.severity, late.title = (
+        Severity.CRITICAL,
+        "Attitude tracking failure (roll)",
+    )  # an event at the same moment is the onset
     timeline = build_timeline(_crash_log(), [late])
     assert late.title not in timeline.conditions and timeline.onset_s == 30.0
+
+
+def test_the_report_leads_with_the_best_ranked_finding_and_no_symptom():
+    def warn(title, check="attitude", start=None, severity=Severity.WARN):
+        return make_finding(check, severity, title, "x.", time_start_s=start, time_end_s=start)
+
+    setting = warn("Roll and pitch rate gains too low")
+    late = warn("Thrust loss on motor 2", "thrust_loss", 50.0)
+    missed = warn("Sustained attitude tracking error (roll)", start=30.0)
+    log = _crash_log()
+
+    # 57160_1: a setting has no moment, so the line fell to an event that ranks behind it.
+    timeline = build_timeline(log, [setting, late])
+    assert timeline.onset_s == 50.0 and leading_finding([setting, late], timeline) == setting.title
+    assert leading_finding([late, setting], timeline) is None  # the onset is the leading finding
+    after = warn("After-flight warning: PreArm: GPS glitching", "prearm")
+    assert leading_finding([after, late], timeline) is None
+    # That the attitude missed its target tells how it showed; with a word on why, or once the craft is lost, it is an event.
+    timeline = build_timeline(log, [missed, late])
+    assert timeline.onset_s == 50.0 and leading_finding([missed, late], timeline) is None
+    lost = warn("Attitude tracking failure (roll)", start=30.0, severity=Severity.CRITICAL)
+    assert build_timeline(log, [lost, late]).onset_s == 30.0
+    why = warn("Attitude tracking failure (roll) as motor 2 stopped", start=30.0)
+    assert build_timeline(log, [why, late]).onset_s == 30.0

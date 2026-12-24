@@ -24,6 +24,8 @@ libraries/AP_Logger/AP_Logger.h (LogErrorSubsystem CRASH_CHECK = 12), Copter-4.6
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .ardupilot_meta import (
@@ -182,12 +184,68 @@ _CONDITION_TITLES = (
     VCC_UNSTABLE_TITLE,
     "Overpowered: hovers at",
     "Underpowered: hovers at",
+    "Little thrust headroom: hovers at",
 )
+# Warnings that report how a fault showed, or how the vehicle was set up, and not a fault: the EKF disagreeing with a
+# velocity, an ERR code, a heading that slipped, a check or a monitor that was off, spare power, a recording with gaps.
+# (check, start of the title).
+# Design choice, measured on the 307 labelled forum logs with a named cause: 174 of them carry such a warning and in none
+# was it the cause; behind the other warnings five more logs open with the cause and none loses it.
+SYMPTOMS: tuple[tuple[str, str], ...] = (
+    ("ekf", "EKF velocity variance"),
+    ("events", "Error: "),
+    ("events", "Mode refused: "),
+    ("attitude", "Heading not held"),
+    ("attitude", "Sustained attitude tracking error (yaw)"),
+    ("circling", ""),
+    ("motors", "Overpowered"),
+    ("config", "Arming safety checks disabled"),
+    ("power", "Battery monitor reads"),
+    ("timing", "Logging gap"),
+    ("timing", "Scheduler"),
+    ("health", "Crash dump"),  # it tells of an earlier boot
+    ("events", "Flight "),  # the mode timeline and the event summary: notes on what happened, not faults
+    ("firmware", "Firmware reported"),
+)
+# What the firmware itself reported, and not what it measured: these wait among the critical findings too. Of the 551 labelled
+# forum logs 127 carry an ERR code and 53 such a report; where one fits the label (65365_4), a measured finding says the same.
+REPORTS: tuple[tuple[str, str], ...] = (
+    ("events", "Error: "),
+    ("events", "Mode refused: "),
+    ("firmware", "Firmware reported"),
+)
+
 # Design choice: a finding present from the start of the flight (window opening
 # within the first CONDITION_START_SHARE of armed time) and covering at least
 # CONDITION_SHARE of it is a flight-long condition, not an event.
 CONDITION_SHARE = 0.5
 CONDITION_START_SHARE = 0.05
+
+
+# A warning that roll or pitch missed its target, and no word on why. Of the 646 labelled forum logs with a named cause 109 carry
+# one as a warning and in none was it the cause. As a critical finding it is the moment the craft was lost, and stays one.
+_BARE_TRACKING = re.compile(
+    r"(Sustained attitude tracking error|Attitude tracking failure) \((roll|pitch|roll and pitch)\)"
+)
+
+
+def is_symptom(f: Finding, kinds: tuple[tuple[str, str], ...] = SYMPTOMS) -> bool:
+    # One that names its explanation keeps its place in time: it brings that finding forward with it.
+    if f.explained_by:
+        return False
+    if kinds is SYMPTOMS and f.severity == Severity.WARN and _BARE_TRACKING.fullmatch(f.title):
+        return True
+    return any(f.check_id == check and f.title.startswith(title) for check, title in kinds)
+
+
+def leading_finding(findings: list[Finding], timeline: IncidentTimeline) -> str | None:
+    """The best-ranked finding when the onset is not its event: a setting or a statistic has no moment to lead with."""
+    shown = (
+        f.title for f in findings if f.severity != Severity.INFO and not f.after_impact and not is_symptom(f)
+    )
+    # What stops the next arming did not start this flight's trouble: it led ten forum logs, five labelled, none with that cause.
+    first = next((title for title in shown if not title.startswith("After-flight warning")), None)
+    return None if first == timeline.onset_basis else first
 
 
 def _is_condition(f: Finding, armed: list[tuple[float, float]], total: float) -> bool:
@@ -480,8 +538,24 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         pre = [a for a in pre if a[0] >= crash_flight]
     # The earliest anomaly is rarely the one that matters: on 539 labelled forum logs it named the cause on 161, the first
     # event in the report's order on 257.
-    began = [(f.evidence.time_start_s, f.check_id, f.title) for f in findings if f.severity != Severity.INFO]
-    onset = next((a for a in began if a in pre), min(pre, default=None))
+    # A symptom starts nothing: it led 87 of the 657 forum logs that had an onset, 59 of them labelled, and named the cause
+    # on one. A firmware finding stands in ``pre`` as the message it was read from.
+    shown = [f for f in findings if f.severity != Severity.INFO]
+    symptoms = [f for f in shown if is_symptom(f)]
+    symptom_at = {f.evidence.time_start_s for f in symptoms}
+    symptom_err = {
+        f.title.replace("Error: ", "ERR ", 1) for f in symptoms
+    }  # each record of an ERR that repeats
+    told = {(t, "firmware") for t, source, _ in pre if source in ("firmware", "mode", "err")}
+    began = [
+        (f.evidence.time_start_s, f.check_id, f.title)
+        for f in shown
+        if not is_symptom(f) and f.evidence.time_start_s is not None and not f.after_impact
+    ]
+    onset = next(
+        (a for a in began if a in pre or a[:2] in told),
+        min((a for a in pre if a[0] not in symptom_at and a[2] not in symptom_err), default=None),
+    )
     onset_s = onset[0] if onset else None
 
     impact_label = impact[1] if impact else None
@@ -537,7 +611,7 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
             f"The vehicle flew on for {impact_s - onset[0]:.0f} s after the onset, so it need not have led to the impact"
             + (
                 f"; the last anomaly before the impact was {last[2]} @ {last[0]:.0f}s."
-                if last != onset
+                if last[0] != onset[0]
                 else "."
             )
         )
