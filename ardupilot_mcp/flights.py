@@ -34,6 +34,9 @@ from .timeline import (
 # STOP_SINK_MS.
 HIT_LAG_S = 0.5  # design choice: a craft that hit a tree has fallen another 1.2 m by then
 HIT_ABOVE_M = 5.0  # design choice: both the barometer and the GPS put the hit this high
+LOW_BEFORE_S = (
+    5.0  # design choice: at one height for this long before the hit and still there after it, it did not fall
+)
 DROP_M, DROP_S = 2.0, 5.0
 IN_THE_AIR = "disarmed in the air and fell"
 # A landing was hard when a jolt of STOP_JOLT_MS2 in the TOUCHDOWN_S before the land detector's verdict came out of a GPS sink of
@@ -73,7 +76,13 @@ def _where(off: float | None) -> str:
 
 
 def _hit(
-    at: float | None, tb: np.ndarray, alt: np.ndarray, tg: np.ndarray, gps_alt: np.ndarray, armed: float
+    at: float | None,
+    tb: np.ndarray,
+    alt: np.ndarray,
+    tg: np.ndarray,
+    gps_alt: np.ndarray,
+    armed: float,
+    went_over: bool,
 ) -> str:
     """How a hit reads. The barometer lags in a fall, so only what the GPS confirms is said to be above the takeoff."""
     if at is None or not tb.size or not tg.size:
@@ -85,6 +94,19 @@ def _hit(
         for t, h in ((tb, alt), (tg, gps_alt))
     )
     if above < HIT_ABOVE_M:
+        before, rest = (
+            alt[(tb >= at - LOW_BEFORE_S) & (tb <= at - 0.3)],
+            alt[(tb >= at + 2.0) & (tb <= at + 6.0)],
+        )
+        if (
+            went_over
+            and at - armed > LOW_BEFORE_S
+            and before.size
+            and rest.size
+            and 0.0 < float(np.subtract(*np.percentile(before, [95, 5]))) < FLEW_M
+            and abs(float(np.median(before) - np.median(rest))) < FLEW_M
+        ):
+            return f"went over on or close to the ground at {at:.1f} s"  # no fall came before it (46056_0)
         return f"hit the ground at {at:.1f} s"
     return f"hit an obstacle or higher ground at {at:.1f} s, about {above:.0f} m above where it armed"
 
@@ -247,6 +269,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             # As the land detector had it down it may have lain on its side, to be set upright before the end (14218_0).
             down = np.abs(ta - float(air[-1])) <= 0.5
             lay = max(lay, float(np.median(lean[down])) if down.any() else 0.0)
+        went_over = log.meta.vehicle_kind == "copter" and lay >= FELL_OVER_DEG
         falling = hit and impact_basis in (END_DIVE_LABEL, END_FALL_LABEL)
         bad = True
         if falling:
@@ -258,11 +281,11 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
                 _where(off) if (off or 0.0) >= FLEW_M else ""
             )
         elif hit and impact_basis not in (END_ARMED_LABEL, DISARM_FALL_LABEL):
-            ended = _hit(impact_s, up, height, ts, gps_alt, start)
+            ended = _hit(impact_s, up, height, ts, gps_alt, start, went_over)
             if again is not None and again < end:
                 ended += f" and took off again at about {again:.0f} s"
         elif own is not None and not hit:
-            ended = _hit(own, up, height, ts, gps_alt, start)
+            ended = _hit(own, up, height, ts, gps_alt, start, went_over)
         elif (low or flew is False) and lay_first >= FELL_OVER_DEG:
             ended, bad = f"armed while it lay over (lean {lay_first:.0f} deg)", False
         elif (

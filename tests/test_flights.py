@@ -51,6 +51,23 @@ def test_how_a_flight_ended(alt, sink, speed, ended, bad):
     assert (flight.ended, flight.ended_badly) == (ended, bad)
 
 
+def test_a_copter_that_goes_over_where_it_stands_did_not_fall_to_the_ground():
+    # 46056_0: down since 72 s with the motors running, it spun with the yaw stick held and went over at 81 s.
+    def ended(down_at, roll):
+        ground = [0.02 * (i % 3) for i in range(120)]
+        alt = [20.0 if 10 <= i < down_at * 5 else g for i, g in enumerate(ground)]
+        att = build_series(0.0, 5.0, Roll=[0.0] * 90 + [roll] * 30, Pitch=[0.0] * 120)
+        gps = build_series(0.0, 5.0, Alt=alt, Spd=[0.0] * 120, VZ=[0.0] * 120, Status=[3] * 120)
+        log = _log(alt, [0.0] * 120, [0.0] * 120, disarm_s=24.0, ATT=att, GPS=gps)
+        (flight,) = flights(log, 18.0, HIT_LABEL)
+        assert flight.ended_badly
+        return flight.ended
+
+    assert ended(10, 90.0) == "went over on or close to the ground at 18.0 s"
+    assert ended(17, 90.0) == "hit the ground at 18.0 s"  # it fell from 20 m in the last second
+    assert ended(10, 0.0) == "hit the ground at 18.0 s"
+
+
 def test_a_flight_with_an_impact_or_cut_off():
     log = _log(UP + [20.0] * 10, [0.0] * 100, [1.0] * 100, disarm_s=None)
     (hit,) = flights(log, 12.0, HIT_LABEL)
