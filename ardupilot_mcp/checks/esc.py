@@ -117,7 +117,7 @@ FORWARD_POWER_LOSS_TITLE = "Forward motor lost power while still commanded"
 # BLHeli_S thermal protection threshold range (BLHeli_S manual Rev16.x).
 ESC_TEMP_PROTECT_MIN_C = 80.0
 ESC_TEMP_PROTECT_MAX_C = 140.0
-ESC_TEMP_FULL_BYTE = 255.0
+ESC_TEMP_FULL_BYTE, ESC_TEMP_FULL_SHARE = 255.0, 0.01
 # Design choice: a temperature counts when it is held this long (telemetry can glitch).
 TEMP_MIN_DURATION_S = 5.0
 
@@ -335,17 +335,24 @@ class EscCheck(Check):
     def _temperatures(self, log: FlightLog) -> list[Finding]:
         if not log.has("ESC") or "Temp" not in log.fields("ESC"):
             return []
-        # 255 is the full byte of the telemetry frame and no temperature: the line is misread, so no ESC on it is judged (124711_0).
-        if any((log.series("ESC", "Temp", i)[1] == ESC_TEMP_FULL_BYTE).any() for i in log.instances("ESC")):
+        # 255 is the full byte of the telemetry frame and no temperature: with many of them the line is misread, so no ESC on it is
+        # judged (124711_0); a stray one is left out.
+        full = [
+            float(np.mean(log.series("ESC", "Temp", i)[1] == ESC_TEMP_FULL_BYTE))
+            for i in log.instances("ESC")
+        ]
+        if max(full, default=0.0) > ESC_TEMP_FULL_SHARE:
             return []
         hot: list[tuple[int, float, float, float]] = []  # (esc, held max, over-80 s, over-140 s)
         start_hot: list[tuple[int, float]] = []
         t_first: float | None = None
         for inst in log.instances("ESC"):
             t, (temp, rpm) = log.series_many("ESC", ["Temp", "RPM"], inst)
-            ok = np.isfinite(temp)
+            ok = np.isfinite(temp) & (temp != ESC_TEMP_FULL_BYTE)
             if not np.any(ok):
                 continue
+            t, temp, rpm = t[ok], temp[ok], rpm[ok]
+            ok = ok[ok]
             # A reading already at the protection range on the log's first sample, with the
             # motor stopped, is no temperature the flight produced: an ESC heats up under load.
             # Such a reading (one log reads 140-160 degC from power-on and never rises) is

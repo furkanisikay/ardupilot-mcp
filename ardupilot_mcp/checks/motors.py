@@ -758,6 +758,8 @@ def _vane_at_limit_finding(log: FlightLog) -> Finding | None:
     if not log.has_all("RCOU", "ATT"):
         return None
     ta, (roll, des_roll, pitch, des_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    if not ta.size:
+        return None  # a telemetry log without the attitude targets
     err = np.maximum(np.abs(wrap_180(roll - des_roll)), np.abs(pitch - des_pitch))
     found = []
     for out in range(1, 17):
@@ -1421,9 +1423,10 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
     p_name = log.param_name("PSC_D_ACC_P", "PSC_ACCZ_P")
     i_name = log.param_name("PSC_D_ACC_I", "PSC_ACCZ_I")
     unit = 0.1 if p_name == "PSC_D_ACC_P" else 1.0  # 4.7 counts these gains in tenths
-    gain, start_p, start_i = log.params.get(p_name, 0.0), level * unit, 2 * level * unit
+    learned = max(level, THST_HOVER_MIN)  # what MOT_THST_HOVER can be, and the setup copies that
+    gain, start_p, start_i = log.params.get(p_name, 0.0), learned * unit, 2 * learned * unit
     vertical = (
-        f" {p_name} is {gain:g}, {gain / start_p:.1f} times the hover throttle that the initial setup gives it."
+        f" {p_name} is {gain:g}, {gain / start_p:.1f} times what the initial setup gives it (MOT_THST_HOVER, {learned:.3g} at this hover throttle)."
         if gain >= VERTICAL_GAIN_OVER * start_p
         else ""
     )
@@ -1437,7 +1440,7 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
         "vertical gains are also too high, and MOT_SPIN_MIN may leave too little room to descend." + vertical,
         recommendation="Add weight or fit smaller props or a battery with fewer cells. Otherwise lower MOT_SPIN_MIN as "
         "far as the motors still turn reliably, and lower ATC_RAT_RLL_P and ATC_RAT_PIT_P with their I and D, "
-        f"and {p_name} to about {start_p:.2g} and {i_name} to about {start_i:.2g} (once and twice the hover throttle), before the "
+        f"and {p_name} to about {start_p:.2g} and {i_name} to about {start_i:.2g} (once and twice MOT_THST_HOVER), before the "
         "first AltHold.",
         time_start_s=start,
         time_end_s=end,

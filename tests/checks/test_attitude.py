@@ -430,6 +430,10 @@ def test_a_loss_of_control_is_named_after_the_axis_that_went_first():
     ]
     assert f.title == "Attitude tracking failure (pitch)" and "mostly in roll" in f.explanation
     assert "It began in pitch" in f.explanation
+    tie = [0.0] * 10 + [30.0, 32.0, 34.0, 36.0] + [170.0] * 16 + [0.0] * 20
+    pitch = [0.0] * 10 + [31.0, 33.0, 35.0, 37.0] + [40.0] * 16 + [0.0] * 20
+    titles = {x.title for x in AttitudeTrackingCheck().run(_copter(50, Roll=tie, Pitch=pitch))}
+    assert "Attitude tracking failure (roll)" in titles
 
 
 def test_a_loss_of_control_is_dated_from_its_first_excursion():

@@ -517,10 +517,10 @@ def test_a_hover_below_the_firmwares_hover_floor_is_overpowered():
     (new,), (old,) = found(0.06), found(0.06, PSC_ACCZ_P=0.5, PSC_ACCZ_I=1.0)
     assert new.title == "Overpowered: hovers at 6% throttle" and found(0.12) == []
     # Renamed in 4.7, and counted in tenths there.
-    assert "PSC_D_ACC_P to about 0.006 and PSC_D_ACC_I to about 0.012" in new.recommendation
-    assert "PSC_ACCZ_P to about 0.06 and PSC_ACCZ_I to about 0.12" in old.recommendation
-    assert "PSC_ACCZ_P is 0.5, 8.3 times the hover throttle" in old.explanation
-    assert "times the hover" not in found(0.06, PSC_ACCZ_P=0.07, PSC_ACCZ_I=0.14)[0].explanation
+    assert "PSC_D_ACC_P to about 0.013 and PSC_D_ACC_I to about 0.025" in new.recommendation
+    assert "PSC_ACCZ_P to about 0.12 and PSC_ACCZ_I to about 0.25" in old.recommendation
+    assert "PSC_ACCZ_P is 0.5, 4.0 times what the initial setup gives it" in old.explanation
+    assert "times what the initial" not in found(0.06, PSC_ACCZ_P=0.13, PSC_ACCZ_I=0.26)[0].explanation
 
 
 def _quadplane_hover(out, *, speed=1.0, mode=19, alt=10.0, n=200, **params):
@@ -819,3 +819,10 @@ def test_the_vanes_of_a_single_copter_are_no_motors():
     assert found(stuck, pitch=2.0) == []  # it still holds the attitude
     assert found([1940] * 50 + [1700] * 50) == []  # at the end only while level
     assert VANE_TITLE not in " ".join(found(stuck, frame=1))
+    # A telemetry log without the attitude targets.
+    log = make_flight_log(
+        {"RCOU": build_series(0.0, 10.0, C1=stuck), "ATT": build_series(0.0, 10.0, Roll=[0.0] * 100)},
+        params={"FRAME_CLASS": 8, "SERVO1_FUNCTION": 33},
+        vehicle_kind="copter",
+    )
+    assert MotorsCheck().execute(log).status == CheckStatus.RAN

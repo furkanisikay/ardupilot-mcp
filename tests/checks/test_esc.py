@@ -424,3 +424,7 @@ def test_a_full_telemetry_byte_is_no_temperature():
     assert not any(
         f.title == "Hot ESCs" for f in EscCheck().run(_temp_log({0: hot, 1: [0.0, 255.0] * (N // 2)}))
     )
+    stray = [150.0 if i > 100 else 30.0 for i in range(N)]
+    stray[150] = 255.0
+    (f,) = [x for x in EscCheck().run(_temp_log({0: stray})) if x.title == "Hot ESCs"]
+    assert f.evidence.samples["hottest_held_temp_c"] == 150.0

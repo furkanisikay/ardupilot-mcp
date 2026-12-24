@@ -42,8 +42,7 @@ VTOL_THR_SATURATED = 0.9
 VTOL_HOVER_DEFAULT = 0.35
 # SLT_Transition::update (ArduPlane/quadplane.cpp, Plane-4.4.1) prints its airspeed estimate when it starts to assist and when it
 # stops. Design choice: 20 starts within 10 s; of 933 logs gh25290_1 has 224, the next 6.
-RESTARTS, RESTART_WINDOW_S = 20, 10.0
-MODE_RESTATED_S = 0.5  # the startup messages at the head of a log repeat the current mode (Log_Write_Vehicle_Startup_Messages)
+RESTARTS, RESTART_WINDOW_S, RESTART_STEP_MS = 20, 10.0, 3.0
 RESTART_TITLE = "VTOL transition starts over again and again: the airspeed estimate jumps between two values"
 _TRANSITION = re.compile(r"Transition (started airspeed|airspeed reached) (-?[\d.]+)")
 VTOL_CLIMBED_TXT = (
@@ -279,24 +278,30 @@ class FirmwareVerdictsCheck(Check):
         first = int(np.argmax(n >= RESTARTS))
         first += int(np.argmax(np.diff(times[first:]) < 1.0))  # an ordinary start may come seconds before
         start = float(times[first])
-        end = float(times[-1])
-        slow, fast = (float(np.median(x[x[:, 0] >= start, 1])) for x in (low, high))
+        gap = np.flatnonzero(np.diff(times[first:]) > RESTART_WINDOW_S)
+        end = float(times[first + gap[0]] if gap.size else times[-1])
+        starts = int(((times >= start) & (times <= end)).sum())
+        near = [x[(x[:, 0] >= start) & (x[:, 0] <= end + 1.0), 1] for x in (low, high)]
+        slow, fast = (float(np.median(x)) if x.size else np.nan for x in near)
+        if not fast - slow >= RESTART_STEP_MS:
+            return []  # a speed that hovers about the threshold
+        tilt = " and the tilt" if log.params.get("Q_TILT_ENABLE") else ""
         return [
             make_finding(
                 self.id,
                 Severity.WARN,
                 RESTART_TITLE,
-                f"From t={start:.1f}s to {end:.1f}s the transition from hover to forward flight started {int((times >= start).sum())} times. The "
+                f"From t={start:.1f}s to {end:.1f}s the transition from hover to forward flight started {starts} times. The "
                 f"firmware prints the airspeed it goes by each time: {slow:.1f} m/s (median) where it called the VTOL motors to help, and "
                 f"{fast:.1f} m/s a few hundredths of a second later, where it called the transition done. No aircraft changes its speed that fast: the "
-                "airspeed estimate itself jumped, so the VTOL motors and the tilt were switched back and forth.",
+                f"airspeed estimate itself jumped, so the VTOL motors{tilt} were switched back and forth.",
                 recommendation="Compare the airspeed estimate (CTUN.As), the synthetic one (CTUN.SAs), the sensor (ARSP) and the EKF wind estimate "
                 "(XKF2.VWN, VWE) in this stretch. Without a working airspeed sensor the estimate is the ground speed less that wind, which "
                 "is not known yet right after a hover. Fit or repair the airspeed sensor, or test transitions high up and into the wind.",
                 time_start_s=start,
                 time_end_s=end,
                 message_types=["MSG"],
-                samples={"starts": int((times >= start).sum()), "low_ms": slow, "high_ms": fast},
+                samples={"starts": starts, "low_ms": slow, "high_ms": fast},
             )
         ]
 
@@ -470,11 +475,10 @@ class FirmwareVerdictsCheck(Check):
 
     def _failsafe_modes(self, log: FlightLog) -> list[Finding]:
         by_reason: dict[int, list[tuple[float | None, str]]] = {}
-        for k, rec in enumerate(log.get("MODE")):
+        for rec in log.get("MODE")[
+            1:
+        ]:  # the first is the mode the log opens in, with the reason it had from before
             rsn = log.mode_reason(rec)
-            at = rec.get("timestamp")
-            if k == 0 and isinstance(at, (int, float)) and at < MODE_RESTATED_S:
-                continue  # the mode the log opens in, with the reason it had from before
             if rsn not in FAILSAFE_REASONS:
                 continue
             num = rec.get("ModeNum", rec.get("Mode"))

@@ -595,12 +595,17 @@ def test_a_height_error_that_is_not_one_cores_own_is_not_reported():
 
 
 def test_an_attitude_that_jumps_at_a_lane_switch_is_an_estimate_not_a_turn():
-    def found(roll=(2.0, -178.0), gyro=0.1, switch=10.0, before=0.0):
+    def found(roll=(2.0, -178.0), gyro=0.1, switch=10.0, before=0.0, back=False, **params):
         n = 200
         t = [i / 10 for i in range(n)]
         zero = [0.0] * n
         att = build_series(
-            0.0, 10.0, DesRoll=zero, Roll=[roll[x >= 10.0] for x in t], DesPitch=[before] * n, Pitch=zero
+            0.0,
+            10.0,
+            DesRoll=zero,
+            Roll=[roll[10.0 <= x < 10.4 or (x >= 10.0 and not back)] for x in t],
+            DesPitch=[before] * n,
+            Pitch=zero,
         )
         log = make_flight_log(
             {
@@ -608,7 +613,8 @@ def test_an_attitude_that_jumps_at_a_lane_switch_is_an_estimate_not_a_turn():
                 "ATT": att,
                 "IMU": build_series(0.0, 10.0, GyrX=[gyro] * n, GyrY=zero),
                 "EV": [{"TimeUS": 0, "Id": 10}],
-            }
+            },
+            params=params,
         )
         return [f for f in EKFCheck().run(log) if f.title == LANE_JUMP_TITLE]
 
@@ -618,3 +624,6 @@ def test_an_attitude_that_jumps_at_a_lane_switch_is_an_estimate_not_a_turn():
     assert not found(gyro=15.0, roll=(2.0, 90.0))  # the craft did turn
     assert not found(switch=15.0)  # no switch at the jump
     assert not found(before=50.0)  # it was falling already
+    (f,) = found(back=True)  # 101181_0 flew on for a minute
+    assert f.severity == Severity.WARN and "flew on under control" in f.explanation
+    assert not found(Q_TAILSIT_ENABLE=1.0)  # its attitude changes frame at a transition

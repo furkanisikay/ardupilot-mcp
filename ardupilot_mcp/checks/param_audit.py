@@ -22,6 +22,7 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
+from .attitude import COPTER_AUTOTUNE
 from .base import Check, register_check
 from .limits import (
     attitude_lost_at_zero_throttle,
@@ -97,6 +98,12 @@ INITIAL_TUNE_PARAMS = (
     "ATC_ACC_R_MAX", "ATC_ACC_P_MAX", "ATC_ACC_Y_MAX",  # their names since Copter 4.7
 )  # fmt: skip
 UNTUNED_MIN_PRESENT = 12
+# Logs before 4.3 hold no defaults, so the values the source gives stand in for the settings that depend on propeller and battery
+# alone. No propeller has these together: the guide pairs a 20 Hz gyro filter with 20 inch and 1100 deg/s/s with 10 inch.
+SETUP_DEFAULTS = {
+    "INS_GYRO_FILTER": 20.0, "MOT_BAT_VOLT_MAX": 0.0,
+    "ATC_ACCEL_R_MAX": 110000.0, "ATC_ACCEL_P_MAX": 110000.0, "ATC_ACCEL_Y_MAX": 27000.0,
+}  # fmt: skip
 # INS_HNTCH_MODE 1: the notch follows the throttle (HarmonicNotchDynamicMode::UpdateThrottle).
 NOTCH_MODE_THROTTLE = 1
 NOTCH_MODE_ESC = 3
@@ -967,6 +974,41 @@ def _collective_angles(log: FlightLog) -> list[Finding]:
     ]
 
 
+def _setup_skipped(log: FlightLog) -> list[Finding]:
+    """Copter: gyro filter, acceleration limits and battery range were never set for this propeller and battery."""
+    if any(log.params.get(k) != v for k, v in SETUP_DEFAULTS.items()):
+        return []
+    tuning = [
+        float(r["timestamp"])
+        for r in log.get("MODE")
+        if r.get("ModeNum", r.get("Mode")) == COPTER_AUTOTUNE and log.was_armed_at(float(r["timestamp"]))
+    ]
+    return [
+        make_finding(
+            "param_audit",
+            Severity.WARN if tuning else Severity.INFO,
+            "AutoTune started without the initial setup (filter, acceleration and battery settings at default)"
+            if tuning
+            else "Filter, acceleration and battery settings at their defaults",
+            "INS_GYRO_FILTER (20 Hz), ATC_ACCEL_R/P_MAX (110000), ATC_ACCEL_Y_MAX (27000) and MOT_BAT_VOLT_MAX (0) are at the firmware's "
+            "defaults. The setup before the first flight sets them for the propeller and the battery, and no propeller has these values "
+            "together: 20 Hz belongs to about 20 inch, 110000 to about 10 inch. MOT_BAT_VOLT_MAX 0 also leaves out the "
+            "compensation for a sagging battery."
+            + (
+                f" AutoTune began on them at t={tuning[0]:.1f}s. ArduPilot asks for this setup and a first check of the tune before "
+                "AutoTune, which may otherwise end in gains that cannot be flown."
+                if tuning
+                else ""
+            ),
+            recommendation="Set them for the propeller size and the battery (Mission Planner: Initial Parameter Setup), check the hover for "
+            "oscillation, and only then run AutoTune.",
+            time_start_s=tuning[0] if tuning else None,
+            message_types=["PARM", "MODE"] if tuning else ["PARM"],
+            samples={"settings_at_default": float(len(SETUP_DEFAULTS))},
+        )
+    ]
+
+
 @register_check
 class ParamAuditCheck(Check):
     id = "param_audit"
@@ -1193,7 +1235,7 @@ class ParamAuditCheck(Check):
         """Copter: every initial-tune parameter still at its firmware default (PARM.Default)."""
         last = {k: d for k, d in log.param_defaults().items() if k in INITIAL_TUNE_PARAMS}
         if len(last) < UNTUNED_MIN_PRESENT or not last.keys().isdisjoint(log.changed_params()):
-            return []
+            return _setup_skipped(log)
 
         def off(name: str) -> bool:
             return name in last and last[name] == 0

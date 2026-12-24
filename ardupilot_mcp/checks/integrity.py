@@ -33,22 +33,31 @@ from .util import make_finding
 _TRUNCATED_FLAG = 1.0
 _PARTIAL_FLAG = 2.0
 _UNKNOWN_FLAG = 9.0
-# Design choice: level and at the takeoff height in the last seconds, so the craft stood or was touching down (14 of the 104 forum
-# logs that end armed; 39211_0, 141647_0).
+# Design choice: level, at the takeoff height and with the throttle closed in the last seconds, after a flight without a hard hit or a
+# tumble, so the craft stood there (39211_0, 146624_0; not 102892_0, a plane that had stalled 19 s before).
 NEAR_GROUND_M, NEAR_GROUND_LEAN_DEG, NEAR_GROUND_S = 2.5, 10.0, 3.0
+STOOD_THROTTLE_SHARE, TUMBLE_LEAN_DEG = 0.25, 60.0
 CUT_UNDER_CONTROL_TITLE = "Recording ended while armed, in the air and under control"
 
 
 def _level_near_ground(log: FlightLog) -> bool:
-    """The last seconds are level, near the takeoff height and without a fall."""
+    """The last seconds are level, near the takeoff height and with the throttle closed, and nothing hit or tumbled before."""
+    from ..timeline import hard_hits
     from .attitude import height_over_takeoff
 
+    start = log.armed_intervals()[-1][0]
     end = log.meta.duration_s or 0.0
     t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
     last = t > end - NEAR_GROUND_S
     up = height_over_takeoff(log, t[last]) if last.any() else None
+    tc, throttle = log.series("CTUN", "ThO")
+    throttle, closing = throttle[tc >= start], tc[tc >= start] > end - NEAR_GROUND_S
     return (
         up is not None
+        and bool(closing.any())
+        and float(np.median(throttle[closing])) <= STOOD_THROTTLE_SHARE * float(np.max(throttle))
+        and not bool(np.any(np.hypot(roll, pitch)[t >= start] >= TUMBLE_LEAN_DEG))
+        and not any(h >= start for h in hard_hits(log))
         and bool(np.all(np.abs(up) <= NEAR_GROUND_M))
         and bool(np.all(np.hypot(roll, pitch)[last] <= NEAR_GROUND_LEAN_DEG))
     )
@@ -125,8 +134,8 @@ class IntegrityCheck(Check):
                     else "The file goes on after this point, but what follows could not be read, so this is where the reading "
                     "stopped and not where the recording did."
                     if log.meta.end_unread
-                    else "In its last seconds the vehicle was level and about as high as where it took off, so it stood there or "
-                    "was touching down: this is no sign of a crash. Either the power was unplugged without disarming, or the autopilot "
+                    else "In its last seconds the vehicle was level, about as high as where it took off and with the throttle closed, "
+                    "and nothing hit or tumbled it in this flight, so it most likely stood on the ground. Either the power was unplugged without disarming, or the autopilot "
                     "lost its supply or restarted at that moment."
                     if low
                     else "A flight normally ends with a disarm, so the recording was cut while "

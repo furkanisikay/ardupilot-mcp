@@ -41,7 +41,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .power import lean_error_before
-from .util import flown_after, intervals_above, longest_run_above, make_finding
+from .util import flown_after, intervals_above, longest_run_above, make_finding, wrap_180
 from .vibration import CRIT_MS2, lane_imu, vibration_triggers
 
 # Variance test ratios are normalised: 1.0 is the rejection boundary, so a peak
@@ -121,8 +121,11 @@ LANE_SWITCHES, LANE_WINDOW_S, LANE_HEIGHT_MIN, LANE_HEIGHT_RATIO = 3, 10.0, 0.2,
 LANE_LEAN_DEG = 30.0  # off target in the 5 s before: Copter's CRASH_CHECK_ANGLE_DEVIATION_DEG
 LANE_BARO_TITLE = "EKF lane switches driven by the barometer height"
 # Design choice: the attitude (ATT) turned by this much from one record to the next at a lane switch, more than three times what
-# the gyros measured. Seven forum logs reach it before control was lost, by 34 to 176 deg; the next is 23 deg (33955_0).
+# the gyros measured. Seven forum logs reach it, by 34 to 176 deg. Critical when the attitude is off target by as much again
+# half a second to two seconds later, or a hard hit or the end of the log follows within 5 s (five of the seven); the other two flew on.
 LANE_JUMP_DEG, LANE_JUMP_OVER_GYRO, LANE_JUMP_NEAR_S = 30.0, 3.0, 0.35
+FRAME_TAILSITTER = 10  # Q_FRAME_CLASS before 4.1
+LANE_JUMP_AFTER_S, LANE_JUMP_END_S = (0.5, 2.0), 5.0
 LANE_JUMP_TITLE = "The attitude estimate jumped at an EKF lane switch"
 AFFINITY_BARO = 2  # EK3_AFFINITY bit 1, EnableBaroAffinity
 SRC_BARO = 1  # AP_NavEKF_Source::SourceZ::BARO
@@ -469,8 +472,12 @@ class EKFCheck(Check):
 
     def _lane_jump(self, log: FlightLog, mtype: str) -> list[Finding]:
         """The new primary core held another attitude than the old one, so the estimate turned while the craft did not."""
+        from ..timeline import hard_hits  # late: the timeline reads the checks
+
+        if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == FRAME_TAILSITTER:
+            return []  # ATT changes its frame by 90 deg at every transition
         times, pi = log.series(mtype, "PI")
-        t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+        t, (roll, pitch, des_r, des_p) = log.series_many("ATT", ["Roll", "Pitch", "DesRoll", "DesPitch"])
         tg, (gx, gy) = log.series_many("IMU", ["GyrX", "GyrY"], min(log.instances("IMU"), default=None))
         r, p = np.radians(roll), np.radians(pitch)
         down = np.array([-np.sin(p), np.cos(p) * np.sin(r), np.cos(p) * np.cos(r)])
@@ -490,15 +497,23 @@ class EKFCheck(Check):
             measured = float(np.degrees(spin.max())) * (end - start)
             if jump <= LANE_JUMP_OVER_GYRO * measured:
                 continue
+            after = (t > end + LANE_JUMP_AFTER_S[0]) & (t <= end + LANE_JUMP_AFTER_S[1])
+            off = np.hypot(wrap_180(roll - des_r), pitch - des_p)[after]
+            lost = (
+                bool((off >= LANE_JUMP_DEG).any())
+                or (log.meta.duration_s or 0.0) - end < LANE_JUMP_END_S
+                or any(start <= h <= end + LANE_JUMP_END_S for h in hard_hits(log))
+            )
             return [
                 make_finding(
                     self.id,
-                    Severity.CRITICAL,
+                    Severity.CRITICAL if lost else Severity.WARN,
                     LANE_JUMP_TITLE,
                     f"At t={s:.1f}s the primary EKF core changed from {int(pi[i - 1])} to {int(pi[i])}, and within {end - start:.2f} s the attitude "
                     f"moved by {jump:.0f} deg (roll {roll[k]:.0f} to {roll[k + 1]:.0f}, pitch {pitch[k]:.0f} to {pitch[k + 1]:.0f}), while the gyros saw at "
                     f"most {measured:.0f} deg of rotation. The craft did not turn: the two cores disagreed on where down is, and one of them was "
-                    "wrong. The attitude controller answers such a step with full corrections, so it can flip a craft that was level.",
+                    "wrong. The autopilot steers the new estimate back to the demand, so if the new core is the wrong one the craft leans by "
+                    "as much as the estimate is off." + ("" if lost else " This one flew on under control."),
                     recommendation="Find which core was wrong and what upset it: compare the cores' roll and pitch before the switch (XKF1, or "
                     "NKF1 and NKF6), and look at each IMU's vibration, clipping and gyros.",
                     time_start_s=start,

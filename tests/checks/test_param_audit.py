@@ -956,3 +956,23 @@ def test_rotor_run_up_must_outlast_the_throttle_ramp():
         "run-up" in t for t in _titles(_run({"H_RSC_RUNUP_TIME": 10, "H_RSC_RAMP_TIME": 5}, "heli"))
     )
     assert _run({"H_RSC_RUNUP_TIME": 1, "H_RSC_RAMP_TIME": 10}, "copter") == []
+
+
+def test_autotune_on_settings_made_for_no_propeller():
+    def found(mode=0, **params):
+        base = {"INS_GYRO_FILTER": 20.0, "MOT_BAT_VOLT_MAX": 0.0, "ATC_ACCEL_Y_MAX": 27000.0}
+        base |= {"ATC_ACCEL_R_MAX": 110000.0, "ATC_ACCEL_P_MAX": 110000.0}
+        log = make_flight_log(
+            {
+                "MODE": [{"TimeUS": 0, "ModeNum": 5}, {"TimeUS": 30_000_000, "ModeNum": mode}],
+                "EV": [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 60_000_000, "Id": 11}],
+            },
+            params=base | params,
+            vehicle_kind="copter",
+        )
+        return [f for f in ParamAuditCheck().run(log) if "battery settings at" in f.title]
+
+    (f,) = found(mode=15)  # 60455_0
+    assert f.severity == Severity.WARN and "AutoTune began on them at t=30.0s" in f.explanation
+    assert [f.severity for f in found()] == [Severity.INFO]
+    assert not found(mode=15, INS_GYRO_FILTER=42.0)

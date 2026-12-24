@@ -7,8 +7,10 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
-- `ekf`: **the attitude estimate jumped at an EKF lane switch** (critical): the new core held another attitude, so the craft was steered against a turn
-  that never happened (forum logs 38764, 138886, 33955).
+- `param_audit`: AutoTune started without the setup for propeller and battery (gyro filter, acceleration limits and battery range at
+  their defaults) is a warning, also in logs before 4.3, which hold no defaults (forum logs 60455, 50541, 49140).
+- `ekf`: **the attitude estimate jumped at an EKF lane switch**: the new core held another attitude, so the craft was steered against a turn
+  that never happened; critical when control or the recording was lost right after (forum logs 38764, 138886, 33955).
 - `firmware` (QuadPlane): a transition that starts over again and again because the airspeed estimate jumps between two values.
 - `sensors`: a rangefinder that stays under its minimum distance while optical flow is the speed source.
 - `motors` (single and coax copter): a control flap at the end of its travel; the flap servos no longer count as motors.

@@ -98,21 +98,26 @@ def test_recording_ended_while_armed_is_flagged():
     assert f and f[0].severity == Severity.WARN
 
 
-def test_a_recording_that_ends_level_on_the_ground_is_no_sign_of_a_crash():
-    def found(end_height, lean=1.0):
+def test_a_recording_that_ends_level_on_the_ground_most_likely_stood():
+    def found(end_height, lean=1.0, throttle=0.0, tumble=0.0):
         n = 200
         log = make_flight_log(
             {
-                "ATT": build_series(0.0, 10.0, Roll=[lean] * n, Pitch=[0.0] * n),
+                "ATT": build_series(
+                    0.0, 10.0, Roll=[lean] * n, Pitch=[0.0] * 60 + [tumble] * 5 + [0.0] * 135
+                ),
                 "BARO": build_series(0.0, 10.0, Alt=[0.0] * 20 + [30.0] * 100 + [end_height] * 80),
+                "CTUN": build_series(0.0, 10.0, ThO=[0.4] * 120 + [throttle] * 80),
                 "EV": [{"TimeUS": 0, "Id": 10}],
             }
         )
-        return [x for x in IntegrityCheck().run(log) if x.title.startswith("Recording ended while armed")][0]
+        (f,) = [x for x in IntegrityCheck().run(log) if x.title.startswith("Recording ended while armed")]
+        return "most likely stood on the ground" in f.explanation
 
-    assert "no sign of a crash" in found(1.0).explanation  # 39211_0
-    assert "no sign of a crash" not in found(1.0, lean=60.0).explanation
-    assert "no sign of a crash" not in found(-9.0).explanation
+    assert found(1.0)  # 39211_0
+    assert not found(1.0, lean=60.0) and not found(-9.0)
+    assert not found(1.0, throttle=0.38)  # 32542_0 hovered at 1.35 m
+    assert not found(1.0, tumble=86.0)  # 102892_0 had stalled and fallen
 
 
 def test_normal_disarm_is_clean():

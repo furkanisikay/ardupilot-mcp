@@ -115,6 +115,7 @@ RFND_CLIMB_M, RFND_TARGET_MODES = 10.0, {3, 6, 9}  # AUTO, RTL, LAND
 # RangeFinder::Status OutOfRangeLow; EK3_SRC1_VELXY 5 is optical flow. Design choice: every reading of 5 s armed or more.
 RFND_TOO_LOW, SRC_OPTFLOW, RFND_LOW_S = 2, 5, 5.0
 SRC_GPS = 3  # AP_NavEKF_Source::SourceXY
+RFND_DOWN = 25  # ROTATION_PITCH_270
 # Airspeed: 40 m/s^2 along the flight path. Of the forum planes 32941_0 does it 92 times on the wing and 143068_0 39 times, every
 # other one fewer than five times.
 ARSPD_JUMP_MS, ARSPD_GROUND_MS, ARSPD_JUMPS = 10.0, 5.0, 5
@@ -213,7 +214,7 @@ class SensorsCheck(Check):
             return []  # configured and logged data -> healthy
         if logging_disabled(log, GPS_MESSAGE):
             return []  # LOG_BITMASK does not log GPS: no data says nothing (logging advice names the bit)
-        sources = [v for k, v in log.params.items() if re.fullmatch(r"EK3_SRC1_(POSXY|VELXY)", k)]
+        sources = [v for k, v in log.params.items() if re.fullmatch(r"EK3_SRC[123]_(POSXY|VELXY)", k)]
         if sources and SRC_GPS not in sources and log.params.get("AHRS_EKF_TYPE") == 3:
             return []  # flown on optical flow or an external position: it needs no GPS (115549_1, 146149_0)
         t = int(gps_type)
@@ -828,7 +829,12 @@ def _rangefinder_too_low_finding(log: FlightLog) -> Finding | None:
     """Optical flow is the speed source, and its rangefinder never read more than the shortest distance it may report."""
     if log.params.get("EK3_SRC1_VELXY") != SRC_OPTFLOW or not log.has("RFND"):
         return None
-    inst = min(log.instances("RFND"), default=None)
+    from .attitude import height_over_takeoff
+
+    down = [i for i in log.instances("RFND") if (log.series("RFND", "Orient", i)[1] == RFND_DOWN).any()]
+    inst = min(down or ([] if "Orient" in log.fields("RFND") else log.instances("RFND")), default=None)
+    if inst is None and "Orient" in log.fields("RFND"):
+        return None
     t, (dist, status) = log.series_many("RFND", ["Dist", "Stat"], inst)
     armed = log.armed_mask(t)
     if (
@@ -842,15 +848,29 @@ def _rangefinder_too_low_finding(log: FlightLog) -> Finding | None:
     low = log.param_name(f"RNGFND{number}_MIN", f"RNGFND{number}_MIN_CM")
     least = log.params.get(low, 0.0) / (100.0 if low.endswith("_CM") else 1.0)
     most = float(dist[armed].max())
+    up = height_over_takeoff(log, t[armed])
+    flew = up is not None and float(np.max(up)) > least + 1.0
     return make_finding(
         SensorsCheck.id,
         Severity.WARN,
-        f"Rangefinder too close to the ground for its minimum ({low}): optical flow has no height to work with",
+        (
+            f"Rangefinder reads under its minimum in flight ({low})"
+            if flew
+            else f"Rangefinder too close to the ground for its minimum ({low})"
+        )
+        + ": optical flow has no height to work with",
         f"Optical flow is the EKF's speed source (EK3_SRC1_VELXY 5), and it needs the distance to the ground to turn the flow into a "
         f"speed. All the time the craft was armed the rangefinder read {most:.2f} m or less, under the {least:.2f} m of {low}, so the firmware "
-        "marked every reading as too low and used none.",
-        recommendation=f"Set {low} to the shortest distance in the sensor's data sheet, and mount the sensor so that it sits higher than "
-        "that above the ground when the craft stands. If the craft did fly higher than this reading, check what blocks the sensor's view.",
+        "marked every reading as too low and used none."
+        + (
+            f" The barometer rose by up to {float(np.max(up)):.1f} m meanwhile, so the sensor did not see the ground."
+            if flew and up is not None
+            else ""
+        ),
+        recommendation="Check what blocks the sensor's view, its cable and its type: in flight it has to read the height."
+        if flew
+        else f"Set {low} to the shortest distance in the sensor's data sheet, and mount the sensor so that it sits higher than "
+        "that above the ground when the craft stands.",
         time_start_s=float(t[armed][0]),
         time_end_s=float(t[armed][-1]),
         message_types=["RFND"],
@@ -919,6 +939,9 @@ def _airspeed_dead_finding(log: FlightLog) -> Finding | None:
         flying = log.flying_mask(t)
         if not log.params.get(name) or flying is None or t.size < 10 or not tg.size:
             continue
+        for field, want in (("U", 1), ("Pri", inst or 0)):  # in use, and the one the autopilot flies on
+            if field in log.fields("ARSP"):
+                flying = flying & (log.series("ARSP", field, inst)[1] == want)
         over = np.interp(t, tg, ground)
         wing = (
             flying & ~log.mode_mask(t, PLANE_Q_MODES) & ~vtol_motors_on(log, t) & (over >= ARSPD_DEAD_GPS_MS)
@@ -929,16 +952,19 @@ def _airspeed_dead_finding(log: FlightLog) -> Finding | None:
         if air >= ARSPD_DEAD_SHARE * gps:
             continue
         _, health = log.series("ARSP", "H" if "H" in log.fields("ARSP") else "Health", inst)
-        sick = health.size == t.size and float(np.mean(health[wing])) < 0.5
+        known = health.size == t.size
+        sick = known and float(np.mean(health[wing])) < 0.5
         return make_finding(
             SensorsCheck.id,
-            Severity.WARN if sick else Severity.CRITICAL,
+            Severity.CRITICAL if known and not sick else Severity.WARN,
             AIRSPEED_DEAD_TITLE,
             f"On the wing ARSP.Airspeed read {air:.1f} m/s (median) with {gps:.1f} m/s over the ground, and {name} is on. The sensor is "
             "not connected, its tube is off or blocked, or its type or pin is set wrong. "
             + (
                 "The driver called it unhealthy, so the autopilot flew on an estimate from the GPS speed and the wind instead."
                 if sick
+                else "The log does not say whether the driver called it healthy."
+                if not known
                 else "The driver called it healthy, so the autopilot believed it: it takes the aircraft for far too slow, which means full "
                 "throttle and a lowered nose in the automatic throttle modes, large surface travel (SCALING_SPEED divided by the airspeed) and "
                 "a bank limited against a stall."

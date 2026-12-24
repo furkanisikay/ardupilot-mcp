@@ -589,7 +589,7 @@ def test_a_rangefinder_that_calls_zero_a_good_distance_in_the_air():
     assert not found(status=2) and not found(dist=0.2) and not found(up=1.0)
 
 
-def _plane_airspeed(airspeed, ground=lambda t: 25.0, qtun=False, healthy=1, **params):
+def _plane_airspeed(airspeed, ground=lambda t: 25.0, qtun=False, healthy=1, arsp=None, **params):
     t = np.arange(600) / 10
     msgs = {
         "STAT": build_series(0.0, 10.0, isFlying=[1] * 600),
@@ -597,6 +597,8 @@ def _plane_airspeed(airspeed, ground=lambda t: 25.0, qtun=False, healthy=1, **pa
         "GPS": build_series(0.0, 10.0, I=[0] * 600, Spd=[ground(x) for x in t], Status=[3] * 600),
         "ARSP": build_series(0.0, 10.0, I=[0] * 600, Airspeed=[airspeed(x) for x in t], H=[healthy] * 600),
     }
+    for rec in msgs["ARSP"]:
+        rec.update(arsp or {})
     if qtun:
         msgs["QTUN"] = build_series(0.0, 10.0, ThO=[0.4] * 600)
     log = make_flight_log(msgs, params=params, vehicle_type="ArduPlane", vehicle_kind="plane")
@@ -610,6 +612,9 @@ def test_an_airspeed_sensor_in_use_that_reads_next_to_nothing():
     (f,) = _plane_airspeed(lambda t: 0.0, healthy=0, ARSPD_USE=1.0)  # 64456_0: the driver says so itself
     assert f.severity == Severity.WARN
     assert not _plane_airspeed(lambda t: 2.4, ARSPD_USE=0.0)
+    assert _plane_airspeed(lambda t: 2.4, arsp={"U": 1, "Pri": 0}, ARSPD_USE=1.0)
+    assert not _plane_airspeed(lambda t: 2.4, arsp={"U": 0}, ARSPD_USE=2.0)  # used at zero throttle only
+    assert not _plane_airspeed(lambda t: 2.4, arsp={"Pri": 1}, ARSPD_USE=1.0)  # flies on the other one
     assert not _plane_airspeed(lambda t: 13.0, ARSPD_USE=1.0)  # 12 m/s of wind from behind
     assert not _plane_airspeed(lambda t: 2.4, ground=lambda t: 4.0, ARSPD_USE=1.0)  # standing in the wind
 
@@ -678,23 +683,32 @@ def test_an_accelerometer_that_fails_in_flight():
 
 
 def test_a_rangefinder_under_its_minimum_leaves_optical_flow_without_a_height():
-    def found(status=2, seconds=10, **params):
+    def found(status=2, seconds=10, orient=25, height=0.0, **params):
         n = seconds * 10
         log = make_flight_log(
             {
                 "EV": [{"TimeUS": 0, "Id": 10}],
                 "RFND": build_series(
-                    0.0, 10.0, Instance=[0] * n, Dist=[0.13] * n, Stat=[2] * (n - 1) + [status]
+                    0.0,
+                    10.0,
+                    Instance=[0] * n,
+                    Dist=[0.13] * n,
+                    Stat=[2] * (n - 1) + [status],
+                    Orient=[orient] * n,
                 ),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 20 + [height] * (n - 20)),
             },
             params={"RNGFND1_TYPE": 19.0, "RNGFND1_MIN_CM": 30.0, "EK3_SRC1_VELXY": 5.0} | params,
         )
-        return [f for f in SensorsCheck().run(log) if f.title.startswith("Rangefinder too close")]
+        return [f for f in SensorsCheck().run(log) if "optical flow has no height" in f.title]
 
     (f,) = found()  # 74277_4
     assert (
         f.severity == Severity.WARN and "0.13 m or less, under the 0.30 m of RNGFND1_MIN_CM" in f.explanation
     )
+    assert f.title.startswith("Rangefinder too close to the ground")
+    assert found(height=4.0)[0].title.startswith("Rangefinder reads under its minimum in flight")  # 144337_0
+    assert not found(orient=0)  # it looks ahead
     assert not found(status=4)  # it read a distance it may use
     assert not found(seconds=3)
     assert not found(EK3_SRC1_VELXY=3.0)  # GPS gives the speed
@@ -706,3 +720,4 @@ def test_a_craft_flown_without_gps_sources_needs_no_gps_data():
 
     assert found() == found(EK3_SRC1_POSXY=3.0, EK3_SRC1_VELXY=3.0) == ["GPS configured but no data logged"]
     assert found(EK3_SRC1_POSXY=0.0, EK3_SRC1_VELXY=5.0) == []  # 115549_1: optical flow
+    assert found(EK3_SRC1_VELXY=5.0, EK3_SRC2_VELXY=3.0) != []  # GPS on the second source set

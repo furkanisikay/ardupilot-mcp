@@ -124,7 +124,10 @@ def test_quadplane_transition_failure_and_assists():
                 (55, "Alt assist 4.2m"),
                 (60, "Angle assist r=45 p=-10"),
             ),
-            "MODE": [{"TimeUS": 40_100_000, "Mode": 20, "ModeNum": 20, "Rsn": 23}],
+            "MODE": [
+                {"TimeUS": 0, "Mode": 5, "ModeNum": 5, "Rsn": 1},
+                {"TimeUS": 40_100_000, "Mode": 20, "ModeNum": 20, "Rsn": 23},
+            ],
         },
         vehicle_type="ArduPlane",
         vehicle_kind="plane",
@@ -333,21 +336,25 @@ def test_a_glitch_message_on_the_bench_is_not_a_verdict_on_the_flight():
 
 
 def test_a_transition_that_starts_over_again_and_again_has_a_jumping_airspeed():
-    def found(times):
+    def found(times, high=9.2):
         lines = [
             line
             for i in range(times)
             for line in (
                 (20 + 0.02 * i, "Transition started airspeed 2.6"),
-                (20.01 + 0.02 * i, "Transition airspeed reached 9.2"),
+                (20.01 + 0.02 * i, f"Transition airspeed reached {high}"),
                 (20.01 + 0.02 * i, "Transition done"),
             )
         ]
-        return FirmwareVerdictsCheck().run(make_flight_log({"MSG": _msgs((0, "boot"), *lines)}))
+        return FirmwareVerdictsCheck().run(
+            make_flight_log({"MSG": _msgs((0, "boot"), *lines, (900, "Transition started airspeed 2.6"))})
+        )
 
     (f,) = found(40)  # gh25290_1
     assert f.severity == Severity.WARN and f.evidence.samples == {"starts": 40, "low_ms": 2.6, "high_ms": 9.2}
+    assert f.evidence.time_end_s < 30  # not the ordinary start a quarter of an hour later
     assert not found(6)  # gusts around the minimum airspeed
+    assert not found(40, high=2.8)  # a speed that hovers about the threshold
 
 
 def test_a_failsafe_mode_on_the_ground_or_repeated_at_the_head_of_a_log_is_no_event():
