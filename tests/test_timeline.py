@@ -414,6 +414,27 @@ def test_a_hit_that_threw_the_copter_over_ended_the_flight(lean, ended):
     assert not _ended_the_flight(make_flight_log(msgs | climbed, vehicle_kind="copter"), 20.0)
 
 
+@pytest.mark.parametrize(("rose", "ended"), [(5.0, False), (1.0, True)])
+def test_a_copter_that_climbs_after_a_jolt_and_falls_later_crashed_in_the_fall(rose, ended):
+    # Forum log 53229_0: a jolt at 7 m that put the accelerometer out, 5 m of climb, and the fall eight seconds later.
+    zero = [0.0] * 300
+    acc = [-9.8 - 0.1 * (i % 2) for i in range(300)]
+    acc[150] -= 80.0
+    acc[230] -= 80.0
+    gyr = [1.0] * 231 + [0.0] * 69
+    msgs = {
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "IMU": build_series(0.0, 10.0, AccX=zero, AccY=zero, AccZ=acc, GyrX=gyr, GyrY=zero, GyrZ=zero),
+        "ATT": build_series(
+            0.0, 10.0, DesRoll=zero, Roll=[0.0] * 150 + [110.0] * 150, DesPitch=zero, Pitch=zero
+        ),
+        "CTUN": build_series(0.0, 10.0, Alt=[0.0] * 100 + [7.0] * 60 + [7.0 + rose] * 60 + [0.0] * 80),
+        "GPS": build_series(0.0, 10.0, VZ=[0.0] * 220 + [8.0] * 10 + [0.0] * 70, Status=[3] * 300),
+    }
+    log = make_flight_log(msgs, vehicle_kind="copter")
+    assert _ended_the_flight(log, 15.0) is ended and _ended_the_flight(log, 23.0)
+
+
 def test_a_hard_touchdown_the_plane_went_around_from_is_no_impact():
     def impact(roll, stat=True):
         zero = [0.0] * 600
