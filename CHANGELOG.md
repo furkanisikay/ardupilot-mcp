@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format is based on
   mission (forum log 60087).
 - `prearm`: "GPS 1: not healthy" with **GPS_PRIMARY on a receiver that is switched off** names that setting, not the wiring, and a position that
   EK3_SRC1_POSXY 0 keeps from the EKF names that one (forum log 133536).
+- `param_audit`: the climb that stops at 0.7 times the rangefinder's maximum less 1 m is also found with EKx_GPS_TYPE 3 and no flow sensor, and on
+  Copter 3.4, which logs the reading only in CTUN. "Rangefinder configured but no data logged" is no longer said there (forum log 10869).
 - `calibration`: **negative COMPASS_DIA_X/Y/Z**, which turn the measured field round and the heading by about 180 degrees (forum logs 27480, 26675).
 - `attitude`: a copter that **sinks at full throttle in a hard lean** is told, with its lean, speed and height loss; a warning from 10 m on (forum logs
   60077, 115598).

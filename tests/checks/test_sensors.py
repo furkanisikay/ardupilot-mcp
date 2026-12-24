@@ -482,6 +482,9 @@ def test_a_log_that_never_armed_with_one_imu_still_gets_its_sensor_findings():
     }
     log = make_flight_log(msgs, params={"RNGFND1_TYPE": 10}, vehicle_kind="copter")
     assert [f.title for f in SensorsCheck().run(log)] == ["Rangefinder configured but no data logged"]
+    # Copter 3.4 has no RFND message, only the reading in CTUN (10869_0).
+    msgs["CTUN"] = build_series(0.0, 10.0, SAlt=[1.5] * n)
+    assert not SensorsCheck().run(make_flight_log(msgs, params={"RNGFND_TYPE": 5}, vehicle_kind="copter"))
 
 
 # -- readings no craft can produce -------------------------------------------

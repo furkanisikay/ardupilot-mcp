@@ -464,7 +464,7 @@ def test_a_missing_position_names_what_the_ekf_lacked():
     (f,) = StartupMessagesCheck().run(bare)
     assert "every COMPASS_DEV_ID is 0" in f.explanation and "SDA and SCL" in f.recommendation
     # Forum log 133536_0: the position came from nowhere by the settings, with a good GPS.
-    nowhere = _position(3, good, params={"EK3_SRC1_POSXY": 0, "EK3_SRC1_VELXY": 5})
+    nowhere = _position(3, 1 | 1 << 5 | 1 << 7 | 1 << 15, params={"EK3_SRC1_POSXY": 0, "EK3_SRC1_VELXY": 5})
     assert nowhere.title.endswith("(EK3_SRC1_POSXY is 0)") and "Optical flow" in nowhere.explanation
 
 

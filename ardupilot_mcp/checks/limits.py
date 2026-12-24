@@ -355,18 +355,24 @@ def _ceiling(
             {"fence_alt_max": top, "fence_margin": margin},
         )
     name, reach = log.param_name("RNGFND1_MAX"), log.param("RNGFND1_MAX") or 0.0
-    field = next((f for f in ("Dist", "Dist1") if f in log.fields("RFND")), None)
-    if not reach or field is None or not _on_optical_flow(log, start):
+    # Copter 3.4 logs the reading only in CTUN.
+    sources = (("RFND", "Dist"), ("RFND", "Dist1"), ("CTUN", "SAlt"))
+    mtype, field = next(((m, f) for m, f in sources if f in log.fields(m)), ("", None))
+    # Up to 4.0 EKF3, and EKF2 of 3.4, set the limit with EKx_GPS_TYPE 3 alone, whether a flow sensor is there or not.
+    gps_type = f"EK{p.get('AHRS_EKF_TYPE', 3):.0f}_GPS_TYPE"
+    no_gps = p.get(gps_type) == GPS_TYPE_NONE
+    if not reach or field is None or not (no_gps or _on_optical_flow(log, start)):
         return None
     limit = max(FLOW_RANGE_SHARE * reach - FLOW_RANGE_MARGIN_M, 1.0)
-    tr, dist = log.series("RFND", field, min(log.instances("RFND"), default=None))
+    tr, dist = log.series(mtype, field, min(log.instances(mtype), default=None))
     here = (tr >= start) & (tr <= end)
     if not here.any() or abs(float(np.median(dist[here])) - limit) > min(CEILING_NEAR_M, limit / 2):
         return None
     return (
         f"Climb stopped by the height limit of optical flow navigation ({name})",
-        "Navigating on optical flow, the EKF lets the vehicle climb only to 0.7 times the rangefinder's maximum less 1 m over "
-        f"the ground: {limit:.0f} m with {name} {p[name]:g}. The rangefinder read {float(np.median(dist[here])):.1f} m.",
+        ("" if _on_optical_flow(log, start) else f"{gps_type} 3 (no GPS) stands for optical flow navigation. ")
+        + "Navigating on optical flow, the EKF lets the vehicle climb only to 0.7 times the rangefinder's maximum less 1 m over "
+        f"the ground: {limit:.3g} m with {name} {p[name]:g}. The rangefinder read {float(np.median(dist[here])):.1f} m.",
         "To fly higher, navigate on GPS (EK3_SRC1_POSXY and EK3_SRC1_VELXY 3; EK2_GPS_TYPE 0 on EKF2), or fit a rangefinder "
         f"with a longer reach and set {name} to it. Do not set {name} beyond what the sensor can measure.",
         {name.lower(): float(p[name]), "limit_m": round(limit, 1)},

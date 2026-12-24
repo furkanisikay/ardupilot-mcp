@@ -186,6 +186,8 @@ class SensorsCheck(Check):
             return []  # configured and logged data -> healthy
         if log.meta.vehicle_kind in ("copter", "heli") and logging_disabled(log, "CTUN"):
             return []  # Copter logs RFND under the CTUN bit (rangefinder.set_log_rfnd_bit, sensors.cpp)
+        if log.series("CTUN", "SAlt")[1].any():
+            return []  # Copter 3.4 wrote no RFND message, only the height it read (10869_0, 15874_0)
         t = int(rng_type)
         return [
             make_finding(
