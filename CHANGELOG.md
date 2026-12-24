@@ -998,6 +998,8 @@ All notable changes to this project are documented here. The format is based on
   39705, 73658, 119838, 142148), and a recording that stops in a roll high up no longer "lay over" there (forum logs 39705, 99897).
 - `incident_timeline`: **the push of the hand in THROW mode is no impact**. The loss of roll that followed the throw is ranked as the start of the crash
   again (forum log 22556).
+- `integrity`, flights, `incident_timeline`: **a recording that stops within a second of the touchdown** ended after a landing, not in an impact or an
+  "in-flight power loss" (forum logs 25162, 20157, 29258, 39211 and 146624). A closed throttle with the full weight on the ground shows it.
 - **The summary no longer contradicts itself, and says what came just before the impact** (`analyze_log`, `forum_report`):
   - with 30 s or more between the leading event and the impact it says how long before the impact that was, and names the best-ranked event of the last
     30 s too (forum log 146571: a lane switch at 45 s led a flight that a cut battery feed ended at 429 s).

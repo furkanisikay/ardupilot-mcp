@@ -27,6 +27,7 @@ from .timeline import (
     _jolts,
     flew_again,
     recording_cut,
+    stood_at_end,
 )
 
 # Design choice (docs/SOURCES.md): a disarm came in the air when it then fell another DROP_M within DROP_S or was sinking at
@@ -225,6 +226,8 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             else (top is not None and after.size and last.size and last[-1] - np.nanmin(after) >= DROP_M)
         )
         cut = recording_cut(log, end)
+        if cut and landed is None:
+            landed = stood_at_end(log)
         hit = impact_s is not None and start <= impact_s <= end + DROP_S
         own = next(
             (

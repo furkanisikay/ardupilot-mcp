@@ -14,6 +14,7 @@ from ardupilot_mcp.timeline import (
     HIT_LABEL,
     build_timeline,
     hard_hits,
+    stood_at_end,
 )
 from tests.helpers import build_series, make_flight_log
 
@@ -390,6 +391,31 @@ def test_a_flare_is_no_hard_touchdown():
 
     assert touched(1.2) is None
     assert touched(2.4) == (15.0, 2.4)
+
+
+@pytest.mark.parametrize(
+    ("throttle", "event", "stood"), [(0.0, 17, True), (0.3, 17, False), (0.0, 28, False)]
+)
+def test_a_copter_with_a_closed_throttle_and_its_full_weight_on_the_ground_had_landed(throttle, event, stood):
+    # Forum log 25162_0: the power went 0.8 s after LAND_COMPLETE_MAYBE, before the land detector was done.
+    def ev(t, i):
+        return {"TimeUS": int(t * 1e6), "Id": i}
+
+    log = _log(
+        UP[:80] + [0.0] * 20,
+        [0.5] * 100,
+        [0.0] * 100,
+        EV=[ev(0, 10), ev(1, 28), ev(19, event)],
+        IMU=_imu(1.0, 0.0, 30.0, 1000),
+        ATT=build_series(0.0, 10.0, Roll=[1.0] * 200, Pitch=[0.0] * 200),
+        CTUN=build_series(0.0, 10.0, ThO=[0.3] * 180 + [throttle] * 20),
+    )
+    assert (stood_at_end(log) is not None) is stood
+    report = diagnose(log)
+    assert report.flights[0].ended.startswith("landed at about 18 s") is stood
+    assert (report.incident is None or report.incident.impact_s is None) is stood
+    (cut,) = [f for f in report.findings if f.title.startswith("Recording ended while armed")]
+    assert ("By then it had landed" in cut.explanation) is stood
 
 
 def test_a_recording_that_stops_on_the_ground_while_armed():

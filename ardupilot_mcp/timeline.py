@@ -24,6 +24,7 @@ libraries/AP_Logger/AP_Logger.h (LogErrorSubsystem CRASH_CHECK = 12), Copter-4.6
 
 from __future__ import annotations
 
+import math
 import re
 
 import numpy as np
@@ -48,12 +49,13 @@ from .checks.attitude import (
     flew_on_level,
     height_over_takeoff,
 )
+from .checks.events import FELL_ACC, SET_DOWN_ACC, _felt
 from .checks.firmware import FAILSAFE_REASONS, RESTART_TITLE, level_at_the_crash_check, verdict_for
 from .checks.gps import FIX_3D
 from .checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
 from .checks.thrust_loss import ERR_THRUST_LOSS_CHECK, THRUST_LOSS_MSG, held_motors
 from .checks.util import flown_after, wrap_180
-from .flight_log import FlightLog, kept
+from .flight_log import FLEW_M, FlightLog, kept
 from .model import Finding, IncidentTimeline, Severity, TimelineEvent
 
 # Design choice: of the 17 forum planes whose log records no arming and stops 1.5 m or more above the take-off, those at 2-8 m
@@ -467,10 +469,33 @@ def _touchdown_before_end(log: FlightLog) -> tuple[float, float, bool] | None:
     return float(t[touch[np.argmax(jolt)]]), float(jolt.max()), upright
 
 
+def stood_at_end(log: FlightLog) -> float | None:
+    """When a copter that stood on the ground as its recording stopped armed had closed its throttle, else None.
+
+    The land detector's first stage said so (EV LAND_COMPLETE_MAYBE; a landing takes it another second), the throttle stayed closed,
+    and the accelerometer felt the full weight for longer than a fall of FLEW_M takes.
+    """
+    armed = log.armed_intervals()
+    if log.meta.vehicle_kind != "copter" or not armed or not recording_cut(log, armed[-1][1]):
+        return None
+    start = armed[-1][0]
+    said = [r["Id"] for r in log.get("EV") if r.get("Id") in (17, 18, EV_NOT_LANDED)]
+    tm, out = log.series("CTUN", "ThO")
+    ti, ta = log.times("IMU"), log.times("ATT")
+    if not said or said[-1] == EV_NOT_LANDED or not (tm[out > 0] >= start).any() or not ti.size:
+        return None
+    closed = float(tm[out > 0][-1])
+    felt = _felt(log, closed + math.sqrt(2 * FLEW_M / GRAVITY), float(ti[-1]))
+    lean = np.hypot(*log.series_many("ATT", ["Roll", "Pitch"])[1])[ta >= closed]
+    if not felt.size or felt.min() < FELL_ACC or felt.max() > SET_DOWN_ACC or (lean >= FELL_OVER_DEG).any():
+        return None
+    return None if any(h >= start for h in hard_hits(log)) else closed
+
+
 def ended_after_landing(log: FlightLog) -> bool:
-    """The recording stopped armed, but the vehicle had landed REST_END_S or more before, without a jolt like an impact."""
+    """The recording stopped armed, but the vehicle had landed by then, without a jolt like an impact."""
     down = _touchdown_before_end(log)
-    return down is not None and down[2] and down[1] < STOP_JOLT_MS2
+    return (down is not None and down[2] and down[1] < STOP_JOLT_MS2) or stood_at_end(log) is not None
 
 
 def stopped_under_control(log: FlightLog, shaking: bool = False) -> bool:
