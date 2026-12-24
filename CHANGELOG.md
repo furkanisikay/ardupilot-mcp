@@ -1024,6 +1024,7 @@ All notable changes to this project are documented here. The format is based on
   (forum log 69850: 0 A in the hover and 130 A at idle).
 - `power`: **a battery feed that opens under a light craft** (from 3 A on, before 15 A) is named as such, and the thrust loss of "one motor" that
   follows it points back at it (forum log 50267: 8.6 A in the hover).
+- `power`: a flight controller whose supply went with a cut battery feed names the cut feed as its cause (forum log 112596).
 - `power`: **an overcurrent of the peripheral ports in flight** (POWR.Flags) is reported, and a GPS or compass that stopped with it says so (forum logs
   16834, 79582, 91009 and 50142).
 - `motors`: **one spin direction that works harder** is told apart from a balance problem on six and eight motors too, and where two motors run as
