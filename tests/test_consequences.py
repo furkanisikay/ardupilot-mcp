@@ -1413,7 +1413,7 @@ def test_a_thrust_loss_that_names_every_motor_in_an_oscillation_names_it():
             time_start_s=3.0,
             time_end_s=90.0,
         )
-        loss = _crit("thrust_loss", title, t, 80.0)  # forum log 114942_0
+        loss = _crit("thrust_loss", title, t, 80.0)  # forum log 53734_3
         loss.evidence.samples["motors_named"] = motors
         if opposed:
             loss.evidence.samples["opposite_motors_named"] = opposed
