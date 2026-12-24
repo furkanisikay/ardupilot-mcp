@@ -37,6 +37,7 @@ from .forum_report import build_forum_report
 from .model import (
     CheckCatalog,
     CheckInfo,
+    CheckStatus,
     DiagnosisReport,
     EventRecord,
     EventTimeline,
@@ -78,11 +79,12 @@ _SAME_EVENTS = 3
 _INSTRUCTIONS = """\
 Diagnoses ArduPilot flight logs (.bin DataFlash logs and .tlog telemetry logs) from local files.
 Start with analyze_log: its findings come from deterministic checks and carry official ArduPilot
-doc links, so ground every claim in them. Its flights say how each one ended. If the user has not said
+doc links, so ground every claim in them. Its flights say how each one ended, its `setup` what the estimator
+steers by, the gains, the parameters few other craft fly with and the moments that stand out. A wrong setting is the
+cause the findings miss most. If the user has not said
 what they saw or want to know, ask: a log without a fault does not tell why it was sent. For a crash,
 incident_timeline puts every event in order around the impact. vehicle_profile gives the airframe's
-power margin and `unusual_settings`, the parameters few other craft fly with: a wrong setting is the cause
-the findings miss most. query_timeseries, list_events and get_params drill into a finding; recommend_tuning is
+power margin. query_timeseries, list_events and get_params drill into a finding; recommend_tuning is
 advice only and is never applied. The findings do not name every cause. When none explains what the
 user saw, read the seconds before it (event_snapshot for attitude, altitude, sticks, motor outputs and
 battery in one table, list_events for commands, switches and messages) and say plainly that the
@@ -224,7 +226,8 @@ def analyze_log(path: str) -> DiagnosisReport:
     the onboard .bin when the user has it.
 
     Returns severity-ranked findings (each with concrete evidence AND official
-    ArduPilot doc links), per-check results, a plain-language summary, and
+    ArduPilot doc links), a plain-language summary, `setup` (height and heading sources, gains, settings
+    few other craft have, and extremes: the first place to look when no finding explains what the user saw), and
     `guidance`. Read the cited references for the log's firmware version, call
     `vehicle_profile` for the airframe's physical configuration, and fold in any
     real-world details the user gives — then explain and cite sources. Every
@@ -232,7 +235,9 @@ def analyze_log(path: str) -> DiagnosisReport:
     what the user saw, read the seconds before it with `list_events` and `query_timeseries`
     and call the result your own reading, with the records it rests on.
     """
-    return _report(_entry(path))
+    report = _report(_entry(path))
+    # Every finding names its check: the checks that ran are 4 KB of the answer that say nothing.
+    return report.model_copy(update={"results": [r for r in report.results if r.status == CheckStatus.ERROR]})
 
 
 @mcp.tool(annotations=_READONLY)

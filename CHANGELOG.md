@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `analyze_log`: **`setup`**, a few lines on what the estimator takes height and heading from, which compasses are on, the gains, the settings few
+  other craft have, and the largest speed, lean, current and lowest voltage of the flight with their times. Facts to compare with what the user
+  saw, no findings. The answer is a tenth shorter all the same: `results` now lists only the checks that failed to run.
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
 - An attitude loss toward a motor that had lost its thrust earlier in the flight names that motor; a yaw imbalance is no longer given as its cause.

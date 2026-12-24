@@ -15,6 +15,8 @@ from ardupilot_mcp.model import (
     ParamResult,
     TimeseriesResult,
 )
+from ardupilot_mcp.orchestrator import diagnose
+from ardupilot_mcp.parser import parse_bin
 from ardupilot_mcp.server import (
     analyze_log,
     get_params,
@@ -226,9 +228,12 @@ def test_timeseries_reports_unknown_field(mem_log):
 
 
 def test_report_lists_each_finding_once(sample_log):
-    rep = analyze_log(sample_log)
+    rep = diagnose(parse_bin(sample_log))
     assert all(r.findings == [] for r in rep.results)
     assert sum(r.finding_count for r in rep.results) == len(rep.findings)
+    # The tool leaves out the checks that ran: 4 KB that say nothing, and the cached report keeps them.
+    assert analyze_log(sample_log).results == []
+    assert analyze_log(sample_log).findings == rep.findings
 
 
 def test_incident_timeline_reuses_the_cached_diagnosis(monkeypatch, tmp_path):

@@ -233,8 +233,14 @@ class DiagnosisReport(BaseModel):
         default_factory=list,
         description="All findings: before the impact first, most severe first, and each finding that another names as its explanation just before it.",
     )
+    setup: list[str] = Field(
+        default_factory=list,
+        description="What the estimator takes height and heading from, the gains, the settings few other craft have, and the largest speed, lean "
+        "and current of the log. Facts, not findings: compare them with what the user saw.",
+    )
     results: list[CheckResult] = Field(
-        default_factory=list, description="Per-check outcomes, including skipped/errored checks."
+        default_factory=list,
+        description="Per-check outcomes. The analyze_log tool gives only the checks that failed to run.",
     )
     checks_skipped: list[SkippedCheck] = Field(default_factory=list)
     critical_count: int = 0
