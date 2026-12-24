@@ -507,6 +507,11 @@ def test_a_refusal_is_not_answered_with_waiting_for_a_position_that_is_there():
     ):
         said = advice(text)
         assert word in said and "ait for a GPS position" not in said, text
+    # Forum log 44928_0: the numbers in the way, not only that there are some.
+    assert "RC4_MIN is 1387, and the firmware wants at most 1300" in advice(
+        "Yaw radio min too high", RC4_MIN=1387
+    )
+    assert "RC4_MAX is 1664" in advice("Yaw radio max too low", RC4_MAX=1664)
     assert "BRD_SAFETYENABLE 0" in advice("Hardware safety switch", BRD_SAFETYENABLE=1)
     assert "Stabilize" in advice("Need Position Estimate")
     assert "Stabilize" not in advice(

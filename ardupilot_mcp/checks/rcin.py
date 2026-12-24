@@ -31,6 +31,7 @@ from .. import ardupilot_meta as meta
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
+from .plane_settings import _roll_limit
 from .power import lean_error_before
 from .util import intervals_above, make_finding, wrap_180
 
@@ -157,6 +158,11 @@ LEAP_TITLE = "Leapt off the ground: switched to Stabilize or Acro with the throt
 # The receiver decoder says which protocol it reads only when the protocol, or the port it comes in on, changes ("RCInput: decoding
 # %s", severity DEBUG). In flight that is never the transmitter's doing: the decoder took a damaged or noisy signal for another protocol.
 # https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_HAL_ChibiOS/RCInput.cpp
+SHORT_STICK_TITLE = "A stick never gives its full calibrated travel"
+# Design choices: a stop is the same value within 3 us in three visits, with three quarters of all samples within 25 us of it. Of 1268 forum
+# logs five do that under 75% of the travel; in 63452_0 the owner found the dual rates on.
+SHORT_STICK_SHARE, SHORT_STICK_MOVED, SHORT_STICK_SIDE_US = 0.75, 0.15, 200.0
+SHORT_STICK_VISITS, SHORT_STICK_SAMPLES = 3, 15
 _DECODING = re.compile(r"RCInput: decoding (\S+)")
 PROTOCOL_TITLE = "RC receiver signal read as another protocol in flight"
 # Design choice: the attitude was lost to it when the lean error passed 30 deg (Copter's loss-of-control angle,
@@ -220,7 +226,7 @@ class RCInputCheck(Check):
         found += [up] if up else []
         frozen = None if preset else _frozen_sticks(log)
         flutter = None if found or frozen or protocol else _failsafe_flutter(log)
-        return found + [f for f in (leap, frozen, flutter) if f] + protocol
+        return found + [f for f in (leap, frozen, flutter, _short_stick(log)) if f] + protocol
 
     def _link_findings(self, log: FlightLog) -> list[Finding]:
         if log.has("RCI2"):
@@ -1323,6 +1329,62 @@ def _glitches(
         time_end_s=windows[-1].end_s,
         message_types=["RCIN"],
         samples={"glitches": len(windows), "glitch_us": value},
+    )
+
+
+def _short_stick(log: FlightLog) -> Finding | None:
+    """A stick that again and again stops at one same value well inside its calibrated travel: rates cut in the transmitter."""
+    told: list[str] = []
+    samples: dict[str, float] = {}
+    for stick, default in (("ROLL", 1), ("PITCH", 2), ("YAW", 4)):
+        n = int(log.params.get(f"RCMAP_{stick}", default))
+        ends = [log.params.get(f"RC{n}_{e}") for e in ("MIN", "TRIM", "MAX")]
+        t, pwm = log.series("RCIN", f"C{n}")
+        flying = log.flying_mask(t)
+        pwm = pwm[flying] if flying is not None else pwm
+        if None in ends or not pwm.size:
+            continue
+        low, trim, high = (float(e) for e in ends if e is not None)
+        if min(trim - low, high - trim) < SHORT_STICK_SIDE_US:
+            continue
+        shares = ((trim - pwm) / (trim - low), (pwm - trim) / (high - trim))
+        if max(s.max() for s in shares) >= SHORT_STICK_SHARE:
+            continue
+        for share, side in zip(shares, (trim - low, high - trim), strict=True):
+            stop = float(share.max())
+            at_stop, near = share >= stop - 3.0 / side, share >= stop - 25.0 / side
+            visits = int(np.count_nonzero(np.diff(at_stop.astype(int), prepend=0) == 1))
+            if (
+                stop > SHORT_STICK_MOVED
+                and visits >= SHORT_STICK_VISITS
+                and at_stop.sum() >= max(SHORT_STICK_SAMPLES, 0.75 * near.sum())
+            ):
+                end = trim + stop * side * (-1.0 if share is shares[0] else 1.0)
+                told.append(
+                    f"{stick.lower()} (RC{n}) stopped {visits} times at {end:.0f} us, {stop * 100:.0f}% of the way from RC{n}_TRIM to "
+                    f"RC{n}_{'MIN' if share is shares[0] else 'MAX'}"
+                )
+                samples[f"{stick.lower()}_share"] = round(stop, 2)
+                break
+    if not told:
+        return None
+    limit = _roll_limit(log)[1] if log.meta.vehicle_kind == "plane" else 0.0
+    bank = (
+        f" In FBWA it asks for at most {samples['roll_share'] * limit:.0f} of the {limit:.0f} degrees of bank the settings allow, "
+        "so the turns are wide."
+        if limit and "roll_share" in samples
+        else ""
+    )
+    return make_finding(
+        RCInputCheck.id,
+        Severity.INFO,
+        SHORT_STICK_TITLE,
+        f"In flight {'; '.join(told)}. A stick held at its end gives such a repeated value, so the transmitter sends less than the "
+        f"travel the autopilot was calibrated with, as dual rates or a changed end point do. The autopilot answers the same share.{bank}",
+        recommendation="If the vehicle answers the sticks too weakly, switch the dual rates off in the transmitter, or set the end points back, "
+        "and look at the radio calibration page: each stick must reach RCx_MIN and RCx_MAX. Ignore this if you cut the rates on purpose.",
+        message_types=["RCIN", "PARM"],
+        samples=samples,
     )
 
 

@@ -798,3 +798,24 @@ def test_a_drop_from_low_height_counts_too():
 
     assert found(2.9) == [Severity.CRITICAL]
     assert found(1.5) == []
+
+
+def test_a_stick_cut_by_dual_rates():
+    # Forum log 63452_0: full aileron came to the same value again and again, half of the calibrated travel.
+    def run(stop, params=None):
+        ail = ([1517.0] * 20 + [1450.0] * 3 + [stop] * 10) * 4
+        rest = {"C2": [1514.0] * len(ail), "C3": [1500.0] * len(ail), "C4": [1514.0] * len(ail)}
+        log = _log(build_series(0.0, 10.0, C1=ail, **rest))
+        log.meta.vehicle_kind = "plane"
+        log.params.update(
+            {"RC1_MIN": 1094.0, "RC1_TRIM": 1517.0, "RC1_MAX": 1934.0, "LIM_ROLL_CD": 4500.0} | (params or {})
+        )
+        return [
+            f for f in RCInputCheck().run(log) if f.title == "A stick never gives its full calibrated travel"
+        ]
+
+    (f,) = run(1307.0)
+    assert f.severity is Severity.INFO and "4 times at 1307 us, 50% of the way" in f.explanation
+    assert "at most 22 of the 45 degrees" in f.explanation
+    assert not run(1094.0)
+    assert not run(1307.0, {"RC1_MIN": 1290.0})

@@ -15,6 +15,11 @@ All notable changes to this project are documented here. The format is based on
   mission (forum log 60087).
 - `prearm`: "GPS 1: not healthy" with **GPS_PRIMARY on a receiver that is switched off** names that setting, not the wiring, and a position that
   EK3_SRC1_POSXY 0 keeps from the EKF names that one (forum log 133536).
+- `rcin`: **a stick that never gives its full calibrated travel**, as with dual rates in the transmitter, with the bank FBWA can still ask for
+  (forum log 63452).
+- `prearm`: "radio min too high" and "radio max too low" name the RCx value and the bound of the firmware. `timing`: the pause while a ground
+  station downloads a log is no longer a stalled main loop. A Copter 3 log recorded while disarmed that holds no arming is a log that never
+  armed, so its EKF on the bench is not judged as in flight (forum log 44928).
 - `param_audit`: the climb that stops at 0.7 times the rangefinder's maximum less 1 m is also found with EKx_GPS_TYPE 3 and no flow sensor, and on
   Copter 3.4, which logs the reading only in CTUN. "Rangefinder configured but no data logged" is no longer said there (forum log 10869).
 - `calibration`: **negative COMPASS_DIA_X/Y/Z**, which turn the measured field round and the heading by about 180 degrees (forum logs 27480, 26675).

@@ -370,7 +370,11 @@ def _ceiling(
         return None
     return (
         f"Climb stopped by the height limit of optical flow navigation ({name})",
-        ("" if _on_optical_flow(log, start) else f"{gps_type} 3 (no GPS) stands for optical flow navigation. ")
+        (
+            ""
+            if _on_optical_flow(log, start)
+            else f"{gps_type} 3 (no GPS) stands for optical flow navigation. "
+        )
         + "Navigating on optical flow, the EKF lets the vehicle climb only to 0.7 times the rangefinder's maximum less 1 m over "
         f"the ground: {limit:.3g} m with {name} {p[name]:g}. The rangefinder read {float(np.median(dist[here])):.1f} m.",
         "To fly higher, navigate on GPS (EK3_SRC1_POSXY and EK3_SRC1_VELXY 3; EK2_GPS_TYPE 0 on EKF2), or fit a rangefinder "

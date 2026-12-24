@@ -111,6 +111,16 @@ def test_small_jitter_below_threshold_no_findings():
     assert findings == []
 
 
+def test_the_log_download_pauses_the_log():
+    # Forum log 44928_0: the logger writes nothing while a ground station downloads a log.
+    imu = build_series(0.0, 25.0, AccX=[0.0] * 100) + build_series(20.0, 25.0, AccX=[0.0] * 100)
+    msg = [{"TimeUS": 12_000_000, "Message": "Log download in progress"}]
+    assert TimingCheck().run(make_flight_log({"IMU": imu}))
+    assert not TimingCheck().run(make_flight_log({"IMU": imu, "MSG": msg}))
+    later = [{"TimeUS": 23_000_000, "Message": "Log download in progress"}]
+    assert TimingCheck().run(make_flight_log({"IMU": imu, "MSG": later}))
+
+
 # -- PM scheduler overruns -----------------------------------------------------
 
 

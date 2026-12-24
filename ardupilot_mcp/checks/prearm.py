@@ -164,6 +164,7 @@ TOOK_OFF_M = 1.5  # design choice, as flight_log.FLEW_M
 # A refusal repeats every PREARM_DISPLAY_PERIOD (30 s) while it holds, and an arm attempt sends every one at once.
 # https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Arming/AP_Arming.cpp (AP_Arming::update, ::arm)
 PREARM_PERIOD_S = 30.0
+STICK_CHANNEL = {"ROLL": 1, "PITCH": 2, "THROTTLE": 3, "YAW": 4}  # the RCMAP_* defaults
 ROUND_S = 1.0  # design choice: the refusals this close before the last one are of the same round
 # Design choice: a battery refusal while the monitor reads less than an emptied lithium cell (2.5 V) is about a pack that is not plugged
 # in or not measured (forum log 84469_0: 0.66 V), not about a low one.
@@ -667,8 +668,17 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
         if re.match(r"compass.* not (healthy|found)", body, re.IGNORECASE) and no_compass_found(log):
             means = "no compass was found when the autopilot started: every COMPASS_DEV_ID is 0 and this log holds no compass data"
             do = NO_COMPASS_WIRING
-        if re.match(r"gps \d.*not healthy", body, re.IGNORECASE) and (off := _primary_gps_off(log)) is not None:
+        if (
+            re.match(r"gps \d.*not healthy", body, re.IGNORECASE)
+            and (off := _primary_gps_off(log)) is not None
+        ):
             means, do = off
+        if (end := re.match(r"(roll|pitch|throttle|yaw) radio (min|max)", body, re.IGNORECASE)) is not None:
+            stick, which = end[1].upper(), end[2].upper()
+            key = f"RC{log.params.get(f'RCMAP_{stick}', STICK_CHANNEL[stick]):.0f}_{which}"
+            if key in log.params:
+                bound = "at most 1300" if which == "MIN" else "at least 1700"
+                means = f"{key} is {log.params[key]:g}, and the firmware wants {bound}"
         if root and means == _NEEDS_POSITION:
             names.append(f"{body} ({root[0]})")
             parts.append(f'"{body}": {root[1]}')
