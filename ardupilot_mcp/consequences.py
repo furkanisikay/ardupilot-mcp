@@ -147,6 +147,7 @@ TUMBLE_TITLES = ("Tipped over at takeoff", "Yaw spin against the controller")
 TRIM_LEAN_DEG = 10.0
 # A loss of attitude that names no cause, and the firmware's word on it.
 BARE_LOSS = re.compile(r"Attitude tracking failure \((roll|pitch|roll and pitch)\)")
+CORNER_SUFFIX = re.compile(r" as motor (\d+) lost thrust$")
 CRASH_REPORT_TITLE = "Firmware detected a crash and disarmed"
 # The findings that report the RC link loss itself (rcin, firmware and events checks).
 RADIO_MODE_TITLE = "Mode changed by radio failsafe"
@@ -1150,6 +1151,12 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding], log: FlightLog | 
             if not during and not same_motor:
                 continue
             f.explained_by.append(m.title)
+            corner = CORNER_SUFFIX.search(f.title)
+            if corner and "motor" in m.title and corner[1] not in re.findall(r"\d+", m.title):
+                # The thrust loss names another motor (29778_0: motor 6 for 16 s, then the fall toward motor 5): one report, one motor.
+                old, f.title = f.title, f.title[: corner.start()]
+                for g in findings:
+                    g.explained_by = [f.title if e == old else e for e in g.explained_by]
             if m.title.startswith(DROPPED_CORNER_TITLE):
                 f.explanation += " It fell toward the motor of that finding, which went to its maximum: check that motor first."
                 continue

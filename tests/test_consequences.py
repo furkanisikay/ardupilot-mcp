@@ -414,6 +414,20 @@ def test_an_attitude_loss_during_a_thrust_loss_names_it():
     assert after.explained_by == []
 
 
+def test_an_attitude_loss_does_not_name_another_motor_than_the_thrust_loss_behind_it():
+    def title(motor, start=734.0):
+        loss = _crit("thrust_loss", "Thrust-loss pattern on motor 6", start, 757.0)  # forum log 29778_0
+        f = _crit("attitude", f"Attitude tracking failure (roll) as motor {motor} lost thrust", 737.0, 759.0)
+        link_attitude_loss_to_thrust_loss([loss, f])
+        return f.title
+
+    assert title(5) == "Attitude tracking failure (roll)"
+    assert title(6).endswith("as motor 6 lost thrust")
+    assert title(5, start=745.0).endswith(
+        "as motor 5 lost thrust"
+    )  # not linked: it began before the other motor
+
+
 def test_an_attitude_loss_one_sample_before_the_motor_saturates_names_the_thrust_loss():
     # Benchmark log 142364_0: lean past the limit at 317.81 s, motor 4 at maximum from 317.85 s.
     from ardupilot_mcp.consequences import link_attitude_loss_to_thrust_loss
