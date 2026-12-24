@@ -2283,6 +2283,34 @@ def test_vibration_that_lasts_as_long_as_a_fast_body_swing_names_it():
     assert not linked("Elevated VibeZ vibration", 24.4, 39.3, severity=Severity.CRITICAL)
 
 
+def test_critical_vibration_that_is_the_body_swing_itself_names_the_oscillation():
+    # Forum log 99121_0: 17 Hz in roll, folded to 2.7 Hz in both sensors of the 25 Hz IMU record.
+    def linked(title="Elevated VibeY vibration (IMU0)", own=1.0):
+        t = np.arange(1000) / 25.0
+        phase = 2 * np.pi * 17.3 * t
+        push = own * 17.0 * np.cos(phase) + (1 - own) * 17.0 * np.cos(2 * np.pi * 7.9 * t)
+        imu = build_series(
+            0.0, 25.0, GyrX=3.0 * np.sin(phase), GyrY=0.0 * t, AccX=0.0 * t, AccY=push, AccZ=0.0 * t - 9.8
+        )
+        swing = make_finding(
+            "attitude",
+            Severity.WARN,
+            "Uncommanded roll oscillation",
+            "x.",
+            time_start_s=10.0,
+            time_end_s=20.0,
+            samples={"roll_osc_hz": 17.0, "roll_rate_rms_dps": 167.0},
+        )
+        shake = _crit("vibration", title, 7.0, 20.0)
+        link_vibration_to_oscillation([shake, swing], make_flight_log({"IMU": imu}))
+        assert shake.severity == Severity.CRITICAL
+        return shake.explained_by == [swing.title]
+
+    assert linked() and linked("Accelerometer clipping (IMU0)")
+    assert not linked("Elevated VibeZ vibration (IMU0)")  # across the swing nothing lifts
+    assert not linked(own=0.3)  # most of the push comes from something else
+
+
 def test_an_attitude_loss_after_the_receiver_was_misread_names_it():
     from ardupilot_mcp.checks.rcin import PROTOCOL_TITLE
 

@@ -238,7 +238,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     # Vibration that starts with a motor's thrust loss is its effect.
     findings = downgrade_vibration_from_loss(findings, log)
     # A body that swings faster than the vibration filter's cutoff is in the vibration reading.
-    findings = link_vibration_to_oscillation(findings)
+    findings = link_vibration_to_oscillation(findings, log)
     # An attitude loss inside a running battery, RC, yaw-spin or attitude fault is its consequence.
     findings = link_attitude_loss_to_running_fault(findings, log)
     # A plane lost while its radio failsafe was still on names it.
