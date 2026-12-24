@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- **Leading finding**: the summary and the forum report name the best-ranked finding when it is a setting or a statistic without a moment, and say
+  that the leading event ranks behind it. Before, the line fell to a lower-ranked event (forum logs 57160, 90489).
+- `ekf`: **EKF velocity ran away on the ground before arming**: an estimator core flies off at 5 m/s or more while the GPS stands still (critical when
+  that core then flew the vehicle, forum log gh29384).
+- `motors` (Copter): **little thrust headroom**: a hover at half of the thrust or more with a motor at its maximum for 5% of the flight (forum log 55480).
 - `ekf`: **the attitude estimate jumped at an EKF lane switch** (critical): the new core held another attitude, so the craft was steered against a turn
   that never happened (forum logs 38764, 138886, 33955).
 - `firmware` (QuadPlane): a transition that starts over again and again because the airspeed estimate jumps between two values.
@@ -800,6 +805,9 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `thrust_loss`: a hexacopter or octocopter that flies on with a dead motor is recognised although small corrections move its outputs, and a motor the
+  firmware names later starts at that moment (forum logs 77581, 72447).
+- `motors`: a motor function set on a second output no longer silences the check (forum log 90552).
 - `integrity`: a recording that ends armed but level at its takeoff height is no longer called typical of a crash or a power loss in flight.
 - `calibration`: ailerons held over while the plane lies on its back after a crash are not taken for a roll that does not answer.
 - `motors`: the overpowered finding says how far PSC_ACCZ_P is above the hover throttle and what the initial setup would set.
@@ -1375,6 +1383,9 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- The leading event is never a symptom: a warning that roll or pitch missed its target with no word on why, circling, an ERR code or a slipped heading.
+  Such a roll or pitch warning and circling are now listed after the other warnings too.
+- `motors`: a hover counts as underpowered from 60% of the measured thrust, the top of ArduPilot's usual range (was 62%).
 - `attitude`: a multirotor's loss of control is named after the axis that left its target first, not the one that went furthest in the tumble.
 - The incident's onset is now the start of the best-ranked finding that is an event, and no longer the earliest anomaly of the flight: it names the labelled cause on 257 of 539 forum logs instead of 161. Earlier anomalies stay in the timeline as `before_onset`, with a caveat.
 - `compass`: interference measured against the throttle is judged at full throttle, as CompassMot does (forum log 81923).

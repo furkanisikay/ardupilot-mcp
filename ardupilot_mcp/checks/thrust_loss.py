@@ -185,9 +185,9 @@ CARRIED_SHARE = (
 LEVEL_FROM_S, LEVEL_TO_S, LEVEL_ERR_DEG = 5.0, 10.0, 15.0
 # With six or more motors a craft can stay level on a dead one, and then nothing reaches the maximum: the motor opposite
 # stops at its minimum, and the dead one is driven far above the others for nothing. Design choice: CARRIED_FULL of the
-# range, CARRIED_LEAD above the median of the motors beside the axis, for CARRIED_S. Of 376 forum logs two pass, both with that
-# motor dead or gone (83521_0 at 0.81, 69170_0). Next below: healthy or merely unbalanced hexacopters at 0.52-0.68 and leads of
-# 0.15-0.19, and two whose runs last 2.4 and 1.6 s.
+# range, CARRIED_LEAD above the median of the motors beside the axis, in averages over CARRIED_S that add up to CARRIED_S more.
+# Of 933 forum logs seven pass: in the six with a labelled cause it is that motor. Next below: healthy or
+# merely unbalanced hexacopters at 0.52-0.68 and leads of 0.15-0.19, and 53734_3, whose averages add up to 1 s.
 CARRIED_FULL, CARRIED_LEAD, CARRIED_S = 0.75, 0.2, 3.0
 # QuadPlane: air forces grow with the square of the speed, so at half the slowest flying speed they are a
 # quarter of the weight at most; faster than that the wing and tail can tip it over as well as a motor.
@@ -755,7 +755,13 @@ class ThrustLossCheck(Check):
                 and len(firmware["motors"]) == 1
                 and e["start"] <= t0 <= e["end"] + DETECTION_SLACK_S
             ]
-            return [self._firmware_finding(log, firmware, sig, min(pinned, default=None))]
+            # Six or more motors: it flew on with that motor dead, below the maximum the firmware waits for (77581_0, 175 s).
+            carried = [
+                f.evidence.time_start_s
+                for f in (self._carried_motor_findings(log) if t0 is not None and not plane else [])
+                if firmware["motors"] == [int(f.evidence.samples["motor"])] and f.evidence.time_start_s <= t0
+            ]
+            return [self._firmware_finding(log, firmware, sig, min(pinned + carried, default=None))]
         if episodes:
             return self._weak_motor_findings(log) or [
                 self._signature_finding(max(episodes, key=lambda e: e["duration"]))
@@ -916,6 +922,14 @@ class ThrustLossCheck(Check):
         ta, (dr, r, dp, p) = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
         lean_err = np.hypot((r - dr + 180.0) % 360.0 - 180.0, p - dp)
         level = flying & (_hold(ta, lean_err, t) < CRASH_CHECK_ANGLE_DEVIATION_DEG)
+        # Averaged over CARRIED_S: every small correction moves the outputs (77581_0: 90 s in all, no 3 s without a break).
+        n = max(1, round(CARRIED_S / float(np.median(np.diff(t))))) if t.size > 1 else 1
+        if t.size <= n:
+            return []
+        span = np.ones(n) / n
+        out = np.vstack([np.convolve(o, span, "valid") for o in out])
+        level = np.convolve(level.astype(float), span, "valid") > 1.0 - 0.5 / n
+        since, t = t[: level.size], t[n - 1 :]
         for k in range(len(geo)):
             group, opp = same_side(geo, k), opposite_side(geo, k)
             rest = [j for j in range(len(geo)) if j not in group and j not in opp]
@@ -928,10 +942,9 @@ class ThrustLossCheck(Check):
                 & (driven >= np.maximum(CARRIED_FULL, out[rest].max(axis=0)))
                 & (driven - others >= CARRIED_LEAD)
             )
-            runs = intervals_above(t, carried.astype(float), 0.5, CARRIED_S)
-            if not runs:
+            if carried.sum() / n < 1.0:  # for CARRIED_S of averages
                 continue
-            start, end = runs[0].start_s, float(t[carried][-1])
+            start, end = float(since[carried][0]), float(t[carried][-1])
             inside = carried & (t >= start)
             lost = ta[
                 (lean_err > CRASH_CHECK_ANGLE_DEVIATION_DEG) & (ta > start) & (ta <= end + LOST_AFTER_S)
@@ -1284,7 +1297,7 @@ class ThrustLossCheck(Check):
         onset = _onset(fw["start"], sig)
         if pinned is not None and onset is not None and pinned < onset:
             explanation += (
-                f" That motor had been driven to its maximum since t={pinned:.1f}s, before the "
+                f" That motor had been driven far above the others since t={pinned:.1f}s, before the "
                 "firmware's conditions for the message were met."
             )
             onset = pinned

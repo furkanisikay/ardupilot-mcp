@@ -85,7 +85,7 @@ from .model import (
     Severity,
     SkippedCheck,
 )
-from .timeline import build_timeline, hard_hits
+from .timeline import REPORTS, build_timeline, hard_hits, is_symptom, leading_finding
 
 _GUIDANCE = (
     "Ground your explanation in the cited references and the firmware version in log_summary "
@@ -102,43 +102,8 @@ _GUIDANCE = (
 )
 
 
-# Warnings that report how a fault showed, or how the vehicle was set up, and not a fault: the EKF disagreeing with a
-# velocity, an ERR code, a heading that slipped, a check or a monitor that was off, spare power, a recording with gaps.
-# (check, start of the title).
-# Design choice, measured on the 307 labelled forum logs with a named cause: 174 of them carry such a warning and in none
-# was it the cause; behind the other warnings five more logs open with the cause and none loses it.
-_SYMPTOMS: tuple[tuple[str, str], ...] = (
-    ("ekf", "EKF velocity variance"),
-    ("events", "Error: "),
-    ("events", "Mode refused: "),
-    ("attitude", "Heading not held"),
-    ("attitude", "Sustained attitude tracking error (yaw)"),
-    ("motors", "Overpowered"),
-    ("config", "Arming safety checks disabled"),
-    ("power", "Battery monitor reads"),
-    ("timing", ""),
-    ("health", "Crash dump"),  # it tells of an earlier boot
-    ("events", "Flight "),  # the mode timeline and the event summary: notes on what happened, not faults
-    ("firmware", "Firmware reported"),
-)
-# What the firmware itself reported, and not what it measured: these wait among the critical findings too. Of the 551 labelled
-# forum logs 127 carry an ERR code and 53 such a report; where one fits the label (65365_4), a measured finding says the same.
-_REPORTS: tuple[tuple[str, str], ...] = (
-    ("events", "Error: "),
-    ("events", "Mode refused: "),
-    ("firmware", "Firmware reported"),
-)
-
-
 # Notes of what was commanded: they close the list, whenever the first command came.
 _NOTES = ("Flight commands given in the air", "Armed by force")
-
-
-def _is_symptom(f: Finding, kinds: tuple[tuple[str, str], ...] = _SYMPTOMS) -> bool:
-    # One that names its explanation keeps its place in time: it brings that finding forward with it.
-    return not f.explained_by and any(
-        f.check_id == check and f.title.startswith(title) for check, title in kinds
-    )
 
 
 def _finding_sort_key(
@@ -155,13 +120,13 @@ def _finding_sort_key(
         t = float("-inf")
     later = (
         (f.check_id == "prearm" and "Takeoff blocked" not in f.title)
-        or _is_symptom(f)
+        or is_symptom(f)
         or not critical.isdisjoint(f.explained_by)
     )
     later = later or f.title in flown or (plane and f.title.startswith(NOISE_TITLE))
     if f.title.startswith(_NOTES):
         later, t = True, float("inf")
-    later = later and (f.severity != Severity.CRITICAL or _is_symptom(f, _REPORTS))
+    later = later and (f.severity != Severity.CRITICAL or is_symptom(f, REPORTS))
     return (f.after_impact, -f.severity.rank, later, t)
 
 
@@ -393,8 +358,13 @@ def _build_summary(
         )
 
     if incident is not None:
-        if incident.onset_s is not None:
-            lines.append(f"Leading event while armed: {incident.onset_basis} @ {incident.onset_s:.0f}s.")
+        first = leading_finding(findings, incident)
+        event = f"{incident.onset_basis} @ {incident.onset_s:.0f}s." if incident.onset_s is not None else ""
+        if first:
+            behind = f"; the leading event ranks behind it: {event}" if event else " (no single moment)."
+            lines.append(f"Leading finding: {first}{behind}")
+        elif event:
+            lines.append(f"Leading event while armed: {event}")
         if incident.conditions:
             more = f" (+{len(incident.conditions) - 3} more)" if len(incident.conditions) > 3 else ""
             lines.append(

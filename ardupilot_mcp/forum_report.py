@@ -25,6 +25,7 @@ from .flight_log import FlightLog
 from .flights import flight_of_impact
 from .model import CheckStatus, DiagnosisReport, Finding, IncidentTimeline, Severity
 from .profile import build_profile
+from .timeline import leading_finding
 
 # Design choices: how much of the report a forum post can carry.
 MAX_FINDINGS = 6
@@ -220,14 +221,17 @@ def build_forum_report(
     out.append("")
 
     out.append("#### What went wrong first")
-    if timeline is not None and (timeline.onset_s is not None or timeline.impact_s is not None):
+    first = leading_finding(report.findings, timeline) if timeline is not None else None
+    if timeline is not None and (first or timeline.onset_s is not None or timeline.impact_s is not None):
+        if first:
+            out.append(f"- **Leading finding:** {first}")
         if timeline.onset_s is not None:
             out.append(f"- **Leading event** at t={timeline.onset_s:.1f}s: {timeline.onset_basis}")
         if timeline.impact_s is not None:
             out.append(f"- **Impact** at t={timeline.impact_s:.1f}s: {timeline.impact_basis}")
         out.append("- _Order in time is not proof of cause._")
     else:
-        out.append("- No in-flight anomaly or crash was found in this log.")
+        out.append("- No start of a fault and no crash was found in this log.")
     if report.flights:
         n = flight_of_impact(report.flights, timeline.impact_s if timeline else None)
         which = "Last flight" if n == len(report.flights) - 1 else f"Flight {n + 1} of {len(report.flights)}"

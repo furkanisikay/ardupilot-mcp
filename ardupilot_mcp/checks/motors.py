@@ -160,13 +160,14 @@ class MotorsCheck(Check):
         """(RCOU channel names that drive motors, identified-from-config?)."""
         tri = log.frame()[0] == FRAME_TRI
         motor_functions = MOTOR_FUNCTIONS - {TRI_SERVO_FUNCTION} if tri else MOTOR_FUNCTIONS
-        by_function = [
-            f"C{n}"
-            for n in range(1, RCOU_MAX_CHANNEL + 1)
-            if log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION") in motor_functions
-        ]
+        # A motor's first output: a second one with its function repeats it, and may lie beyond the outputs RCOU has.
+        by_function: dict[float, str] = {}
+        for n in range(1, RCOU_MAX_CHANNEL + 1):
+            function = log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION")
+            if function in motor_functions:
+                by_function.setdefault(function, f"C{n}")
         if by_function:
-            return by_function, True
+            return list(by_function.values()), True
         if tri:
             return list(TRI_MOTOR_CHANNELS), True
         count = meta.motor_count_for_frame(log.frame()[0])
@@ -889,6 +890,14 @@ NO_LIFT_PACK_TITLE = "No lift-off at full throttle: the battery gives way"
 NO_LIFT_CELL_V = 3.3
 UNDERPOWERED_TITLE = "Underpowered: hovers at"
 NO_HEADROOM_TITLE = "No thrust headroom in the hover"
+# The top of ArduPilot's usual hover range (0.2-0.6, "Setting hover throttle"), read from the motor outputs. CTUN.ThO, taken
+# before the firmware's own corrections, keeps the wider HOVER_UNDERPOWERED.
+HOVER_USUAL_MAX = 0.6
+# Under that range a motor that reaches its maximum all the same shows that the thrust does not suffice. Design choice: the
+# hover takes half of the thrust or more (thrust to weight below 2) and in LITTLE_HEADROOM_SHARE of the time in flight some
+# motor is within LIFT_MAX_SLACK of MOT_SPIN_MAX.
+LITTLE_HEADROOM_TITLE = "Little thrust headroom: hovers at"
+LITTLE_HEADROOM_HOVER, LITTLE_HEADROOM_SHARE = 0.5, 0.05
 # The least hover throttle the firmware uses (AP_MotorsMulticopter.h AP_MOTORS_THST_HOVER_MIN), the one every altitude-holding
 # mode adds its corrections to.
 THST_HOVER_MIN = 0.125
@@ -948,8 +957,9 @@ def _hover_mask(log: FlightLog, t: np.ndarray) -> np.ndarray | None:
     return flying & up & (np.abs(np.interp(t, tc, climb)) < 0.5)
 
 
-def hover_thrust(log: FlightLog) -> tuple[float, float, float] | None:
-    """(share of their full thrust the motors give, first time, last time) in a copter's level hover, from RCOU.
+def hover_thrust(log: FlightLog) -> tuple[float, float, float, float] | None:
+    """(share of their full thrust the motors give, first time, last time) in a copter's level hover, from RCOU, and the share
+    of its flight with a motor at its maximum.
 
     The inverse of the firmware's own thrust curve (thrust_to_actuator). CTUN.ThO is taken before the firmware raises it for a
     battery below MOT_BAT_VOLT_MAX and for thin air, so it reads low by as much; the outputs carry both.
@@ -972,7 +982,8 @@ def hover_thrust(log: FlightLog) -> tuple[float, float, float] | None:
     if hover is None or ta.size == 0:
         return None
     roll, pitch = (np.interp(t, ta, a) for a in lean)
-    hover &= np.hypot(roll, pitch) < HOVER_LEAN_DEG
+    lean_deg = np.hypot(roll, pitch)
+    hover &= lean_deg < HOVER_LEAN_DEG
     low, high = pwm_range(log)
     out = np.array(
         [(on_motor_range(log, c, p) - low) / (high - low) for c, p in zip(channels, pwm, strict=True)]
@@ -985,7 +996,10 @@ def hover_thrust(log: FlightLog) -> tuple[float, float, float] | None:
     hover &= thrust > 0.05  # the motors of a craft that touched down idle
     if np.count_nonzero(hover) < HOVER_MIN_SAMPLES:
         return None
-    return float(np.median(thrust[hover])), float(t[hover][0]), float(t[hover][-1])
+    flying = log.flying_mask(t)
+    carried = (thrust > 0.05) & (lean_deg < LIFT_LEAN_DEG) & (True if flying is None else flying)
+    at_max = float((out >= spin_max - LIFT_MAX_SLACK).any(axis=0)[carried].mean())
+    return float(np.median(thrust[hover])), float(t[hover][0]), float(t[hover][-1]), at_max
 
 
 def _underpowered_finding(log: FlightLog) -> Finding | None:
@@ -994,10 +1008,28 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
     MOT_THST_HOVER alone says nothing here: a short flight leaves it at its default, and it keeps what an earlier build taught it.
     """
     outputs = hover_thrust(log)
-    hover = outputs or measured_hover(log)
-    if hover is None or hover[0] < HOVER_UNDERPOWERED:
+    hover = outputs[:3] if outputs else measured_hover(log)
+    if hover is None:
         return None
     level, start, end = hover
+    if level < (HOVER_USUAL_MAX if outputs else HOVER_UNDERPOWERED):
+        if outputs is None or level < LITTLE_HEADROOM_HOVER or outputs[3] < LITTLE_HEADROOM_SHARE:
+            return None
+        return make_finding(
+            "motors",
+            Severity.WARN,
+            f"{LITTLE_HEADROOM_TITLE} {level * 100:.0f}% of its thrust and reaches a motor's maximum",
+            f"In level hover the copter needs {level * 100:.0f}% of the thrust its motors can give (median of all motor outputs, "
+            "RCOU, through MOT_SPIN_MIN, MOT_SPIN_MAX and MOT_THST_EXPO), a thrust-to-weight ratio of "
+            f"{1 / level:.1f}, and for {outputs[3] * 100:.0f}% of the flight at least one motor was at its maximum. A motor "
+            "there has nothing left for a climb, a gust or an attitude correction, so the copter overshoots or sinks.",
+            recommendation="Reduce the weight or fit more thrust (props, motors, battery cell count) until it hovers at half of "
+            "its thrust or less. When it is always the same motor, check that one and the balance of the craft first.",
+            time_start_s=start,
+            time_end_s=end,
+            message_types=["RCOU", "BARO", "CTUN", "ATT"],
+            samples={"hover_throttle": round(level, 2), "at_max_share": round(outputs[3], 2)},
+        )
     param = log.params.get("MOT_THST_HOVER")
     asked = measured_hover(log)
     raised = outputs and asked is not None and asked[0] < HOVER_UNDERPOWERED
@@ -1029,7 +1061,10 @@ def _underpowered_finding(log: FlightLog) -> Finding | None:
         time_start_s=start,
         time_end_s=end,
         message_types=["RCOU", "CTUN", "BARO", "ATT"] if outputs else ["CTUN", "BARO"],
-        samples={"hover_throttle": round(level, 2), "threshold": HOVER_UNDERPOWERED},
+        samples={
+            "hover_throttle": round(level, 2),
+            "threshold": HOVER_USUAL_MAX if outputs else HOVER_UNDERPOWERED,
+        },
     )
 
 

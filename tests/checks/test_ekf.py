@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.ekf import EXTNAV_TITLE, LANE_JUMP_TITLE, SOURCE_SWITCH_TITLE, EKFCheck
+from ardupilot_mcp.checks.ekf import (
+    EXTNAV_TITLE,
+    LANE_JUMP_TITLE,
+    RUNAWAY_TITLE,
+    SOURCE_SWITCH_TITLE,
+    EKFCheck,
+)
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -618,3 +624,35 @@ def test_an_attitude_that_jumps_at_a_lane_switch_is_an_estimate_not_a_turn():
     assert not found(gyro=15.0, roll=(2.0, 90.0))  # the craft did turn
     assert not found(switch=15.0)  # no switch at the jump
     assert not found(before=50.0)  # it was falling already
+
+
+def test_a_velocity_that_runs_away_on_the_ground_before_arming():
+    def found(speeds=(10.0, 30.0), primary=1.0, gps=0.1, fix=4.0, flown=True):
+        n = 200
+        # Armed and put away again, or flown at the second arming.
+        events = {5.0: 10, 6.0: 11} | ({10.0: 10, 11.0: 28} if flown else {15.0: 28})
+        arm = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in events.items()]
+        cores = [build_series(0.0, 10.0, VN=[0.0] * n, VE=[v] * n) for v in speeds]
+        log = make_flight_log(
+            {
+                "XKF1": interleave_instances("C", dict(enumerate(cores))),
+                "XKF4": build_series(
+                    0.0, 10.0, SV=[0.1] * n, **({"PI": [primary] * n} if primary is not None else {})
+                ),
+                "GPS": build_series(0.0, 5.0, Spd=[gps] * 100, Status=[fix] * 100),
+                "EV": arm,
+            }
+        )
+        return [f for f in EKFCheck().run(log) if f.title == RUNAWAY_TITLE]
+
+    (f,) = found()  # gh29384_0
+    assert f.severity == Severity.CRITICAL and f.evidence.samples["max_velocity_ms"] == 30.0
+    assert f.evidence.time_start_s == 10.0 and "core 0 at 10 m/s, core 1 at 30 m/s" in f.explanation
+    assert found(speeds=(0.1, 30.0), primary=0.0)[0].severity == Severity.WARN  # a core not in use
+    # Without the number of the primary core.
+    assert found(speeds=(0.1, 30.0), primary=None)[0].severity == Severity.WARN
+    assert found(primary=None)[0].severity == Severity.CRITICAL
+    assert found(flown=False)[0].severity == Severity.WARN
+    assert not found(speeds=(0.1, 2.3))  # a drift every filter shows
+    assert not found(gps=10.0)  # it does move: launched from a car or a boat
+    assert not found(fix=1.0)  # without a fix the speed of the receiver says nothing

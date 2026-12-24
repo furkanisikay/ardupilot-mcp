@@ -87,10 +87,14 @@ def test_a_warning_that_reports_a_symptom_comes_after_the_measured_ones():
     # A critical one keeps its place in time.
     symptom.severity = measured.severity = Severity.CRITICAL
     assert sorted([measured, symptom], key=lambda f: _finding_sort_key(f, set())) == [symptom, measured]
-    # Forum log 103076_0: the mixer gives the heading up first, so an error in it alone waits; one in roll does not.
+    # An error in the attitude alone says no cause, so it waits; with a word on what it followed it does not.
     noise = finding("attitude", "Rate controller output oscillates (roll and pitch)", 5.6)
-    for axis, late in (("yaw", True), ("roll", False)):
-        error = finding("attitude", f"Sustained attitude tracking error ({axis})", 5.5)
+    for axis, late in (("yaw", True), ("roll", True), ("roll", False)):
+        error = finding(
+            "attitude",
+            f"Sustained attitude tracking error ({axis})" + " after a roll oscillation" * (not late),
+            5.5,
+        )
         order = sorted([error, noise], key=lambda f: _finding_sort_key(f, set()))
         assert order == ([noise, error] if late else [error, noise])
 

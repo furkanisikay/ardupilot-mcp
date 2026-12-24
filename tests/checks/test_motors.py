@@ -276,13 +276,15 @@ def test_a_reversed_frame_spins_in_every_flight():
     assert _spin(_spin_log([1.0, 3.5], two)) == []  # the second flight took off cleanly
 
 
-def _hover_log(out, tho=0.4, lean=0.0, height=5.0, width=1, **params):
+def _hover_log(out, tho=0.4, lean=0.0, height=5.0, width=1, peaks=0, **params):
     """20 s in the air at ``out`` of the output range on every motor."""
     n = 200
     pwm = [(1000.0 + 1000.0 * out) / width] * n
     return make_flight_log(
         {
-            "RCOU": build_series(0.0, 10.0, C1=pwm, C2=pwm, C3=pwm, C4=pwm),
+            "RCOU": build_series(
+                0.0, 10.0, C1=pwm, C2=pwm[:20] + [1950.0] * peaks + pwm[20 + peaks :], C3=pwm, C4=pwm
+            ),
             "CTUN": build_series(0.0, 10.0, ThO=[tho] * n, CRt=[0.0] * n),
             "BARO": build_series(0.0, 10.0, Alt=[0.0] * 10 + [height] * (n - 10)),
             "ATT": build_series(0.0, 10.0, Roll=[lean] * n, Pitch=[0.0] * n),
@@ -327,6 +329,30 @@ def test_without_the_thrust_curve_the_throttle_output_counts():
     (f,) = _under(_hover_log(0.80, tho=0.70))
     assert f.title == "Underpowered: hovers at 70% throttle" and "CTUN.ThO" in f.explanation
     assert _under(_hover_log(0.80, tho=0.50)) == []
+
+
+def test_a_hover_over_the_usual_range_or_with_motors_at_their_maximum_has_little_headroom():
+    from ardupilot_mcp.checks.motors import LITTLE_HEADROOM_TITLE
+
+    (f,) = _under(_hover_log(0.74, **CURVE))  # 90489_0: 61%, just over ArduPilot's 0.2-0.6
+    assert f.title == "Underpowered: hovers at 61% of its thrust" and f.evidence.samples["threshold"] == 0.6
+
+    def little(out, peaks):
+        log = _hover_log(out, peaks=peaks, **CURVE)
+        return [f for f in MotorsCheck().run(log) if f.title.startswith(LITTLE_HEADROOM_TITLE)]
+
+    (f,) = little(0.70, 30)  # 55480_0
+    assert f.severity == Severity.WARN and f.evidence.samples["at_max_share"] >= 0.1
+    assert little(0.70, 0) == [] and little(0.70, 4) == []  # a short correction
+    assert little(0.55, 30) == []  # thrust to spare: that one motor is the question, not the weight
+
+
+def test_a_motor_function_on_a_second_output_counts_once():
+    # Forum log 90552_1: motors 1 to 4 again on outputs 15 to 18, which RCOU does not have.
+    mirrored = {f"SERVO{n}_FUNCTION": 33.0 + (n - 1) % 14 for n in (1, 2, 3, 4, 15, 16, 17, 18)}
+    log = _hover_log(0.80, **CURVE, **mirrored)
+    assert MotorsCheck()._motor_channels(log) == (["C1", "C2", "C3", "C4"], True)
+    assert len(_under(log)) == 1
 
 
 def _takeoff(*, sign, flown_m=0.3, angle_p=6.0, seconds=6.0, turned_round=False, swung=False):
