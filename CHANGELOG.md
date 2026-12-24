@@ -30,6 +30,8 @@ All notable changes to this project are documented here. The format is based on
   usual ranges. It is no finding, only where to look when a setting may be the cause.
 - `param_audit`: a fence limit of 0 is reported as what it is, a limit at 0 m that is breached from the start, and only when FENCE_TYPE switches
   that limit on. The advice to leave MOT_PWM_MIN and MOT_PWM_MAX at 0 is gone: since Copter 4.2 that refuses to arm.
+- Advice checked against the ArduPilot source and wiki: what Q_TRANS_FAIL_ACT does after a failed transition, how far MOT_SPIN_ARM and MOT_SPIN_MIN go
+  above the point where the motors start, where a watchdog reset is reported, and which GPS receivers ArduPilot sets up itself.
 - `gps`: a GPS height that left the EKF origin is reported only when the height above home is wrong too (forum log 128873 armed with a new home).
 - `timing`: two lost PM records no longer read as a slow main loop, and the warning always tells the measured rate.
 - The end of a flight tells the sink rate of the touchdown itself, not the one before the flare (forum logs 80380, 108252).

@@ -132,7 +132,7 @@ KNOWN_BUGS: tuple[KnownBug, ...] = (
         source=AP + "e342ce0da4",
     ),
     KnownBug(
-        releases={"plane": ((3, 5, 0), (4, 4, 0))},
+        releases={"plane": ((3, 6, 0), (4, 4, 0))},
         settings=((("Q_ENABLE",), 1.0, np.inf),),
         text="",
         sign="stale_height",

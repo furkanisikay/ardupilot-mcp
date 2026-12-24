@@ -605,7 +605,9 @@ def slow_after_mission_landing(log: FlightLog) -> list[Finding]:
     asked = [
         float(r.get("Prm2", 0.0))
         for r in log.get("CMD")
-        if r.get("CId") == SPEED_ITEM and legs[0] > float(r.get("timestamp", np.inf)) > items[0][0]
+        if r.get("CId") == SPEED_ITEM
+        and r.get("Prm1", 0) in (0, 1)
+        and legs[0] > float(r.get("timestamp", np.inf)) > items[0][0]
     ]
     if asked and 0 < asked[-1] <= LANDED_SPEED_MS + LANDED_SPEED_TOL:
         return []

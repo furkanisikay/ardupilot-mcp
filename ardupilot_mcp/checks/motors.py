@@ -1427,7 +1427,7 @@ def _esc_range_finding(log: FlightLog, channels: list[str]) -> Finding | None:
         f"all started at once.{often} The ESCs were never taught this output range. The copter jumps off the ground when "
         "they start, and in flight the controller has only the upper part of the range to work with.",
         recommendation="Take the propellers off and run the ESC calibration (ESC_CALIBRATION, or the all-at-once method). Then "
-        "find the output at which the motors start with the motor test and set MOT_SPIN_ARM and MOT_SPIN_MIN just above it.",
+        "find the output at which the motors start with the motor test and set MOT_SPIN_ARM 0.02 above it and MOT_SPIN_MIN at least 0.03 above that.",
         time_start_s=first,
         time_end_s=last,
         message_types=["RCOU", "VIBE"],

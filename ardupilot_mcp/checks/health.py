@@ -168,7 +168,7 @@ class HealthCheck(Check):
                     f'The firmware logged "{dumped[0]}": its flash holds the dump of a critical software failure that made the '
                     "autopilot reboot at once, in this boot's past and not in this log. ArduPilot calls such a vehicle likely "
                     "unsafe to fly, and newer versions refuse to arm over it (ARMING_CRSDP_IGN).",
-                    recommendation="Save APM/crash_dump.bin from the SD card and report it on the ArduPilot forum with this log. Then "
+                    recommendation="Save APM/crash_dump.bin from the SD card and report it as an issue on ArduPilot's GitHub with this log. Then "
                     "load the latest stable firmware, which clears the dump, and see whether a new one appears.",
                     message_types=["MSG"],
                 )
@@ -242,7 +242,7 @@ class HealthCheck(Check):
                 else ""
             ),
             recommendation=(
-                "Report it on the ArduPilot forum with 'watchdog' in the title: attach this log, the log of the "
+                "Open an issue on ArduPilot's GitHub with 'watchdog' in the title and the board's name: attach this log, the log of the "
                 "session that ended in the reset and the crash_dump.bin file from the @SYS folder, and give the "
                 "firmware's git hash. Do not fly until the cause is resolved."
             ),

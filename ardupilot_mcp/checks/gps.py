@@ -126,7 +126,7 @@ GPS_AVG_DELTA_MAX_MS = 215.0
 # highest any log reaches is 7%).
 GPS_SLOW_SHARE = 0.10
 # Below that share, a receiver is still reported when the same rule failed at any moment of
-# armed time (the firmware then flags it "Unhealthy GPS"), or when its late frames (above
+# armed time (the firmware then counts it as unhealthy), or when its late frames (above
 # GPS_MAX_DELTA_MS) were followed, at least LATE_EKF_MIN times and for at least half of the
 # EKF's position-rejection onsets (XKF4/NKF4.SP rising above ekf.WARN_RATIO), within
 # LATE_EKF_FOLLOW_S. Design choices: on the benchmark and 4 forum pools only 142202's two logs
@@ -592,7 +592,7 @@ class GpsCheck(Check):
             recommendation=(
                 "Set the receiver to 5 Hz or faster. ArduPilot configures u-blox receivers itself "
                 f"({self._receiver_param(log, inst, 'RATE_MS')}, "
-                "GPS_AUTO_CONFIG) but not NMEA ones, which must be set up with the maker's tool; enabling fewer "
+                "GPS_AUTO_CONFIG) but not plain NMEA ones (GPS type 5), which must be set up with the maker's tool; enabling fewer "
                 f"constellations ({self._receiver_param(log, inst, 'GNSS_MODE')}) can also restore the rate."
             ),
             # A share of the whole armed time, not an event: no time, so it does not lead the report.
@@ -626,8 +626,8 @@ class GpsCheck(Check):
         if bad.any():
             text += (
                 f" Each late frame raises the firmware's running average of the gap; it reached "
-                f"{GPS_AVG_DELTA_MAX_MS:.0f} ms or two late frames came in a row, so the autopilot marked {label} "
-                f'unhealthy ("Unhealthy GPS"), first at t={t[bad][0]:.1f}s.'
+                f"{GPS_AVG_DELTA_MAX_MS:.0f} ms or two late frames came in a row, so the autopilot counted {label} as "
+                f"unhealthy, first at t={t[bad][0]:.1f}s."
             )
         if ekf_linked:
             when = ", ".join(f"{g:.1f}" for g in followed[:6])

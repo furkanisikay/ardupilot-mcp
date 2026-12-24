@@ -248,7 +248,7 @@ class TimingCheck(Check):
                     + ex_txt
                 ),
                 recommendation=(
-                    "Reduce CPU load: lower logging/notch/EKF rates or disable unused features; "
+                    "Reduce CPU load: log less, run fewer notches and EKF lanes (EK3_IMU_MASK) or disable unused features; "
                     "check for a fast loop rate set too high for the board."
                 ),
                 time_start_s=float(slow[0]) if overloaded else float(times[first_slow]),

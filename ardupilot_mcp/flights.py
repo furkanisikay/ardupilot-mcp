@@ -218,10 +218,11 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
         else:
             ended, bad = "landed" + (f" at about {landed:.0f} s" if landed else "") + " and disarmed", False
         if landed and ended.startswith("landed at") and (hard := _hard_touchdown(log, landed, start)):
-            bad = hard[1] >= STOP_SINK_MS
+            crashed = hard[1] >= STOP_SINK_MS
+            bad = bad or crashed
             ended = (
                 f"hit the ground at {hard[0]:.0f} s, sinking at {hard[1]:.1f} m/s"
-                if bad
+                if crashed
                 else f"came down hard at {hard[0]:.0f} s, still sinking at {hard[1]:.1f} m/s, then {ended}"
             )
         out.append(

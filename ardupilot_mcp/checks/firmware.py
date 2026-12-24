@@ -191,7 +191,7 @@ VERDICTS: tuple[Verdict, ...] = (
         Severity.CRITICAL,
         "QuadPlane transition to forward flight failed",
         "the plane did not reach its transition airspeed within Q_TRANS_FAIL seconds, so the firmware "
-        "took the Q_TRANS_FAIL_ACT action (QLAND or QRTL); look at the forward thrust, the airspeed "
+        "took the Q_TRANS_FAIL_ACT action (0 QLAND, 1 QRTL, -1 only this warning); look at the forward thrust, the airspeed "
         "reading and AIRSPEED_MIN",
     ),
     Verdict(
