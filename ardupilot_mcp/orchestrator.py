@@ -461,8 +461,9 @@ def _build_summary(
                 when += f", first @ {began:.0f}s{_which_flight(stretches, began)}"
             behind = f"; the leading event ranks behind it: {event}" if event else "."
             if not event and stretches and is_setting(first, armed):
+                lost = any(x.ended_badly for x in stretches)
                 lines.append(
-                    f"No event while armed stands out. The best-ranked finding is a setting or a statistic: {first.title}{when}."
+                    f"No {'finding shows how the flight went wrong' if lost else 'event while armed stands out'}. The best-ranked finding is a setting or a statistic: {first.title}{when}."
                 )
             else:
                 lines.append(f"Leading finding: {first.title}{when}{behind}")
