@@ -1173,7 +1173,7 @@ class ParamAuditCheck(Check):
                     " This craft takes its position from the GPS, so it does not fly on optical flow, the one case the setting was made "
                     "for: every step of the ground, grass or a gap in the readings moves the height that AltHold, Loiter, PosHold and "
                     "the automatic modes hold, and the craft climbs and sinks after it."
-                    if on_gps
+                    if on_gps and log.meta.vehicle_kind in ("copter", "heli")
                     else ""
                 )
             )
@@ -1250,6 +1250,9 @@ class ParamAuditCheck(Check):
             return out + (_airspeed_guess_finding(log) or _scaling_speed_too_low(log))
         max_name, vmax, frac, times, aspd = envelope
         over = aspd > vmax
+        ground = _ground_speed_at(log, times[over]) if _no_airspeed_sensor(p) else None
+        if ground is not None and ground > vmax:
+            ground = None  # the GPS shows the speed too
         scaling = _p(p, "SCALING_SPEED")
         scaler_txt = ""
         samples: dict[str, float] = {
@@ -1271,7 +1274,14 @@ class ParamAuditCheck(Check):
                 f"Flew far above {max_name}",
                 f"In flight the airspeed estimate (CTUN.As) was above {max_name} ({vmax:.1f} m/s) for "
                 f"{frac * 100:.0f}% of the time, at a median {samples['median_airspeed_above_max']:.1f} m/s there. "
-                "The airspeed parameters do not describe this airframe's real speeds." + scaler_txt,
+                + (
+                    "The airspeed parameters do not describe this airframe's real speeds."
+                    if ground is None
+                    else f"No airspeed sensor is in use, so this is the GPS speed (median {ground:.1f} m/s there) with the EKF's wind estimate "
+                    "taken off: either the plane flew above the limit, or the wind estimate was wrong. The log cannot tell which without a "
+                    "stretch on the opposite course."
+                )
+                + scaler_txt,
                 recommendation=(
                     f"Set {min_name}, {log.param_name('AIRSPEED_CRUISE', 'TRIM_ARSPD_CM')} and {max_name} to the airframe's measured speeds and "
                     "SCALING_SPEED to the cruise speed, then re-tune (changing SCALING_SPEED scales every PID)."
@@ -1796,14 +1806,24 @@ def _rangefinder_far_too_low(log: FlightLog) -> tuple[float, float, float] | Non
     return found
 
 
+def _no_airspeed_sensor(p: dict[str, float]) -> bool:
+    sensors = (("ARSPD_TYPE", 1), ("ARSPD_USE", 1)), (("ARSPD2_TYPE", 0), ("ARSPD2_USE", 0))
+    return not any(all(p.get(name, usual) != 0 for name, usual in s) for s in sensors)
+
+
+def _ground_speed_at(log: FlightLog, times: np.ndarray) -> float | None:
+    tg, (speed, fix) = log.series_many("GPS", ["Spd", "Status"], min(log.instances("GPS"), default=None))
+    tg, speed = tg[fix >= 3], speed[fix >= 3]
+    return float(np.median(np.interp(times, tg, speed))) if tg.size >= 2 and times.size else None
+
+
 def _airspeed_guessed_wrong(log: FlightLog) -> tuple[float, float, np.ndarray, np.ndarray] | None:
     """(median estimate, median GPS speed, times, estimate) where a plane without an airspeed sensor reads far more than it flies.
 
     The estimate is then the GPS velocity less the wind the EKF works out (AP_AHRS::airspeed_estimate), and a wrong wind makes it.
     """
     vmax = log.param("AIRSPEED_MAX", "ARSPD_FBW_MAX")
-    sensors = (("ARSPD_TYPE", 1), ("ARSPD_USE", 1)), (("ARSPD2_TYPE", 0), ("ARSPD2_USE", 0))
-    if not vmax or any(all(log.params.get(name, usual) != 0 for name, usual in s) for s in sensors):
+    if not vmax or not _no_airspeed_sensor(log.params):
         return None
     times, aspd = _inflight_airspeed(log)
     tg, (ground, course, fix) = log.series_many(

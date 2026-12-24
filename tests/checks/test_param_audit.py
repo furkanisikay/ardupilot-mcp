@@ -187,13 +187,14 @@ def test_voltage_compensation_matching_the_pack_is_fine():
     assert not [x for x in ParamAuditCheck().run(log) if "Voltage compensation" in x.title]
 
 
-def _plane_log(aspd, params):
+def _plane_log(aspd, params, gps=None):
     from tests.helpers import build_series
 
     ctun = build_series(0.0, 10.0, As=aspd)
     stat = build_series(0.0, 10.0, isFlying=[1] * len(aspd))
     return make_flight_log(
-        {"CTUN": ctun, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]},
+        {"CTUN": ctun, "STAT": stat, "EV": [{"TimeUS": 0, "Id": 10}]}
+        | ({"GPS": build_series(0.0, 10.0, Spd=[gps] * len(aspd), Status=[3] * len(aspd))} if gps else {}),
         params=params,
         vehicle_type="ArduPlane",
         vehicle_kind="plane",
@@ -223,6 +224,11 @@ def test_plane_flying_far_above_airspeed_max():
     f = [x for x in ParamAuditCheck().run(log) if x.title.startswith("Flew far above")]
     assert [x.severity for x in f] == [Severity.WARN]
     assert f[0].evidence.samples["median_speed_scaler"] == 0.38  # 15 / 40, above the 0.27 floor
+    assert "real speeds" in f[0].explanation
+    # Without a sensor and without a way back the log cannot tell a fast plane from a wrong wind estimate.
+    log = _plane_log([20.0] * 100 + [40.0] * 200, params | {"ARSPD_TYPE": 0, "ARSPD_USE": 0}, gps=14.0)
+    [f] = [x for x in ParamAuditCheck().run(log) if x.title.startswith("Flew far above")]
+    assert "median 14.0 m/s" in f.explanation and "real speeds" not in f.explanation
 
 
 def test_plane_inside_its_airspeed_range_is_fine():

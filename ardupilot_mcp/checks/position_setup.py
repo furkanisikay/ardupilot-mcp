@@ -47,6 +47,8 @@ def _flow_alone(p: dict[str, float]) -> str:
     ekf = int(p.get("AHRS_EKF_TYPE", 3))
     if ekf == 3 and "EK3_SRC1_VELXY" in p:
         flow = p["EK3_SRC1_VELXY"] == SRC_FLOW and p.get("EK3_SRC1_POSXY") == 0
+        # A second source set gives a position of its own once the pilot or a script switches to it.
+        flow = flow and not any(p.get(f"EK3_SRC{n}_POSXY") for n in (2, 3))
         return "EK3_SRC1_VELXY 5" if flow and p.get("EK3_SRC1_POSZ") != SRC_Z_RANGEFINDER else ""
     name, height = f"EK{ekf}_GPS_TYPE", f"EK{ekf}_ALT_SOURCE"
     return f"{name} 3" if p.get(name) == GPS_TYPE_NO_GPS and p.get(height) != 1 else ""

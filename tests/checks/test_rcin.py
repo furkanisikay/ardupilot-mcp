@@ -634,7 +634,7 @@ def test_a_receiver_that_falls_back_to_its_preset_values():
     from ardupilot_mcp.checks.rcin import PRESET_TITLE
 
     # Forum log 13560_0: every channel goes to the neutral 1493 us, the mode channel too, and at last it stays there.
-    def found(drops, preset=1493.0, wobble=0.0, switches=3):
+    def run(drops, preset=1493.0, wobble=0.0, switches=3, params=None, err=()):
         n = 1000
         ch = {f"C{i}": [1500.0 + 40 * (i == 2) + 3 * (k // 20 % 2) for k in range(n)] for i in range(1, 5)}
         ch |= {f"C{i}": [1900.0 if i < 5 + switches else preset] * n for i in range(5, 9)}
@@ -646,10 +646,15 @@ def test_a_receiver_that_falls_back_to_its_preset_values():
                 "RCIN": build_series(0.0, 10.0, **ch),
                 "MODE": [{"TimeUS": 0, "ModeNum": 3}]
                 + [{"TimeUS": int(a * 1e5 + 1e5), "ModeNum": 0} for a, _ in drops],
+                "ERR": [{"TimeUS": int(t * 1e6), "Subsys": 5, "ECode": 1} for t in err],
             },
+            params=params or {},
             vehicle_kind="copter",
         )
-        return [f for f in RCInputCheck().run(log) if f.title == PRESET_TITLE]
+        return RCInputCheck().run(log)
+
+    def found(*args, **kwargs):
+        return [f for f in run(*args, **kwargs) if f.title == PRESET_TITLE]
 
     (f,) = found([(100, 130), (200, 250), (300, 340), (500, 1000)])
     assert f.severity == Severity.CRITICAL and f.evidence.time_start_s == 50.0
@@ -662,17 +667,22 @@ def test_a_receiver_that_falls_back_to_its_preset_values():
     )  # too few to tell from a transmitter that switches by itself
     assert found([(100, 130), (200, 250), (300, 340)], wobble=30.0) == []  # a hand on the stick
     assert found([(100, 130), (200, 250), (300, 340)], switches=1) == []  # the pilot's mode switch
+    drops = [(100, 130), (200, 250), (300, 340), (500, 1000)]
+    assert not any("frozen" in f.title for f in run(drops))  # one finding for one loss
+    # the autopilot sees the loss: throttle preset below the threshold, or its own failsafe record
+    assert found(drops, preset=960.0, params={"FS_THR_ENABLE": 1, "FS_THR_VALUE": 975}) == []
+    assert found(drops, err=[51.0]) == []
 
 
 def test_arming_with_the_throttle_stick_up():
     from ardupilot_mcp.checks.rcin import ARM_UP_TITLE
 
-    def found(throttle=1493.0, mode=0, moves=0.0, kind="copter"):
+    def found(throttle=1493.0, mode=0, moves=0.0, kind="copter", rate=10.0):
         n = 200
         centre = [1493.0] * 150 + [1493.0 + moves] * 50
         log = make_flight_log(
             {
-                "RCIN": build_series(0.0, 10.0, C1=centre, C2=centre, C3=[throttle] * n, C4=centre),
+                "RCIN": build_series(0.0, rate, C1=centre, C2=centre, C3=[throttle] * n, C4=centre),
                 "MODE": [{"TimeUS": 0, "ModeNum": mode}],
                 "EV": [{"TimeUS": 5_000_000, "Id": 10}, {"TimeUS": 9_000_000, "Id": 11}, {"TimeUS": 12_000_000, "Id": 10}],
             },
@@ -688,6 +698,8 @@ def test_arming_with_the_throttle_stick_up():
     assert f.evidence.time_start_s == 5.0 and f.evidence.samples["armings"] == 2
     (f,) = found(moves=100.0)  # live sticks, the pilot's own mistake
     assert f.severity == Severity.WARN and "never move" not in f.title
+    (f,) = found(rate=25.0)  # 8 s of log do not show that the sticks never move
+    assert f.severity == Severity.WARN and "never move" not in f.title
     assert found(throttle=990.0) == [] and found(throttle=1105.0) == []  # 102748_0 armed at 12%
     assert found(mode=2) == [] and found(kind="plane") == []  # AltHold with a sprung throttle stick
     assert found(throttle=0.0) == []
@@ -696,22 +708,26 @@ def test_arming_with_the_throttle_stick_up():
 def test_no_receiver_and_a_mode_that_flies_the_sticks():
     from ardupilot_mcp.checks.rcin import NO_INPUT_TITLE, ZERO_TITLE
 
-    def titles(pwm=0.0, mode=16, lean=-30.0):
+    def titles(pwm=0.0, mode=16, lean=-30.0, pitch=-28.0, version="ArduCopter V3.5.5"):
         zero, asked = [0.0] * 100, [0.0] * 100 + [lean] * 100
         sticks = {f"C{i}": [pwm] * 200 for i in (1, 2, 3, 4)}
         log = make_flight_log(
             {
                 "RCIN": build_series(0.0, 10.0, **sticks),
-                "ATT": build_series(0.0, 10.0, DesRoll=asked, DesPitch=zero * 2),
+                "ATT": build_series(0.0, 10.0, DesRoll=asked, DesPitch=zero + [pitch] * 100),
                 "MODE": [{"TimeUS": 0, "ModeNum": 3}, {"TimeUS": 9_900_000, "ModeNum": mode}],
                 "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 1_000_000, "Id": 28}],
             },
             vehicle_kind="copter",
+            firmware_version=version,
         )
         return [(f.title, f.severity) for f in RCInputCheck().run(log)]
 
     assert titles() == [(f"{ZERO_TITLE} (POSHOLD)", Severity.CRITICAL)]  # 33228_0
     assert titles(lean=-3.0) == [(NO_INPUT_TITLE, Severity.INFO)]  # it held its place
+    assert titles(pitch=0.0) == [(NO_INPUT_TITLE, Severity.INFO)]  # a lean against the wind
+    # From 4.0 on the firmware asks for no lean without a receiver (Mode::get_pilot_desired_lean_angles).
+    assert titles(version="ArduCopter V4.6.3") == [(NO_INPUT_TITLE, Severity.INFO)]
     assert titles(mode=4) == [(NO_INPUT_TITLE, Severity.INFO)]  # GUIDED leans for its target
     assert titles(pwm=1500.0) == []
 

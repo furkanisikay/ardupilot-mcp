@@ -135,6 +135,7 @@ HOVER_DEFAULT = 0.35  # AP_MOTORS_THST_HOVER_DEFAULT (AP_MotorsMulticopter.h)
 # stick is above zero ("Throttle too high"), unless the RC check is off or the arming was forced. Design choice: the lowest stick value of
 # the first ARM_UP_S after arming is ARM_UP_STICK or more. Critical when the stick channels never moved in the whole log either.
 ARM_UP_STICK, ARM_UP_S, STILL_US = 0.2, 0.5, 2.0
+STILL_LOG_S = 10.0  # a shorter log cannot tell that the sticks never move
 ARM_UP_TITLE = "Armed with the throttle stick up"
 # With no receiver RCIN stays at 0 us, and a mode that flies the sticks can take that as sticks pushed all the way. Design choice: it did
 # when such a mode asked for ZERO_LEAN_DEG of lean or more for ZERO_LEAN_S with roll and pitch at zero. Of the nine forum copters flown
@@ -195,6 +196,7 @@ class RCInputCheck(Check):
         jumps = None if protocol else _channel_jumps(log)
         if jumps is not None:
             found = [jumps] + [f for f in found if not f.title.startswith("RC glitches")]
+        preset = None
         if not protocol and not any(f.title in (JUMP_TITLE, "RC signal loss") for f in found):
             preset = _preset_drops(log)
             found += [preset] if preset else []
@@ -203,7 +205,7 @@ class RCInputCheck(Check):
             found = [zero] + [f for f in found if f.title != NO_INPUT_TITLE]
         up = _armed_with_throttle_up(log)
         found += [up] if up else []
-        frozen = _frozen_sticks(log)
+        frozen = None if preset else _frozen_sticks(log)
         flutter = None if found or frozen or protocol else _failsafe_flutter(log)
         return found + [f for f in (leap, frozen, flutter) if f] + protocol
 
@@ -968,6 +970,23 @@ def _channel_jumps(log: FlightLog) -> Finding | None:
     )
 
 
+def _failsafe_told(
+    log: FlightLog, away: list[tuple[float, float]], preset: np.ndarray, names: list[str]
+) -> bool:
+    """Whether the autopilot took the receiver's preset for a radio failsafe: throttle below the threshold, or its own ERR record."""
+    throttle = f"C{int(log.params.get('RCMAP_THROTTLE', 3))}"
+    switch, threshold = (log.params.get(k) for k in _failsafe_params(log))
+    if switch and threshold and throttle in names and preset[names.index(throttle)] < threshold:
+        return True
+    return any(
+        e.get("Subsys") == ERR_FAILSAFE_RADIO
+        and e.get("ECode")
+        and a <= float(e.get("timestamp", -1.0)) <= b + 2.0
+        for e in log.get("ERR")
+        for a, b in away
+    )
+
+
 def _preset_drops(log: FlightLog) -> Finding | None:
     """Sticks and switches that jump together to values of their own and stand still there: the receiver's failsafe preset."""
     names = [c for c in (f"C{n}" for n in range(1, 9)) if c in log.fields("RCIN")]
@@ -1007,6 +1026,8 @@ def _preset_drops(log: FlightLog) -> Finding | None:
     switched = sum(bool(((modes >= a - 0.1) & (modes <= a + 1.0)).any()) for a, _ in away)
     last, end = away[-1]
     i = int(np.searchsorted(t, last if held else away[0][0]))
+    if _failsafe_told(log, away, ch[:, i], names):
+        return None  # the preset does its job: the autopilot sees the loss
     shown = ", ".join(f"{names[c]} {ch[c, i - 1]:.0f} -> {ch[c, i]:.0f}" for c in range(len(names)))
     throttle = int(log.params.get("RCMAP_THROTTLE", 3))
     longest = max(b - a for a, b in away)
@@ -1036,9 +1057,10 @@ def _preset_drops(log: FlightLog) -> Finding | None:
 
 
 def _zero_sticks_flown(log: FlightLog) -> Finding | None:
-    """Copter: a mode that flies the sticks leaned hard while the roll and pitch channels read 0 us."""
-    if log.meta.vehicle_kind != "copter":
-        return None
+    """Copter before 4.0: a mode that flies the sticks leaned hard left and forward while the roll and pitch channels read 0 us."""
+    release = re.search(r"V(\d+)\.", log.meta.firmware_version or "")
+    if log.meta.vehicle_kind != "copter" or release is None or int(release[1]) >= 4:
+        return None  # from 4.0 on get_pilot_desired_lean_angles asks for no lean without a receiver
     roll, pitch = (int(log.params.get(k, d)) for k, d in (("RCMAP_ROLL", 1), ("RCMAP_PITCH", 2)))
     t, sticks = log.series_many("RCIN", [f"C{roll}", f"C{pitch}"])
     ta, (dr, dp) = log.series_many("ATT", ["DesRoll", "DesPitch"])
@@ -1047,7 +1069,8 @@ def _zero_sticks_flown(log: FlightLog) -> Finding | None:
         return None
     lean = np.hypot(dr, dp)
     pilot = flying & log.mode_mask(ta, STICK_THROTTLE_MODES)
-    runs = intervals_above(ta, np.where(pilot, lean, 0.0), ZERO_LEAN_DEG, min_duration_s=ZERO_LEAN_S)
+    full = np.minimum(-dr, -dp)  # both sticks at their lower end
+    runs = intervals_above(ta, np.where(pilot, full, 0.0), ZERO_LEAN_DEG, min_duration_s=ZERO_LEAN_S)
     if not runs:
         return None
     a, b = runs[0].start_s, runs[0].end_s
@@ -1099,7 +1122,7 @@ def _armed_with_throttle_up(log: FlightLog) -> Finding | None:
     if not found:
         return None
     a, up, pwm = found[0]
-    still = bool(np.ptp(np.vstack(cols), axis=1).max() <= STILL_US)
+    still = t[-1] - t[0] >= STILL_LOG_S and bool(np.ptp(np.vstack(cols), axis=1).max() <= STILL_US)
     end = next((e for s, e in log.armed_intervals() if s - 0.5 <= found[-1][0] <= e), found[-1][0])
     times = "" if len(found) == 1 else f", {len(found)} times in this log (last at t={found[-1][0]:.1f}s)"
     return make_finding(

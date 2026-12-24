@@ -112,18 +112,23 @@ Q_FRAME_TAILSITTER = 10  # AP_Motors::MOTOR_FRAME_TAILSITTER
 # that look for a port with one of them (AP_Mount_Alexmos.cpp, AP_Mount_Backend_Serial.cpp), and 9, Scripting.
 GIMBAL_PROTOCOLS = {7: "AlexMos", 8: "Gimbal"}
 MOUNT_SERIAL_TYPES = {3: 7, 5: 8, 8: 8, 11: 8, 12: 8, 13: 8}
-MOUNT_SCRIPTING = 9
+MOUNT_SCRIPTING, MOUNT_SCRIPTING_SINCE = 9, (4, 4)  # AP_Mount.h: not in 4.3.7, in 4.4.0
 # The parameter tables that ArduPilot's own gimbal scripts add as they start (AP_Scripting/drivers/mount-*.lua, Copter-4.6.3).
 MOUNT_SCRIPT_PARAMS = ("VIEP_", "DJIR_")
-FULL_PARAM_SET = 300  # design choice: the smallest full set of the forum logs has over 400; a shorter one may have lost some
+FULL_PARAM_SET = 400  # design choice: the smallest full set of the forum logs has over 400; a shorter one may have lost some
 SCRIPT_OPTIONS = range(300, 308)  # RC_Channel.h: SCRIPTING_1 to SCRIPTING_8
 RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
 
 
+def _firmware_before(log: FlightLog, release: tuple[int, int]) -> bool:
+    """Whether the log's firmware is known to be older than ``release``."""
+    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
+    return m is not None and (int(m[1]), int(m[2])) < release
+
+
 def _pwm_invalid_low(log: FlightLog) -> float:
     """The lowest pulse the firmware still reads as a switch position: 900 us before 4.3."""
-    m = re.search(r"V(\d+)\.(\d+)", log.meta.firmware_version or "")
-    return RC_PWM_INVALID_LOW_BEFORE_4_3 if m and (int(m[1]), int(m[2])) < (4, 3) else RC_PWM_INVALID_LOW
+    return RC_PWM_INVALID_LOW_BEFORE_4_3 if _firmware_before(log, (4, 3)) else RC_PWM_INVALID_LOW
 
 
 def _switch_at_disarm(
@@ -487,15 +492,16 @@ class ConfigSafetyCheck(Check):
     def _gimbal(self, log: FlightLog) -> list[Finding]:
         """A gimbal that is wired up in the settings while no driver runs it."""
         p = log.params
-        ports = {
-            k: int(p[k]) for k in (f"SERIAL{n}_PROTOCOL" for n in range(10)) if p.get(k) in GIMBAL_PROTOCOLS
-        }
+        if len(p) < FULL_PARAM_SET:
+            return []
+        names = [f"SERIAL{n}_PROTOCOL" for n in range(10)] + [f"NET_P{n}_PROTOCOL" for n in range(1, 5)]
+        ports = {k: int(p[k]) for k in names if p.get(k) in GIMBAL_PROTOCOLS}
         mounts = {k: int(v) for k in ("MNT_TYPE", "MNT1_TYPE", "MNT2_TYPE") if (v := p.get(k))}
         port = " and ".join(f"{k} {v} ({GIMBAL_PROTOCOLS[v]})" for k, v in ports.items())
         lost = {k: t for k, t in mounts.items() if MOUNT_SERIAL_TYPES.get(t, 0) not in (0, *ports.values())}
         scripted = [k for k, t in mounts.items() if t == MOUNT_SCRIPTING]
         severity = Severity.INFO
-        if ports and len(p) >= FULL_PARAM_SET and not any(k.startswith("MNT") for k in p):
+        if ports and not any(k.startswith("MNT") for k in p):
             severity = Severity.WARN
             title = "This firmware is built without gimbal support, but a serial port is set up for a gimbal"
             msg = (
@@ -504,6 +510,17 @@ class ConfigSafetyCheck(Check):
                 "it out) and nothing talks to the gimbal."
             )
             fix = "Build the firmware with the mount driver of this gimbal on custom.ardupilot.org, or take the board's full firmware; then set MNT1_TYPE."
+        elif scripted and _firmware_before(log, MOUNT_SCRIPTING_SINCE):
+            severity = Severity.WARN
+            title = f"This firmware cannot leave the gimbal to a script ({scripted[0]} 9 came with 4.4)"
+            msg = (
+                f"{scripted[0]} is 9 (Scripting), so only a Lua script on the SD card should move the gimbal. The gimbal driver that listens "
+                "to scripts is in the firmware from 4.4 on; this one has no such type, so no script can drive the gimbal here."
+            )
+            fix = (
+                "Update to 4.4 or later. Then put ArduPilot's script for this gimbal in APM/scripts on the SD card, its name ending in .lua "
+                "(Windows hides a second ending such as .lua.txt), and restart with SCR_ENABLE 1."
+            )
         elif scripted and not any(k.startswith(MOUNT_SCRIPT_PARAMS) for k in p):
             severity = Severity.WARN
             title = f"No gimbal script seems to run, but {scripted[0]} leaves the gimbal to one"

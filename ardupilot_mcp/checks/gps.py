@@ -297,10 +297,10 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
         )
         why, do = (
             (
-                " EK3_SRC1_YAW is 8 (GSF): it finds the heading from GPS and IMU only once the vehicle moves, so one that stands "
-                "still never gets it.",
-                "Once the GPS has its fix, carry the vehicle around a circle a few metres wide until the EKF reports its yaw alignment, "
-                "or switch a calibrated compass on (COMPASS_ENABLE 1, COMPASS_USE 1, EK3_SRC1_YAW 1).",
+                " EK3_SRC1_YAW is 8 (GSF): the estimator behind it finds the heading from the motion the GPS and the IMU see, and it runs only in flight, "
+                "so a vehicle on the ground never gets it.",
+                "Switch a calibrated compass on (COMPASS_ENABLE 1, COMPASS_USE 1, EK3_SRC1_YAW 1), or take off in a mode that needs no position "
+                "(Stabilize, AltHold) and fly about until the EKF reports its yaw alignment.",
             )
             if yaw == YAW_GSF
             else (

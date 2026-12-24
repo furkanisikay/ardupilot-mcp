@@ -198,7 +198,7 @@ class TimingCheck(Check):
         slow_records = int(np.count_nonzero(pct > PM_SLOW_PCT))
         set_hz = log.params.get("SCHED_LOOP_RATE", 0.0)
         at, rate = self._loop_rate(log, times, nloop)
-        slow = at[rate < SLOW_LOOP_SHARE * set_hz]
+        slow, slow_hz = at[rate < SLOW_LOOP_SHARE * set_hz], rate[rate < SLOW_LOOP_SHARE * set_hz]
         overloaded = slow.size > 1
         if max_pct <= PM_SLOW_PCT and not overloaded:
             return []  # a few long loops per reporting window are normal
@@ -208,8 +208,9 @@ class TimingCheck(Check):
         if set_hz and rate.size and median_hz < USUAL_LOOP_SHARE * set_hz:
             rate_txt = f" The main loop ran at {median_hz:.0f} Hz while armed (median), SCHED_LOOP_RATE asks for {set_hz:.0f}."
         elif overloaded:
+            hz = " to ".join(dict.fromkeys(f"{h:.0f}" for h in (slow_hz.min(), slow_hz.max())))
             rate_txt = (
-                f" In {slow.size} PM windows while armed the main loop ran at {float(rate.min()):.0f} Hz or a little more, "
+                f" In {slow.size} PM windows while armed the main loop ran at {hz} Hz, "
                 f"SCHED_LOOP_RATE asks for {set_hz:.0f}."
             )
         _, extra = log.series("PM", "Ex")

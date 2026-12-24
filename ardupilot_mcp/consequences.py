@@ -1171,7 +1171,12 @@ def link_attitude_loss_to_thrust_loss(findings: list[Finding], log: FlightLog | 
                 f.explained_by.append(m.title)
                 f.explanation += (
                     f" It fell toward motor {motor:.0f}, which had lost its thrust {t - m0:.1f} s before (see that finding): "
-                    "the craft was held against the weak motor until then. Check that motor first."
+                    + (
+                        "the craft was held against the weak motor until then. "
+                        if t - m1 <= THRUST_LOSS_LEAD_S
+                        else ""
+                    )
+                    + "Check that motor first."
                 )
                 continue
             if (

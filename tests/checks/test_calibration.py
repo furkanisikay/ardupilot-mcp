@@ -1149,8 +1149,14 @@ def test_accelerometer_calibration_that_hides_a_turned_board():
     assert f.severity is Severity.CRITICAL and "AHRS_ORIENTATION 0" in f.title and "2.0 g" in f.title
     assert f.evidence.samples["turned_deg"] > 160
     assert _accel_offsets(armed=False, **turned)[0].severity is Severity.WARN
+    assert "wrong sign" in f.explanation
     # an axis mounted 90 deg off leaves 1 g on two axes
-    assert _accel_offsets(INS_ACCOFFS_X=9.8, INS_ACCOFFS_Z=9.8, INS_ACC2OFFS_X=9.8, INS_ACC2OFFS_Z=9.8)
+    [f] = _accel_offsets(INS_ACCOFFS_X=9.8, INS_ACCOFFS_Z=9.8, INS_ACC2OFFS_X=9.8, INS_ACC2OFFS_Z=9.8)
+    assert "wrong sign" not in f.explanation and "turned by that angle" in f.explanation
+    # 83493_0 has zeros for sensors the board lacks; the simple calibration writes every sensor the board has
+    none = {f"INS_ACC2OFFS_{a}": 0.0 for a in "XYZ"}
+    assert _accel_offsets(INS_ACCOFFS_Z=19.5, **none)
+    assert _accel_offsets(INS_ACCOFFS_Z=19.5, INS_ACC2_ID=2753028, **none) == []
 
 
 def test_an_accelerometer_that_is_not_used_does_not_count():

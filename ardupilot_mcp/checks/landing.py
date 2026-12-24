@@ -222,8 +222,8 @@ def _landing_not_noticed(log: FlightLog) -> Finding | None:
             Severity.WARN,
             NOT_NOTICED_TITLE,
             f"From t={iv.start_s:.1f}s the copter stood on the ground for {iv.duration_s:.1f} s with the throttle at idle, but its motors ran on, because "
-            f"the firmware did not notice the landing. This release needs {LAND_TRIGGER_S:.0f} s without a break in which nothing moves, and every acceleration over "
-            f"{LAND_MOVING_MSS:.0f} m/s^2 starts that again: the IMU felt up to {float(felt[during].max()):.0f} m/s^2 on the ground, and the longest pause "
+            f"the firmware did not notice the landing. This release needs {LAND_TRIGGER_S:.0f} s without a break in which nothing moves, and an acceleration over "
+            f"{LAND_MOVING_MSS:.0f} m/s^2 can start that again: the IMU felt up to {float(felt[during].max()):.0f} m/s^2 on the ground, and the longest pause "
             f"between two such jolts was {quiet:.1f} s. Meanwhile the attitude controller worked against the ground with the motors, which "
             "keeps the shaking going and can tip the craft over.",
             recommendation="Look for what shakes on the ground: springy or loose landing gear, long soft legs, propellers out of balance, rate gains too "

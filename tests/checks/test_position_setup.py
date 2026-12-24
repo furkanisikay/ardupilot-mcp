@@ -62,6 +62,7 @@ def test_flow_without_a_rangefinder(params):
 def test_flow_with_another_source_is_left_alone(change):
     assert _titles(_log(FLOW | change)) == []
     assert _titles(_log(FLOW, kind="plane")) == []
+    assert _titles(_log(FLOW | {"EK3_SRC2_POSXY": 3})) == []  # a switch can choose the GPS in flight
 
 
 def test_a_mode_refused_on_flow_alone_does_not_blame_the_gps():

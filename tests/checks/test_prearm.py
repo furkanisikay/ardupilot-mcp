@@ -423,9 +423,9 @@ def test_a_missing_position_names_what_the_ekf_lacked():
     assert _position(1, none).title.endswith("(no 3D GPS fix)")
     late = _position(3, none, checks=1 << 6)
     assert late.title.endswith("(the EKF does not trust the GPS yet)") and "HDOP" in late.explanation
-    # Forum log 138132_1: no compass and the heading from GSF, which needs motion.
+    # Forum log 138132_1: no compass and the heading from GSF, which works in flight only.
     gsf = _position(3, good, params={"EK3_SRC1_YAW": 8, "COMPASS_ENABLE": 0})
-    assert gsf.title.endswith("(the EKF has no heading)") and "stands still" in gsf.explanation
+    assert gsf.title.endswith("(the EKF has no heading)") and "only in flight" in gsf.explanation
     # With a position, or with another source of position nothing is guessed.
     plain = "Would not arm: Need Position Estimate"
     waits = _position(3, good, said=[(3, "EKF3 IMU0 MAG0 initial yaw alignment complete")])

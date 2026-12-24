@@ -377,8 +377,10 @@ def test_quadplane_assistance_left_at_its_default():
 FULL = {f"X{i}": 0.0 for i in range(FULL_PARAM_SET)}
 
 
-def _gimbal(**params):
-    log = make_flight_log(params=FULL | {"ARMING_CHECK": 1} | params, vehicle_kind="copter")
+def _gimbal(version="ArduCopter V4.6.3", **params):
+    log = make_flight_log(
+        params=FULL | {"ARMING_CHECK": 1} | params, vehicle_kind="copter", firmware_version=version
+    )
     return [(f.severity, f.title) for f in ConfigSafetyCheck().run(log) if "gimbal" in f.title.lower()]
 
 
@@ -397,9 +399,13 @@ def test_gimbal_driver_and_port_that_do_not_meet():
     [(severity, title)] = _gimbal(SERIAL1_PROTOCOL=2, MNT1_TYPE=8)
     assert severity is Severity.INFO and title == "The gimbal driver has no serial port (MNT1_TYPE 8)"
     assert _gimbal(SERIAL1_PROTOCOL=2, MNT1_TYPE=1) == []  # servo
+    assert _gimbal(SERIAL1_PROTOCOL=2, NET_P1_PROTOCOL=8, MNT1_TYPE=8) == []  # over the network
 
 
 def test_gimbal_left_to_a_script_that_left_no_trace():
+    assert (
+        "cannot leave the gimbal to a script" in _gimbal("ArduCopter V4.3.7", SCR_ENABLE=1, MNT1_TYPE=9)[0][1]
+    )
     [(severity, title)] = _gimbal(SCR_ENABLE=1, MNT1_TYPE=9)
     assert severity is Severity.WARN and title.startswith("No gimbal script seems to run")
     assert _gimbal(SCR_ENABLE=1, MNT1_TYPE=9, VIEP_DEBUG=0) == []

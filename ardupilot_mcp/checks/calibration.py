@@ -89,6 +89,7 @@ ACC_OFFSETS = {
     4: "INS4_ACCOFFS_",
     5: "INS5_ACCOFFS_",
 }
+UPSIDE_DOWN_DEG = 135.0  # from here on two of the three axes point nearer to the opposite way
 ACC_USE = {1: "INS_USE", 2: "INS_USE2", 3: "INS_USE3", 4: "INS4_USE", 5: "INS5_USE"}
 
 # Copter's default RCn_DZ for the roll, pitch and yaw channels (Copter::default_dead_zones,
@@ -428,7 +429,9 @@ class CalibrationCheck(Check):
         size = {
             i: float(np.linalg.norm([p[k + a] for a in "XYZ"]))
             for i, k in ACC_OFFSETS.items()
-            if p.get(ACC_USE[i], 1) and all(k + a in p for a in "XYZ") and any(p[k + a] for a in "XYZ")
+            if p.get(ACC_USE[i], 1)
+            and all(k + a in p for a in "XYZ")
+            and (any(p[k + a] for a in "XYZ") or p.get(f"INS_ACC{i if i > 1 else ''}_ID"))
         }
         if not size or min(size.values()) <= GRAVITY_MSS:
             return []
@@ -447,11 +450,20 @@ class CalibrationCheck(Check):
                 Severity.CRITICAL if armed else Severity.WARN,
                 f"Board orientation wrong (AHRS_ORIENTATION {orient:.0f}): the accelerometer calibration hides {g:.1f} g",
                 f"{given} m/s/s is an offset of {g:.1f} g. No working accelerometer is off by that much, and the full calibration refuses "
-                "more than 1 g; the simple one (one position, level) takes what the sensor reads at rest and stores the difference to "
+                "more than 1 g on an axis; the simple one (one position, level) takes what the sensor reads at rest and stores the difference to "
                 f"1 g downwards. So the board lay turned by about {angle:.0f} deg from what the firmware was told (AHRS_ORIENTATION "
                 f"{orient:.0f}). The horizon looks level with this, but only the resting accelerometer is made up for: the gyros and every "
-                "real acceleration still come in with the wrong sign, so the controller pushes a yaw, roll or pitch error further "
-                "instead of taking it back, and the craft spins or flips as it takes off."
+                "real acceleration still come in "
+                + (
+                    "with the wrong sign, so the controller pushes an attitude error further instead of taking it back"
+                    if angle >= UPSIDE_DOWN_DEG
+                    else "turned by that angle, so the controller corrects about the wrong axis"
+                )
+                + (
+                    ", and the craft spins or flips as it takes off."
+                    if log.meta.vehicle_kind in ("copter", "heli")
+                    else "."
+                )
                 + (
                     f" {', '.join(custom)} is set as well, but acts only with AHRS_ORIENTATION 100 (Custom)."
                     if custom and orient != 100
@@ -534,8 +546,8 @@ def _sticks_steer_auto(log: FlightLog) -> dict[str, tuple[float, float, float]]:
     return found
 
 
-def _autotune_overrides(log: FlightLog, axes: list[str]) -> int:
-    """How often AutoTune announced a pilot override, when one of ``axes`` alone stood off its trim each time (OVERRIDE_*)."""
+def _autotune_overrides(log: FlightLog, rests: dict[str, float]) -> int:
+    """How often AutoTune announced a pilot override, when one of the sticks at rest off its trim (``rests``, us) lay there each time (OVERRIDE_*)."""
     said = np.array(
         [
             float(r["timestamp"])
@@ -549,10 +561,11 @@ def _autotune_overrides(log: FlightLog, axes: list[str]) -> int:
     for axis, rcmap, default_ch in _STICKS:
         ch = int(log.params.get(rcmap, default_ch))
         t, v = log.series("RCIN", f"C{ch}")
-        if axis in axes and t.size:
+        if axis in rests and t.size:
             trim = log.params.get(f"RC{ch}_TRIM", 1500.0)
             dz = log.params.get(f"RC{ch}_DZ", STICK_DZ_DEFAULT[axis])
-            resting |= np.abs(np.interp(said, t, v) - trim) > dz
+            at = np.interp(said, t, v)
+            resting |= (np.abs(at - trim) > dz) & (np.abs(at - rests[axis]) <= STICK_REST_JITTER_US)
     return int(said.size) if float(np.mean(resting)) >= OVERRIDE_SHARE else 0
 
 
@@ -563,6 +576,7 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
         return None
     p = log.params
     off: list[str] = []
+    rests: dict[str, float] = {}
     samples: dict[str, float] = {}
     first: float | None = None
     for axis, rcmap, default_ch in _STICKS:
@@ -593,6 +607,7 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
         share = float(np.mean(outside))
         if share < STICK_REST_SHARE:
             continue
+        rests[axis] = rest
         off.append(
             f"{axis} (RC{ch}: rests at {rest:.0f} us, RC{ch}_TRIM {trim:.0f} +/- RC{ch}_DZ {dz:.0f}, "
             + ("at the edge of the band, and its jitter was outside for " if abs(rest - trim) <= dz else "")
@@ -630,7 +645,7 @@ def _stick_rest_finding(log: FlightLog) -> Finding | None:
     if not off:
         return None
     axes = ", ".join(o.split(" ")[0] for o in off)
-    overrides = _autotune_overrides(log, axes.split(", "))
+    overrides = _autotune_overrides(log, rests)
     return make_finding(
         "calibration",
         Severity.WARN,
