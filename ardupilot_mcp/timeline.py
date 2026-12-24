@@ -51,7 +51,15 @@ from .checks.attitude import (
     height_over_takeoff,
 )
 from .checks.events import FELL_ACC, SET_DOWN_ACC, _felt
-from .checks.firmware import FAILSAFE_REASONS, RESTART_TITLE, level_at_the_crash_check, verdict_for
+from .checks.firmware import (
+    EKF_VARIANCE_TITLE,
+    ERR_EKF_CHECK,
+    FAILSAFE_REASONS,
+    RESTART_TITLE,
+    ekf_settled_on_ground,
+    level_at_the_crash_check,
+    verdict_for,
+)
 from .checks.gps import FIX_3D
 from .checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
 from .checks.thrust_loss import ERR_THRUST_LOSS_CHECK, THRUST_LOSS_MSG, held_motors
@@ -583,7 +591,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         if label.startswith("Crash: Disarming"):
             if level_at_the_crash_check(log, [t]) is None:  # else it stood on the ground: no crash
                 impacts.append(_crash_check_hit(log, t, f'firmware "{label}"'))
-        elif _in_armed(t, armed, never_armed) and not (THRUST_LOSS_MSG.match(label) and held(t)):
+        elif (
+            _in_armed(t, armed, never_armed)
+            and not (THRUST_LOSS_MSG.match(label) and held(t))
+            and not (v.title == EKF_VARIANCE_TITLE and ekf_settled_on_ground(log, t))
+        ):
             anomalies.append((t, "firmware", label))
 
     for rec in log.get("ERR"):
@@ -607,7 +619,11 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         if int(sub) == ERR_CRASH_CHECK and int(code) == ERR_CRASH_CODE_CRASH:
             if level_at_the_crash_check(log, [t]) is None:
                 impacts.append(_crash_check_hit(log, t, label))
-        elif _in_armed(t, armed, never_armed) and not (int(sub) == ERR_THRUST_LOSS_CHECK and held(t)):
+        elif (
+            _in_armed(t, armed, never_armed)
+            and not (int(sub) == ERR_THRUST_LOSS_CHECK and held(t))
+            and not (int(sub) == ERR_EKF_CHECK and ekf_settled_on_ground(log, t))
+        ):
             anomalies.append((t, "err", label))
 
     for rec in log.get("MODE"):
@@ -1029,13 +1045,16 @@ def hard_hits(log: FlightLog) -> list[float]:
 
 
 def _climbed_away(log: FlightLog, hit: float) -> bool:
-    """Whether the vehicle was disarmed NO_LIFT_FLOWN_M or more above both the hit and its takeoff point.
+    """Whether the vehicle rose CUT_ALOFT_M after the hit, or was disarmed NO_LIFT_FLOWN_M above both the hit and its takeoff point.
 
-    Forum log 69639_0 bounced at 0.6 m, climbed to 12 m within four seconds and was disarmed there.
+    Forum log 69639_0 bounced at 0.6 m, climbed to 12 m within four seconds and was disarmed there. 25640_0 touched down hard,
+    climbed 22 m and fell from there eight seconds later.
     """
     end = next((b for a, b in log.armed_intervals() if a <= hit <= b), None)
     if end is None or end <= hit + 1.0:
         return False
+    if (log.climb(hit, end) or 0.0) >= CUT_ALOFT_M:
+        return True
     over = height_over_takeoff(log, np.arange(hit, end, 0.1))
     if over is None:
         return False

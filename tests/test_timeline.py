@@ -402,15 +402,16 @@ def test_a_hit_that_threw_the_copter_over_ended_the_flight(lean, ended):
     acc[200] -= 80.0
     roll = [0.0] * 200 + [lean] * 8 + [0.0] * 92
     zero = [0.0] * n
-    log = make_flight_log(
-        {
-            "EV": [{"TimeUS": 0, "Id": 10}],
-            "IMU": build_series(0.0, 10.0, AccX=zero, AccY=zero, AccZ=acc),
-            "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero),
-        },
-        vehicle_kind="copter",
-    )
-    assert _ended_the_flight(log, 20.0) is ended
+    msgs = {
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "IMU": build_series(0.0, 10.0, AccX=zero, AccY=zero, AccZ=acc),
+        "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero),
+    }
+    assert _ended_the_flight(make_flight_log(msgs, vehicle_kind="copter"), 20.0) is ended
+    climbed = {
+        "CTUN": build_series(0.0, 10.0, Alt=[0.0] * 220 + [22.0] * 80)
+    }  # 25640_0: up and away from that hit
+    assert not _ended_the_flight(make_flight_log(msgs | climbed, vehicle_kind="copter"), 20.0)
 
 
 def test_a_hard_touchdown_the_plane_went_around_from_is_no_impact():

@@ -59,6 +59,7 @@ from .motors import HOVER_UNDERPOWERED, hover_thrust, yaws_by_torque
 from .util import intervals_above, make_finding, wrap_180
 
 # ArduCopter/crash_check.cpp
+SPIN_ARM_DEFAULT = 0.10  # AP_MOTORS_SPIN_ARM_DEFAULT (AP_MotorsMulticopter.h)
 THRUST_LOSS_CHECK_TRIGGER_SEC = 1.0
 THRUST_LOSS_CHECK_ANGLE_DEVIATION_DEG = 15.0  # THRUST_LOSS_CHECK_ANGLE_DEVIATION_CD 1500
 THRUST_LOSS_CHECK_MINIMUM_THROTTLE = 0.9
@@ -545,6 +546,30 @@ def configured_channel(log: FlightLog, motor: int) -> str | None:
         if fn is not None and log.param(f"SERVO{n}_FUNCTION", f"RC{n}_FUNCTION") == fn:
             return f"C{n}"
     return None
+
+
+def highest_motor(log: FlightLog) -> tuple[np.ndarray, np.ndarray, float]:
+    """(times, output of the motor that is driven hardest, the output of ground idle) of a multicopter, empty when not known."""
+    from .motors import MotorsCheck
+
+    motors, configured = MotorsCheck._motor_channels(log)
+    if (
+        log.meta.vehicle_kind != "copter"
+        or not configured
+        or not motors
+        or not set(motors) <= set(log.fields("RCOU"))
+    ):
+        return np.empty(0), np.empty(0), 0.0
+    t, pwm = log.series_many("RCOU", motors)
+    low, high = pwm_range(log)
+    highest = (
+        np.max([on_motor_range(log, c, p) for c, p in zip(motors, pwm, strict=True)], axis=0) if t.size else t
+    )
+    # A MOT_SPIN_ARM over MOT_SPIN_MIN, the least a flying motor gets, is a typing error (50724_0 has 1.0).
+    spin = min(
+        log.params.get("MOT_SPIN_ARM", SPIN_ARM_DEFAULT), log.params.get("MOT_SPIN_MIN", SPIN_MIN_DEFAULT)
+    )
+    return t, highest, low + spin * (high - low) + 2.0
 
 
 def motor_channel(log: FlightLog, motor: int) -> str:

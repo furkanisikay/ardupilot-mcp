@@ -32,7 +32,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .power import lean_error_before
-from .util import intervals_above, make_finding, wrap_180
+from .util import flown_after, intervals_above, make_finding, runs_above, wrap_180
 
 # Below this PWM a primary channel is outside its normal range (min stick ~1000).
 NO_SIGNAL_US = 1000.0
@@ -114,13 +114,18 @@ FROZEN_CHANNELS, FROZEN_S, FROZEN_OFF_US = 5, 30.0, 60.0
 # Copter counts a throttle stick at its bottom for THROTTLE_ZERO_DEBOUNCE_TIME_MS (400 ms, ArduCopter/radio.cpp) in a mode with
 # manual throttle as "not flying" and clears auto_armed (update_auto_armed, ArduCopter/system.cpp). Until the stick is raised
 # every other mode then holds the motors at ground idle (Mode::is_disarmed_or_landed, ArduCopter/mode.cpp). Design choice:
-# reported when all outputs sit at idle for IDLE_S within a second of the switch out of such a mode and the craft falls IDLE_FALL_M.
+# reported when all outputs sit at idle for IDLE_S within a second of that and the craft falls IDLE_FALL_M. In the mode itself a
+# stick at its bottom sets the motors to ground idle and lets the attitude targets follow the craft (Mode::zero_throttle_and_relax_ac
+# in Copter-3.6.12, ModeStabilize::run and ModeAcro::run in Copter-4.6.3).
 MANUAL_THROTTLE_MODES = {0, 1}
 EV_ARMED = 10  # LogEvent::ARMED (AP_Logger.h)
 ACRO, AIR_MODE_SWITCH = 1, 84
 THROTTLE_ZERO_S, IDLE_S, IDLE_FALL_M = 0.35, 0.5, 3.0
+# Design choices; the barometer drifts IDLE_FALL_M in a longer time on the ground.
+ZERO_JOIN_S, IDLE_FALL_WITHIN_S = 1.0, 5.0
+CAUGHT_S = 10.0  # design choice, as timeline.FLOWN_OUT_S: it had caught itself
+LOST_LEAN_DEG = 20.0  # design choice, as consequences.THROTTLE_CUT_LEAN_DEG
 THROTTLE_DZ_DEFAULT = 30  # Copter::default_dead_zones (ArduCopter/radio.cpp)
-SPIN_ARM_DEFAULT = 0.10  # AP_MOTORS_SPIN_ARM_DEFAULT (AP_MotorsMulticopter.h)
 IDLE_IN_AIR_TITLE = "Motors at idle in the air"
 THROTTLE_CUT_TITLE = "Throttle input cut off in one step"
 # Stabilize and Acro hand the throttle stick to the motors (ArduCopter/mode_stabilize.cpp), so a copter switched there with
@@ -1327,70 +1332,88 @@ def _glitches(
 
 
 def _idle_in_air_finding(log: FlightLog) -> Finding | None:
-    """Copter: a switch out of Stabilize or Acro with the throttle down leaves the motors at idle while it falls."""
-    from .motors import MotorsCheck
-    from .thrust_loss import on_motor_range, pwm_range
+    """Copter: a throttle stick at zero in Stabilize or Acro stops the motors in the air, and a switch out of them does not help."""
+    from .thrust_loss import highest_motor
 
     ch = int(log.params.get("RCMAP_THROTTLE", 3))
     low, high = log.params.get(f"RC{ch}_MIN"), log.params.get(f"RC{ch}_MAX")
     tb, alt = log.series("BARO", "Alt", 0 if 0 in log.instances("BARO") else None)
-    if log.meta.vehicle_kind != "copter" or low is None or high is None or tb.size < 2:
-        return None
-    motors, configured = MotorsCheck._motor_channels(log)
-    if not configured or not set(motors) <= set(log.fields("RCOU")):
+    if low is None or high is None or tb.size < 2:
         return None
     t, stick = log.series("RCIN", f"C{ch}")
-    to, pwm = log.series_many("RCOU", motors)
+    to, highest, idle = highest_motor(log)
     if t.size < 2 or to.size < 2:
         return None
     dz = log.params.get(f"RC{ch}_DZ", THROTTLE_DZ_DEFAULT)
     down = stick >= high - dz if log.params.get(f"RC{ch}_REVERSED") else stick <= low + dz
-    pwm_low, pwm_high = pwm_range(log)
-    idle = pwm_low + log.params.get("MOT_SPIN_ARM", SPIN_ARM_DEFAULT) * (pwm_high - pwm_low)
-    highest = np.max([on_motor_range(log, c, p) for c, p in zip(motors, pwm, strict=True)], axis=0)
-    at_idle = highest <= idle + 2.0
+    at_idle = highest <= idle
     modes = sorted(
         (float(m["timestamp"]), int(m.get("ModeNum", m.get("Mode", -1))))
         for m in log.get("MODE")
         if "timestamp" in m
     )
-    for (t0, manual), (t1, mode) in zip(modes[:-1], modes[1:], strict=True):
-        flying = log.flying_mask(np.array([t0, t1]))
-        if (
-            manual not in MANUAL_THROTTLE_MODES
-            or mode in MANUAL_THROTTLE_MODES
-            or flying is None
-            or not flying.all()
-        ):
+    zero: list[tuple[float, float]] = []
+    for t0, held in runs_above(t, (down & log.mode_mask(t, MANUAL_THROTTLE_MODES)).astype(float), 0.5):
+        # A short push at the stick between two of them does not bring the attitude back (25640_0).
+        if zero and t0 - zero[-1][1] <= ZERO_JOIN_S:
+            zero[-1] = (zero[-1][0], t0 + held)
+        else:
+            zero.append((t0, t0 + held))
+    idles = intervals_above(to, at_idle.astype(float), 0.5, IDLE_S)
+    for t0, t1 in zero:
+        flying = log.flying_mask(np.array([t0]))
+        run = next((iv for iv in idles if t0 <= iv.start_s <= t1 + 1.0), None)
+        if t1 - t0 < THROTTLE_ZERO_S or run is None or flying is None or not flying[0]:
             continue
-        # The stick may be logged slower than the 400 ms: the values on both sides count.
-        i, j = np.searchsorted(t, [t1 - THROTTLE_ZERO_S, t1])
-        if t1 - t0 < THROTTLE_ZERO_S or i == 0 or not down[i - 1 : j + 1].all():
+        a = run.start_s
+        since, until = next(((s, e) for s, e in log.armed_intervals() if s <= a <= e), (a, a))
+        b = min(run.end_s, until)
+        at_a, soon, at_b = np.interp([a, min(b, a + IDLE_FALL_WITHIN_S), b], tb, alt)
+        rose = log.climb(since, b)
+        if at_a - soon < IDLE_FALL_M or (rose is not None and rose < IDLE_FALL_M):
             continue
-        runs = intervals_above(to[to >= t0], at_idle[to >= t0].astype(float), 0.5, IDLE_S)
-        if not runs or runs[0].start_s > t1 + 1.0:
-            continue
-        a = runs[0].start_s
-        b = min(runs[0].end_s, next((e for s, e in log.armed_intervals() if s <= a <= e), runs[0].end_s))
-        fell = float(np.interp(a, tb, alt) - np.interp(b, tb, alt))
-        if fell < IDLE_FALL_M:
-            continue
-        name = "Stabilize" if manual == 0 else "Acro"
-        to_name = meta.mode_name(mode, "copter")
+        fell = float(at_a - at_b)
+        name = "Stabilize" if [m for at, m in modes if at <= t0 + 0.1][-1] == 0 else "Acro"
+        left, to_mode = next(
+            ((at, m) for at, m in modes if t0 < at <= a + 1.0 and m not in MANUAL_THROTTLE_MODES), (0.0, -1)
+        )
+        entered = max(at for at, _ in modes if at <= t0 + 0.1)
+        begun = (
+            f"was switched to {name} with the throttle stick at its lowest position"
+            if t0 - entered <= 0.2
+            else f"was in {name} and the throttle stick went to its lowest position"
+        )
+        why = (
+            f" In {name} that stops the thrust, and {left - t0:.1f} s later it was switched to {meta.mode_name(to_mode, 'copter')}. "
+            f"A throttle at zero in {name} tells the firmware that the flight is over (it clears auto_armed after 0.4 s), and until "
+            "the stick is raised no other mode drives the motors."
+            if left
+            else f" In {name} that stops the thrust: the firmware lets the motors go to ground idle and no longer holds the attitude."
+        )
+        off = lean_error_before(log, t0)
+        lost = off >= LOST_LEAN_DEG  # the pilot gave up a craft that was already going over (42625_0)
+        flew_on = flown_after(log, b)
         return make_finding(
             RCInputCheck.id,
-            Severity.CRITICAL,
-            f"{IDLE_IN_AIR_TITLE}: throttle at zero in {name}, then {to_name}",
-            f"At t={t0:.1f}s the copter was switched to {name} with the throttle stick at its lowest position, where that mode "
-            f"stops the thrust, and {t1 - t0:.1f} s later to {to_name}. A throttle at zero in {name} tells the firmware that the "
-            f"flight is over (it clears auto_armed after 0.4 s), and until the stick is raised no other mode drives the motors. So "
+            Severity.WARN if lost or flew_on >= CAUGHT_S else Severity.CRITICAL,
+            f"{IDLE_IN_AIR_TITLE}: throttle at zero in {name}"
+            + (f", then {meta.mode_name(to_mode, 'copter')}" if left else ""),
+            f"At t={t0:.1f}s the copter {begun}.{why} So "
             f"from t={a:.1f}s every motor stayed at ground idle ({float(np.max(highest[(to >= a) & (to <= b)])):.0f} us or less) "
-            f"for {b - a:.1f} s and the copter fell {fell:.0f} m.",
-            recommendation="Before switching to Stabilize or Acro in the air, move the throttle stick to about hover. If the "
-            "motors ever stop like this, raise the throttle above its lowest position: the firmware drives them again at once.",
+            f"for {b - a:.1f} s and the copter fell {fell:.0f} m."
+            + (
+                f" Its lean was already {off:.0f} deg off the target shortly before the stick went down: control was lost "
+                "first, so look for the cause in what came before."
+                if lost
+                else ""
+            )
+            + (f" The motors came back and it flew on for {flew_on:.0f} s." if flew_on >= CAUGHT_S else ""),
+            recommendation="In Stabilize and Acro keep the throttle stick near hover while the copter is in the air, also before "
+            "switching to them; to come down, lower it a little. If the motors ever stop like this, raise the throttle above its "
+            "lowest position: the firmware drives them again at once.",
             time_start_s=t0,
             time_end_s=b,
             message_types=["MODE", "RCIN", "RCOU", "BARO"],
-            samples={"idle_s": round(b - a, 1), "fell_m": round(fell, 1), "manual_mode_s": round(t1 - t0, 2)},
+            samples={"idle_s": round(b - a, 1), "fell_m": round(fell, 1)},
         )
     return None
