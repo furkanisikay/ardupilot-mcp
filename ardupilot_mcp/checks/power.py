@@ -40,6 +40,10 @@ PER_CELL_CRIT_V = 3.3
 CELL_EMPTY_V = 2.8
 # The usual cut-off of a LiPo cell; discharging it further damages it (docs/SOURCES.md).
 CELL_CUTOFF_V = 3.0
+# Design choice: a critical level that nobody configured is a guess from the cell count, so a pack that stays above CELL_CUTOFF_V
+# is a warning. The five forum logs (13799_0, 29258_0, 53637_0, 74176_0, 145846_0) are all labelled with another cause. A lower
+# voltage later in the log is told from LATER_LOWER_V on.
+LATER_LOWER_V = 0.5
 CELL_FULL_V = 4.2  # LiPo; docs/SOURCES.md, CELL_CUTOFF_V
 LOW_VOLTAGE_TITLE = "Battery reached low-voltage threshold"
 LEVEL_NEVER_READ_TITLE = "Battery failsafe voltage is above anything the pack ever read"
@@ -750,8 +754,10 @@ class PowerCheck(Check):
             per_cell = meta.least_cell_voltage(deepest, safe_max(all_volts), log.params)
             cells = meta.estimate_cells(safe_max(all_volts), log.params)
             healthy = per_cell is not None and per_cell > PER_CELL_LOW_V
+            guessed = source.startswith("derived")
+            spent = not (guessed and cells and deepest / cells > CELL_CUTOFF_V)
             recovered = 0.0
-            if not healthy and source.startswith("derived") and low is not None and held_run(float(crt)):
+            if not healthy and guessed and low is not None and held_run(float(crt)):
                 for a, b in segments:
                     later = (times >= max(a, t_at_min)) & (times <= b)
                     if (flying := log.flying_mask(times)) is not None:
@@ -790,14 +796,18 @@ class PowerCheck(Check):
             return [
                 make_finding(
                     self.id,
-                    Severity.WARN if healthy or came_back else Severity.CRITICAL,
+                    Severity.WARN if healthy or came_back or not spent else Severity.CRITICAL,
                     "Battery reached critical voltage",
                     f"{what} fell to {vmin:.2f} V, at or below the critical-voltage level ({crt:.2f} V, {source}). "
+                    + (f"It went down to {deepest:.2f} V later. " if vmin - deepest >= LATER_LOWER_V else "")
                     + (
                         f"The pack was not empty: it never went below {per_cell:.2f} V per cell under load, and a LiPo is "
                         f"low at about {PER_CELL_LOW_V:.1f} V. The level is set too high for this pack, so the failsafe "
                         "can fire in the middle of a good flight."
                         if healthy
+                        else f"The pack was nearly empty, but it stayed above {CELL_CUTOFF_V:.1f} V per cell, the usual cut-off of a LiPo, "
+                        "so it still carried the flight."
+                        if not spent
                         else "At this point ArduPilot's critical battery action (typically land/RTL) is warranted; flying "
                         "below it risks an in-air power loss."
                     ),
@@ -826,9 +836,9 @@ class PowerCheck(Check):
                     time_end_s=still_under or _last_under(log, times, volts, float(crt), t_at_min),
                     message_types=[src],
                     samples={
-                        "min_volt": round(vmin, 2),
+                        "min_volt": round(min(vmin, deepest), 2),
                         "crit_volt": round(float(crt), 2),
-                        **({"min_cell_volt": round(vmin / cells, 2)} if cells else {}),
+                        **({"min_cell_volt": round(min(vmin, deepest) / cells, 2)} if cells else {}),
                     },
                 )
             ]

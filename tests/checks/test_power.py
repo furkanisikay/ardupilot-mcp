@@ -754,9 +754,9 @@ def test_a_drained_pack_that_rests_after_the_landing_did_not_only_sag():
     assert f.severity == Severity.WARN and "sag under load" not in f.explanation
 
 
-def _sagged(after_v: float, *, params=None, end_v: float | None = None):
-    """3S: 20 s at 12.3 V, a 12 s climb at 9.4 V and 25 A, then 40 s of cruise at ``after_v``, the last 15 at ``end_v``."""
-    volt = [12.3] * 200 + [9.4] * 120 + [after_v] * 250 + [end_v or after_v] * 150
+def _sagged(after_v: float, *, params=None, end_v: float | None = None, climb_v: float = 8.9):
+    """3S: 20 s at 12.3 V, a 12 s climb at ``climb_v`` and 25 A, then 40 s of cruise at ``after_v``, the last 15 at ``end_v``."""
+    volt = [12.3] * 200 + [climb_v] * 120 + [after_v] * 250 + [end_v or after_v] * 150
     findings = PowerCheck().run(
         _flown(volt, [5.0] * 200 + [25.0] * 120 + [6.0] * 400, kind="plane", params=params)
     )
@@ -773,6 +773,9 @@ def test_a_pack_that_stays_low_or_a_configured_level_is_still_critical():
     assert _sagged(10.2) == critical  # 3.4 V per cell: never back above the low level
     assert _sagged(11.4, end_v=9.5) == critical  # it came back once and was empty at the end
     assert _sagged(11.4, params={"BATT_LOW_VOLT": 10.5, "BATT_CRT_VOLT": 9.9}) == critical
+    # Forum logs 74176_0 and 145846_0: over 3.0 V per cell the pack still carried the flight, and nobody had set a level.
+    assert _sagged(10.2, climb_v=9.4) == [(Severity.WARN, "Battery reached critical voltage")]
+    assert _sagged(10.2, climb_v=9.4, params={"BATT_LOW_VOLT": 10.5, "BATT_CRT_VOLT": 9.9}) == critical
 
 
 def test_the_advice_names_only_the_parameters_this_monitor_has():

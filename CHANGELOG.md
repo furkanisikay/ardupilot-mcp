@@ -1583,6 +1583,9 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `power`: a pack that fell below the critical voltage is a warning when nobody had set that level and the pack stayed above 3.0 V per cell, the usual
+  cut-off of a LiPo (forum logs 74176, 145846, 53637). The finding also gives the lowest voltage of the whole log, which can come in a later flight
+  (forum logs 34700, 21768).
 - `attitude`, `events`: **a copter or helicopter that still stands where it was armed** has not lost its attitude because it does not follow a lean
   demand, and an EKF failsafe there is a warning (forum logs 25518, 80211, 25282, 41956, 20928).
 - `vibration`: short bursts of clipping that each end a flight are hard landings, not a rising count (forum log 131885), and a flight that was calm
