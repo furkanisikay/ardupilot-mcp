@@ -119,7 +119,7 @@ SPIN_IN_FLIGHT_TITLE = "Yaw spin against the controller in flight"
 # other copter does: the rest had flown before, and 135358_0, an untuned one, stays under TIP_OUT.
 TIP_ERR_DEG, TIP_RATE_DPS, TIP_OUT, TIP_OUT_RISE, TIP_CORR = 25.0, 30.0, 0.4, 0.3, -0.8
 TIP_WINDOW_S, TIP_LAG_S = 1.0, 0.15
-FLOWN_M, FLOWN_S = 1.0, 2.0
+FLOWN_M, FLOWN_S, HOVERED_M = 2.0, 2.0, 1.0
 # The land detector may read "flying" while a craft struggles on the ground (up to 29 s in the forum logs).
 TIP_MAX_AIR_S = 60.0
 TIP_OVER_TITLE = "Tipped over at takeoff against the controller"
@@ -516,6 +516,11 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
         if float(aloft.sum()) * float(np.median(np.diff(t))) > TIP_MAX_AIR_S:
             return None  # a low hover that long had shown the correction working
     tip_from, tip_at, axis, rate_dps, share = tips[0]
+    before = alt[(tb >= since) & (tb <= tip_from)]
+    if before.size > 5:
+        up = before - np.median(before[:5]) > HOVERED_M
+        if float(up.mean()) * (tip_from - since) > FLOWN_S:
+            return None  # it hovered right before, so the correction worked (forum log 22488_0)
     q = "Q_" if log.meta.vehicle_kind == "plane" else ""
     name, frame_type = ("roll", "pitch")[axis], log.params.get(q + "FRAME_TYPE")
     frame_note = (
@@ -538,7 +543,7 @@ def _tip_over_finding(log: FlightLog) -> Finding | None:
         TIP_OVER_TITLE + (f", toward motor {toward[0]}" if toward else ""),
         f"Lifting off, the copter tipped over in {name} at {rate_dps:.0f} deg/s while the rate controller called for "
         f"{min(share, 1.0) * 100:.0f}% of full correction the other way (RATE.{name[0].upper()}Out), and the harder it "
-        f"pushed the faster the copter turned over.{often} It never stayed {FLOWN_M:.0f} m up for {FLOWN_S:.0f} s in this log, so nothing shows that the correction "
+        f"pushed the faster the copter turned over.{often} It had not stayed {HOVERED_M:.0f} m up for {FLOWN_S:.0f} s before that, so nothing shows that the correction "
         "ever worked. That is what a motor on the wrong output, a motor or propeller turning the wrong way for the frame "
         f"type{frame_note}, or a wrong AHRS_ORIENTATION does; a motor that does not spin up or a leg caught on the ground "
         "can look the same." + toward_note,
