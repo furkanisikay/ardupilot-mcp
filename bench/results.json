@@ -3,7 +3,7 @@
   "logs": 743,
   "scored": 622,
   "top1_hits": 392,
-  "top3_hits": 470,
+  "top3_hits": 471,
   "logs_with_false_critical": 175,
   "false_criticals_total": 258,
   "false_criticals_by_check": {
@@ -27,7 +27,7 @@
   "cause_top3": 467,
   "measured_on": {
    "version": "1.0.0",
-   "revision": "77ca4f1"
+   "revision": "e5d4a02"
   },
   "unavailable": [
    "144203_1",
@@ -13022,7 +13022,7 @@
    ],
    "top_check": "attitude",
    "hit": false,
-   "top3": false,
+   "top3": true,
    "onset_check": "attitude",
    "false_criticals": [],
    "false_criticals_before_impact": 0,
