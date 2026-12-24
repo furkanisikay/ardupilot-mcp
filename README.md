@@ -39,7 +39,7 @@ Claude Code için tek satır yeterli: `claude mcp add ardupilot-mcp -- uvx ardup
 <!-- gen:example -->
 ```text
 Leading event while armed: Elevated VibeZ vibration @ 9s.
-4 critical, 4 warning, 4 info finding(s).
+4 critical, 4 warning, 3 info finding(s).
 [CRITICAL] vibration @ 9s: Elevated VibeZ vibration
            VibeZ vibration stayed above 60 m/s^2 for up to 5.0 s (peak 70 m/s^2; 17% of the flight above 60).
 [CRITICAL] attitude  @ 20s: Attitude tracking failure (roll)
@@ -81,7 +81,7 @@ Sunucu MCP Python SDK 2 üzerinde çalışır. Hem 2026-07-28 protokol sürümü
 
 ## Doğruluk ve sınırlar
 
-Motor, ArduPilot forumundan ve hata kayıtlarından alınan <!-- gen:bench-logs -->788<!-- /gen:bench-logs --> gerçek uçuş logu üzerinde ölçülür; logların sebebini o logu inceleyen bir geliştirici ya da deneyimli bir kullanıcı yazmıştır. Güncel skorlar ve yöntem [bench/README.md](bench/README.md)'de.
+Motor, ArduPilot forumundan ve hata kayıtlarından alınan <!-- gen:bench-logs -->815<!-- /gen:bench-logs --> gerçek uçuş logu üzerinde ölçülür; logların sebebini o logu inceleyen bir geliştirici ya da deneyimli bir kullanıcı yazmıştır. Güncel skorlar ve yöntem [bench/README.md](bench/README.md)'de.
 
 - Dairesel sürüklenme (toilet-bowl) konum tutma modlarında konum kontrolcüsü kaydından (PSCN/PSCE, 4.1 ve sonrası) tespit edilir; bu kayıt olmayan loglarda tespit edilemez.
 - Format tanımları bozulmuş bir log, kısmi sonuç yerine açık bir hata verir.

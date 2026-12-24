@@ -39,7 +39,7 @@ An excerpt of `python examples/analyze.py demo.bin`. A client tells you the same
 <!-- gen:example -->
 ```text
 Leading event while armed: Elevated VibeZ vibration @ 9s.
-4 critical, 4 warning, 4 info finding(s).
+4 critical, 4 warning, 3 info finding(s).
 [CRITICAL] vibration @ 9s: Elevated VibeZ vibration
            VibeZ vibration stayed above 60 m/s^2 for up to 5.0 s (peak 70 m/s^2; 17% of the flight above 60).
 [CRITICAL] attitude  @ 20s: Attitude tracking failure (roll)
@@ -81,7 +81,7 @@ The server runs on the MCP Python SDK 2. It speaks the 2026-07-28 protocol revis
 
 ## Accuracy and limits
 
-The engine is measured on <!-- gen:bench-logs -->788<!-- /gen:bench-logs --> real flight logs from the ArduPilot forum and issue tracker, each labelled with the cause that a developer or an experienced helper stated after reading the log. Current scores and the method are in [bench/README.md](bench/README.md).
+The engine is measured on <!-- gen:bench-logs -->815<!-- /gen:bench-logs --> real flight logs from the ArduPilot forum and issue tracker, each labelled with the cause that a developer or an experienced helper stated after reading the log. Current scores and the method are in [bench/README.md](bench/README.md).
 
 - Circular drift (toilet bowl) is detected in position-hold modes from the position controller log (PSCN/PSCE, 4.1 and later); a log without it cannot show it.
 - A log with corrupted format definitions fails with a clear error instead of a partial result.
