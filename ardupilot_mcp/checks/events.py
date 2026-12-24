@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 
 import numpy as np
 
@@ -233,10 +234,18 @@ GPS_CONFIRMS = 0.5
 SAME_INSTANT_S = 0.05
 # AC_AutoTune starts a twitch once the copter was within 5 deg of its targets and under 10 deg/s in roll and pitch and
 # 7.5 deg/s in yaw (AUTOTUNE_LEVEL_*) for 0.5 s (AUTOTUNE_REQUIRED_LEVEL_TIME_MS; 0.25 s in 4.6), and never while a stick
-# is outside its dead zone. Design choice: a minute with fewer than one twitch (ATUN) in 15 s is waiting; the
+# is outside its dead zone. Design choice: a minute with fewer than one twitch (ATUN) in 8 s is waiting; the
 # copters of the forum logs whose tune ran took 1.4 to 5.5 s for each.
 TUNE_LEVEL_DEG, TUNE_LEVEL_DPS, TUNE_LEVEL_YAW_DPS, TUNE_LEVEL_S = 5.0, 10.0, 7.5, 0.5
-TUNE_WAIT_S, TUNE_TWITCH_S = 60.0, 15.0
+# Design choice: one lithium cell is damaged below about 2.5 V, so no pack that runs motors reads less than this.
+NO_PACK_V = 2.0
+TUNE_WFL = re.compile(r"AutoTune: (?:WFL|Leveling) \(((?:Angle|Rate)\([RPY]\))")
+TUNE_WFL_NAMES = {
+    f"{what}({a[0].upper()})": f"{a} {what.lower()}"
+    for what in ("Angle", "Rate")
+    for a in ("roll", "pitch", "yaw")
+}
+TUNE_WAIT_S, TUNE_TWITCH_S = 60.0, 8.0
 # Design choice: an angle P that AutoTune cut to half within one run of twitches; it takes 5% off for each that
 # passes its target angle (updating_angle_p_down).
 TUNE_ANGLE_P_CUT = 0.5
@@ -687,6 +696,7 @@ class EventsCheck(Check):
             motors_stopped = ts is not None and held(ts)
             crash_check = ts is not None and (subsys, ecode) == (ERR_CRASH_CHECK, 1)
             level = level_at_the_crash_check(log, [ts]) if crash_check and ts is not None else None
+            no_pack = _no_pack_volts(log) if subsys == ERR_FAILSAFE_BATT and not disarmed else None
             if disarmed or (subsys == ERR_THRUST_LOSS and motors_stopped):
                 sev = Severity.INFO
             elif level is not None:
@@ -706,6 +716,8 @@ class EventsCheck(Check):
                 and (radio_failsafe_recovered(log, ts) or radio_failsafe_on_ground(log, ts))
             ):
                 # The link came back and the vehicle flew on for minutes, or it stood on the ground: not what ended a flight.
+                sev = Severity.WARN
+            elif no_pack is not None:
                 sev = Severity.WARN
             elif subsys == ERR_FAILSAFE_BATT and ts is not None and low_battery_failsafe(log, [ts]):
                 # The ECode does not say which level fired; the battery's status line does.
@@ -745,6 +757,9 @@ class EventsCheck(Check):
                     + (
                         LEVEL_CRASH_TXT.format(*level)
                         if level is not None
+                        else f" But the battery monitor never read more than {no_pack:.2f} V, which no pack that runs motors gives. So it does "
+                        "not measure the pack, and this failsafe says nothing about how full the pack was."
+                        if no_pack is not None
                         else " This is a safety-critical failsafe/fault that directly affects flight safety."
                         if critical and not disarmed
                         else ""
@@ -756,6 +771,8 @@ class EventsCheck(Check):
                         if level is not None
                         else "Work backwards from the crash time: what failed first (see the incident timeline)."
                         if crash_check
+                        else "Check the power module's wiring and the battery monitor settings, then compare the reading with a multimeter."
+                        if no_pack is not None
                         else "Investigate the root cause before flying again; a critical failsafe "
                         "indicates the vehicle hit a hard safety limit."
                         if critical
@@ -1190,6 +1207,9 @@ class EventsCheck(Check):
                 )
         stick, name = max(away.values(), default=(0.0, ""))
         said = any("failing to level" in str(r.get("Message", "")).lower() for r in log.get("MSG"))
+        # The firmware names every 2 s what it waits for (AC_AutoTune::send_step_string): "WFL (Rate(Y)) (19.2 > 15.0)" up to Copter 4.0,
+        # "Leveling (Rate(Y) 19.2 > 15.0)" after it.
+        named = Counter(m[1] for r in log.get("MSG") if (m := TUNE_WFL.search(str(r.get("Message", "")))))
         ready = np.flatnonzero(np.diff(np.concatenate(([0], (on & still & ~held).astype(int), [0]))))
         waits = sum(t[b - 1] - t[a] >= TUNE_LEVEL_S for a, b in zip(ready[::2], ready[1::2], strict=True))
         if stick >= 0.5:
@@ -1214,6 +1234,9 @@ class EventsCheck(Check):
                 ("Set RCn_DZ of the roll, pitch and yaw channels to 20 or more. " if narrow else "")
                 + "Release the sticks while it tunes, with the throttle stick in the middle, and check the gyro for a fast oscillation."
             )
+        if named:
+            top, n = named.most_common(1)[0]
+            why += f" The firmware said {named.total()} times that it waited for a level copter, {n} times because of its {TUNE_WFL_NAMES[top]}."
         return [
             make_finding(
                 self.id,
@@ -1483,6 +1506,13 @@ def _mode_answered(log: FlightLog, name: str, t: float) -> bool:
     changes = [(ts, mode.replace("_", "")) for ts, mode, _ in _mode_changes(log) if ts is not None]
     before = [mode for ts, mode in changes if ts <= t - MODE_ANSWER_S][-1:]
     return name in before + [mode for ts, mode in changes if abs(ts - t) <= MODE_ANSWER_S]
+
+
+def _no_pack_volts(log: FlightLog) -> float | None:
+    """The highest voltage of the log when every battery monitor in it read less than a pack can have, else None."""
+    volts = [log.series(src, "Volt", i)[1] for src in ("BAT", "CURR") for i in (None, *log.instances(src))]
+    top = max((float(v.max()) for v in volts if v.size), default=math.inf)
+    return top if top < NO_PACK_V else None
 
 
 def _refusal(log: FlightLog, t: float, mode: int) -> str | None:

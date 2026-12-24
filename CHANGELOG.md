@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `attitude`: "Position hold swings up": Loiter, PosHold or Brake moves the lean target from side to side, further each time, with the stick at rest and the
+  craft following. The velocity controller is named with its gains, also when it lasted only seconds (forum logs 114677, 75213, 145555).
+- `attitude`: the velocity-loop findings say when the EKF took its speed from optical flow at that time (forum log 102698).
+- `vibration` (Copter): vertical vibration that grows with the speed is told with its level in the hover and in fast flight. It is a warning when the
+  median in fast flight is above 30 m/s^2, however short that was (forum log 13607).
+- `attitude`: a heading lost right over the mission's region of interest says that the heading target itself jumped (forum log 133473).
+- `param_audit`: a roll or pitch rate gain above the documented range (0.5) is a warning now, not a note (forum log 32272).
 - `calibration`: **negative COMPASS_DIA_X/Y/Z**, which turn the measured field round and the heading by about 180 degrees (forum logs 27480, 26675).
 - `attitude`: a copter that **sinks at full throttle in a hard lean** is told, with its lean, speed and height loss; a warning from 10 m on (forum logs
   60077, 115598).
@@ -1008,6 +1015,17 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 - `compass`: interference that is under 30% over the throttle range of the flight, but above it at full throttle as CompassMot counts, is no longer left out
   (forum logs 79441, 100508).
+- `attitude`: a lost heading is no longer put down to a motor mixer without room when the yaw controller never asked for more than MOT_YAW_HEADROOM
+  always leaves it: the yaw rate gain is named instead (forum log 17089).
+- `attitude`: a brief excursion is no longer called "a gust or aggressive input" when the target stood still (forum log 64179).
+- `consequences`: critical vibration or clipping that is the body's own roll or pitch swing, as the gyro and the accelerometer of the same records show, names that
+  oscillation as its cause (forum log 99121).
+- `attitude` (QuadPlane): a swing that the pilot's stick asked for is no longer called a growing oscillation of the lift motors (forum log 8805).
+- `events`: a battery failsafe of a monitor that never read a pack's voltage is a warning that says so, not a critical fault (forum log 32272).
+- `events`: "AutoTune waited instead of tuning" is also given for a tune that gave a test every 8 s or less often, and says what the firmware
+  named as the reason (forum logs 57807, 103338, 76889).
+- `attitude`: a tailsitter that turns onto its tail after a switch to a VTOL mode has not lost its attitude (forum log 45514). Tailsitters set up before
+  Q_TAILSIT_ENABLE with Q_TAILSIT_MOTMX are now recognised everywhere.
 - `motors`, `power`: the "runs as plain PWM" note on a copter that does not lift is also given when the start-up line lists the PWM outputs in two groups, and no longer with BRD_IO_DSHOT on, where
   that line comes too early.
 - `consequences`: a climb with the throttle closed no longer says that MOT_THST_HOVER can lift the craft alone: it only sets how far the mixer may raise the motors.

@@ -46,7 +46,6 @@ from .checks.attitude import (
     PLANE_Q_MODES,
     SLOW_RATE_TITLE,
     SLUGGISH_TITLE,
-    TAILSITTER_FRAME_CLASS,
     flew_on_level,
     height_over_takeoff,
 )
@@ -1051,7 +1050,7 @@ def _ended_the_flight(log: FlightLog, hit: float) -> bool:
     t, (vz, fix) = log.series_many("GPS", ["VZ", "Status"], gps[0] if gps else None)
     if (vz[(t >= hit - 1.0) & (t <= hit + 0.3) & (fix >= FIX_3D)] >= STOP_SINK_MS).any():
         return True
-    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+    if log.is_tailsitter:
         return False  # it stands on its tail: its lean and error say nothing
     t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
     after = (t >= hit + 1.0) & (t < hit + 6.0)

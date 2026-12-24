@@ -113,7 +113,6 @@ FS_THR_LOWEST_US = (
 # QSTABILIZE, QHOVER, QLOITER, QLAND, QRTL. AP_Arming::is_armed is true with ARMING_REQUIRE 0, but AP_Motors::armed is set only by
 # AP_Arming_Plane::change_arm_state, on arming and disarming, and by the motor test; QuadPlane writes QTUN while it is (ArduPlane-3.8.3 to 4.6.3).
 QUADPLANE_MODES = {17, 18, 19, 20, 21}
-Q_FRAME_TAILSITTER = 10  # AP_Motors::MOTOR_FRAME_TAILSITTER
 # AP_SerialManager.h: SerialProtocol_AlexMos 7, SerialProtocol_Gimbal 8. MNTx_TYPE (AP_Mount_Params.cpp, Copter-4.6.3): the drivers
 # that look for a port with one of them (AP_Mount_Alexmos.cpp, AP_Mount_Backend_Serial.cpp), and 9, Scripting.
 GIMBAL_PROTOCOLS = {7: "AlexMos", 8: "Gimbal"}
@@ -691,7 +690,7 @@ class ConfigSafetyCheck(Check):
     def _assist_not_set(self, log: FlightLog) -> list[Finding]:
         """A QuadPlane left without lift motor assistance by the default Q_ASSIST_SPEED, 0 (-1 is a choice)."""
         p = log.params
-        tailsitter = p.get("Q_TAILSIT_ENABLE", 0) > 0 or p.get("Q_FRAME_CLASS") == Q_FRAME_TAILSITTER
+        tailsitter = log.is_tailsitter
         if not p.get("Q_ENABLE") or p.get("Q_ASSIST_SPEED") != 0 or tailsitter:
             return []
         return [

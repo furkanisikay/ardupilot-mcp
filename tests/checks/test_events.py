@@ -43,6 +43,16 @@ def test_err_critical_subsystem_battery_failsafe():
     assert "ERR" in f.evidence.message_types
 
 
+def test_a_battery_failsafe_of_a_monitor_that_measures_no_pack_is_no_emergency():
+    def found(volts):
+        msgs = {"ERR": [_at(5.0, Subsys=6, ECode=1)], "BAT": build_series(0.0, 1.0, Volt=[volts] * 8)}
+        return next(f for f in EventsCheck().run(make_flight_log(msgs)) if "FAILSAFE_BATT" in f.title)
+
+    f = found(0.03)  # forum log 32272_0
+    assert f.severity == Severity.WARN and "never read more than 0.03 V" in f.explanation
+    assert found(3.4).severity == Severity.CRITICAL  # one lithium cell
+
+
 def test_a_main_loop_that_stopped_is_critical_in_flight_only():
     # Copter::failsafe_check (ArduCopter/failsafe.cpp) idles and disarms the motors.
     msgs = {
@@ -1027,6 +1037,15 @@ def test_an_autotune_that_waited_says_what_it_waited_for():
     # The firmware's own word for it (forum log 96277_0).
     said = [_at(30, Message="AutoTune: failing to level, please tune manually")]
     assert "the firmware said so" in found(MSG=said).explanation
+    # The firmware names what it waits for (forum logs 57807_0, Copter 4.0, and 76889_0, Copter 4.1).
+    said = [
+        _at(30 + 2 * i, Message=f"AutoTune: {w} > 15.0)")
+        for i, w in enumerate(("WFL (Rate(Y)) (19.1", "WFL (Angle(R)) (6.1", "Leveling (Rate(Y) 19.1"))
+    ]
+    assert (
+        "3 times that it waited for a level copter, 2 times because of its yaw rate"
+        in found(rate=30.0, twitches=10, MSG=said).explanation
+    )
     assert found(rate=30.0, twitches=20) is None  # it was tuning
 
 

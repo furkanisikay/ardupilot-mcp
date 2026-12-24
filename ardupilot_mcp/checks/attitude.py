@@ -93,6 +93,9 @@ VTOL_YAW_NOTE_S = 5.0
 VTOL_YAW_DPS = 30.0
 VTOL_YAW_AWAY_TITLE = "Heading not held: the craft turned against the asked yaw"
 GUST_TXT = "A short excursion like this is usually a gust or aggressive input rather than a failure, but it is worth a glance."
+# A target that moved less than STICK_LEVEL_DEG from a second before the excursion to its end did not cause it.
+STILL_TXT = "The target moved by only {:.0f} deg meanwhile, so no stick and no mode asked for it. "
+TURNED_TXT = "Something turned the craft: a gust, a hit, the ground at take-off or landing, or a motor that gave too little or too much."
 FIRST_AXIS_S = 0.3  # design choice: a multirotor that lost a motor turns through the other axis as well within half a second
 # Design choice: excursions past the lean limit SWING_GAP_S or less apart are one swinging loss of control, dated from the
 # first. In AutoTune (Copter mode 15) the AUTOTUNE_LOOK_S after it are searched for a swing to both sides of the target
@@ -110,6 +113,17 @@ YAW_ERROR_CAP_DEG = 45.0
 # Before 4.5 the cap was AC_ATTITUDE_ACCEL_Y_CONTROLLER_MAX_RADSS / ATC_ANG_YAW_P, i.e. 120 deg / P
 # (Q_A_ANG_YAW_P on a QuadPlane, which flies the same controller; Plane-4.4.4).
 YAW_CAP_BEFORE_4_5_DEG = 120.0
+# A tailsitter's ATT record turns by 90 deg with the VTOL view (Tailsitter_Transition::show_vtol_view, Plane-4.6.3), so on entering a
+# VTOL mode the pitch reads up to 90 deg off its target until the craft stands on its tail. Tailsitter::transition_vtol_complete gives
+# the turn up to Q_TAILSIT_ANG_VT (45 deg) 1.5 times what Q_TAILSIT_RAT_VT (50 deg/s) needs; the VTOL controller flies the rest.
+# Design choice: this long at most.
+STAND_UP_S = 4.0
+# The mixer grants yaw at least MOT_YAW_HEADROOM thousandths of its range (AP_MotorsMatrix::output_armed_stabilizing, "yaw_allowed =
+# MAX(yaw_allowed, _yaw_headroom/1000)", Copter-3.6.12 and 4.6.3). Default of the gain: AC_ATC_MULTI_RATE_YAW_P,
+# AC_AttitudeControl_Multi.h (Copter-4.6.3). Design choice: under half of it the gain is low.
+RATE_YAW_P_DEFAULT, YAW_P_LOW = 0.18, 0.5
+# MAV_CMD_DO_SET_ROI. Design choice: within 2 m, the size of a usual position hold, the bearing to the point says nothing.
+CMD_SET_ROI, ROI_NEAR_M, M_PER_DEG, COPTER_AUTO = 201, 2.0, 111319.5, 3
 
 
 def rate_defaults(log: FlightLog) -> dict[str, float]:
@@ -193,7 +207,6 @@ ALLOW_SWITCH_REV = 1 << 7  # RC_OPTIONS: RCn_REVERSED turns switches round too (
 ALOFT_M, ALOFT_MS, ALOFT_FALL_S = 2.0, 5.0, 4.0
 PLANE_AUTO = 10
 INVERTED_OPTION = 43  # RC_Channel.h AUX_FUNC INVERTED: upside down on purpose
-TAILSITTER_FRAME_CLASS = 10  # AP_Motors_Class.h MOTOR_FRAME_TAILSITTER
 # ArduPlane VTOL modes run the multicopter attitude controller, not the fixed-wing one.
 PLANE_AUTOTUNE = 8
 PLANE_Q_MODES = {17, 18, 19, 20, 21, 22, 23, 25}  # QSTABILIZE..QACRO, LOITER_ALT_QLAND
@@ -425,6 +438,12 @@ WING_WARN_DPS = 25.0
 # LEAN_TARGET_DEG rms. 126920_0 has a share of 0.95 at 7 Hz; no other forum copter passes 0.2.
 LEAN_TARGET_MIN_HZ, LEAN_TARGET_DEG, LEAN_TARGET_WINDOWS = 2.5, 0.5, 2
 POSITION_MODES = {3, 4, 5, 6, 7, 16, 17, 21}  # AUTO, GUIDED, LOITER, RTL, CIRCLE, POSHOLD, BRAKE, SMART_RTL
+HOLD_MODES = {5, 16, 17}  # LOITER, POSHOLD, BRAKE: with the stick at rest no path asks for a lean
+# Design choice (docs/SOURCES.md): GROW_SWINGS crossings of the lean target in a row, each from GROW_MIN_DEG up and none smaller than the
+# one before, the last GROW_END_DEG or more and GROW_BY times the first; a crossing takes GROW_HALF_S at most, the stick stays within
+# GROW_STICK of its middle, and the craft within WARN_DEG of the target. One that does not follow has lost its attitude, and then the
+# target only answers the fall.
+GROW_SWINGS, GROW_MIN_DEG, GROW_END_DEG, GROW_BY, GROW_HALF_S, GROW_STICK = 3, 5.0, 20.0, 2.0, 1.25, 0.3
 VELOCITY_TITLE = "Velocity loop oscillates: it shakes the lean target"
 # A heading that swings to both sides of a target that stands still: YAW_SWINGS peaks (five cycles: kept up, not dying out) of more than YAW_SWING_DEG
 # or so, at most YAW_SWING_GAP_S apart, with the target within YAW_TARGET_DEG. Not in AutoTune, which throws the yaw on purpose,
@@ -788,7 +807,7 @@ class AttitudeTrackingCheck(Check):
         findings = [
             self._judge(log, "lean", times, lean_err, rule="lean", axis_errs=axis_errs),
             self._judge(log, "yaw", times, heading_err, rule="heading"),
-            _velocity_loop_finding(log, self.id),
+            _velocity_loop_finding(log, self.id) or _position_swing_finding(log, self.id),
             _height_swing_finding(log, self.id),
         ]
         found = [f for f in findings if f is not None]
@@ -964,6 +983,8 @@ class AttitudeTrackingCheck(Check):
             # No attitude target in these modes, so there is nothing to track.
             abs_err = np.where(log.mode_mask(times, PLANE_NO_TARGET_MODES), 0.0, abs_err)
             if log.params.get("Q_ENABLE"):
+                if log.is_tailsitter:
+                    abs_err = np.where(_standing_up(log, times), 0.0, abs_err)
                 abs_err = self._without_standing(log, times, abs_err)
             else:
                 abs_err = self._without_taxiing(log, times, abs_err)
@@ -1009,9 +1030,7 @@ class AttitudeTrackingCheck(Check):
         armed = [a for a, _ in log.armed_intervals()]
         # A tailsitter's VTOL attitude is logged from a view turned 90 deg in pitch (ArduPlane/quadplane.cpp, ahrs_view), so one
         # that lies on its belly is 90 deg off its target until its motors have stood it up.
-        tailsitter = (
-            log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS
-        )
+        tailsitter = log.is_tailsitter
         for iv in intervals_above(times, np.where(vtol, abs_err, 0.0), WARN_DEG, STANDING_MIN_S):
             during = (t >= iv.start_s) & (t <= iv.end_s)
             moving = speed[(tg >= iv.start_s) & (tg <= iv.end_s)]
@@ -1095,6 +1114,7 @@ class AttitudeTrackingCheck(Check):
             tr, yout = log.series("RATE", "YOut")
             tail = safe_max(np.abs(yout[(tr >= worst.start_s) & (tr <= worst.end_s)])) if heli else None
             asked = None if heli else _turned_by_stick(log, worst)
+            weak = None if heli or asked else _yaw_loop_short(log, worst)
             if asked or (tail is not None and tail < HELI_TAIL_FULL and worst.duration_s < HELI_YAW_WARN_S):
                 sev = Severity.INFO
             msg = (
@@ -1123,18 +1143,30 @@ class AttitudeTrackingCheck(Check):
                     else f". The pilot held the yaw stick at its end and the craft turned that way at {asked:.0f} deg/s, so the "
                     "target only ran ahead of a turn that was asked for."
                     if asked
+                    else weak
+                    if weak
                     else ". A multirotor gives heading the lowest priority: the motor "
                     "mixer fits yaw into whatever room roll and pitch leave, so heading is the first "
                     "thing given up when the motors saturate or one of them fails, and the firmware's "
                     "crash check does not count it. On its own this is not a loss of control."
                 )
             )
+            roi_m = _over_the_roi(log, worst.start_s)
+            if roi_m is not None:
+                msg += (
+                    f" In this mission the nose follows a region of interest (DO_SET_ROI), and the craft was {roi_m:.1f} m from the point below or above "
+                    "it. There a few decimetres of movement turn the bearing round, so the heading target itself jumped."
+                )
             rec = (
-                "Check the tail first: its linkage, servo or motor, blade pitch range and direction, and that the rotor held its speed. "
+                "Move the region of interest or the waypoints so that the path does not pass over it, or end it with an empty DO_SET_ROI first."
+                if roi_m is not None
+                else "Check the tail first: its linkage, servo or motor, blade pitch range and direction, and that the rotor held its speed. "
                 "If it is in order, tune the yaw rate loop, the feed-forward (ATC_RAT_YAW_FF) before P and I."
                 if heli
                 else "Nothing to do if the turn was meant; otherwise look at the yaw stick and its channel."
                 if asked
+                else f"Tune the yaw rate loop: raise {log.param_name('ATC_RAT_YAW_P')} and {log.param_name('ATC_RAT_YAW_I')} step by step, or run AutoTune for yaw."
+                if weak
                 else "Look at the motor outputs over the same window: one motor pinned high or low while "
                 "the heading drifts points at a failing motor or ESC, a damaged prop or a twisted arm; "
                 "all of them high points at an underpowered or overweight craft."
@@ -1232,6 +1264,9 @@ class AttitudeTrackingCheck(Check):
                     "or the attitude estimate jumped."
                 )
                 rec = "Look at what happened just before this moment; the spike itself is not the cause."
+            elif worst is not None and (still := _still_target(log, axis, worst)) is not None:
+                msg += STILL_TXT.format(still) + TURNED_TXT
+                rec = "Look at the motor outputs of that moment, and at what the craft could have touched."
             else:
                 msg += GUST_TXT
                 rec = "Likely a transient (gust/aggressive input); review if it recurs across flights."
@@ -1394,6 +1429,67 @@ class AttitudeTrackingCheck(Check):
             if vals.size and float(np.mean(vals)) >= MOTOR_SATURATION_US:
                 return True
         return False
+
+
+def _still_target(log: FlightLog, axis: str, spike: Interval) -> float | None:
+    """How far the target of ``axis`` moved around a brief excursion, if that was too little to explain it."""
+    t, des = log.series("ATT", f"Des{axis.capitalize()}")
+    around = des[(t >= spike.start_s - 1.0) & (t <= spike.end_s)]
+    if axis == "yaw" or not around.size:
+        return None
+    moved = float(np.ptp(around))
+    return moved if moved < STICK_LEVEL_DEG else None
+
+
+def _standing_up(log: FlightLog, times: np.ndarray) -> np.ndarray:
+    """``times`` at which a tailsitter turns from the wing onto its tail after a switch to a VTOL mode.
+
+    shortcut: only switches of the mode count; an AUTO mission's own transition needs the view the ATT record is in.
+    """
+    t, (pitch, want) = log.series_many("ATT", ["Pitch", "DesPitch"])
+    vtol = log.mode_mask(t, PLANE_Q_MODES)
+    out = np.zeros(times.shape, dtype=bool)
+    for k in np.flatnonzero(vtol[1:] & ~vtol[:-1]) + 1:
+        level = t[(t > t[k]) & (np.abs(pitch - want) <= WARN_DEG)]
+        end = min(float(level[0]) if level.size else math.inf, float(t[k]) + STAND_UP_S)
+        out |= (times >= t[k - 1]) & (times <= end)
+    return out
+
+
+def _yaw_loop_short(log: FlightLog, lost: Interval) -> str | None:
+    """Why the heading ran off when the yaw controller never asked for more than the mixer always lets yaw have."""
+    t, out = log.series("RATE", "YOut")
+    asked = safe_max(np.abs(out[(t >= lost.start_s) & (t <= lost.end_s)]))
+    room = log.params.get("MOT_YAW_HEADROOM", 0.0) / 1000.0
+    p = log.param("ATC_RAT_YAW_P")
+    if asked is None or p is None or asked >= room or p >= YAW_P_LOW * RATE_YAW_P_DEFAULT:
+        return None
+    name = log.param_name("ATC_RAT_YAW_P")
+    return (
+        f". All that time the yaw controller asked for no more than {asked:.0%} of its full output (RATE.YOut), less than the "
+        f"{room:.0%} the motor mixer always leaves for yaw (MOT_YAW_HEADROOM). So it was not the motors that ran out of room: the yaw "
+        f"rate loop asked for too little. {name} is {log.params[name]:.3g}; Copter's default is {RATE_YAW_P_DEFAULT:g}."
+    )
+
+
+def _over_the_roi(log: FlightLog, at: float) -> float | None:
+    """Copter in AUTO: the distance to the mission's region of interest when the craft is over it (ROI_NEAR_M), else None.
+
+    AutoYaw::roi_yaw takes the bearing to the point at any distance.
+    """
+    if log.meta.vehicle_kind != "copter" or not log.mode_mask(np.array([at]), {COPTER_AUTO})[0]:
+        return None
+    # The list of the mission is logged at the start too, before the arming.
+    tc, (item, roi_lat, roi_lng) = log.series_many("CMD", ["CId", "Lat", "Lng"])
+    given = np.flatnonzero((item == CMD_SET_ROI) & (tc <= at) & log.armed_mask(tc))
+    t, (lat, lng) = log.series_many("GPS", ["Lat", "Lng"], min(log.instances("GPS"), default=None))
+    if not given.size or not roi_lat[given[-1]] or not t.size:
+        return None
+    lat0, lng0 = float(roi_lat[given[-1]]), float(roi_lng[given[-1]])
+    north = float(np.interp(at, t, lat)) - lat0
+    east = (float(np.interp(at, t, lng)) - lng0) * math.cos(math.radians(lat0))
+    away = M_PER_DEG * math.hypot(north, east)
+    return away if away <= ROI_NEAR_M else None
 
 
 def lost_spells(times: np.ndarray, lean_err: np.ndarray) -> list[tuple[float, float]]:
@@ -1707,6 +1803,10 @@ def _response_lag_s(log: FlightLog, code: str, t0: float, t1: float) -> float | 
     return k * RESPONSE_STEP_S if match[k] >= RESPONSE_MIN_MATCH else None
 
 
+# Design choice: a target that went across by half as far as the craft or more asked for the swing (0.68 on 8805_0, 0.37 on 138573_0).
+SWING_ASKED = 0.5
+
+
 def _growing_rate_swings(log: FlightLog, lost: float) -> tuple[str, list[tuple[float, float]]] | None:
     """(axis, [(s, peak deg/s)]) of the turn rate that swung wider and wider into the loss of attitude (RATE_SWINGS)."""
     t, (r, p) = log.series_many("RATE", ["R", "P"])
@@ -1735,6 +1835,14 @@ def _growing_rate_swings(log: FlightLog, lost: float) -> tuple[str, list[tuple[f
             run.append((float(t[top]), peak))
         if len(run) >= RATE_SWINGS and (best is None or run[-1][1] > best[1][-1][1]):
             best = axis, run
+    if best is not None:
+        # A stick thrown from one end to the other swings the craft too: then the target went across with it (forum log 8805_0).
+        t, angles = log.series_many("ATT", ["DesRoll", "Roll", "DesPitch", "Pitch"])
+        span = (t >= best[1][0][0] - LIFT_SWING_GAP_S) & (t <= best[1][-1][0])
+        if span.any():
+            asked_r, went_r, asked_p, went_p = (float(np.ptp(a[span])) for a in angles)
+            if max(asked_r, asked_p) >= SWING_ASKED * max(went_r, went_p):
+                return None
     return best
 
 
@@ -2069,7 +2177,8 @@ def _lean_target_finding(log: FlightLog, check_id: str, lost: float | None) -> F
             f"In a mode that holds the position the {axis} target itself swung at {hz:.1f} Hz, {size:.1f} deg rms (ATT.Des"
             f"{axis.capitalize()}), and the craft followed. Neither a pilot nor a path moves the lean target that fast: the "
             "horizontal velocity controller does, so the attitude tune is not what oscillates."
-            + (f" Most of it is that controller's {lead} term ({pid}.{lead})." if lead else ""),
+            + (f" Most of it is that controller's {lead} term ({pid}.{lead})." if lead else "")
+            + _flow_note(log, [b[0] for b in best]),
             recommendation=(
                 f"Halve {shown[lead]}" if lead else f"Halve {shown['D']} first, then {shown['P']}"
             )
@@ -2085,6 +2194,89 @@ def _lean_target_finding(log: FlightLog, check_id: str, lost: float | None) -> F
             },
         )
     return None
+
+
+def _flow_note(log: FlightLog, times: list[float]) -> str:
+    """What to add when the EKF took its speed from optical flow at most of ``times``."""
+    from .limits import _on_optical_flow
+
+    if 2 * sum(_on_optical_flow(log, at) for at in times) <= len(times):
+        return ""
+    return (
+        " The EKF took its speed from optical flow at that time. A flow sensor with the wrong scale, or one too high over the ground, turns "
+        "every lean into a false speed, and that drives the same swing. Calibrate it first (FLOW_FXSCALER, FLOW_FYSCALER), or fly on GPS "
+        "and compare."
+    )
+
+
+def _position_swing_finding(log: FlightLog, check_id: str) -> Finding | None:
+    """Copter: the lean a position mode asks for goes to one side and the other, further each time (GROW_*)."""
+    if log.meta.vehicle_kind != "copter":
+        return None
+    best: tuple[str, float, list[tuple[float, float]]] | None = None
+    for axis in ("roll", "pitch"):
+        t, (des, act) = log.series_many("ATT", [f"Des{axis.capitalize()}", axis.capitalize()])
+        flying = log.flying_mask(t)
+        if flying is None or t.size < 2:
+            return None
+        held = flying & (np.abs(act - des) <= WARN_DEG) & log.mode_mask(t, HOLD_MODES)
+        ts, stick, _ = _stick(log, axis)
+        pushed = np.abs(np.interp(t, ts, stick)) if ts.size else np.zeros(t.size)
+        run: list[
+            tuple[float, float]
+        ] = []  # (s, how far the target went across from the last side to this one)
+        last, begun, first = None, 0.0, 0.0
+        sides = np.flatnonzero((np.diff(des >= 0) != 0) | (np.diff(t) > VEL_GAP_S)) + 1
+        for i in np.split(np.arange(t.size), sides):
+            top = i[int(np.argmax(np.abs(des[i])))]
+            span = float(t[i[-1]] - begun)
+            begun = float(t[i[-1]])
+            if not held[i].all() or span > GROW_HALF_S or np.max(pushed[i]) > GROW_STICK or last is None:
+                run, last = [], top if held[i].all() else None
+                continue
+            across = float(abs(des[top] - des[last]))
+            if across < GROW_MIN_DEG or (run and across < run[-1][1]):
+                run = []
+            if across >= GROW_MIN_DEG:
+                first = first if run else float(t[last])
+                run.append((float(t[top]), across))
+            last = top
+            if len(run) >= GROW_SWINGS and across >= max(GROW_END_DEG, GROW_BY * run[0][1]):
+                if best is None or across > best[2][-1][1]:
+                    best = axis, first, list(run)
+    if best is None:
+        return None
+    axis, t0, run = best
+    t1 = run[-1][0]
+    t, (des, act) = log.series_many("ATT", [f"Des{axis.capitalize()}", axis.capitalize()])
+    during = (t >= t0) & (t <= t1 + GROW_HALF_S)
+    over = float(np.ptp(act[during]) / max(np.ptp(des[during]), 1.0))
+    hz = len(run) / (2.0 * (t1 - t0))
+    names = [log.param_name(*(pre + g for pre in ("PSC_NE_VEL_", "PSC_VELXY_", "VEL_XY_"))) for g in "PID"]
+    shown = ", ".join(f"{n} ({log.params[n]:.3g})" for n in names if n in log.params)
+    mode = next(m for m in HOLD_MODES if log.mode_mask(np.array([t0]), {m})[0])
+    return make_finding(
+        check_id,
+        Severity.WARN,
+        f"Position hold swings up in {axis}: each correction larger than the last",
+        f"From t={t0:.1f}s on, in {mode_name(mode, 'copter')}, the {axis} target went to one side and the other at about {hz:.1f} Hz, "
+        f"further each time: {', '.join(f'{a:.0f}' for _, a in run)} deg across (ATT.Des{axis.capitalize()}), with the stick "
+        "near its middle. The position controller itself asked for that, so it was overcorrecting: by the time the craft had "
+        "leaned, its speed had already changed, and the next correction came out larger. "
+        f"The craft leaned {over:.0%} of what was asked, from side to side." + _flow_note(log, [t0]),
+        recommendation="If it happens again, leave the position mode at once: in Stabilize or AltHold this loop does not run. "
+        + "Tune roll and pitch first (rate gains, angle P and their filters), because a craft that answers late or overshoots makes this loop unstable. "
+        + (f"Then halve the horizontal velocity gains, {shown}, and try again in Loiter." if shown else ""),
+        time_start_s=t0,
+        time_end_s=t1,
+        message_types=["ATT", "MODE", *(["RCIN"] if log.has("RCIN") else [])],
+        samples={
+            "first_swing_deg": round(run[0][1], 1),
+            "last_swing_deg": round(run[-1][1], 1),
+            "swing_hz": round(hz, 2),
+            "lean_of_target": round(over, 2),
+        },
+    )
 
 
 def _term_sizes(
@@ -2251,9 +2443,7 @@ def _burst_finding(log: FlightLog, check_id: str, axis: str, lost: float | None)
         return None
     rate, source = np.degrees(rate), "IMU"
     # A tailsitter's RATE is in the axes of the hover, its IMU in those of the airframe (quadplane.cpp, ArduPlane-4.5.7).
-    tailsitter = (
-        log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS
-    )
+    tailsitter = log.is_tailsitter
     if (plane and tailsitter) or np.median(np.diff(tr)) <= np.median(np.diff(t)):
         t, rate, source = tr, logged_rate, "RATE"
     flying = log.flying_mask(t)
@@ -4000,7 +4190,7 @@ def _velocity_loop_finding(log: FlightLog, check_id: str) -> Finding | None:
         f"{att:.1f} deg RMS (ATT roll/pitch). The roll/pitch target was swinging because the velocity "
         f"loop was (velocity error {verr:.2f} m/s RMS); the attitude controller tracked it. "
         f"Threshold: {VEL_SWING_MSS} m/s^2 in at least {VEL_MIN_WINDOWS} windows and "
-        f"{VEL_MIN_FRACTION:.0%} of them.",
+        f"{VEL_MIN_FRACTION:.0%} of them." + _flow_note(log, [h[0] for h in hits]),
         recommendation=(
             "Leave the attitude tune alone and soften the horizontal velocity loop: lower "
             f"{', '.join(shown[:3])} in small steps, and for missions lower {shown[3]} and {shown[4]} "
@@ -4440,7 +4630,7 @@ def _aloft(log: FlightLog, at: float) -> bool:
 
 def _rolled_over_finding(log: FlightLog) -> Finding | None:
     """Plane: banked past any angle its flight mode can ask for, when no axis was critical against its demand."""
-    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+    if log.is_tailsitter:
         return None  # nose-up hover: Euler roll means nothing near 90 deg of pitch
     t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
     flying = log.flying_mask(t)

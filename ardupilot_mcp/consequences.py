@@ -35,7 +35,10 @@ from .checks.attitude import (
     OSC_AT_LOSS,
     SLUGGISH_TITLE,
     STALL_TITLE,
+    TONE_MIN_SAMPLES,
     TONE_TITLE,
+    TONE_WIN_S,
+    TURNED_TXT,
     flew_on_level,
     height_over_takeoff,
 )
@@ -128,7 +131,7 @@ from .checks.thrust_loss import (
     corner_geometry,
 )
 from .checks.util import flown_after, wrap_180
-from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
+from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE, primary_imu
 from .flight_log import FlightLog
 from .model import Finding, Severity
 from .timeline import HIT_CALM_S
@@ -162,6 +165,8 @@ VIBE_FLOOR_HZ = 5.0
 SWING_COVERS = 0.9
 # Design choice: no IMU sits further than this from the axis the body swings about; those three need 0.3 to 0.5 m.
 SWING_ARM_M = 1.0
+# Design choice (docs/SOURCES.md): this much of the sideways acceleration has to go with the turn rate.
+SWING_IS_SHAKE = 0.8
 # Design choice: a navigation fault that ended this long before the loss of control, or had been
 # running this long before it, was flown through.
 SURVIVED_GAP_S, SURVIVED_RUN_S = 10.0, 60.0
@@ -1156,8 +1161,31 @@ def link_shaking_stop_to_oscillation(findings: list[Finding]) -> list[Finding]:
     return findings
 
 
-def link_vibration_to_oscillation(findings: list[Finding]) -> list[Finding]:
+def _swing_share(log: FlightLog, gyro: str, across: str, start: float, end: float) -> float:
+    """How much of the acceleration ``across`` belongs to the turn rate ``gyro`` of the same records (0 to 1, median of the windows).
+
+    One record holds both, so a swing too fast for the logging folds down to the same frequency in both.
+    """
+    t, (turn, push) = log.series_many("IMU", [gyro, across], primary_imu(log, log.instances("IMU")))
+    shares = []
+    for at in np.arange(start, end - TONE_WIN_S, TONE_WIN_S):
+        win = slice(*np.searchsorted(t, [at, at + TONE_WIN_S]))
+        x, y = turn[win] - np.mean(turn[win]), push[win] - np.mean(push[win])
+        if x.size < TONE_MIN_SAMPLES or not x.any() or not y.any():
+            continue
+        # The same swing a quarter of a period later: the push of a turn is in step with its acceleration, not with its rate.
+        spectrum = np.fft.fft(x)
+        spectrum[(x.size + 1) // 2 :] = 0.0
+        both = np.column_stack([x, np.imag(np.fft.ifft(2.0 * spectrum))])
+        rest = y - both @ np.linalg.lstsq(both, y, rcond=None)[0]
+        shares.append(1.0 - float(np.var(rest) / np.var(y)))
+    return float(np.median(shares)) if shares else 0.0
+
+
+def link_vibration_to_oscillation(findings: list[Finding], log: FlightLog | None = None) -> list[Finding]:
     """A vibration WARN that lasted no longer than the body swung at VIBE_FLOOR_HZ or faster names the oscillation.
+
+    A critical one only when the accelerometer shows that same swing (SWING_IS_SHAKE).
 
     A roll moves an IMU off the axis sideways and up and down, a pitch forward and up and down, never along the axis, and
     by its distance from it: a swing that needs more than SWING_ARM_M for the reading is too weak to have made it.
@@ -1170,11 +1198,24 @@ def link_vibration_to_oscillation(findings: list[Finding]) -> list[Finding]:
         s0, s1 = swing.evidence.time_start_s, swing.evidence.time_end_s
         for f in findings:
             v0, v1 = f.evidence.time_start_s, f.evidence.time_end_s
-            if f.check_id != "vibration" or f.severity != Severity.WARN or f.explained_by:
-                continue
-            if not f.title.startswith((f"Elevated Vibe{across}", "Elevated VibeZ")):
+            if f.check_id != "vibration" or f.explained_by or f.severity == Severity.INFO:
                 continue
             if s0 is None or s1 is None or v0 is None or v1 is None or v1 <= v0:
+                continue
+            if f.severity == Severity.CRITICAL:
+                gyro = "GyrX" if axis == "roll" else "GyrY"
+                same = _swing_share(log, gyro, f"Acc{across}", max(s0, v0), min(s1, v1)) if log else 0.0
+                if same >= SWING_IS_SHAKE and f.title.startswith(
+                    (f"Elevated Vibe{across}", "Accelerometer clipping")
+                ):
+                    f.explained_by.append(swing.title)
+                    f.explanation += (
+                        f" The accelerometer shows the {axis} oscillation itself: {same:.0%} of the push it felt along {across} went with the {axis} rate of "
+                        f"the same records (IMU.Acc{across}, IMU.{gyro}). At {hz:.0f} Hz that is far slower than any motor turns, so stop the oscillation "
+                        "first, then measure the vibration again."
+                    )
+                continue
+            if not f.title.startswith((f"Elevated Vibe{across}", "Elevated VibeZ")):
                 continue
             share = (min(s1, v1) - max(s0, v0)) / (v1 - v0)
             peak = max((v for k, v in f.evidence.samples.items() if k.startswith("max_Vibe")), default=0.0)
@@ -2507,7 +2548,8 @@ def spikes_of_the_crash(findings: list[Finding], impact_s: float | None) -> list
     """A brief attitude error in the last moments before the impact, or after it, is no passing gust."""
     for f in findings:
         t = f.evidence.time_start_s
-        if impact_s is None or t is None or GUST_TXT not in f.explanation:
+        read_as = GUST_TXT if GUST_TXT in f.explanation else TURNED_TXT
+        if impact_s is None or t is None or read_as not in f.explanation:
             continue
         if f.after_impact:
             when = f"It came {t - impact_s:.1f} s after the impact at t={impact_s:.1f}s: the wreck moving, not the flight."
@@ -2515,7 +2557,7 @@ def spikes_of_the_crash(findings: list[Finding], impact_s: float | None) -> list
             when = f"It came {impact_s - t:.1f} s before the impact at t={impact_s:.1f}s: read it as part of the crash, not as a gust."
         else:
             continue
-        f.explanation = f.explanation.replace(GUST_TXT, when)
+        f.explanation = f.explanation.replace(read_as, when)
         f.recommendation = "Look at what happened in the seconds before the impact."
     return findings
 

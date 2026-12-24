@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ardupilot_mcp.checks.attitude import GUST_TXT
+from ardupilot_mcp.checks.attitude import GUST_TXT, TURNED_TXT
 from ardupilot_mcp.checks.ekf import LANE_JUMP_TITLE
 from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
 from ardupilot_mcp.checks.power import OVERLOAD_TITLE
@@ -2283,6 +2283,34 @@ def test_vibration_that_lasts_as_long_as_a_fast_body_swing_names_it():
     assert not linked("Elevated VibeZ vibration", 24.4, 39.3, severity=Severity.CRITICAL)
 
 
+def test_critical_vibration_that_is_the_body_swing_itself_names_the_oscillation():
+    # Forum log 99121_0: 17 Hz in roll, folded to 2.7 Hz in both sensors of the 25 Hz IMU record.
+    def linked(title="Elevated VibeY vibration (IMU0)", own=1.0):
+        t = np.arange(1000) / 25.0
+        phase = 2 * np.pi * 17.3 * t
+        push = own * 17.0 * np.cos(phase) + (1 - own) * 17.0 * np.cos(2 * np.pi * 7.9 * t)
+        imu = build_series(
+            0.0, 25.0, GyrX=3.0 * np.sin(phase), GyrY=0.0 * t, AccX=0.0 * t, AccY=push, AccZ=0.0 * t - 9.8
+        )
+        swing = make_finding(
+            "attitude",
+            Severity.WARN,
+            "Uncommanded roll oscillation",
+            "x.",
+            time_start_s=10.0,
+            time_end_s=20.0,
+            samples={"roll_osc_hz": 17.0, "roll_rate_rms_dps": 167.0},
+        )
+        shake = _crit("vibration", title, 7.0, 20.0)
+        link_vibration_to_oscillation([shake, swing], make_flight_log({"IMU": imu}))
+        assert shake.severity == Severity.CRITICAL
+        return shake.explained_by == [swing.title]
+
+    assert linked() and linked("Accelerometer clipping (IMU0)")
+    assert not linked("Elevated VibeZ vibration (IMU0)")  # across the swing nothing lifts
+    assert not linked(own=0.3)  # most of the push comes from something else
+
+
 def test_an_attitude_loss_after_the_receiver_was_misread_names_it():
     from ardupilot_mcp.checks.rcin import PROTOCOL_TITLE
 
@@ -2457,14 +2485,15 @@ def test_an_attitude_loss_on_an_axis_without_integrator_names_the_lean_error_bef
     assert not run(lambda t: np.full(t.size, 5.0), "ATC_RAT_YAW_IMAX")
 
 
+@pytest.mark.parametrize("text", [GUST_TXT, TURNED_TXT])
 @pytest.mark.parametrize(
     ("start", "after", "says"),
     [(20.4, True, "after the impact"), (18.7, False, "before the impact"), (10.0, False, "gust")],
 )
-def test_a_spike_of_the_crash_is_no_gust(start, after, says):
+def test_a_spike_of_the_crash_is_no_gust(start, after, says, text):
     # Forum log 71140_1: "usually a gust" about the wreck.
     f = make_finding(
-        "attitude", Severity.INFO, "Brief attitude tracking spike (roll)", GUST_TXT, time_start_s=start
+        "attitude", Severity.INFO, "Brief attitude tracking spike (roll)", text, time_start_s=start
     )
     f.after_impact = after
     spikes_of_the_crash([f], 20.0)

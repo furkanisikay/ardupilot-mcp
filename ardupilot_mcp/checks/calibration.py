@@ -55,7 +55,6 @@ from ..model import Finding, Severity
 from .attitude import (
     GRAVITY_MSS,
     PLANE_NO_TARGET_MODES,
-    TAILSITTER_FRAME_CLASS,
     _aloft,
     _held,
     _plane_speed,
@@ -1115,7 +1114,7 @@ def _nose_rises_finding(log: FlightLog) -> Finding | None:
     if log.meta.vehicle_kind != "plane" or not log.has_all("AETR", "ATT"):
         return None
     quadplane = bool(log.params.get("Q_ENABLE"))
-    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+    if log.is_tailsitter:
         return None  # it stands on its tail by design
     ta, elev = log.series("AETR", "Elev")
     ti, gyro = log.series("IMU", "GyrY", min(log.instances("IMU"), default=None))
@@ -1183,7 +1182,7 @@ def _nose_falls_finding(log: FlightLog) -> Finding | None:
     vmin = log.params.get(vmin_name)
     if log.meta.vehicle_kind != "plane" or not vmin or not log.has_all("AETR", "ATT", "GPS"):
         return None
-    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+    if log.is_tailsitter:
         return None
     ta, elev = log.series("AETR", "Elev")
     ti, gyro = log.series("IMU", "GyrY", min(log.instances("IMU"), default=None))
@@ -1251,7 +1250,7 @@ def _rolls_against_finding(log: FlightLog) -> Finding | None:
     vmin = log.params.get(vmin_name)
     if log.meta.vehicle_kind != "plane" or not vmin or not log.has_all("AETR", "ATT", "GPS"):
         return None
-    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+    if log.is_tailsitter:
         return None
     ta, ail = log.series("AETR", "Ail")
     ti, gyro = log.series("IMU", "GyrX", min(log.instances("IMU"), default=None))
@@ -1355,7 +1354,7 @@ def _roll_unanswered_finding(log: FlightLog) -> Finding | None:
     vmin = log.params.get(vmin_name)
     if log.meta.vehicle_kind != "plane" or not vmin or not log.has_all("AETR", "ATT", "GPS"):
         return None
-    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+    if log.is_tailsitter:
         return None
     ta, ail = log.series("AETR", "Ail")
     tt, (roll, want) = log.series_many("ATT", ["Roll", "DesRoll"])

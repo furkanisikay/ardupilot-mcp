@@ -1690,7 +1690,7 @@ def test_swings_that_do_not_grow_or_are_not_on_the_lift_motors_are_not_a_growing
 def test_turn_rate_that_swings_up_into_the_loss_is_a_growing_oscillation():
     """Forum log 138573_0: thrown over on the line between two opposite motors before the angle had swung four times."""
 
-    def found(*peaks, mode=19):
+    def found(*peaks, mode=19, asked=0.0):
         half = 20  # samples at 50 Hz, 0.4 s
         turn = np.zeros(200)
         for k, peak in enumerate(peaks):
@@ -1703,7 +1703,9 @@ def test_turn_rate_that_swings_up_into_the_loss_is_a_growing_oscillation():
             "MODE": [{"TimeUS": 0, "ModeNum": mode}],
             "EV": [{"TimeUS": 0, "Id": 10}],
             "STAT": build_series(0.0, 50.0, isFlying=[1] * 200),
-            "ATT": build_series(0.0, 50.0, DesRoll=still, Roll=angle, DesPitch=still, Pitch=-angle),
+            "ATT": build_series(
+                0.0, 50.0, DesRoll=asked * angle, Roll=angle, DesPitch=-asked * angle, Pitch=-angle
+            ),
             "RATE": build_series(
                 0.0,
                 50.0,
@@ -1722,6 +1724,8 @@ def test_turn_rate_that_swings_up_into_the_loss_is_a_growing_oscillation():
     assert not found(0, 38, 500)  # one swing the other way, then the fall: a motor (84979_6)
     assert not found(60, 65, 70, 500)  # it does not grow
     assert not found(37, 65, 131, 400, mode=5)
+    # Forum log 8805_0: the pilot threw the stick from end to end, and the target went across with it.
+    assert found(37, 65, 131, 900, asked=0.35) and not found(37, 65, 131, 900, asked=0.6)
 
 
 def test_a_quadplane_standing_on_the_ground_does_not_fail_to_track():
@@ -1888,19 +1892,90 @@ def test_plane_upside_down_on_the_ground_or_by_command_is_not_rolled_over():
             assert titles(mode=5, params={name: value}, RCIN=rcin) == expected
 
 
-def _spike(peak, mode=0):
+def _spike(peak, mode=0, asked=0.0):
     n = 50
     zero = [0.0] * n
     roll = [0.0] * 20 + [peak] * 3 + [0.0] * 27
-    att = build_series(0.0, 10.0, DesRoll=zero, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero)
+    want = [0.0] * 15 + [asked] * 5 + [0.0] * 30
+    att = build_series(0.0, 10.0, DesRoll=want, Roll=roll, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero)
     log = make_flight_log({"ATT": att, "MODE": [{"TimeUS": 0, "ModeNum": mode}]}, vehicle_kind="copter")
     return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Brief")]
 
 
+@pytest.mark.parametrize(
+    ("east_m", "mode", "listed_s", "over"),
+    [(0.3, 3, 1.0, True), (30.0, 3, 1.0, False), (0.3, 5, 1.0, False), (0.3, 3, None, False)],
+)
+def test_a_heading_lost_over_the_region_of_interest_says_so(east_m, mode, listed_s, over):
+    # Forum log 133473_0: 0.3 m from the point the bearing to it, and with it the heading target, turned by 200 deg in a second.
+    n = 50
+    msgs = {
+        "EV": [{"TimeUS": 500_000, "Id": 10}],
+        "ATT": _copter(n, Yaw=[0.0] * 10 + [60.0] * 30 + [0.0] * 10).get("ATT"),
+        "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+        # The list logged at the start does not say that the item ran.
+        "CMD": [{"TimeUS": int((listed_s or 0.1) * 1e6), "CId": 201, "Lat": 45.0, "Lng": 12.0}],
+        "GPS": build_series(0.0, 10.0, Lat=[45.0] * n, Lng=[12.0 + east_m / 78715.0] * n),
+    }
+    log = make_flight_log(msgs, vehicle_kind="copter")
+    (f,) = [f for f in AttitudeTrackingCheck().run(log) if f.title == "Heading not held (yaw)"]
+    assert ("region of interest" in f.explanation) == over == ("does not pass over it" in f.recommendation)
+
+
 def test_a_spike_past_a_quarter_turn_is_not_called_a_gust():
-    (small,), (large,) = _spike(35.0), _spike(170.0)  # 142491_0: 170 deg at the crash
+    (small,), (large,) = _spike(35.0, asked=14.0), _spike(170.0)  # 142491_0: 170 deg at the crash
     assert "usually a gust" in small.explanation and "gust" in small.recommendation
     assert "usually a gust" not in large.explanation and "gust" not in large.recommendation
+
+
+def test_a_spike_without_a_moving_target_is_no_input():
+    # Forum log 64179_0: 39 deg of pitch on lift-off with the stick in the middle.
+    (f,) = _spike(39.0)
+    assert "moved by only 0 deg" in f.explanation and "aggressive input" not in f.explanation
+
+
+@pytest.mark.parametrize(("p", "out", "short"), [(0.05, 0.12, True), (0.05, 0.5, False), (0.18, 0.12, False)])
+def test_a_heading_lost_with_a_yaw_controller_that_hardly_asks_is_not_the_mixers(p, out, short):
+    # Forum log 17089_0: 90 deg/s short of its target with 15% of the output, on a yaw P of 0.05.
+    n = 50
+    log = make_flight_log(
+        {
+            "ATT": _copter(n, Yaw=[0.0] * 10 + [60.0] * 30 + [0.0] * 10).get("ATT"),
+            "RATE": build_series(0.0, 10.0, YOut=[out] * n),
+        },
+        params={"ATC_RAT_YAW_P": p, "MOT_YAW_HEADROOM": 200},
+        vehicle_kind="copter",
+    )
+    (f,) = [f for f in AttitudeTrackingCheck().run(log) if f.title == "Heading not held (yaw)"]
+    assert ("asked for too little" in f.explanation) == short == ("raise ATC_RAT_YAW_P" in f.recommendation)
+
+
+@pytest.mark.parametrize(
+    ("params", "back", "lost"),
+    [
+        ({"Q_TAILSIT_MOTMX": 15.0}, 15, False),
+        ({"Q_TAILSIT_ENABLE": 1.0}, 15, False),
+        ({"Q_TAILSIT_ENABLE": 1.0}, 90, True),  # it never stood up
+        ({}, 15, True),
+    ],
+)
+def test_a_tailsitter_that_stands_up_has_not_lost_its_attitude(params, back, lost):
+    # Forum log 45514_20: 76 deg off its target for 1.1 s after the switch from FBWA to QHOVER, all of it the turn onto the tail.
+    n = 200
+    zero = [0.0] * n
+    pitch = [0.0] * 50 + [-80.0] * back + [0.0] * (150 - back)
+    log = make_flight_log(
+        {
+            "ATT": build_series(0.0, 10.0, DesRoll=zero, Roll=zero, DesPitch=zero, Pitch=pitch),
+            "MODE": [{"TimeUS": 0, "ModeNum": 5}, {"TimeUS": 5_000_000, "ModeNum": 18}],
+            "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+        },
+        params={"Q_ENABLE": 1.0, "Q_FRAME_CLASS": 1.0} | params,
+        vehicle_type="ArduPlane",
+        vehicle_kind="plane",
+    )
+    found = [f for f in AttitudeTrackingCheck().run(log) if f.severity == Severity.CRITICAL]
+    assert bool(found) == lost
 
 
 def test_a_spike_in_acro_is_a_flip_and_not_a_crash():
@@ -2461,6 +2536,38 @@ def test_a_heading_that_swings_around_a_still_target_is_an_oscillation():
     lift = build_series(0.0, 10.0, ThO=[0.4] * 300)
     assert len(_yaw_log(kind="plane", mode=20, qtun=lift)) == 1
     assert _yaw_log(kind="plane", mode=22, qtun=lift) == []  # QAUTOTUNE
+
+
+def test_a_position_hold_that_swings_up_is_the_velocity_loop():
+    # Forum logs 114677_0, 75213_0 and 145555_0: Loiter, each correction larger than the last, the craft with it.
+    def found(*peaks, mode=5, follow=1.0, stick=1500.0, **params):
+        half = 25  # samples at 50 Hz, 0.5 s
+        lean = np.zeros(1500)
+        for k, peak in enumerate(peaks):
+            lean[500 + k * half : 500 + (k + 1) * half] = (
+                (-1) ** k * peak * np.sin(np.pi * np.arange(half) / half)
+            )
+        zero = [0.0] * 1500
+        msgs = {
+            "ATT": build_series(
+                0.0, 50.0, DesRoll=lean, Roll=follow * lean, DesPitch=zero, Pitch=zero, DesYaw=zero, Yaw=zero
+            ),
+            "RCIN": build_series(0.0, 50.0, C1=[stick] * 1500, C2=[1500.0] * 1500),
+            "MODE": [{"TimeUS": 0, "ModeNum": mode}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+        log = make_flight_log(msgs, vehicle_kind="copter", params={"PSC_VELXY_P": 2.4, **params})
+        return [f for f in AttitudeTrackingCheck().run(log) if f.title.startswith("Position hold swings up")]
+
+    (f,) = found(4, 8, 14, 22)
+    assert f.severity == Severity.WARN and "12, 22, 36 deg across" in f.explanation
+    assert "about 1.0 Hz" in f.explanation and "PSC_VELXY_P (2.4)" in f.recommendation
+    assert 10.0 <= f.evidence.time_start_s <= 10.5 and "optical flow" not in f.explanation
+    assert "optical flow" in found(4, 8, 14, 22, FLOW_TYPE=1.0, EK3_SRC1_VELXY=5.0)[0].explanation
+    assert not found(14, 14, 14, 14)  # it does not grow
+    assert not found(22, 14, 8, 4)  # it dies out
+    assert not found(4, 8, 14, 22, follow=2.5)  # a craft that does not follow: the target answers a fall
+    assert not found(4, 8, 14, 22, stick=1800.0) and not found(4, 8, 14, 22, mode=3)  # a pilot, a mission
 
 
 def test_a_lean_target_shaken_by_the_velocity_loop_names_its_gain():

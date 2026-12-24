@@ -98,11 +98,6 @@ def test_rate_gain_low_info():
     assert f and f[0].severity == Severity.INFO and "low" in f[0].title.lower()
 
 
-def test_rate_gain_high_info():
-    f = _run({"ATC_RAT_RLL_P": 0.6})
-    assert f and f[0].severity == Severity.INFO and "high" in f[0].title.lower()
-
-
 def test_rate_gain_default_ok():
     assert _run({"ATC_RAT_RLL_P": 0.135, "ATC_RAT_PIT_P": 0.135}) == []
 
@@ -166,6 +161,14 @@ def test_helicopter_default_rate_gain_is_not_flagged():
     # Heli's default ATC_RAT_RLL_P is 0.024 (AC_AttitudeControl_Heli.h); it flies on FF.
     log = make_flight_log(params={"ATC_RAT_RLL_P": 0.024, "ATC_RAT_PIT_P": 0.024}, vehicle_kind="heli")
     assert not [f for f in ParamAuditCheck().run(log) if "rate gain" in f.title]
+
+
+def test_a_rate_gain_above_the_documented_range_is_a_warning():
+    (f,) = [
+        f for f in _run({"ATC_RAT_RLL_P": 1.5, "ATC_RAT_PIT_P": 0.4}) if "high" in f.title
+    ]  # forum log 32272_0
+    assert f.title == "Unusually high roll rate gain" and f.severity == Severity.WARN
+    assert "at most 0.5" in f.explanation
 
 
 def test_a_low_rate_gain_is_a_warning_on_a_copter_that_is_not_overpowered():

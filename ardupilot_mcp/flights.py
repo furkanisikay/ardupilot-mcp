@@ -7,7 +7,7 @@ import re
 
 import numpy as np
 
-from .checks.attitude import TAILSITTER_FRAME_CLASS, no_lift_spans
+from .checks.attitude import no_lift_spans
 from .checks.events import inflight_disarms, set_down
 from .checks.limits import _stick
 from .flight_log import FIX_3D, FLEW_M, NEVER_FLEW_MS, FlightLog
@@ -175,7 +175,7 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
     speed, sink = np.where(fix >= FIX_3D, speed, np.nan), np.where(fix >= FIX_3D, sink, np.nan)
     ta, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
     lean = np.degrees(np.arccos(np.clip(np.cos(np.radians(roll)) * np.cos(np.radians(pitch)), -1.0, 1.0)))
-    if log.params.get("Q_TAILSIT_ENABLE") or log.params.get("Q_FRAME_CLASS") == TAILSITTER_FRAME_CLASS:
+    if log.is_tailsitter:
         lean = np.zeros(ta.size)  # it stands on its tail
     again = flew_again(log, impact_s) if impact_s is not None else None
     hits = _flight_ending_hits(log)

@@ -32,6 +32,9 @@ WARN_MS2 = 30.0
 # "normal levels which are below 15m/s/s but occasionally peak to 30m/s/s" (same page). A median above it raises no
 # finding of its own: of the 12 forum logs that have one and never pass 30, four have a label that names vibration.
 VIBE_NORMAL_MS2 = 15.0
+# Design choice (docs/SOURCES.md): vertical vibration grows with the speed when its median above FAST_SPEED_MS is FAST_VIBE_MS2 or more and
+# FAST_TIMES the median below HOVER_SPEED_MS, over FAST_MIN_SAMPLES records of each (3 s at the usual 10 Hz).
+HOVER_SPEED_MS, FAST_SPEED_MS, FAST_VIBE_MS2, FAST_TIMES, FAST_MIN_SAMPLES = 2.0, 8.0, 20.0, 2.0, 30
 CRIT_MS2 = 60.0
 # Fraction of the flight above WARN that turns a marginal note into a warning, and above
 # CRIT that makes it critical.
@@ -512,6 +515,17 @@ class VibrationCheck(Check):
                 f"(brief excursions above {WARN_MS2:.0f} m/s^2{spike})."
             )
             rec = None
+        speeds = _with_speed(log, times, vals) if axis == "VibeZ" else None
+        if speeds is not None:
+            slow, fast = speeds
+            if sev == Severity.INFO and fast > WARN_MS2:
+                sev, rec = Severity.WARN, LEVEL_ADVICE
+                msg = f"{axis} vibration{where} is too high in fast flight: peak {vmax:.0f} m/s^2."
+            msg += (
+                f" It grows with the speed: the median is {slow:.0f} m/s^2 below {HOVER_SPEED_MS:.0f} m/s and {fast:.0f} above {FAST_SPEED_MS:.0f} m/s "
+                "(GPS.Spd). In fast flight a blade meets faster air on one side of its circle than on the other, so its lift pulses. "
+                "Judge a repair at that speed, not in the hover."
+            )
         ivs = intervals_above(times, vals, WARN_MS2)
         samples = {
             f"max_{axis}": round(vmax, 1),
@@ -651,6 +665,21 @@ class VibrationCheck(Check):
             if imu != primary and len(streams) > 1:
                 demote(out[-1])
         return out
+
+
+def _with_speed(log: FlightLog, times: np.ndarray, vals: np.ndarray) -> tuple[float, float] | None:
+    """Copter: the median vibration in the hover and in fast flight, when the fast one is far higher (FAST_*)."""
+    if log.meta.vehicle_kind != "copter":
+        return None
+    at, speed = log.series("GPS", "Spd", min(log.instances("GPS"), default=None))
+    if not at.size:
+        return None
+    speeds = np.interp(times, at, speed)
+    slow, fast = vals[speeds < HOVER_SPEED_MS], vals[speeds > FAST_SPEED_MS]
+    if min(slow.size, fast.size) < FAST_MIN_SAMPLES:
+        return None
+    before, after = float(np.median(slow)), float(np.median(fast))
+    return (before, after) if after >= max(FAST_VIBE_MS2, FAST_TIMES * before) else None
 
 
 def primary_imu(log: FlightLog, imus: list[int]) -> int:

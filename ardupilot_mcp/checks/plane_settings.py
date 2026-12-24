@@ -187,13 +187,12 @@ def _flying(log: FlightLog, times: np.ndarray) -> np.ndarray:
 def _assist_speed_too_high(log: FlightLog) -> list[Finding]:
     """QuadPlane: Q_ASSIST_SPEED lies above the speed flown, so the lift motors never stop helping."""
     from .attitude import PLANE_Q_MODES, _held, vtol_motors_on
-    from .config import Q_FRAME_TAILSITTER
 
     p = log.params
     assist = p.get("Q_ASSIST_SPEED", 0.0)
     name = log.param_name("AIRSPEED_MIN", "ARSPD_FBW_MIN")
     vmin = p.get(name, 0.0)
-    tailsitter = p.get("Q_TAILSIT_ENABLE", 0) > 0 or p.get("Q_FRAME_CLASS") == Q_FRAME_TAILSITTER
+    tailsitter = log.is_tailsitter
     if not p.get("Q_ENABLE") or assist <= 0 or vmin <= 0 or tailsitter:
         return []
     if vmin <= ASSIST_VMIN_REAL:
