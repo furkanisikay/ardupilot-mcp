@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ardupilot_mcp.checks.config import ConfigSafetyCheck
+from ardupilot_mcp.checks.config import FULL_PARAM_SET, ConfigSafetyCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from tests.helpers import build_series, make_flight_log
 
@@ -372,3 +372,45 @@ def test_quadplane_assistance_left_at_its_default():
     assert _run({**quad, "Q_TAILSIT_ENABLE": 1}, "plane") == []
     assert _run({**quad, "Q_FRAME_CLASS": 10}, "plane") == []
     assert _run({"Q_ENABLE": 0, "Q_ASSIST_SPEED": 0}, "plane") == []
+
+
+FULL = {f"X{i}": 0.0 for i in range(FULL_PARAM_SET)}
+
+
+def _gimbal(**params):
+    log = make_flight_log(params=FULL | {"ARMING_CHECK": 1} | params, vehicle_kind="copter")
+    return [(f.severity, f.title) for f in ConfigSafetyCheck().run(log) if "gimbal" in f.title.lower()]
+
+
+def test_gimbal_port_on_a_firmware_without_gimbal_support():
+    [(severity, title)] = _gimbal(SERIAL1_PROTOCOL=7)
+    assert severity is Severity.WARN and "built without gimbal support" in title
+    assert _gimbal(SERIAL1_PROTOCOL=2) == []
+    assert _gimbal(SERIAL1_PROTOCOL=8, MNT1_TYPE=8, MNT2_TYPE=0) == []
+    # a log that holds only some of the parameters proves nothing
+    short = make_flight_log(params={"SERIAL1_PROTOCOL": 7}, vehicle_kind="copter")
+    assert not any("gimbal" in f.title for f in ConfigSafetyCheck().run(short))
+
+
+def test_gimbal_driver_and_port_that_do_not_meet():
+    assert "driver is off" in _gimbal(SERIAL1_PROTOCOL=8, MNT1_TYPE=0)[0][1]
+    [(severity, title)] = _gimbal(SERIAL1_PROTOCOL=2, MNT1_TYPE=8)
+    assert severity is Severity.INFO and title == "The gimbal driver has no serial port (MNT1_TYPE 8)"
+    assert _gimbal(SERIAL1_PROTOCOL=2, MNT1_TYPE=1) == []  # servo
+
+
+def test_gimbal_left_to_a_script_that_left_no_trace():
+    [(severity, title)] = _gimbal(SCR_ENABLE=1, MNT1_TYPE=9)
+    assert severity is Severity.WARN and title.startswith("No gimbal script seems to run")
+    assert _gimbal(SCR_ENABLE=1, MNT1_TYPE=9, VIEP_DEBUG=0) == []
+
+
+def test_script_switch_without_scripting():
+    def found(**params):
+        log = make_flight_log(params=FULL | params, vehicle_kind="copter")
+        return [f.title for f in ConfigSafetyCheck().run(log) if "for a script" in f.title]
+
+    assert found(RC7_OPTION=300, SCR_ENABLE=0) == [
+        "A switch is set up for a script, but no script can run (RC7_OPTION 300)"
+    ]
+    assert found(RC7_OPTION=300, SCR_ENABLE=1) == found(RC7_OPTION=31, SCR_ENABLE=0) == []

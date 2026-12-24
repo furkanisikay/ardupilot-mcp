@@ -28,6 +28,7 @@ from .base import Check, register_check
 from .events import refused_mode_at
 from .firmware import verdict_for
 from .health import health_owns
+from .position_setup import NEED_POSITION, no_position_setup
 from .util import make_finding
 
 # Substrings (case-insensitive) that mark a line as worth surfacing. Order does
@@ -280,6 +281,8 @@ class StartupMessagesCheck(Check):
                 continue  # reported by the firmware-verdicts check
             if ts is not None and refused_mode_at(log, stripped, ts):
                 continue  # reported by the events check, with the mode and the reason
+            if NEED_POSITION in low and no_position_setup(log) is not None:
+                continue  # the param_audit check names the setting behind it
             if health_owns(stripped):
                 continue  # internal errors and watchdog lines: the health check decodes them
             if _is_arming_failure(low) and not low.split(":", 1)[1].strip():

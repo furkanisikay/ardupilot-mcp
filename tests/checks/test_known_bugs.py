@@ -175,3 +175,27 @@ def test_no_wind_estimate_with_gps_yaw():
     assert severity is Severity.WARN and "No dead reckoning" in title
     assert _gps_yaw(off=False)[0][0] is Severity.INFO
     assert _gps_yaw(wind=1.5) == _gps_yaw(yaw_source=1.0) == _gps_yaw(version="ArduCopter V4.7.2 (abc)") == []
+
+
+def _speed_after_takeoff(version="ArduCopter V4.2.2 (abc)", command=2.0, flown=8.0, first=22, wpnav=1000.0):
+    return _flight(
+        version,
+        {"WPNAV_SPEED": wpnav},
+        MODE=[{"TimeUS": 0, "ModeNum": 3}],
+        CMD=[
+            {"TimeUS": t, "CId": cid, "Prm1": 0.0, "Prm2": v}
+            for t, cid, v in ((1_000_000, first, 0.0), (9_000_000, 178, command), (9_000_000, 16, 0.0))
+        ],
+        PSCN=build_series(0.0, 10.0, DVN=[0.0] * 100 + [flown] * (N - 100)),
+        PSCE=build_series(0.0, 10.0, DVE=[0.0] * N),
+    )
+
+
+def test_speed_command_after_the_takeoff_is_lost():
+    [(severity, title)] = _speed_after_takeoff()
+    assert severity is Severity.WARN and "speed command was ignored" in title
+    assert _speed_after_takeoff(flown=2.0)[0][0] is Severity.INFO
+    assert _speed_after_takeoff(command=10.0) == []  # the same as WPNAV_SPEED
+    assert _speed_after_takeoff(first=16) == []  # after a waypoint it works
+    for version in ("ArduCopter V4.1.5 (abc)", "ArduCopter V4.5.0 (abc)"):
+        assert _speed_after_takeoff(version) == []

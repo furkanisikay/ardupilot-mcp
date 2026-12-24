@@ -108,6 +108,15 @@ FS_THR_LOWEST_US = (
     910  # under it, FS_THR_VALUE is too close to the 900 us a PPM encoder sends for a lost signal
 )
 Q_FRAME_TAILSITTER = 10  # AP_Motors::MOTOR_FRAME_TAILSITTER
+# AP_SerialManager.h: SerialProtocol_AlexMos 7, SerialProtocol_Gimbal 8. MNTx_TYPE (AP_Mount_Params.cpp, Copter-4.6.3): the drivers
+# that look for a port with one of them (AP_Mount_Alexmos.cpp, AP_Mount_Backend_Serial.cpp), and 9, Scripting.
+GIMBAL_PROTOCOLS = {7: "AlexMos", 8: "Gimbal"}
+MOUNT_SERIAL_TYPES = {3: 7, 5: 8, 8: 8, 11: 8, 12: 8, 13: 8}
+MOUNT_SCRIPTING = 9
+# The parameter tables that ArduPilot's own gimbal scripts add as they start (AP_Scripting/drivers/mount-*.lua, Copter-4.6.3).
+MOUNT_SCRIPT_PARAMS = ("VIEP_", "DJIR_")
+FULL_PARAM_SET = 300  # design choice: the smallest full set of the forum logs has over 400; a shorter one may have lost some
+SCRIPT_OPTIONS = range(300, 308)  # RC_Channel.h: SCRIPTING_1 to SCRIPTING_8
 RC_RETURN_DISARM_TITLE = "Arm/disarm switch disarmed the vehicle in flight as the RC link returned"
 
 
@@ -171,7 +180,8 @@ class ConfigSafetyCheck(Check):
     requires: set[str] = set()  # reads params; always runs, guards each param inside run()
     description = (
         "Risky safety configuration in parameters (ARMING_CHECK or ARMING_SKIPCHK, BATT_MONITOR, FS_THR_ENABLE, an arm/disarm "
-        "switch on a stick channel, a switch function on the flight mode channel, one function on two switches, a throttle failsafe level at the lowest stick, a QuadPlane without Q_ASSIST_SPEED, an arm/disarm switch that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low)."
+        "switch on a stick channel, a switch function on the flight mode channel, one function on two switches, a throttle failsafe level at the lowest stick, a QuadPlane without Q_ASSIST_SPEED, an arm/disarm switch that disarmed in flight as the RC link returned, a reversed flap input, an RTL that comes home low, a gimbal or script switch "
+        "that nothing in the firmware drives)."
     )
 
     def run(self, log: FlightLog) -> list[Finding]:
@@ -182,6 +192,8 @@ class ConfigSafetyCheck(Check):
         findings.extend(self._stick_arm_switch(log))
         findings.extend(self._shared_mode_channel(log))
         findings.extend(self._duplicate_switches(log))
+        findings.extend(self._gimbal(log))
+        findings.extend(self._script_switches(log))
         findings.extend(self._throttle_failsafe_level(log))
         findings.extend(self._assist_not_set(log))
         findings.extend(self._disarm_as_rc_returned(log))
@@ -471,6 +483,89 @@ class ConfigSafetyCheck(Check):
                 )
             )
         return out
+
+    def _gimbal(self, log: FlightLog) -> list[Finding]:
+        """A gimbal that is wired up in the settings while no driver runs it."""
+        p = log.params
+        ports = {
+            k: int(p[k]) for k in (f"SERIAL{n}_PROTOCOL" for n in range(10)) if p.get(k) in GIMBAL_PROTOCOLS
+        }
+        mounts = {k: int(v) for k in ("MNT_TYPE", "MNT1_TYPE", "MNT2_TYPE") if (v := p.get(k))}
+        port = " and ".join(f"{k} {v} ({GIMBAL_PROTOCOLS[v]})" for k, v in ports.items())
+        lost = {k: t for k, t in mounts.items() if MOUNT_SERIAL_TYPES.get(t, 0) not in (0, *ports.values())}
+        scripted = [k for k, t in mounts.items() if t == MOUNT_SCRIPTING]
+        severity = Severity.INFO
+        if ports and len(p) >= FULL_PARAM_SET and not any(k.startswith("MNT") for k in p):
+            severity = Severity.WARN
+            title = "This firmware is built without gimbal support, but a serial port is set up for a gimbal"
+            msg = (
+                f"{port} gives a serial port to a gimbal, and the log holds {len(p)} parameters but not one MNT_ or MNTn_ parameter. Every "
+                "firmware with the gimbal (mount) driver has them, so this one was built without it (small boards and custom builds leave "
+                "it out) and nothing talks to the gimbal."
+            )
+            fix = "Build the firmware with the mount driver of this gimbal on custom.ardupilot.org, or take the board's full firmware; then set MNT1_TYPE."
+        elif scripted and not any(k.startswith(MOUNT_SCRIPT_PARAMS) for k in p):
+            severity = Severity.WARN
+            title = f"No gimbal script seems to run, but {scripted[0]} leaves the gimbal to one"
+            msg = (
+                f"{scripted[0]} is 9 (Scripting), so only a Lua script on the SD card moves the gimbal. ArduPilot's gimbal scripts add "
+                "their own parameters as they start (VIEP_ for Viewpro, DJIR_ for DJI RS2), and this log holds neither. A script of your own "
+                "without parameters would not show here."
+                + (" SCR_ENABLE is not 1, so no script runs at all." if p.get("SCR_ENABLE") != 1 else "")
+            )
+            fix = (
+                "Look in the APM/scripts folder of the SD card: the file name must end in .lua (Windows hides a second ending such as "
+                ".lua.txt). Restart the autopilot with SCR_ENABLE 1 and read the messages: a script that fails says so."
+            )
+        elif lost:
+            name, kind = next(iter(lost.items()))
+            title = f"The gimbal driver has no serial port ({name} {kind})"
+            msg = (
+                f"{name} {kind} is a gimbal on a serial port, and its driver looks for a port with SERIALn_PROTOCOL "
+                f"{MOUNT_SERIAL_TYPES[kind]}. No port in this log has it, so the gimbal gets no commands."
+            )
+            fix = f"Set SERIALn_PROTOCOL of the port the gimbal is wired to to {MOUNT_SERIAL_TYPES[kind]}, or {name} to 0 without a gimbal."
+        elif ports and not mounts and any(k.startswith("MNT") for k in p):
+            title = "A serial port is set up for a gimbal, but the gimbal driver is off (MNT1_TYPE 0)"
+            msg = f"{port} gives a serial port to a gimbal, and every MNTn_TYPE is 0, so no driver uses it."
+            fix = "Set MNT1_TYPE to the type of the gimbal and restart, or free the port if there is none."
+        else:
+            return []
+        return [
+            make_finding(
+                self.id,
+                severity,
+                title,
+                msg,
+                recommendation=fix,
+                message_types=["PARM"],
+                samples={k.lower(): v for k, v in (ports | mounts).items()},
+            )
+        ]
+
+    def _script_switches(self, log: FlightLog) -> list[Finding]:
+        """Switches that only a script reads, with scripting off."""
+        p = log.params
+        names = (f"RC{c}_OPTION" for c in range(1, RC_CHANNELS + 1))
+        on = [f"{k} {p[k]:.0f}" for k in names if p.get(k) in SCRIPT_OPTIONS]
+        if not on or p.get("SCR_ENABLE") == 1 or len(p) < FULL_PARAM_SET:
+            return []
+        off = (
+            "SCR_ENABLE is 0"
+            if "SCR_ENABLE" in p
+            else "this firmware has no SCR_ENABLE, so it was built without scripting"
+        )
+        return [
+            make_finding(
+                self.id,
+                Severity.INFO,
+                f"A switch is set up for a script, but no script can run ({on[0]})",
+                f"{' and '.join(on)}: options 300 to 307 do nothing by themselves, a Lua script has to read them. {off[0].upper()}{off[1:]}, "
+                "so moving the switch does nothing.",
+                recommendation="Set SCR_ENABLE to 1 and restart if a script needs the switch, otherwise set the option to 0.",
+                message_types=["PARM"],
+            )
+        ]
 
     def _throttle_failsafe_level(self, log: FlightLog) -> list[Finding]:
         """FS_THR_VALUE that the throttle stick reaches at its lowest, or that a lost signal does not reach."""

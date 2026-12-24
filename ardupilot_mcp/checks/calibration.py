@@ -77,6 +77,11 @@ DEFAULT_OFFS_MAX_MGAUSS = 1800.0
 # Accelerometer factory-default sentinels: scale exactly 1.0, offset exactly 0.0.
 ACC_DEFAULT_SCALE = 1.0
 ACC_DEFAULT_OFFSET = 0.0
+# The full accelerometer calibration refuses an offset over this on any axis
+# (AccelCalibrator::accept_result); the simple one keeps whatever is missing to 1 g downwards for the set AHRS_ORIENTATION
+# (AP_InertialSensor::simple_accel_cal), so a board that lies turned by an angle leaves 2 x sin(angle / 2) g. Of the 2716
+# accelerometers of 995 forum logs three are over it, all near 2 g (83493_0, 102986_0, 103657_1); the next has 3.0 m/s/s.
+ACC_OFFSETS = {i: f"INS_ACC{'' if i == 1 else i}{'_' if i > 3 else ''}OFFS_" for i in range(1, 6)}
 
 # Copter's default RCn_DZ for the roll, pitch and yaw channels (Copter::default_dead_zones,
 # ArduCopter/radio.cpp, Copter-4.6.3); a helicopter's yaw default is 15.
@@ -401,7 +406,63 @@ class CalibrationCheck(Check):
 
     # -- accelerometer -------------------------------------------------------
 
+    def _hidden_gravity(self, log: FlightLog) -> list[Finding]:
+        """An accelerometer offset that no sensor has: the calibration made up for a board or sensor that lies turned."""
+        p = log.params
+        size = {
+            i: float(np.linalg.norm([p[k + a] for a in "XYZ"]))
+            for i, k in ACC_OFFSETS.items()
+            if all(k + a in p for a in "XYZ") and any(p[k + a] for a in "XYZ")
+        }
+        turned = [i for i, v in size.items() if v > GRAVITY_MSS]
+        if not turned:
+            return []
+        first, whole = turned[0], len(turned) == len(size)
+        g = size[first] / GRAVITY_MSS
+        angle = 2.0 * np.degrees(np.arcsin(min(g / 2.0, 1.0)))
+        given = ", ".join(f"{ACC_OFFSETS[first]}{a} {p[ACC_OFFSETS[first] + a]:.1f}" for a in "XYZ")
+        orient = p.get("AHRS_ORIENTATION", 0.0)
+        custom = [
+            f"{k} {p[k]:g}" for k in ("AHRS_CUSTOM_ROLL", "AHRS_CUSTOM_PIT", "AHRS_CUSTOM_YAW") if p.get(k)
+        ]
+        armed = log.armed_intervals()
+        return [
+            make_finding(
+                self.id,
+                Severity.CRITICAL if whole and armed else Severity.WARN,
+                f"Board orientation wrong (AHRS_ORIENTATION {orient:.0f}): the accelerometer calibration hides {g:.1f} g"
+                if whole
+                else f"Accelerometer {first} lies turned against the others: its calibration hides {g:.1f} g",
+                f"{given} m/s/s is an offset of {g:.1f} g. No working accelerometer is off by that much, and the full calibration refuses "
+                "more than 1 g; the simple one (one position, level) takes what the sensor reads at rest and stores the difference to "
+                f"1 g downwards. So the sensor lay turned by about {angle:.0f} deg from what the firmware was told"
+                + (
+                    f" (AHRS_ORIENTATION {orient:.0f}). The horizon looks level with this, but only the resting accelerometer is made up for: "
+                    "the gyros and every real acceleration still come in with the wrong sign, so the controller pushes a yaw, roll or "
+                    "pitch error further instead of taking it back, and the craft spins or flips as it takes off."
+                    if whole
+                    else ". The horizon looks level with this, but every real acceleration, and as a rule its gyro too, still comes in with the "
+                    "wrong sign from that sensor, and the EKF core that uses it gets the climb and the speed wrong."
+                )
+                + (
+                    f" {', '.join(custom)} is set as well, but acts only with AHRS_ORIENTATION 100 (Custom)."
+                    if custom and whole and orient != 100
+                    else ""
+                ),
+                recommendation="Set AHRS_ORIENTATION to the way the board is mounted (8 is upside down with the arrow forward), restart, do the full "
+                "accelerometer calibration in six positions, then tilt and turn the craft by hand and check that the horizon follows."
+                if whole
+                else "Do the full accelerometer calibration in six positions. If it fails, the firmware build has the wrong rotation for "
+                "this sensor: use the build made for this exact board.",
+                time_start_s=armed[0][0] if whole and armed else None,
+                message_types=["PARM"],
+                samples={"offset_g": round(g, 2), "turned_deg": round(float(angle))},
+            )
+        ]
+
     def _accel_findings(self, log: FlightLog) -> list[Finding]:
+        if hidden := self._hidden_gravity(log):
+            return hidden
         params = log.params
         scale = [params.get("INS_ACCSCAL_" + a) for a in ("X", "Y", "Z")]
         offset = [params.get("INS_ACCOFFS_" + a) for a in ("X", "Y", "Z")]

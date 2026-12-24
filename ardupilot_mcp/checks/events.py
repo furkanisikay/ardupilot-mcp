@@ -67,6 +67,7 @@ from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import low_battery_failsafe, vtol_climbed
 from .gps import gps_switched_off
+from .position_setup import no_position_setup
 from .rcin import continued_auto, idled_by_the_stick, radio_failsafe_on_ground, radio_failsafe_recovered
 from .thrust_loss import H_RSC_RUNUP_DEFAULT_S
 from .util import make_finding
@@ -637,8 +638,11 @@ class EventsCheck(Check):
         why = _refusal(log, ts, ecode) if ts is not None else None
         position = why == REFUSED_WHY["requires position"]
         switched_off = position and ts is not None and bool(gps_switched_off(log, np.array([ts]))[0])
+        setup = no_position_setup(log, ts) if position and not switched_off else None
         if switched_off:
             why = GPS_OFF_WHY
+        elif setup is not None:
+            why = setup.reason
         # A failsafe has a second choice: "SmartRTL Unavailable, Using Land Mode".
         instead = next(
             (
@@ -656,15 +660,18 @@ class EventsCheck(Check):
             + (f" at t={ts:.1f}s" if ts is not None else "")
             + f": the firmware refused the change (ERR FLIGHT_MODE, ECode {ecode}) and the vehicle "
             + (f"went to {instead} instead" if instead else "stayed in the mode it was in")
-            + (f", because {why}." if why else ". The log does not say why."),
+            + (f", because {why}." if why else ". The log does not say why.")
+            + (f" {setup.explanation}" if setup else ""),
             recommendation="Turn the GPS Disable switch (RCx_OPTION 65) off before asking for that mode; the switch is meant for tests."
             if switched_off
+            else setup.recommendation
+            if setup
             else "Fly only with a good GPS fix where that mode is the way out of trouble, and look at the GPS and EKF "
             "findings for why there was no position; have a mode without GPS (AltHold, Stabilize) on the switch too."
             if position
             else "Correct what it lacked before relying on that mode; the mode switch does not try again by itself.",
             time_start_s=ts,
-            message_types=["ERR"] + (["MSG"] if why else []),
+            message_types=["ERR"] + (["MSG"] if why else []) + (["PARM"] if setup else []),
             samples={"Subsys": ERR_FLIGHT_MODE, "ECode": ecode},
         )
 
@@ -1113,6 +1120,16 @@ def _refusal(log: FlightLog, t: float, mode: int) -> str | None:
         # ModeAuto::init: more than one stored command, and on the ground one that starts with a takeoff.
         return "no mission is loaded, or on the ground one that does not start with a takeoff"
     return None
+
+
+def position_refused(log: FlightLog) -> bool:
+    """Whether the firmware refused a mode for want of a position."""
+    return any(
+        r.get("Subsys") == ERR_FLIGHT_MODE
+        and "timestamp" in r
+        and _refusal(log, float(r["timestamp"]), int(r.get("ECode", -1))) == REFUSED_WHY["requires position"]
+        for r in log.get("ERR")
+    )
 
 
 def refused_mode_at(log: FlightLog, text: str, t: float) -> bool:
