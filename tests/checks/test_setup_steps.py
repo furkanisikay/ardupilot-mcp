@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import math
 
+from ardupilot_mcp.checks import setup_steps as steps
 from ardupilot_mcp.checks.setup_steps import setup_steps
 from ardupilot_mcp.model import Severity
+from ardupilot_mcp.notch import NoisePeak
 from tests.helpers import build_series, make_flight_log
 
 N = 600  # 60 s at 10 Hz
@@ -37,18 +39,26 @@ STILL = {
 
 
 def test_a_notch_that_stands_still_because_its_reference_is_zero():
-    # Forum 127602_0 ("unreferenced notch") and 145407_0; 95268_0 flies well with one, so alone it is a note.
+    # Forum 127602_0 ("unreferenced notch"); 95268_0 flies well with one, so alone it is a note.
     (f,) = setup_steps(_log(STILL))
     assert (
         f.title == "Harmonic notch stands still at 80 Hz: INS_HNTCH_REF is 0" and f.severity == Severity.INFO
     )
-    (f,) = setup_steps(_log(STILL, swing=0.2))
-    assert f.severity == Severity.WARN and "oscillates" in f.explanation
+    (f,) = setup_steps(_log(STILL, swing=0.2))  # an oscillation says nothing about where the noise is
+    assert f.severity == Severity.INFO
     # 128529_0: ESC telemetry at 323 Hz. 161 Hz is inside the second harmonic, unless only the first is filtered.
     (f,) = setup_steps(_log(STILL, rpm=323 * 60))
-    assert f.severity == Severity.WARN and f.evidence.samples["motor_hz"] == 323
+    assert f.severity == Severity.WARN and f.evidence.samples["noise_hz"] == 323
     assert setup_steps(_log(STILL, rpm=161 * 60))[0].severity == Severity.INFO
     assert setup_steps(_log({**STILL, "INS_HNTCH_HMNCS": 1}, rpm=161 * 60))[0].severity == Severity.WARN
+
+
+def test_a_standing_notch_beside_the_strongest_gyro_line(monkeypatch):
+    # Forum 98578_1 (FREQ 80, line at 106 Hz) and 78506_1 (line at 76 Hz).
+    for hz, severity in ((106.0, Severity.WARN), (76.0, Severity.INFO)):
+        monkeypatch.setattr(steps, "from_batches", lambda log, hz=hz: NoisePeak(hz, "batch sampler"))
+        (f,) = setup_steps(_log(STILL))
+        assert f.severity == severity and ("106 Hz" in f.explanation) == (hz == 106.0)
 
 
 def test_a_notch_that_moves_or_was_meant_to_stand_is_left_alone():

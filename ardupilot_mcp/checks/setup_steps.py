@@ -16,13 +16,9 @@ from .util import make_finding
 
 HMNCS_DEFAULT = 3  # INS_HNTCH_HMNCS: the first and the second harmonic
 # The initial tuning flight sets PSC_ACCZ_P to MOT_THST_HOVER (tuning-process-instructions). Design choice: named from twice the
-# hover throttle on, and only while a rate output oscillates: 17 of 724 forum copters, against 124 with the gain alone. On 5 of the 17
-# the thread blames the tune or the basic motor setup and on 12 something else, so it is a note.
+# hover throttle on, and only while a rate output oscillates: 17 of 474 forum copters with a hover, against 124 with the gain alone.
+# On 5 of the 17 the thread blames the tune or the basic motor setup and on 12 something else, so it is a note.
 VERTICAL_GAIN_FAR = 2.0
-
-
-def _oscillates(log: FlightLog) -> bool:
-    return _output_noise_finding(log, "") is not None or _throttle_noise_finding(log, "") is not None
 
 
 def _standing_notch(log: FlightLog) -> Finding | None:
@@ -30,7 +26,7 @@ def _standing_notch(log: FlightLog) -> Finding | None:
 
     AP_Vehicle::update_dynamic_notch (Copter-4.6.3; Copter::update_dynamic_notch in 4.0.7) returns with FREQ before it looks at MODE
     when REF is 0. Only the first notch: 4.2 to 4.7 turn a static INS_NOTCH_* into a second one on their own. A static notch is allowed
-    (the REF documentation says so), so it is a warning only when the log shows the notch in the wrong place or an oscillating output.
+    (the REF documentation says so), so it is a warning only when the log shows the noise outside it.
     """
     p = log.params
     freq, mode = p.get("INS_HNTCH_FREQ"), p.get("INS_HNTCH_MODE")
@@ -39,29 +35,34 @@ def _standing_notch(log: FlightLog) -> Finding | None:
     half = (p.get("INS_HNTCH_BW") or freq / 2) / 2
     harmonics = int(p.get("INS_HNTCH_HMNCS") or HMNCS_DEFAULT)
     speed = _motor_speed(log)
-    missed = speed is not None and not any(
-        n * (freq - half) <= speed.median <= n * (freq + half)
+    # Not from_imu: at its low rate the motor noise folds down.
+    line = from_batches(log) if speed is None else None
+    hz = speed.median if speed is not None else line.hz if line is not None else None
+    missed = hz is not None and not any(
+        n * (freq - half) <= hz <= n * (freq + half)
         for n in range(1, harmonics.bit_length() + 1)
         if harmonics >> (n - 1) & 1
     )
     samples = {"notch_hz": round(freq, 1)}
     seen = ""
-    if missed and speed is not None:
-        samples["motor_hz"] = round(speed.median, 1)
-        seen = f" ESC telemetry shows the motors at {speed.median:.0f} Hz in flight, outside the notch and its harmonics."
-    noisy = _oscillates(log)
-    if noisy:
-        seen += " A controller output oscillates in this log, and motor noise that the notch lets through feeds that."
+    if missed and hz is not None:
+        samples["noise_hz"] = round(hz, 1)
+        what = (
+            "ESC telemetry shows the motors"
+            if speed is not None
+            else "The raw gyro spectrum has its strongest line"
+        )
+        seen = f" {what} at {hz:.0f} Hz in flight, outside the band of the notch and of its harmonics."
     return make_finding(
         "param_audit",
-        Severity.WARN if missed or noisy else Severity.INFO,
+        Severity.WARN if missed else Severity.INFO,
         f"Harmonic notch stands still at {freq:.0f} Hz: INS_HNTCH_REF is 0",
         f"INS_HNTCH_MODE is {mode:.0f}, but with INS_HNTCH_REF 0 the firmware ignores the mode and leaves the notch at INS_HNTCH_FREQ, "
         f"while the motor noise moves with the motor speed.{seen}",
         recommendation="With a throttle notch (INS_HNTCH_MODE 1) set INS_HNTCH_REF to the hover throttle and INS_HNTCH_FREQ to the "
         "noise frequency measured in the hover; with ESC telemetry use INS_HNTCH_MODE 3 and INS_HNTCH_REF 1 (see recommend_tuning). A "
         "notch meant for a fixed frequency can stay as it is.",
-        message_types=["PARM", "ESC"] if missed else ["PARM"],
+        message_types=["PARM", *(["ESC"] if speed is not None else ["ISBH", "ISBD"])] if missed else ["PARM"],
         samples=samples,
     )
 
@@ -106,7 +107,7 @@ def _vertical_gain(log: FlightLog) -> Finding | None:
         f"Vertical acceleration gain {gain / level / unit:.1f} times the hover throttle: {p_name} is {gain:.2g}",
         f"The copter hovers at {level * 100:.0f}% throttle, and the initial setup sets {p_name} to the hover throttle"
         f"{' (in tenths from 4.7 on)' if unit < 1 else ''} and {i_name} to twice that. Far above it the height controller answers every "
-        "jolt with a jump of all motors. The rate controller output oscillates in this log, and these jumps add to it.",
+        "jolt with a jump of all motors. The rate controller output oscillates in this log as well.",
         recommendation=f"Set {p_name} to {level * unit:.2g} and {i_name} to {2 * level * unit:.2g}, then tune the rate gains.",
         time_start_s=hover[1],
         time_end_s=hover[2],
@@ -123,7 +124,7 @@ def _compass_order(p: dict[str, float]) -> list[tuple[int, bool, bool]]:
     def used(slot: int) -> bool:
         return bool(p.get(f"COMPASS_USE{'' if slot == 1 else slot}", 1.0))
 
-    if "COMPASS_PRIO1_ID" in p:  # from 4.0 on; COMPASS_USEn goes with the place in this list
+    if "COMPASS_PRIO1_ID" in p:  # some of 4.0 and all later; COMPASS_USEn goes with the place in this list
         ranked = [(slot, p.get(f"COMPASS_PRIO{slot}_ID", 0.0)) for slot in (1, 2, 3)]
         found = [(slot, next((n for n in dev if d and dev[n] == d), None)) for slot, d in ranked]
         return [(n, bool(outside[n]), used(slot)) for slot, n in found if n is not None]
@@ -145,7 +146,7 @@ def _internal_compass_first(log: FlightLog) -> Finding | None:
         f"Compass {first[0]} sits inside the autopilot and is the first in use, so every EKF lane takes its heading from it; compass "
         f"{external[0]} is external and {'only the reserve' if external[2] else 'switched off'}. Inside, next to the wiring and the "
         "power, a compass reads the motor current along with the earth's field.",
-        recommendation="Put the external compass first in the compass priority list (COMPASS_PRIO1_ID, before 4.0 COMPASS_PRIMARY), "
+        recommendation=f"Put the external compass first ({'COMPASS_PRIO1_ID' if 'COMPASS_PRIO1_ID' in log.params else 'COMPASS_PRIMARY'}), "
         "calibrate it, and switch the internal one off if the two disagree.",
         message_types=["PARM", "MAG"],
         samples={"first_compass": float(first[0]), "external_compass": float(external[0])},
