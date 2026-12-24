@@ -27,8 +27,8 @@ from .attitude import height_over_takeoff
 from .base import Check, register_check
 from .events import EV_PARACHUTE_RELEASED, refused_mode_at
 from .firmware import verdict_for
+from .gps import why_no_position
 from .health import health_owns
-from .position_setup import NEED_POSITION, no_position_setup
 from .util import make_finding
 
 # Substrings (case-insensitive) that mark a line as worth surfacing. Order does
@@ -161,13 +161,86 @@ MAX_FINDINGS = 6
 
 TOOK_OFF_M = 1.5  # design choice, as flights.FLEW_M
 
+# A refusal repeats every PREARM_DISPLAY_PERIOD (30 s) while it holds, and an arm attempt sends every one at once.
+# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/libraries/AP_Arming/AP_Arming.cpp (AP_Arming::update, ::arm)
+PREARM_PERIOD_S = 30.0
+ROUND_S = 1.0  # design choice: the refusals this close before the last one are of the same round
+GONE_AFTER_S = (
+    PREARM_PERIOD_S + 5.0
+)  # design choice: a round that did not come this long after the last one had nothing to say
+NAMED_IN_TITLE, TOLD_BLOCKERS, TOLD_EARLIER = 3, 5, 4  # design choices
+BLOCKED_TITLE, BLOCKED_AGAIN_TITLE, BLOCKED_THEN_TITLE = (
+    "Would not arm: ",
+    "Would not arm again: ",
+    "Never armed, last refused for: ",
+)
+BLOCKED_TITLES = (BLOCKED_TITLE, BLOCKED_AGAIN_TITLE, BLOCKED_THEN_TITLE)
+# What a refusal asks for, first match wins: (text, order, what it means, what to do). The order puts a part that failed or was never
+# calibrated (0) before a setting (1), the position that often follows from it (2), an attitude or heading
+# estimate that needs all of these (3) and what the operator holds in the hand (4).
+# From the check_failed calls of Copter-4.6.3, 4.3.8 and 3.6.12: AP_Arming.cpp, ArduCopter/AP_Arming.cpp, ArduPlane/AP_Arming.cpp,
+# AP_AHRS.cpp (attitudes_consistent), AP_Compass.cpp (configured), AP_MotorsMulticopter.cpp (arming_checks).
+_SENSOR, _SETTING, _POSITION, _ESTIMATE, _OPERATOR = range(5)
+_NEEDS_POSITION = "the flight mode or the fence needs a position"
+_MEANING: tuple[tuple[str, int, str, str], ...] = (
+    (r"accel.* calibration needed|accels? not calibrated", _SENSOR, "the accelerometer was never calibrated", "run the accelerometer calibration"),
+    (r"calibrated requires reboot|requires reboot|reboot$", _SENSOR, "a new calibration or setting counts only after a restart", "restart the autopilot"),
+    (r"compass.*(calibration running|calibrating)", _OPERATOR, "a compass calibration was running", "finish or cancel the compass calibration"),
+    (r"compass.* not calibrated", _SENSOR, "a compass in use has no calibration", "calibrate the compass, or switch off the ones not in use (COMPASS_USEx)"),
+    (r"compass.* not (healthy|found)", _SENSOR, "a compass in use sends no data", "check the wiring to the compass (often in the GPS module), or switch it off if there is none"),
+    (r"compass offsets too high|check mag field", _SENSOR, "the magnetic field is not the Earth's: metal or a magnet close by, or a wrong calibration", "move the vehicle away from metal and concrete, then calibrate the compass again"),
+    (r"compasses inconsistent", _SENSOR, "the compasses point in different directions", "check the orientation of the external one (COMPASS_ORIENT), calibrate again, or use only the best one"),
+    (r"(accels?|gyros?) inconsistent", _SENSOR, "the IMUs do not agree; they must for 10 s", "keep the vehicle still for 10 s after power-up; if it stays, calibrate the accelerometers or look for a failing IMU"),
+    (r"(accels?|gyros?) not (healthy|calibrated)", _SENSOR, "an IMU failed its start or its data stopped", "restart with the vehicle still; if it stays, the sensor is failing"),
+    (r"(roll/pitch|yaw) inconsistent", _ESTIMATE, "the attitude estimates differ by more than 10 deg in roll or pitch, or 20 deg in yaw", "keep the vehicle still and wait; if it stays, calibrate the compass and the accelerometers"),
+    (r"battery.*(below minimum|low voltage|low capacity|failsafe)", _OPERATOR, "the pack is below the level set for arming, or its failsafe is on", "charge the pack; if it is full, correct the voltage calibration or BATTx_ARM_VOLT and BATTx_LOW_VOLT"),
+    (r"battery \d+ unhealthy", _SENSOR, "the battery monitor sends no data", "check its wiring and BATTx_MONITOR"),
+    (r"^baro.* not healthy", _SENSOR, "a barometer sends no data", "restart; if it stays, the barometer is failing"),
+    (r"rangefinder.* no data", _SENSOR, "a rangefinder is set up but sends nothing", "check its wiring and RNGFNDx_TYPE, or set the type to 0 if there is none"),
+    (r"missing takeoff waypoint", _OPERATOR, "the mission does not start with a takeoff", "put a takeoff first, or arm in another mode"),
+    (r"airspeed.* not healthy", _SENSOR, "the airspeed sensor sends no data", "check its wiring and ARSPD_TYPE"),
+    (r"check fs_thr_value", _SETTING, "RC3_MIN must be more than 10 above FS_THR_VALUE, and FS_THR_VALUE at least 910", "calibrate the radio, then set FS_THR_VALUE below RC3_MIN"),
+    (r"motors: check frame class|invalid multicopter frame", _SETTING, "FRAME_CLASS and FRAME_TYPE name no airframe", "set FRAME_CLASS and FRAME_TYPE, then restart"),
+    (r"motors: no servox_function", _SETTING, "a motor of this frame has no output", "give each motor an output (SERVOx_FUNCTION 33 and up)"),
+    (r"interlock/e-stop conflict", _SETTING, "a motor interlock and an emergency stop switch are both set up", "keep one of the two (RCx_OPTION)"),
+    (r"outside fence", _POSITION, "the EKF places the vehicle outside its own fence", "check the position and the fence, or switch the fence off (FENCE_ENABLE)"),
+    (r"fence (enabled|requires)", _POSITION, _NEEDS_POSITION, "wait for a GPS position, or switch the fence off (FENCE_ENABLE)"),
+    (r"high gps hdop", _POSITION, "HDOP is above GPS_HDOP_GOOD", "wait for more satellites under a clear sky"),
+    (r"gps.* (still configuring|failing configuration)", _POSITION, "the receiver has not taken the autopilot's settings", "wait a minute; if it stays, check the transmit wire to the GPS"),
+    (r"gps and ahrs differ|gps positions differ|gps glitching", _POSITION, "the GPS position jumps or two positions do not agree", "wait under a clear sky; look for something that jams the GPS"),
+    (r"gps \d.*not healthy", _POSITION, "its data come late, in gaps or not at all", "check the wiring, the baud rate and the update rate of the GPS"),
+    (r"need alt estimate", _SENSOR, "the EKF has no height", "look at the barometer and the EKF findings"),
+    (r"ekf (compass|position|velocity|height) variance", _ESTIMATE, "the EKF does not agree with that sensor (FS_EKF_THRESH)", "keep still and wait; look at the EKF findings if it stays"),
+    (r"(position estimate|requires position|bad (gps )?(fix|position)|(3d|gps) fix|waiting for home|numsats|not healthy: gps|^gps)", _POSITION, _NEEDS_POSITION, "wait for a GPS position, or arm in a mode without GPS (Copter: Stabilize, AltHold)"),
+    (r"(throttle|collective) below failsafe|radio failsafe|rc not found|waiting for rc", _OPERATOR, "the autopilot gets no valid signal of the transmitter", "switch the transmitter on and check the receiver"),
+    (r"too high$|not neutral|non-zero throttle", _OPERATOR, "a stick was not at rest", "let go of the named stick; if it was at rest, calibrate the radio (RCx_TRIM, RCx_MIN)"),
+    (r"safety switch", _OPERATOR, "the safety switch was not pressed", "press the safety switch until its light stays on, or set BRD_SAFETY_DEFLT 0 if there is none"),
+    (r"emergency stop", _OPERATOR, "the emergency stop switch was on", "switch the emergency stop off"),
+    (r"disarm switch", _OPERATOR, "the disarm switch was on", "switch the disarm switch off"),
+    (r"interlock enabled", _OPERATOR, "the motor interlock must be off to arm", "switch the motor interlock off, arm, then switch it on"),
+    (r"mode not armable|mode does not allow arming", _OPERATOR, "this flight mode does not allow arming", "choose another mode (Copter: Stabilize, AltHold or Loiter)"),
+    (r"gcs failsafe", _OPERATOR, "the link to the ground station was lost", "connect the ground station again, or switch FS_GCS_ENABLE off"),
+    (r"in landing sequence", _OPERATOR, "the mission still stands in its landing", "set the mission back to its start"),
+    (r"ekf attitude is bad", _ESTIMATE, "the EKF has no valid attitude, mostly because the gyro bias is not learned yet", "keep the vehicle still and wait; restart if it stays"),
+    (r"leaning", _OPERATOR, "the vehicle leaned more than ANGLE_MAX", "put the vehicle level"),
+    (r"logging (failed|not started)|no sd card", _SENSOR, "the autopilot could not write its log", "check or format the SD card"),
+)  # fmt: skip
+
+
+def _meaning(body: str) -> tuple[int, str, str]:
+    for pattern, order, means, do in _MEANING:
+        if re.search(pattern, body, re.IGNORECASE):
+            return order, means, do
+    return _SETTING, "", ""
+
+
 # Matches an 8-hex-digit token (board id / silicon serial words).
 _HEX8 = re.compile(r"\b[0-9a-fA-F]{8}\b")
 
 
 def _is_routine(low: str) -> bool:
     """True if a (lowercased) line is routine boot chatter to ignore."""
-    if _is_arming_failure(low):
+    if is_arming_failure(low):
         # "PreArm: Compass calibrated requires reboot", "Arm: GPS not ready": the
         # routine tokens below would otherwise swallow a refusal to arm.
         return False
@@ -198,7 +271,7 @@ def _in_flight(log: FlightLog, text: str, ts: float | None) -> bool:
         return log.was_armed_at(ts)
     # Without a take-off record every armed moment would count as flight (forum log 65562_0 never took off).
     airborne = log.flying_mask(np.array([ts])) if ts is not None and log.flight_state_logged else None
-    return airborne is not None and bool(airborne[0]) and not _is_arming_failure(text.strip().lower())
+    return airborne is not None and bool(airborne[0]) and not is_arming_failure(text.strip().lower())
 
 
 def _gives_up(low: str) -> bool:
@@ -219,12 +292,12 @@ ARMING_FAILURE_PREFIXES = ("prearm:", "arm:")
 ARM_RECORD_SLACK_S = 1.0
 
 
-def _is_arming_failure(low: str) -> bool:
+def is_arming_failure(low: str) -> bool:
     return low.lstrip().startswith(ARMING_FAILURE_PREFIXES)
 
 
 def _severity(low: str, in_flight: bool) -> Severity:
-    if _is_arming_failure(low) or (in_flight and any(tok in low for tok in IN_FLIGHT_WARN_TOKENS)):
+    if is_arming_failure(low) or (in_flight and any(tok in low for tok in IN_FLIGHT_WARN_TOKENS)):
         return Severity.WARN
     return Severity.WARN if any(tok in low for tok in WARN_TOKENS) else Severity.INFO
 
@@ -239,8 +312,11 @@ class StartupMessagesCheck(Check):
 
     def run(self, log: FlightLog) -> list[Finding]:
         notable = self._collect_notable(log)
+        blocked, told = _blocked(log, {text for text, _, _ in notable})
+        # "SRC=1/1:PreArm: ..." is the same line, sent on through another link.
+        notable = [x for x in notable if re.sub(r"^SRC=\d+/\d+: ?", "", x[0]) not in told]
         if not notable:
-            return []
+            return blocked
 
         total = len(notable)
         armed = log.armed_intervals()
@@ -306,7 +382,7 @@ class StartupMessagesCheck(Check):
                     samples=samples,
                 )
             )
-        return findings
+        return blocked + findings
 
     def _collect_notable(self, log: FlightLog) -> list[tuple[str, float | None, Severity]]:
         """Distinct notable lines, earliest timestamp, in first-seen order."""
@@ -325,11 +401,9 @@ class StartupMessagesCheck(Check):
                 continue  # reported by the firmware-verdicts check
             if ts is not None and refused_mode_at(log, stripped, ts):
                 continue  # reported by the events check, with the mode and the reason
-            if NEED_POSITION in low and no_position_setup(log) is not None:
-                continue  # the param_audit check names the setting behind it
             if health_owns(stripped):
                 continue  # internal errors and watchdog lines: the health check decodes them
-            if _is_arming_failure(low) and not low.split(":", 1)[1].strip():
+            if is_arming_failure(low) and not low.split(":", 1)[1].strip():
                 continue  # a bare "PreArm:" (the reason went out in a separate line)
             if _is_routine(low):
                 continue
@@ -370,6 +444,120 @@ class StartupMessagesCheck(Check):
         return clean if len(clean) <= 80 else clean[:77] + "..."
 
 
+def _tail(log: FlightLog, t: float) -> int:
+    """How many seconds of this log after ``t`` hold a record of the attitude."""
+    times = log.times("ATT")
+    return int(np.unique(np.floor(times[times > t])).size)
+
+
+def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]]:
+    """(one finding on what still kept the vehicle from arming at its last refusal, the lines it speaks for).
+
+    Only refusals after the last disarm: one before an arm had cleared. After a flight only those that are new and that no switch explains.
+    """
+    arms = _arm_times(log)
+    if not arms and log._said_armed(-np.inf, np.inf) is not None:
+        return [], set()  # it armed, at a time the log does not tell
+    # One inside an armed stretch came after a disarm the log missed; run() tells it as a line of its own.
+    since = log.armed_intervals()[-1][1] if arms else -np.inf
+    lines = [
+        (ts, text.strip())
+        for text, ts in StartupMessagesCheck._iter_text(log)
+        if ts is not None and text.strip()
+    ]
+    before = {text for ts, text in lines if ts <= since}
+    lines = [(ts, text) for ts, text in lines if ts > since and is_arming_failure(text.lower())]
+    lines.sort(key=lambda x: x[0])  # the firmware's own order within a round
+    if arms:
+        lines = [(ts, text) for ts, text in lines if text not in before and not _PUT_AWAY.search(text)]
+    # (time, "PreArm" or "Arm", reason); a line without a reason sent it separately.
+    said = [
+        (ts, tag, " ".join(body.split()))
+        for ts, text in lines
+        for tag, _, body in (text.partition(":"),)
+        if body.strip()
+    ]
+    if not said:
+        return [], set()
+    last = said[-1][0]
+    seen: dict[
+        str, tuple[float, float, str]
+    ] = {}  # by the text without its numbers: first, last, newest wording
+    for ts, _, body in said:
+        key = re.sub(r"\d+(\.\d+)?", "#", body)
+        seen[key] = (seen.get(key, (ts,))[0], ts, body)
+    now = sorted((x for x in seen.values() if x[1] >= last - ROUND_S), key=lambda x: _meaning(x[2])[0])
+    earlier = [x for x in seen.values() if x[1] < last - ROUND_S]
+    if all(health_owns(f"PreArm: {b}") for _, _, b in now):
+        # Internal errors and crash dumps: the health check decodes them. What was gone by then does not lead before it.
+        return [], notable & {text for ts, text in lines if ts < last - ROUND_S}
+    tail = _tail(log, last)
+    # An "Arm:" refusal comes only with an attempt, so silence after it tells nothing.
+    gone = tail >= GONE_AFTER_S and any(tag == "PreArm" and ts >= last - ROUND_S for ts, tag, _ in said)
+    attempts = sorted({round(ts) for ts, tag, _ in said if tag == "Arm"})
+
+    root = why_no_position(log, last) if any(_meaning(b)[1] == _NEEDS_POSITION for _, _, b in now) else None
+    names, parts, todo = [], [], []
+    for _, _, body in now:
+        _, means, do = _meaning(body)
+        if root and means == _NEEDS_POSITION:
+            names.append(f"{body} ({root[0]})")
+            parts.append(f'"{body}": {root[1]}')
+            do = root[2]
+        else:
+            names.append(body)
+            parts.append(f'"{body}"' + (f": {means}." if means else "."))
+        if do and do not in todo:
+            todo.append(do)
+    more = len(names) - NAMED_IN_TITLE
+    title = (
+        BLOCKED_THEN_TITLE if gone and not arms else BLOCKED_AGAIN_TITLE if arms else BLOCKED_TITLE
+    ) + "; ".join(names[:NAMED_IN_TITLE])
+    title += f" (+{more} more)" if more > 0 else ""
+    text = (
+        (f"After its last flight in this log the firmware refused to arm at t={last:.1f}s" if arms else "")
+        or f"This log records no arming. The firmware refused it, the last time at t={last:.1f}s"
+    ) + (
+        f" ({len(attempts)} attempt(s) to arm were refused). "
+        if attempts
+        else "; no line tells of an attempt to arm, as the checks also run on their own while it is disarmed. "
+    )
+    text += (
+        f"The checks were silent for the {tail} s of records that followed, so nothing more was in the way then. It last named: "
+        if gone
+        else "What still stood in the way then: "
+    )
+    text += " ".join(parts[:TOLD_BLOCKERS])
+    if len(parts) > TOLD_BLOCKERS:
+        text += f" And {len(parts) - TOLD_BLOCKERS} more."
+    if earlier:
+        text += " Said earlier and no longer in the last round: " + "; ".join(
+            f'"{b}" (last at {t:.0f} s)' for _, t, b in earlier[-TOLD_EARLIER:]
+        )
+        text += "."
+    text += " A check that fails can hide the next one, so another message may follow once this is corrected."
+    steps = " ".join(f"{d[0].upper()}{d[1:].rstrip('.')}." for d in todo[:TOLD_BLOCKERS])
+    finding = make_finding(
+        StartupMessagesCheck.id,
+        Severity.INFO if gone else Severity.WARN,
+        title,
+        text,
+        recommendation=steps or "Look the message up on the pre-arm page and correct what it names.",
+        time_start_s=min(x[0] for x in now),
+        time_end_s=last,
+        message_types=["MSG"],
+        samples={
+            "refused_attempts": len(attempts),
+            "still_blocking": len(now),
+            "cleared_before": len(earlier),
+        },
+    )
+    finding.related += [
+        f"prearm: {b}, t={a:.1f}s" + (f" to {t:.1f}s" if t > a else "") for a, t, b in sorted(seen.values())
+    ]
+    return [finding], notable & {text for _, text in lines}
+
+
 def _blocks_takeoff(text: str) -> bool:
     return text.strip().lower().startswith("takeoff blocked")
 
@@ -394,7 +582,7 @@ def _cleared_by(text: str, ts: float | None, arms: list[float], log: FlightLog) 
     whatever ARMING_CHECK leaves out. A forced arm (ARM.Forced 1, the GCS skipping the checks)
     clears nothing.
     """
-    if ts is None or not _is_arming_failure(text.strip().lower()):
+    if ts is None or not is_arming_failure(text.strip().lower()):
         return None
     # >=: a log opening on the refusal starts its armed span there (FlightLog._opening_arm_time).
     later = [a for a in arms if a >= ts]

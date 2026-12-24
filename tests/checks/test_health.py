@@ -124,9 +124,7 @@ def test_health_owns_and_bare_prearm_line():
     assert health_owns("WDG: T6 SL0 FL0 FT0 FA0")
     assert not health_owns("PreArm: Compass not calibrated")
     log = make_flight_log({"MSG": _msg((1.0, "PreArm:"), (1.0, "PreArm: Compass not calibrated"))})
-    assert [f.title for f in StartupMessagesCheck().run(log)] == [
-        "Startup warning: PreArm: Compass not calibrated"
-    ]
+    assert [f.title for f in StartupMessagesCheck().run(log)] == ["Would not arm: Compass not calibrated"]
 
 
 def test_outputs_that_stand_still_in_flight_are_a_dead_io_processor():

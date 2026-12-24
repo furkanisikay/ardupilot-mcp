@@ -31,6 +31,13 @@ All notable changes to this project are documented here. The format is based on
 - `attitude`: **a height that swings slowly in the hover together with its target and the rangefinder**, with the test that tells a late rangefinder from
   too much vertical gain (forum logs 93876, 100101).
 - `vibration`: logs without VIBE (before Copter 3.3) are judged by the range the wiki gives for the accelerometers (forum logs 17266, 36836).
+- `prearm`: **why the vehicle would not arm, in one finding.** The refusals of the last round, what each asks for and what to do; those that had
+  gone by then are only named. They used to be listed one by one, the first ones first. A log without any arming opens its summary with it
+  (forum logs 81954, 89788, 110673, 138125, 89664).
+- "Need Position Estimate", a refused Loiter and the like name what the EKF lacked: no GPS data, no 3D fix, its own GPS checks (which ones), the start
+  on the GPS (forum log 71545) or a heading (forum log 138132: heading source GSF on a copter that stands still).
+- The flight list tells why an armed copter stayed on the ground when the log shows it: motor interlock off, emergency stop on, or, in
+  AltHold, Loiter and PosHold, a throttle stick that never asked for a climb (forum log 34703).
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
 - `param_audit`: a fence limit of 0 is reported as what it is, a limit at 0 m that is breached from the start, and only when FENCE_TYPE switches

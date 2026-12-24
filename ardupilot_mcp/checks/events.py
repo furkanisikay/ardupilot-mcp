@@ -66,7 +66,7 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .base import Check, register_check
 from .firmware import low_battery_failsafe, vtol_climbed
-from .gps import gps_switched_off
+from .gps import gps_switched_off, why_no_position
 from .position_setup import no_position_setup
 from .rcin import (
     continued_auto,
@@ -633,11 +633,13 @@ class EventsCheck(Check):
         why = _refusal(log, ts, ecode) if ts is not None else None
         position = why == REFUSED_WHY["requires position"]
         switched_off = position and ts is not None and bool(gps_switched_off(log, np.array([ts]))[0])
-        setup = no_position_setup(log, ts) if position and not switched_off else None
+        setup = no_position_setup(log) if position and not switched_off else None
         if switched_off:
             why = GPS_OFF_WHY
         elif setup is not None:
             why = setup.reason
+        # Which of the things a position needs was missing at that moment.
+        lacked = why_no_position(log, ts) if position and not switched_off and ts is not None else None
         # A failsafe has a second choice: "SmartRTL Unavailable, Using Land Mode".
         instead = next(
             (
@@ -656,7 +658,7 @@ class EventsCheck(Check):
             + f": the firmware refused the change (ERR FLIGHT_MODE, ECode {ecode}) and the vehicle "
             + (f"went to {instead} instead" if instead else "stayed in the mode it was in")
             + (f", because {why}." if why else ". The log does not say why.")
-            + (f" {setup.explanation}" if setup else ""),
+            + (f" {lacked[1]}" if lacked else ""),
             recommendation="Turn the GPS Disable switch (RCx_OPTION 65) off before asking for that mode; the switch is meant for tests."
             if switched_off
             else setup.recommendation

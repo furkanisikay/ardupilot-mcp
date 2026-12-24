@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Settings that leave the EKF without a position or a heading, whatever the GPS does (findings of the ``param_audit`` check).
 
-The firmware only says "Need Position Estimate" or "requires position" then, which reads like a GPS fault. The events check takes the
-reason from here for a refused mode, and the prearm check leaves that message to this finding.
+The firmware only says "Need Position Estimate" or "requires position" then, which reads like a GPS fault. The events check (a
+refused mode) and the prearm check (a refused arming) take the reason from here, through ``gps.why_no_position``.
 """
 
 from __future__ import annotations
@@ -16,16 +16,14 @@ from .util import make_finding
 
 NEED_POSITION = "need position estimate"  # "PreArm: Need Position Estimate" (ArduCopter/AP_Arming.cpp)
 _COMPASS_USE = ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3")
-# AP_NavEKF_Source.h: SourceXY::OPTFLOW, SourceZ::RANGEFINDER, SourceYaw::GSF. EKx_GPS_TYPE 3 is "No GPS" up to 4.0, which leaves
+# AP_NavEKF_Source.h: SourceXY::OPTFLOW, SourceZ::RANGEFINDER. EKx_GPS_TYPE 3 is "No GPS" up to 4.0, which leaves
 # the flow (AP_NavEKF2.cpp, AP_NavEKF3.cpp).
-SRC_FLOW, SRC_Z_RANGEFINDER, SRC_YAW_GSF, GPS_TYPE_NO_GPS = 5, 2, 8, 3
+SRC_FLOW, SRC_Z_RANGEFINDER, GPS_TYPE_NO_GPS = 5, 2, 3
 # AP_GPS.h: the two halves of a moving baseline (u-blox), the first receivers that gave ArduPilot a heading.
 GPS_MOVING_BASELINE = (17, 18)
 EXTERNAL_YAW = (
     5  # EK3_MAG_CAL before 4.1 (AP_NavEKF3_MagFusion.cpp, Copter-4.0.7: only then is the GPS heading read)
 )
-FIX_3D = 3
-_ALIGNED = re.compile(r"yaw aligned|yaw alignment complete|is using GPS")
 
 
 class Setup(NamedTuple):
@@ -54,12 +52,11 @@ def _flow_alone(p: dict[str, float]) -> str:
     return f"{name} 3" if p.get(name) == GPS_TYPE_NO_GPS and p.get(height) != 1 else ""
 
 
-def no_position_setup(log: FlightLog, refused_at: float | None = None) -> Setup | None:
-    """The setting that keeps this copter without a position, as a refused mode or the arming check at that moment shows."""
+def no_position_setup(log: FlightLog) -> Setup | None:
+    """The setting that keeps this copter without a position."""
     p = log.params
     if log.meta.vehicle_kind not in ("copter", "heli"):
         return None
-    asked = refused_at if refused_at is not None else _said(log, NEED_POSITION)
     flow = _flow_alone(p)
     ranges = [v for k, v in p.items() if re.fullmatch(r"RNGFND\w?_TYPE", k)]
     if flow and (p.get("FLOW_TYPE") or p.get("FLOW_ENABLE")) and ranges and not any(ranges):
@@ -71,26 +68,7 @@ def no_position_setup(log: FlightLog, refused_at: float | None = None) -> Setup 
             "while a rangefinder gives it that height. So Loiter, PosHold, Auto, Guided and RTL are refused, however good the GPS is.",
             "Fit a rangefinder that looks down and set RNGFND1_TYPE and RNGFND1_ORIENT 25, or make the GPS the source again "
             "(EK3_SRC1_POSXY and EK3_SRC1_VELXY 3).",
-            asked,
-        )
-    if asked is None:
-        return None
-    tg, status = log.series("GPS", "Status", min(log.instances("GPS"), default=None))
-    if not (status[tg <= asked][-1:] >= FIX_3D).any() or any(
-        _ALIGNED.search(str(r.get("Message", ""))) and float(r["timestamp"]) <= asked for r in log.get("MSG")
-    ):
-        return None  # without a fix the GPS is the reason
-    if p.get("AHRS_EKF_TYPE", 3) == 3 and p.get("EK3_SRC1_YAW") == SRC_YAW_GSF:
-        return Setup(
-            "the heading from the GPS course (GSF) needs the craft to move first",
-            "No heading while standing still: the yaw source is the GPS course (GSF)",
-            "EK3_SRC1_YAW is 8 (GSF): the EKF works out the heading from how the GPS speed answers to the accelerations. A copter that "
-            "stands still gives it nothing to work with, and without a heading the EKF does not use the GPS position. So the missing "
-            f"position (t={asked:.0f}s) does not mean a weak GPS: it had a 3D fix, and no message says that the yaw was aligned.",
-            "Take off in a mode that needs no position (Stabilize, AltHold) and fly a little until the log says that the yaw is aligned, "
-            "or carry the craft round a circle of a few metres before arming. To arm in Loiter, Auto or Guided use a compass "
-            "(EK3_SRC1_YAW 1) or a GPS that measures the heading (2).",
-            asked,
+            _said(log, NEED_POSITION),
         )
     return None
 
@@ -129,8 +107,8 @@ def position_setup(log: FlightLog) -> list[Finding]:
 
     out = _gps_heading_not_read(log)
     why = no_position_setup(log)
-    # a refused mode names it already, with its moment
-    if why is not None and not position_refused(log):
+    # a refused mode or a refused arming names it already, with its moment
+    if why is not None and not position_refused(log) and not (log.never_armed and why.at is not None):
         out.append(
             make_finding(
                 "param_audit",

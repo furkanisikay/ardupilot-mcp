@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ardupilot_mcp.checks.prearm import StartupMessagesCheck
 from ardupilot_mcp.model import CheckStatus, Severity
+from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, make_flight_log
 
 
@@ -92,7 +93,7 @@ def test_error_and_failed_are_warn():
     sev = {f.severity for f in findings}
     assert sev == {Severity.WARN}
     # The GPS-glitch line is a firmware verdict, reported once by the firmware check.
-    assert [f.title for f in findings] == ["Startup warning: PreArm: Logging failed"]
+    assert [f.title for f in findings] == ["Would not arm: Logging failed"]
 
 
 def test_dedupe_identical_lines_keeps_earliest_timestamp():
@@ -142,7 +143,7 @@ def test_board_id_line_is_ignored():
 
 
 def test_cap_at_six_findings_with_overflow_note():
-    msgs = [(i * 1_000_000, f"PreArm: problem number {i}") for i in range(8)]
+    msgs = [(i * 1_000_000, f"Sensor error number {i}") for i in range(8)]
     findings = StartupMessagesCheck().run(_msg_log(msgs))
     assert len(findings) == 6
     last = findings[-1]
@@ -169,7 +170,7 @@ def test_a_message_that_only_mentions_prearm_is_not_a_prearm_failure():
         }
     )
     titles = [f.title for f in StartupMessagesCheck().run(log)]
-    assert any("PreArm: Compass not calibrated" in t for t in titles)
+    assert titles == ["Would not arm: Compass not calibrated"]
     assert not any("Meteor" in t for t in titles)
 
 
@@ -186,7 +187,7 @@ def test_arming_failures_are_never_routine_boot_chatter():
         "Arm: GPS not ready",
     ]
     findings = StartupMessagesCheck().run(_msg_log([(1_000_000 * i, t) for i, t in enumerate(texts, 1)]))
-    assert len(findings) == 3
+    assert len(findings) == 1 and len(findings[0].related) == 3
     assert {f.severity for f in findings} == {Severity.WARN}
 
 
@@ -349,3 +350,135 @@ def test_a_takeoff_the_esc_rpm_check_blocked():
         )
         (f,) = StartupMessagesCheck().run(log)
         assert f.severity == severity and ("TKOFF_RPM_MIN" in f.explanation) is (severity == Severity.WARN)
+
+
+def _bench(*lines, seconds=100, params=None, **messages):
+    """A log that opens at boot and never arms; ``lines`` are (s, text)."""
+    msgs = {
+        "MSG": [{"TimeUS": int(t * 1e6), "Message": m} for t, m in lines],
+        "ATT": build_series(0.0, 10.0, Roll=[0.0] * (10 * seconds), Pitch=[0.0] * (10 * seconds)),
+        **messages,
+    }
+    return make_flight_log(msgs, params={"LOG_DISARMED": 1, **(params or {})})
+
+
+def test_what_still_kept_it_from_arming_is_one_finding():
+    # Forum log 81954_0: the transmitter came on, the calibrations stayed missing.
+    lines = [
+        (t, f"PreArm: {m}")
+        for t in (15, 45, 75)
+        for m in ("Throttle below Failsafe", "Compass not calibrated", "3D Accel calibration needed")
+        if t < 75 or "Throttle" not in m
+    ]
+    (f,) = StartupMessagesCheck().run(_bench(*lines))
+    assert f.title == "Would not arm: Compass not calibrated; 3D Accel calibration needed"
+    assert f.severity == Severity.WARN and (f.evidence.time_start_s, f.evidence.time_end_s) == (15.0, 75.0)
+    assert '"Throttle below Failsafe" (last at 45 s)' in f.explanation
+    assert "alibrate the compass" in f.recommendation and "transmitter" not in f.recommendation
+
+
+def test_a_refusal_the_checks_stopped_reporting_is_a_note():
+    line = (15, "PreArm: Gyros inconsistent")
+    (f,) = StartupMessagesCheck().run(_bench(line))  # 85 s of records follow, the checks speak every 30 s
+    assert f.severity == Severity.INFO and f.title == "Never armed, last refused for: Gyros inconsistent"
+    (f,) = StartupMessagesCheck().run(_bench(line, seconds=40))
+    assert f.severity == Severity.WARN and f.title == "Would not arm: Gyros inconsistent"
+    # "Arm:" comes only with an attempt: silence after it clears nothing.
+    (f,) = StartupMessagesCheck().run(_bench((15, "Arm: Throttle too high")))
+    assert f.severity == Severity.WARN and "1 attempt(s) to arm" in f.explanation
+
+
+def test_numbers_in_a_refusal_do_not_make_it_another():
+    (f,) = StartupMessagesCheck().run(
+        _bench(
+            (60, "PreArm: Check mag field:  908, max 875, min 185"),
+            (90, "PreArm: Check mag field:  909, max 875, min 185"),
+        )
+    )
+    assert f.title == "Would not arm: Check mag field: 909, max 875, min 185" and len(f.related) == 1
+
+
+def _position(status, ss, checks=0, params=None, said=()):
+    n = 500
+    log = _bench(
+        (2, "EKF3 IMU0 tilt alignment complete"),
+        *said,
+        (90, "PreArm: Need Position Estimate"),
+        params={"GPS1_TYPE": 1, "EK3_SRC1_POSXY": 3, "EK3_SRC1_YAW": 1, "AHRS_EKF_TYPE": 3, **(params or {})},
+        **(
+            {"GPS": build_series(0.0, 5.0, I=[0] * n, Status=[status] * n, NSats=[17] * n)}
+            if status is not None
+            else {}
+        ),
+        XKF4=build_series(0.0, 5.0, C=[0] * n, SS=[ss] * n, GPS=[checks] * n),
+    )
+    (f,) = StartupMessagesCheck().run(log)
+    return f
+
+
+def test_a_missing_position_names_what_the_ekf_lacked():
+    none = 1 | 1 << 5 | 1 << 7 | 1 << 16  # attitude, height, constant position mode
+    good = none | 1 << 15  # the GPS passed its checks
+    assert _position(None, none).title == "Would not arm: Need Position Estimate (no GPS data)"
+    assert _position(1, none).title.endswith("(no 3D GPS fix)")
+    late = _position(3, none, checks=1 << 6)
+    assert late.title.endswith("(the EKF does not trust the GPS yet)") and "HDOP" in late.explanation
+    # Forum log 138132_1: no compass and the heading from GSF, which needs motion.
+    gsf = _position(3, good, params={"EK3_SRC1_YAW": 8, "COMPASS_ENABLE": 0})
+    assert gsf.title.endswith("(the EKF has no heading)") and "stands still" in gsf.explanation
+    # With a position, or with another source of position nothing is guessed.
+    plain = "Would not arm: Need Position Estimate"
+    waits = _position(3, good, said=[(3, "EKF3 IMU0 MAG0 initial yaw alignment complete")])
+    assert waits.title.endswith("(the EKF had not started on the GPS)") and "gyro bias" in waits.explanation
+    assert _position(3, good | 1 << 9).title == plain
+    assert _position(1, none, params={"EK3_SRC1_POSXY": 6}).title == plain
+
+
+def test_a_new_refusal_after_the_flight_is_one_warning_and_an_old_one_none():
+    # Forum log 89664_0: the stick was not centred for the second flight.
+    ev = [{"TimeUS": 5_000_000, "Id": 10}, {"TimeUS": 40_000_000, "Id": 11}]
+    text = "PreArm: Pitch (RC2) is not neutral"
+    (f,) = StartupMessagesCheck().run(_bench((0, "Frame: QUAD"), (50, text), (80, text), EV=ev))
+    assert f.title == "Would not arm again: Pitch (RC2) is not neutral" and f.severity == Severity.WARN
+    (f,) = StartupMessagesCheck().run(_bench((2, text), (80, text), EV=ev))
+    assert f.title.startswith("Startup note: ") and f.severity == Severity.INFO
+
+
+def test_a_log_that_never_armed_opens_its_summary_with_the_reason():
+    log = _bench(
+        (60, "PreArm: Battery 1 low voltage failsafe"), (90, "PreArm: Battery 1 low voltage failsafe")
+    )
+    report = diagnose(log)
+    assert report.findings[0].title == "Would not arm: Battery 1 low voltage failsafe"
+    assert (
+        "Never armed in this log. Would not arm: Battery 1 low voltage failsafe. Charge the pack"
+        in report.summary_text
+    )
+    assert "named no reason" in diagnose(_bench((1, "Frame: QUAD"))).summary_text
+    # The health check speaks for an internal error.
+    assert (
+        "No arming"
+        not in diagnose(_bench((90, "PreArm: Internal errors 0x800 l:240 watchdog_rst"))).summary_text
+    )
+
+
+def test_the_missing_fix_explains_only_what_needs_a_position():
+    n = 500
+    gps = build_series(0.0, 5.0, I=[0] * n, Status=[1] * n, NSats=[0] * n)
+    lines = [
+        (90, "PreArm: EKF compass variance"),
+        (90, "PreArm: GPS 1: Bad fix"),
+        (90, "PreArm: Something new"),
+    ]
+    (f,) = StartupMessagesCheck().run(_bench(*lines, params={"GPS_TYPE": 1}, GPS=gps))
+    # A setting (or a text nobody explained), the position, then the estimate that needs it.
+    assert f.title == "Would not arm: Something new; GPS 1: Bad fix (no 3D GPS fix); EKF compass variance"
+    assert '"Something new".' in f.explanation  # quoted, no advice made up
+
+
+def test_a_crash_dump_that_blocks_is_left_to_the_health_check_without_what_had_cleared():
+    lines = [
+        (5, "PreArm: Accels inconsistent"),
+        *((t, "PreArm: CrashDump data detected") for t in (35, 65, 95)),
+    ]
+    assert StartupMessagesCheck().run(_bench(*lines)) == []

@@ -56,6 +56,7 @@ from .ekf import (
     WARN_RATIO,
     gps_position_step,
 )
+from .position_setup import no_position_setup
 from .rcin import FLEW_ON_S, flew_on_after
 from .sensors import GPS_MODES
 from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
@@ -200,6 +201,129 @@ DEVID_BUS_CAN = 3  # AP_HAL::Device::BUS_TYPE_UAVCAN: bits 0-2 of a COMPASS_DEV_
 # position or the EKF's heading, over NO_FIX_MIN_S of records (design choice).
 NO_FIX_REFUSAL = re.compile(r"(?i)^(PreArm|Arm): .*(GPS|position|yaw inconsistent)")
 NO_FIX_MIN_S = 20.0
+
+
+# XKF4/NKF4.SS bits (nav_filter_status) and .GPS bits (nav_gps_status), AP_Nav_Common.h, Copter-4.6.3.
+SS_PRED_POS_ABS_BIT = 9
+SS_GPS_QUALITY_GOOD_BIT = 15
+SS_CONST_POS_BIT = 7
+EKF_GPS_CHECKS = (
+    "speed accuracy",
+    "horizontal accuracy",
+    "heading",
+    "number of satellites",
+    "vertical velocity",
+    "position drift",
+    "HDOP",
+    "vertical speed",
+    "3D fix",
+    "horizontal speed",
+    "vertical accuracy",
+)
+NO_FIX = "no 3D GPS fix"
+SRC_POSXY_GPS = 3  # EK3_SRC1_POSXY
+NO_POSITION_WINDOW_S = 5.0  # design choice: the records this close before a refusal tell the state it met
+YAW_GSF, YAW_COMPASS = 8, 1  # EK3_SRC1_YAW
+_YAW_ALIGNED = re.compile(r"EKF[23] IMU\d+ .*yaw.*align", re.IGNORECASE)
+
+
+def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
+    """(short reason, sentence, what to do) for a vehicle whose EKF had no GPS position at ``t``, else None.
+
+    NavEKF3_core::readyToUseGPS starts on the GPS with a tilt and a yaw alignment, a learned gyro bias and a receiver that
+    passes calcGpsGoodToAlign. An EKF set to another position source is judged by its settings alone.
+    """
+    if setup := no_position_setup(log):
+        return setup.reason, setup.explanation, setup.recommendation
+    p = log.params
+    if p.get("EK3_SRC1_POSXY", SRC_POSXY_GPS) != SRC_POSXY_GPS and p.get("AHRS_EKF_TYPE", 3) == 3:
+        return None
+    types = [p[k] for k in ("GPS_TYPE", "GPS1_TYPE", "GPS_TYPE2", "GPS2_TYPE") if k in p]
+    if types and not any(types):
+        return (
+            "no GPS is set up",
+            "No GPS is set up (GPS_TYPE is 0), so the EKF has nothing to take a position from.",
+            "Set GPS_TYPE (GPS1_TYPE since 4.6) to 1 and reboot, or arm in a mode without GPS.",
+        )
+    fixes = []
+    for inst in log.instances("GPS"):
+        tg, (status, sats) = log.series_many("GPS", ["Status", "NSats"], inst)
+        near = (tg >= t - NO_POSITION_WINDOW_S) & (tg <= t + 1.0)
+        if near.any():
+            fixes.append((float(status[near].max()), int(sats[near].max())))
+    if not fixes:
+        if log.has("GPS") or not types:
+            return None
+        return (
+            "no GPS data",
+            "A GPS is set up, but this log holds no GPS record: the receiver never answered.",
+            "Check the wiring, the serial port (SERIALx_PROTOCOL 5) and GPS_TYPE.",
+        )
+    fix, seen = max(fixes)
+    if fix < FIX_3D:
+        return (
+            NO_FIX,
+            f"The GPS had no 3D fix then (GPS.Status {fix:.0f}, {seen} satellites).",
+            "Wait outdoors with a clear view of the sky for the fix; if none comes, check the antenna and what transmits next to it.",
+        )
+    ekf = "XKF4" if log.has("XKF4") else "NKF4"
+    words, failed = 0, 0
+    for core in log.instances(ekf):
+        te, (ss, checks) = log.series_many(ekf, ["SS", "GPS"], core)
+        near = (te >= t - NO_POSITION_WINDOW_S) & (te <= t + 1.0) & np.isfinite(ss) & np.isfinite(checks)
+        if near.any():
+            words |= int(ss[near][-1])
+            failed |= int(checks[near][-1])
+    if not words or words & (1 << SS_HORIZ_POS_ABS_BIT | 1 << SS_PRED_POS_ABS_BIT):
+        return None  # nothing logged, or it did have a position
+    names = [name for bit, name in enumerate(EKF_GPS_CHECKS) if failed >> bit & 1]
+    passed = bool(words >> SS_GPS_QUALITY_GOOD_BIT & 1)
+    if names and not passed:
+        return (
+            "the EKF does not trust the GPS yet",
+            f"The GPS had a 3D fix, but the EKF's own checks still failed it ({ekf}.GPS: {', '.join(names)}).",
+            "Leave the vehicle still under a clear sky until the EKF says that it is using the GPS.",
+        )
+    said = [str(r.get("Message") or "") for r in log.get("MSG")]
+    # Only a log that holds the EKF's start can tell that no yaw alignment came.
+    if (
+        any("tilt alignment complete" in m for m in said)
+        and not any(_YAW_ALIGNED.search(m) for m in said)
+        and passed
+    ):
+        yaw = p.get("EK3_SRC1_YAW")
+        off = p.get("COMPASS_ENABLE") == 0 or (
+            "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
+        )
+        why, do = (
+            (
+                " EK3_SRC1_YAW is 8 (GSF): it finds the heading from GPS and IMU only once the vehicle moves, so one that stands "
+                "still never gets it.",
+                "Once the GPS has its fix, carry the vehicle around a circle a few metres wide until the EKF reports its yaw alignment, "
+                "or switch a calibrated compass on (COMPASS_ENABLE 1, COMPASS_USE 1, EK3_SRC1_YAW 1).",
+            )
+            if yaw == YAW_GSF
+            else (
+                " EK3_SRC1_YAW is 1 (compass), but no compass is in use.",
+                "Switch a calibrated compass on, or choose another EK3_SRC1_YAW.",
+            )
+            if yaw == YAW_COMPASS and off
+            else ("", "Look at the source of the heading: the compass, or EK3_SRC1_YAW.")
+        )
+        return (
+            "the EKF has no heading",
+            f"The GPS was good ({seen} satellites, the EKF's own checks passed), but no EKF core reported a yaw alignment, and "
+            f"without a heading the EKF does not use the GPS.{why}",
+            do,
+        )
+    if passed and words >> SS_CONST_POS_BIT & 1:
+        return (
+            "the EKF had not started on the GPS",
+            f"The GPS was good ({seen} satellites, the EKF's own checks passed), but the EKF had not started to use it "
+            f"({ekf}.SS: constant position mode). It also needs a heading and a learned gyro bias, which take time after power-up.",
+            "Wait until the EKF reports that it is using the GPS.",
+        )
+    return None
 
 
 def _vz_lag_windows(log: FlightLog, inst: int) -> list[tuple[float, float, float, float]]:

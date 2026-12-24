@@ -79,27 +79,14 @@ def test_a_mode_refused_on_flow_alone_does_not_blame_the_gps():
 NEED = (25, "PreArm: Need Position Estimate")
 
 
-def test_gps_course_heading_on_a_standing_copter():
-    log = _log(GSF, NEED)
-    [f] = position_setup(log)
-    assert f.title.startswith("No heading while standing still") and f.evidence.time_start_s == 25
-    # one finding, not two
-    assert not any("Need Position" in x.title for x in StartupMessagesCheck().run(log))
-
-
-@pytest.mark.parametrize(
-    ("params", "messages", "status"),
-    [
-        (GSF, (), 3),
-        (GSF, (NEED,), 1),  # no fix: that is the reason
-        (GSF, ((18, "EKF3 IMU0 yaw aligned using GPS"), NEED), 3),
-        (GSF | {"EK3_SRC1_YAW": 1}, (NEED,), 3),
-    ],
-)
-def test_gps_course_heading_is_not_blamed_for_everything(params, messages, status):
-    log = _log(params, *messages, status=status)
-    assert _titles(log) == []
-    assert any("Need Position" in f.title for f in StartupMessagesCheck().run(log)) is bool(messages)
+def test_an_arming_refused_on_flow_alone_names_the_setting():
+    log = _log(FLOW, NEED)
+    [f] = [f for f in StartupMessagesCheck().run(log) if "Need Position" in f.title]
+    assert (
+        "optical flow without a rangefinder gives no position" in f.title
+        and "RNGFND1_TYPE" in f.recommendation
+    )
+    assert _titles(log) == []  # one finding, not two
 
 
 def test_gps_heading_not_read_before_4_1():
