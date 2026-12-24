@@ -53,6 +53,9 @@ WARN_RATIO = 0.8
 # threshold for 10 checks at 10 Hz, 1 s (EKF_CHECK_ITERATIONS_MAX, ArduCopter/ekf_check.cpp).
 # A rejection is critical when it lasts that long; a shorter one is a warning.
 CRIT_MIN_DURATION_S = 1.0
+# Design choice: of 92 forum logs whose velocity ratio passed 1.0 for less than a second and stayed under 2, and of 53 whose
+# velocity or height ratio stayed between 0.8 and 1.0, none has a label that blames the EKF or the GPS for it.
+BRIEF_SV_RATIO = 2.0
 
 # EV ids (AP_Logger LogEvent): MOTORS_INTERLOCK_ENABLED as the motors start, NOT_LANDED at takeoff.
 EV_MOTORS_ON, EV_NOT_LANDED = 57, 28
@@ -343,7 +346,8 @@ class EKFCheck(Check):
             )
             rec = None
         elif vmax > CRIT_RATIO and longest_run_above(t_sel, v_sel, CRIT_RATIO) < CRIT_MIN_DURATION_S:
-            sev = Severity.WARN
+            # A velocity ratio that stayed this low for so short is the wake of a manoeuvre: BRIEF_SV_RATIO.
+            sev = Severity.INFO if field == "SV" and vmax < BRIEF_SV_RATIO and not acted else Severity.WARN
             threshold = CRIT_RATIO
             msg = (
                 f"EKF {sensor} variance peaked at {vmax:.2f} in {mtype}.{field}, above the "
@@ -380,12 +384,12 @@ class EKFCheck(Check):
                 f"straining to trust {sensor} data even though it did not fully reject it."
             )
             rec = f"Keep an eye on {sensor} estimator health; check the relevant sensor if this recurs."
-            if field == "SM":
+            if field == "SM" or (field in ("SV", "SH") and not acted):
                 # magHealth holds while the ratio is under 1 (NavEKF3_core::fuseEulerYaw, FuseMagnetometer).
                 sev = Severity.INFO
                 msg = (
                     f"EKF {sensor} variance peaked at {vmax:.2f} in {mtype}.{field}, under the {CRIT_RATIO:.1f} rejection "
-                    "boundary: the estimator used every compass reading."
+                    "boundary: the estimator used every reading."
                 )
                 rec = None
 

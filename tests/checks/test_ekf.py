@@ -72,12 +72,23 @@ def test_critical_velocity_variance_xkf4():
 
 def test_brief_rejection_is_a_warning():
     # SV above 1.0 for 0.3 s: a rejection shorter than the 1 s the firmware's EKF failsafe
-    # waits for (EKF_CHECK_ITERATIONS_MAX, ekf_check.cpp) is a warning, not critical.
-    sv = [0.2] * 47 + [1.6] * 3
+    # waits for (EKF_CHECK_ITERATIONS_MAX, ekf_check.cpp) is a warning, not critical; under 2 it is a note.
+    sv = [0.2] * 47 + [2.6] * 3
     recs = build_series(0.0, 10.0, SV=sv, SP=[0.2] * 50, SH=[0.2] * 50, SM=[0.2] * 50)
     vel = [f for f in EKFCheck().run(_xkf4(recs)) if "velocity" in f.title]
     assert [f.severity for f in vel] == [Severity.WARN]
     assert "brief" in vel[0].explanation
+    low = build_series(0.0, 10.0, SV=[0.2] * 47 + [1.6] * 3, SP=[0.2] * 50, SH=[0.2] * 50, SM=[0.2] * 50)
+    assert [f.severity for f in EKFCheck().run(_xkf4(low)) if "velocity" in f.title] == [Severity.INFO]
+    # ... unless the firmware's own EKF check acted (ERR subsystem 16).
+    err = make_flight_log(
+        {
+            "XKF4": low,
+            "ERR": [{"TimeUS": 4_900_000, "Subsys": 16, "ECode": 2}],
+            "EV": [{"TimeUS": 0, "Id": 10}],
+        }
+    )
+    assert [f.severity for f in EKFCheck().run(err) if "velocity" in f.title] == [Severity.WARN]
 
 
 def test_rejection_on_the_ground_is_ignored():
@@ -185,15 +196,15 @@ def test_compass_rejected_alone_is_a_warning():
     assert "never acts on the compass alone" in f[0].explanation
 
 
-def test_a_compass_ratio_under_the_rejection_line_is_a_note():
-    # Forum log 107807_4 peaks at 0.82: the EKF used every reading. Velocity at 0.9 counts for the firmware's EKF check.
+def test_a_ratio_under_the_rejection_line_is_a_note():
+    # Forum log 107807_4 peaks at 0.82: the EKF used every reading.
     n = 50
     near = [0.2] * 10 + [0.9] * 30 + [0.2] * 10
     recs = build_series(0.0, 10.0, SV=near, SP=[0.2] * n, SH=[0.1] * n, SM=near)
     found = {f.title: f for f in EKFCheck().run(_xkf4(recs))}
     assert found["EKF magnetometer variance (SM)"].severity == Severity.INFO
-    assert "used every compass reading" in found["EKF magnetometer variance (SM)"].explanation
-    assert found["EKF velocity variance (SV)"].severity == Severity.WARN
+    assert "used every reading" in found["EKF magnetometer variance (SM)"].explanation
+    assert found["EKF velocity variance (SV)"].severity == Severity.INFO
 
 
 def test_compass_rejected_with_velocity_stays_critical():
