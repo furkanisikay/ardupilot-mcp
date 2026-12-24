@@ -448,11 +448,13 @@ def _tell_the_shares(log: FlightLog, f: Finding, means: dict[str, float], names:
     if np.linalg.matrix_rank(parts) < 4:
         return
     fit = np.linalg.lstsq(parts, np.array(out, dtype=float), rcond=None)[0]
+    # The last bits of a fit differ between processors, and 101.5 would print as 101 or 102.
+    yaw, across = (round(float(np.ptp(p)), 3) for p in (torque @ fit[3:], sides @ fit[1:3]))
     f.explanation = f.explanation.replace(
         "possible CG/frame/mechanical issue.",
-        f"{names.get(second, second)} runs almost as hard, so on average no single motor stands out. {np.ptp(torque @ fit[3:]):.0f} PWM lies "
+        f"{names.get(second, second)} runs almost as hard, so on average no single motor stands out. {yaw:.0f} PWM lies "
         "between the two spin directions: a yaw torque, as twisted motor mounts make it. "
-        f"{np.ptp(sides @ fit[1:3]):.0f} PWM lies across the craft: a centre of gravity off the middle loads one side.",
+        f"{across:.0f} PWM lies across the craft: a centre of gravity off the middle loads one side.",
     )
     f.recommendation = "Check the level and the centre of gravity, that every motor is mounted straight, that the props match and the ESC calibration."
 
