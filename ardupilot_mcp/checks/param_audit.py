@@ -1624,7 +1624,8 @@ class ParamAuditCheck(Check):
             # Copter 4.7 renamed the limits and logs them in deg/s/s, not cdeg/s/s; 0 is "off" in both.
             new = f"ATC_ACC_{letter}_MAX"
             param = log.param_name(new, f"ATC_ACCEL_{letter}_MAX")
-            default = "1100 deg/s/s" if param == new else "110000 cdeg/s/s"
+            default = 270 if axis == "yaw" else 1100
+            shown = f"{default} deg/s/s" if param == new else f"{default * 100} cdeg/s/s"
             v = log.params.get(param)
             if v == 0.0 and "ATC_ACCEL_RP_MAX" in log.params:
                 continue  # Copter 3.2 ships with 0 (AC_AttitudeControl.h, ArduCopter-3.2.1) and has one limit for roll and pitch
@@ -1642,7 +1643,7 @@ class ParamAuditCheck(Check):
                             else " — a known cause of violent, oscillation-prone response (a real oscillation crash was "
                             "traced to exactly this)."
                         ),
-                        recommendation=f"Set {param} to a non-zero limit (the default for roll and pitch is {default}).",
+                        recommendation=f"Set {param} to a non-zero limit (the firmware's default is {shown}).",
                         samples={param: 0.0},
                     )
                 )

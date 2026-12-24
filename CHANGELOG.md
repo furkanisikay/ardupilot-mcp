@@ -992,6 +992,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `param_audit`: a switched-off yaw acceleration limit is answered with its own default (27000 cdeg/s/s), not with that of roll and pitch.
 - `attitude`, `param_audit`: **a Y6 starts on a rate P of 0.1 and a D of 0.006**, on every firmware but 3.4. Its own defaults are no longer called too low, and are recognised as the
   defaults when it oscillates (forum log 11562).
 - `attitude`: how far the heading target of a QuadPlane before 4.5 can lead is worked out from Q_A_ANG_YAW_P, as it was from ATC_ANG_YAW_P on a copter.
