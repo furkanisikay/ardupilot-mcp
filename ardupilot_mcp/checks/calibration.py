@@ -77,6 +77,19 @@ DEFAULT_OFFS_MAX_MGAUSS = 1800.0
 # Accelerometer factory-default sentinels: scale exactly 1.0, offset exactly 0.0.
 ACC_DEFAULT_SCALE = 1.0
 ACC_DEFAULT_OFFSET = 0.0
+# The full accelerometer calibration refuses an offset over this on any axis
+# (AccelCalibrator::accept_result); the simple one keeps whatever is missing to 1 g downwards for the set AHRS_ORIENTATION
+# (AP_InertialSensor::simple_accel_cal), so a board that lies turned by an angle leaves 2 x sin(angle / 2) g. Of the 2884
+# accelerometers of 995 forum logs three are over it: 83493_0, whose orientation was wrong, and 102986_0 and 103657_1, whose owner had switched
+# that sensor off (INS_USE 0). The next has 3.0 m/s/s.
+ACC_OFFSETS = {
+    1: "INS_ACCOFFS_",
+    2: "INS_ACC2OFFS_",
+    3: "INS_ACC3OFFS_",
+    4: "INS4_ACCOFFS_",
+    5: "INS5_ACCOFFS_",
+}
+ACC_USE = {1: "INS_USE", 2: "INS_USE2", 3: "INS_USE3", 4: "INS4_USE", 5: "INS5_USE"}
 
 # Copter's default RCn_DZ for the roll, pitch and yaw channels (Copter::default_dead_zones,
 # ArduCopter/radio.cpp, Copter-4.6.3); a helicopter's yaw default is 15.
@@ -249,7 +262,7 @@ class CalibrationCheck(Check):
     category = "calibration"
     requires: set[str] = set()  # always runs; reads params, guarded internally
     description = (
-        "Compass offset magnitudes and accelerometer calibration from parameters; radio stick centres; a plane "
+        "Compass offset magnitudes and accelerometer calibration from parameters (missing, or hiding a wrong board orientation); radio stick centres; a plane "
         "attitude mirrored against the GPS motion (board orientation) or a rudder that yaws it backwards; "
         "compasses that point different ways (compass orientation); a plane that does not answer its ailerons or elevator."
     )
@@ -401,7 +414,52 @@ class CalibrationCheck(Check):
 
     # -- accelerometer -------------------------------------------------------
 
+    def _hidden_gravity(self, log: FlightLog) -> list[Finding]:
+        """Accelerometer offsets that no sensor has: the calibration made up for a board that lies turned."""
+        p = log.params
+        size = {
+            i: float(np.linalg.norm([p[k + a] for a in "XYZ"]))
+            for i, k in ACC_OFFSETS.items()
+            if p.get(ACC_USE[i], 1) and all(k + a in p for a in "XYZ") and any(p[k + a] for a in "XYZ")
+        }
+        if not size or min(size.values()) <= GRAVITY_MSS:
+            return []
+        first = min(size)
+        g = size[first] / GRAVITY_MSS
+        angle = 2.0 * np.degrees(np.arcsin(min(g / 2.0, 1.0)))
+        given = ", ".join(f"{ACC_OFFSETS[first]}{a} {p[ACC_OFFSETS[first] + a]:.1f}" for a in "XYZ")
+        orient = p.get("AHRS_ORIENTATION", 0.0)
+        custom = [
+            f"{k} {p[k]:g}" for k in ("AHRS_CUSTOM_ROLL", "AHRS_CUSTOM_PIT", "AHRS_CUSTOM_YAW") if p.get(k)
+        ]
+        armed = log.armed_intervals()
+        return [
+            make_finding(
+                self.id,
+                Severity.CRITICAL if armed else Severity.WARN,
+                f"Board orientation wrong (AHRS_ORIENTATION {orient:.0f}): the accelerometer calibration hides {g:.1f} g",
+                f"{given} m/s/s is an offset of {g:.1f} g. No working accelerometer is off by that much, and the full calibration refuses "
+                "more than 1 g; the simple one (one position, level) takes what the sensor reads at rest and stores the difference to "
+                f"1 g downwards. So the board lay turned by about {angle:.0f} deg from what the firmware was told (AHRS_ORIENTATION "
+                f"{orient:.0f}). The horizon looks level with this, but only the resting accelerometer is made up for: the gyros and every "
+                "real acceleration still come in with the wrong sign, so the controller pushes a yaw, roll or pitch error further "
+                "instead of taking it back, and the craft spins or flips as it takes off."
+                + (
+                    f" {', '.join(custom)} is set as well, but acts only with AHRS_ORIENTATION 100 (Custom)."
+                    if custom and orient != 100
+                    else ""
+                ),
+                recommendation="Set AHRS_ORIENTATION to the way the board is mounted (8 is upside down with the arrow forward), restart, do the full "
+                "accelerometer calibration in six positions, then tilt and turn the craft by hand and check that the horizon follows.",
+                time_start_s=armed[0][0] if armed else None,
+                message_types=["PARM"],
+                samples={"offset_g": round(g, 2), "turned_deg": round(float(angle))},
+            )
+        ]
+
     def _accel_findings(self, log: FlightLog) -> list[Finding]:
+        if hidden := self._hidden_gravity(log):
+            return hidden
         params = log.params
         scale = [params.get("INS_ACCSCAL_" + a) for a in ("X", "Y", "Z")]
         offset = [params.get("INS_ACCOFFS_" + a) for a in ("X", "Y", "Z")]

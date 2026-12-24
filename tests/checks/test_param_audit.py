@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ardupilot_mcp.checks.param_audit import (
     COLLECTIVE_ANGLE_TITLE,
     COLLECTIVE_FLOOR_TITLE,
@@ -1053,3 +1055,27 @@ def test_a_rangefinder_height_source_that_does_not_see_the_ground():
     assert source(1.0, high=10.0) != noted  # but not one that stays put while the craft climbs
     assert source(0.05, gps=False) == noted  # indoors nothing tells which of the two is wrong (119838_0)
     assert source(0.05, gps_up=0.5) == noted  # the barometer rose alone
+
+
+@pytest.mark.parametrize(
+    ("params", "on_gps"),
+    [
+        ({"AHRS_EKF_TYPE": 2, "EK2_ALT_SOURCE": 1, "EK2_GPS_TYPE": 0}, True),
+        ({"AHRS_EKF_TYPE": 3, "EK3_ALT_SOURCE": 1, "EK3_GPS_TYPE": 0}, True),
+        ({"AHRS_EKF_TYPE": 3, "EK3_SRC1_POSZ": 2, "EK3_SRC1_POSXY": 3}, True),
+        # on optical flow it is what the setting was made for
+        ({"AHRS_EKF_TYPE": 2, "EK2_ALT_SOURCE": 1, "EK2_GPS_TYPE": 3}, False),
+        ({"AHRS_EKF_TYPE": 2, "EK2_ALT_SOURCE": 2}, False),
+        ({"AHRS_EKF_TYPE": 2, "EK2_ALT_SOURCE": 0}, None),
+        ({"AHRS_EKF_TYPE": 2, "EK3_ALT_SOURCE": 1}, None),  # not the EKF in use
+    ],
+)
+def test_height_source_before_4_1(params, on_gps):
+    found = [
+        f
+        for f in ParamAuditCheck().run(make_flight_log(params=params, vehicle_kind="copter"))
+        if "height source" in f.title
+    ]
+    assert [f.severity for f in found] == ([] if on_gps is None else [Severity.INFO])
+    if found:
+        assert ("takes its position from the GPS" in found[0].explanation) is on_gps

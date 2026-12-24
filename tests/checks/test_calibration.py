@@ -1096,3 +1096,32 @@ def test_a_helicopter_without_a_speed_is_not_known_to_hover():
     }
     log = make_flight_log(msgs, vehicle_kind="heli")
     assert not [f for f in CalibrationCheck().run(log) if f.title.startswith("Constant ")]
+
+
+def _accel_offsets(armed=True, **offsets):
+    params = {f"INS_ACC{n}OFFS_{a}": 0.2 for n in ("", "2") for a in "XYZ"}
+    params |= {f"INS_ACC{n}SCAL_{a}": 1.0 for n in ("", "2") for a in "XYZ"}
+    arm = {"ARM": [{"TimeUS": 1_000_000, "ArmState": 1}, {"TimeUS": 9_000_000, "ArmState": 0}]}
+    log = make_flight_log(arm if armed else {}, params=params | offsets, vehicle_kind="copter")
+    return [f for f in CalibrationCheck().run(log) if "hides" in f.title]
+
+
+def test_accelerometer_calibration_that_hides_a_turned_board():
+    # 83493_0: AHRS_ORIENTATION 0 on a board mounted upside down, INS_ACCOFFS_Z 19.5
+    turned = {"INS_ACCOFFS_Z": 19.5, "INS_ACC2OFFS_Z": 19.7}
+    [f] = _accel_offsets(**turned)
+    assert f.severity is Severity.CRITICAL and "AHRS_ORIENTATION 0" in f.title and "2.0 g" in f.title
+    assert f.evidence.samples["turned_deg"] > 160
+    assert _accel_offsets(armed=False, **turned)[0].severity is Severity.WARN
+    # an axis mounted 90 deg off leaves 1 g on two axes
+    assert _accel_offsets(INS_ACCOFFS_X=9.8, INS_ACCOFFS_Z=9.8, INS_ACC2OFFS_X=9.8, INS_ACC2OFFS_Z=9.8)
+
+
+def test_an_accelerometer_that_is_not_used_does_not_count():
+    # 102986_0: the first sensor lies turned and INS_USE is 0
+    assert _accel_offsets(INS_ACCOFFS_Z=21.2, INS_USE=0) == _accel_offsets(INS_ACCOFFS_Z=21.2) == []
+    assert _accel_offsets(INS_ACCOFFS_Z=21.2, INS_USE2=0)
+
+
+def test_large_but_real_accelerometer_offsets_are_left_alone():
+    assert _accel_offsets(INS_ACCOFFS_Z=-2.96) == []

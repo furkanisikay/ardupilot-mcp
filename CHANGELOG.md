@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- **Settings that contradict each other**, checked against the ArduPilot source:
+  - `calibration`: **an accelerometer calibration that hides a wrong AHRS_ORIENTATION**: an offset over 1 g on every accelerometer in use
+    (forum log 83493).
+  - `events`, `param_audit`: **a mode refused because the position rests on optical flow without a rangefinder** no longer reads as a GPS problem
+    (forum log 101885).
+  - `param_audit`: **a copter that waits for a heading on the ground** because its yaw source is the GPS course, GSF (forum log 138132), and
+    **a GPS heading that firmware before 4.1 does not read** without EKx_MAG_CAL 5 (forum log 127737).
+  - `param_audit`: the note on a height source other than the barometer also reads EK2_ALT_SOURCE and EK3_ALT_SOURCE, and says why the rangefinder
+    does not fit a flight on GPS (forum log 38145).
+  - `config`: **a gimbal that nothing drives**: a firmware without gimbal support, a driver without a serial port, or a gimbal left to a script that
+    left no trace (forum logs 102950, 100173); a switch for a script while scripting is off is a note.
+  - `firmware`: the table of fixed bugs has the speed command that Copter 4.2 to 4.4 ignores right after the takeoff (forum logs 90119, 97012, 115945).
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
 - `param_audit`: a fence limit of 0 is reported as what it is, a limit at 0 m that is breached from the start, and only when FENCE_TYPE switches
@@ -21,7 +33,7 @@ All notable changes to this project are documented here. The format is based on
   `related` list and in the timeline (forum logs 133051, 103180).
 - `motors`: **a yaw imbalance on a craft that hovers on little throttle**: a constant yaw output is weighed against the throttle too, because 0.07 is
   much on a throttle of 0.12 (forum logs 87353, 59540).
-- `firmware`: **bugs of the installed ArduPilot release that could cost the flight**, from a table of eight fixed bugs (CRSF receiver frames, I2C interrupt
+- `firmware`: **bugs of the installed ArduPilot release that could cost the flight**, from a table of nine fixed bugs (CRSF receiver frames, I2C interrupt
   storm, bidirectional DShot after 71.6 minutes, MS5525 airspeed driver, ground steering in the landing, height after DO_VTOL_TRANSITION, GPS yaw
   without a wind estimate). A warning when the log holds the bug's trace, a note when only the setup fits, nothing for the release alone
   (forum logs 47335, 47439, 86431, gh7188, 71030, 103142, 125871).

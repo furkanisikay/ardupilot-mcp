@@ -37,6 +37,7 @@ from .limits import (
 )
 from .motors import OVERPOWERED_HOVER, THST_HOVER_MIN, measured_hover
 from .plane_settings import plane_settings
+from .position_setup import position_setup
 from .util import intervals_above, make_finding, wrap_180
 
 # Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
@@ -1041,7 +1042,7 @@ class ParamAuditCheck(Check):
     def run(self, log: FlightLog) -> list[Finding]:
         p = log.params
         multirotor = log.meta.vehicle_kind in _MULTIROTOR
-        out: list[Finding] = []
+        out: list[Finding] = position_setup(log)
         if multirotor:
             out.extend(self._accel_limits(log))
             if log.meta.vehicle_kind != "heli":
@@ -1154,17 +1155,27 @@ class ParamAuditCheck(Check):
         ]
 
     def _height_source(self, log: FlightLog) -> list[Finding]:
-        """EKF3 primary height source other than the barometer, as the EKF sources wiki weighs it."""
+        """EKF primary height source other than the barometer, as the EKF sources wiki and the parameter's own text weigh it."""
         p = log.params
         blind = None
-        if p.get("AHRS_EKF_TYPE", 3) != 3:
-            return []
-        src = p.get("EK3_SRC1_POSZ")
+        ekf = int(p.get("AHRS_EKF_TYPE", 3))
+        name = "EK3_SRC1_POSZ" if ekf == 3 and "EK3_SRC1_POSZ" in p else f"EK{ekf}_ALT_SOURCE"
+        # EKx_ALT_SOURCE, up to 4.0 and in EKF2: 0 baro, 1 rangefinder, 2 GPS
+        baro = int(name == "EK3_SRC1_POSZ")
+        src = p[name] + 1 - baro if name in p else None
+        on_gps = p.get("EK3_SRC1_POSXY") == 3 if baro else p.get(f"EK{ekf}_GPS_TYPE", 3) != 3
         if src == HEIGHT_SRC_RANGEFINDER:
             msg = (
-                "EK3_SRC1_POSZ=2 makes the rangefinder the EKF's primary height source. The EKF sources page "
+                f"{name}={p[name]:.0f} makes the rangefinder the EKF's primary height source. The EKF sources page "
                 "says this should almost never be used: it is only appropriate indoors over a flat floor with no "
                 "clutter, and surface tracking and terrain following do not need it."
+                + (
+                    " This craft takes its position from the GPS, so it does not fly on optical flow, the one case the setting was made "
+                    "for: every step of the ground, grass or a gap in the readings moves the height that AltHold, Loiter, PosHold and "
+                    "the automatic modes hold, and the craft climbs and sinks after it."
+                    if on_gps
+                    else ""
+                )
             )
             blind = _rangefinder_far_too_low(log)
             if blind is not None:
@@ -1176,7 +1187,7 @@ class ParamAuditCheck(Check):
                 )
         elif src == HEIGHT_SRC_GPS:
             msg = (
-                "EK3_SRC1_POSZ=3 makes GPS the EKF's primary height source. The EKF sources page recommends it "
+                f"{name}={p[name]:.0f} makes GPS the EKF's primary height source. The EKF sources page recommends it "
                 "only for long flights where air pressure may change, with a high-quality GPS (e.g. a dual-band "
                 "UBlox F9P); a GPS glitch then corrupts the height estimate directly. Read any GPS finding in "
                 "this log with that in mind."
@@ -1189,14 +1200,14 @@ class ParamAuditCheck(Check):
                 Severity.WARN if blind else Severity.INFO,
                 HEIGHT_SOURCE_BLIND_TITLE if blind else HEIGHT_SOURCE_TITLE,
                 msg,
-                recommendation="Unless the vehicle needs it, use the barometer (EK3_SRC1_POSZ=1), the default."
+                recommendation=f"Unless the vehicle needs it, use the barometer ({name}={baro}), the default."
                 + (
                     " Then find what the rangefinder sees: a leg, a cable or the frame in its view, or a wrong type or scale."
                     if blind
                     else ""
                 ),
                 message_types=["RFND", "BARO", "GPS"] if blind else None,
-                samples={"ek3_src1_posz": float(src)}
+                samples={name.lower(): float(p[name])}
                 | (
                     {"baro_height_m": round(blind[1], 1), "rangefinder_m": round(blind[2], 2)}
                     if blind

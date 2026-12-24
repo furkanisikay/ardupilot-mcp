@@ -637,7 +637,10 @@ def link_velocity_rejections_to_late_vz(findings: list[Finding]) -> list[Finding
 
 def link_rejections_to_gps_height(findings: list[Finding]) -> list[Finding]:
     """EKF CRITICALs that begin while the GPS the EKF takes its height from gives a wrong one name it and that setting."""
-    setting = next((f for f in findings if f.title == HEIGHT_SOURCE_TITLE), None)
+    # the title is the same for a rangefinder as the source
+    setting = next(
+        (f for f in findings if f.title == HEIGHT_SOURCE_TITLE and "makes GPS" in f.explanation), None
+    )
     for gps in findings:
         if ALT_RUNAWAY_TITLE not in gps.title or gps.severity != Severity.CRITICAL:
             continue

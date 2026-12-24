@@ -157,6 +157,18 @@ KNOWN_BUGS: tuple[KnownBug, ...] = (
         until_updated="Until then do not count on dead reckoning with this heading source.",
         source=AP + "e2783a5e11",
     ),
+    KnownBug(
+        releases={"copter": ((4, 2, 0), (4, 5, 0)), "heli": ((4, 2, 0), (4, 5, 0))},
+        settings=((("WPNAV_SPEED",), 0.01, np.inf),),
+        text="",
+        sign="takeoff_speed",
+        bug="a speed command right after the takeoff is ignored in a mission",
+        seen="The mission's speed command was ignored, a known bug of {fw}: it flew at WPNAV_SPEED",
+        explanation="This release starts the waypoint controller anew at the first waypoint after a takeoff item, and that sets the speed "
+        "back to WPNAV_SPEED. A DO_CHANGE_SPEED between the two is lost.",
+        until_updated="Until then set WPNAV_SPEED to the speed of the mission, or put the speed command after the first waypoint.",
+        source="https://github.com/ArduPilot/ardupilot/blob/Copter-4.5.0/ArduCopter/mode_auto.cpp, desired_speed_override",
+    ),
 )
 
 # --- the situation and the trace of each bug -------------------------------------------------------------------------------------
@@ -177,6 +189,10 @@ DO_VTOL_TRANSITION, NAV_LAND = 3000, 21
 # TECS follows its own height within a few metres. Seconds 3 to 10 after the item: 66 to 93 m apart in the two 4.3.5 flights
 # (103142_0, 102781_1), 6 m at most in the two with 4.4.4 (135787_0, 145765_0). Design choice: 20 m.
 STALE_HEIGHT_M, STALE_FROM_S, STALE_TO_S = 20.0, 3.0, 10.0
+AUTO_COPTER, NAV_TAKEOFF, DO_CHANGE_SPEED = 3, 22, 178
+# Design choice: the speed asked for by the controller passes the command by this much. 90119_0 flew 8.2 m/s on a command of 2,
+# 97012_0 10 on 5, 115945_2 10 on 4.5; the logs whose command equals WPNAV_SPEED stay at 1.0.
+OVER_COMMANDED = 1.25
 WIND_FLIGHT_S = 60.0  # design choice: a flight this long shows whether the EKF estimates the wind
 
 
@@ -346,6 +362,45 @@ def _no_wind(log: FlightLog) -> Sign | None:
     )
 
 
+def _takeoff_speed(log: FlightLog) -> Sign | None:
+    """A speed command straight after a takeoff item, in the order the mission ran, and the speed the controller then asked for."""
+    items = [
+        (float(r["timestamp"]), r.get("CId"), r)
+        for r in log.get("CMD")
+        if "timestamp" in r and log.mode_mask(np.array([float(r["timestamp"])]), {AUTO_COPTER}).any()
+    ]
+    set_to = log.params["WPNAV_SPEED"] / 100.0
+    tn, north = log.series("PSCN", "DVN")
+    te, east = log.series("PSCE", "DVE")
+    slow = None
+    for i, (at, cid, r) in enumerate(items[1:], 1):
+        speed = float(r.get("Prm2") or 0.0)
+        # Prm1 2 and 3 are the climb and descent speeds (MAVLink SPEED_TYPE)
+        if (cid, items[i - 1][1]) != (DO_CHANGE_SPEED, NAV_TAKEOFF) or r.get("Prm1", 0) not in (0, 1):
+            continue
+        if speed <= 0 or set_to < OVER_COMMANDED * speed:
+            continue
+        slow = slow or (at, "")
+        # a speed set back by another command or by leaving AUTO is no bug
+        ends = [t for t, c, _ in items[i + 1 :] if c == DO_CHANGE_SPEED]
+        ends += [
+            t
+            for r in log.get("MODE")
+            if (t := float(r["timestamp"])) > at and r.get("ModeNum") != AUTO_COPTER
+        ]
+        until = min(ends, default=np.inf)
+        if not tn.size or not te.size:
+            continue
+        asked = np.hypot(north, np.interp(tn, te, east))
+        over = (tn > at) & (tn < until) & log.mode_mask(tn, {AUTO_COPTER}) & (asked > OVER_COMMANDED * speed)
+        if over.any():
+            return float(tn[over][0]), (
+                f"The mission set {speed:g} m/s at t={at:.0f}s, right after its takeoff item, and the controller then asked for up to "
+                f"{asked[over].max():.1f} m/s (PSCN.DVN, PSCE.DVE); WPNAV_SPEED is {set_to:g} m/s."
+            )
+    return slow
+
+
 SIGNS: dict[str, Callable[[FlightLog], Sign | None]] = {
     "crsf_stop": _crsf_stop,
     "i2c_stop": _i2c_stop,
@@ -354,6 +409,7 @@ SIGNS: dict[str, Callable[[FlightLog], Sign | None]] = {
     "old_course": _old_course,
     "stale_height": _stale_height,
     "no_wind": _no_wind,
+    "takeoff_speed": _takeoff_speed,
 }
 
 
