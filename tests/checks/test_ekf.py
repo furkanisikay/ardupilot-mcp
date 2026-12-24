@@ -211,13 +211,15 @@ def test_compass_rejected_alone_is_a_warning():
     assert "never acts on the compass alone" in f[0].explanation
     # Forum log 143505_0: no receiver ever had a fix, so the GPS carried nothing.
     assert "GPS" not in f[0].explanation.split("so the EKF")[1]  # no GPS records: nothing to say about a fix
-    for status, told in ((3, True), (1, False)):
+    flow = {"FLOW_TYPE": 5, "EK3_SRC1_VELXY": 5}  # 115549_1: with a fix too, the GPS is not what it flies on
+    for status, params, told in ((3, {}, True), (1, {}, False), (3, flow, False)):
         log = make_flight_log(
             {
                 "XKF4": recs,
                 "GPS": build_series(0.0, 5.0, Status=[status] * 25),
                 "EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 0, "Id": 28}],
             },
+            params=params,
             vehicle_kind="copter",
         )
         (sm,) = [x for x in EKFCheck().run(log) if "SM" in x.title]

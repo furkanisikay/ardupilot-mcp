@@ -68,7 +68,13 @@ from ..flight_log import FlightLog
 from ..model import Finding, Severity
 from .attitude import never_left
 from .base import Check, register_check
-from .firmware import LEVEL_CRASH_TXT, level_at_the_crash_check, low_battery_failsafe, vtol_climbed
+from .firmware import (
+    LEVEL_CRASH_ADVICE,
+    LEVEL_CRASH_TXT,
+    level_at_the_crash_check,
+    low_battery_failsafe,
+    vtol_climbed,
+)
 from .gps import gps_switched_off, why_no_position
 from .position_setup import no_position_setup
 from .rcin import (
@@ -652,7 +658,11 @@ class EventsCheck(Check):
                         else " Review the surrounding telemetry to understand the cause."
                     ),
                     recommendation=(
-                        "Investigate the root cause before flying again; a critical failsafe "
+                        LEVEL_CRASH_ADVICE
+                        if level is not None
+                        else "Work backwards from the crash time: what failed first (see the incident timeline)."
+                        if crash_check
+                        else "Investigate the root cause before flying again; a critical failsafe "
                         "indicates the vehicle hit a hard safety limit."
                         if critical
                         else "Check the relevant subsystem (sensor/radio) for the cause of this error."

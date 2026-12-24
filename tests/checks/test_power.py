@@ -1187,3 +1187,19 @@ def test_a_no_lift_with_hardly_any_current_says_the_motors_were_not_loaded():
     assert "The battery gave 6.0 A at most" in text(0.1, 6.0)
     for rest, peak in ((0.0, 0.0), (0.1, 30.0), (3.0, 6.0)):  # dead, loaded, an offset
         assert "The battery gave" not in text(rest, peak)
+
+
+def test_a_second_battery_is_advised_on_its_own_settings():
+    # Forum logs 87096_0 and 127472_0: the advice on battery 2 named battery 1's level.
+    packs = [
+        build_series(0.0, 10.0, Volt=[v] * 100 + [low] * 200, Curr=[c] * 300)
+        for v, low, c in ((16.0, 16.0, 30.0), (16.0, 13.5, 0.1))
+    ]
+    params = {"BATT_MONITOR": 4, "BATT2_MONITOR": 4, "BATT_LOW_VOLT": 12.0, "BATT2_LOW_VOLT": 14.0}
+    msgs = {"BAT": interleave_instances("Inst", dict(enumerate(packs))), "EV": [{"TimeUS": 0, "Id": 10}]}
+    found = PowerCheck().run(make_flight_log(msgs, params=params, vehicle_kind="copter"))
+    (low,) = [f for f in found if f.title == "Battery reached low-voltage threshold (battery 2)"]
+    assert "BATT2_LOW_VOLT" in low.recommendation and "BATT_" not in low.recommendation
+    # Battery 1 measured the flight current: that monitor 2 reads none is no fault.
+    (idle,) = [f for f in found if f.title == "Battery monitor reads no current in flight (battery 2)"]
+    assert idle.severity == Severity.INFO and "Battery 1 measured the flight current" in idle.explanation

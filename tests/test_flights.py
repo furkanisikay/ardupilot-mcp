@@ -302,6 +302,8 @@ def test_a_hit_high_above_the_takeoff_is_not_the_ground_there():
         "hit an obstacle or higher ground at 12.0 s, about 18 m above where it armed"
     )
     assert ended([100.0] * 100) == "hit the ground at 12.0 s"
+    # 87096_0: into level ground at 17 m/s, with both sensors still metres up at the jolt and at the bottom half a second later.
+    assert ended([100.0] * 10 + [118.0] * 52 + [100.0] * 38) == "hit the ground at 12.0 s"
 
 
 def test_a_recording_cut_after_the_landing_shows_no_impact():

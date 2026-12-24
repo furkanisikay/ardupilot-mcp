@@ -28,6 +28,7 @@ from .timeline import (
 
 # Design choice (docs/SOURCES.md): a disarm came in the air when it then fell another DROP_M within DROP_S or was sinking at
 # STOP_SINK_MS.
+HIT_LAG_S = 0.5  # design choice: a craft that hit a tree has fallen another 1.2 m by then
 HIT_ABOVE_M = 5.0  # design choice: both the barometer and the GPS put the hit this high
 DROP_M, DROP_S = 2.0, 5.0
 IN_THE_AIR = "disarmed in the air and fell"
@@ -72,8 +73,11 @@ def _hit(
     """How a hit reads. The barometer lags in a fall, so only what the GPS confirms is said to be above the takeoff."""
     if at is None or not tb.size or not tg.size:
         return f"hit the ground at {at or 0.0:.1f} s"
+    # Both sensors lag in a fast fall, by up to half a second: what they read just after the hit counts too (87096_0).
+    near = at + np.arange(-0.3, HIT_LAG_S + 0.05, 0.1)
     above = min(
-        float(np.interp(at - 0.3, t, h) - np.interp(armed + 1.0, t, h)) for t, h in ((tb, alt), (tg, gps_alt))
+        float(np.interp(near, t, h).min() - np.interp(armed + 1.0, t, h))
+        for t, h in ((tb, alt), (tg, gps_alt))
     )
     if above < HIT_ABOVE_M:
         return f"hit the ground at {at:.1f} s"
@@ -241,7 +245,9 @@ def flights(log: FlightLog, impact_s: float | None, impact_basis: str | None) ->
             ended += f" (lean {lay:.0f} deg)"
         elif flew is False:
             ended, bad = "never left the ground", False
-            if not any(start <= iv.start_s <= end for iv in stood):
+            if (stopped := next((t for t in checked if start <= t <= end + 0.5), None)) is not None:
+                ended += f"; the crash check disarmed it at {stopped:.1f} s"
+            elif not any(start <= iv.start_s <= end for iv in stood):
                 ended += _kept_down(log, start, end)
             if cut:
                 ended += "; the recording stops armed" + _throttle_at(log, end)

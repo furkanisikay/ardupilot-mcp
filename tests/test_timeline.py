@@ -7,8 +7,9 @@ import pytest
 from ardupilot_mcp.checks.attitude import SLOW_RATE_TITLE, SLUGGISH_TITLE
 from ardupilot_mcp.checks.power import VCC_LOW_TITLE, VCC_UNSTABLE_TITLE
 from ardupilot_mcp.checks.util import make_finding
+from ardupilot_mcp.flights import flights
 from ardupilot_mcp.model import Severity
-from ardupilot_mcp.orchestrator import diagnose
+from ardupilot_mcp.orchestrator import _build_summary, diagnose
 from ardupilot_mcp.timeline import (
     END_ARMED_LABEL,
     END_DIVE_LABEL,
@@ -571,3 +572,61 @@ def test_a_firmware_error_that_is_a_symptom_is_none_under_its_longer_label_eithe
     assert build_timeline(_two_flights(fence, landed=True), [found]).onset_s is None
     other = {"TimeUS": 60_000_000, "Subsys": 9, "ECode": 2}  # another breach, which no finding judged
     assert build_timeline(_two_flights([fence[0], other], landed=True), [found]).onset_s == 60.0
+
+
+def _summary(log, findings):
+    timeline = build_timeline(log, findings)
+    stretches = flights(log, timeline.impact_s, timeline.impact_basis)
+    crit = sum(f.severity == Severity.CRITICAL for f in findings)
+    return _build_summary(log, findings, [], crit, 0, 0, 0, timeline, stretches).splitlines()
+
+
+def test_the_summary_names_what_came_just_before_the_impact():
+    # Forum log 146571_0: a lane switch at 45 s led the summary of a flight that the battery ended at 429 s.
+    def warn(title, check, start, **kw):
+        return make_finding(check, Severity.WARN, title, "x.", time_start_s=start, time_end_s=start, **kw)
+
+    log = _crash_log()  # the crash check at 60 s
+    lane = warn("EKF lane switches driven by the barometer height", "ekf", 10.0)
+    cut = warn("Sudden voltage drop", "power", 58.0)
+    lines = _summary(log, [lane, cut])
+    assert "Closest to the impact: Sudden voltage drop @ 58s." in lines
+    assert any(ln.startswith("Leading event") and "50 s before the impact." in ln for ln in lines)
+    assert any("no event that stands on its own began in the last 30 s" in ln for ln in _summary(log, [lane]))
+    cut.explained_by = [lane.title]  # then the first one tells it
+    assert not any(ln.startswith("Closest") for ln in _summary(log, [lane, cut]))
+    assert not any(ln.startswith("Closest") for ln in _summary(log, [warn("Yaw spin", "motors", 45.0), cut]))
+
+
+def test_the_summary_says_each_thing_once_and_calls_no_event_a_setting():
+    def warn(title, check, start, end=None):
+        return make_finding(check, Severity.WARN, title, "x.", time_start_s=start, time_end_s=end)
+
+    log = _crash_log()
+    fast = warn("Flew far above ARSPD_FBW_MAX", "param_audit", 40.0)
+    swing = warn("Rate controller output oscillates (roll)", "attitude", 5.0, 89.0)
+    drift = warn("EKF magnetometer variance (SM)", "ekf", 5.0, 89.0)
+    jump = warn("Barometer height jumped in flight", "sensors", 50.0)
+    weak = warn("Compass interference from motors/current", "compass", 5.0)
+    lost = warn("Yaw spin", "motors", 55.0)
+    text = "\n".join(_summary(log, [fast, lost, swing, drift, jump, weak]))
+    assert text.count(fast.title) == 2  # the leading finding, and the ranked list
+    assert "notes (context, not the onset): Compass interference from motors/current." in text
+    assert f"through most of it: {swing.title}; {drift.title}." in text
+    assert "Also measured in flight: Barometer height jumped in flight @ 50s." in text
+    # 42009_0: with nothing but a setting there is no event to lead with.
+    weak.evidence.time_start_s = None
+    calm = make_flight_log({"EV": [{"TimeUS": 0, "Id": 10}, {"TimeUS": 20_000_000, "Id": 11}]})
+    (line,) = [ln for ln in _summary(calm, [weak]) if weak.title in ln and "[" not in ln]
+    assert line.startswith("No event while armed stands out.")
+
+
+def test_the_summary_dates_a_finding_in_the_flight_that_crashed():
+    # Forum log 120347_0: a battery failsafe in flight 3 and again in flight 9, which crashed.
+    crash = {"TimeUS": 70_000_000, "Subsys": 12, "ECode": 1}
+    log = _two_flights([crash])
+    f = make_finding(
+        "firmware", Severity.CRITICAL, "Firmware triggered a battery failsafe", "x.", time_start_s=10.0, time_end_s=65.0
+    )  # fmt: skip
+    (line,) = [ln for ln in _summary(log, [f]) if ln.startswith("Leading finding")]
+    assert "@ 65s (flight 2), first @ 10s (flight 1)" in line

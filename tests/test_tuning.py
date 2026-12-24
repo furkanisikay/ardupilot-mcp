@@ -216,6 +216,11 @@ def test_pid_advice_names_the_vehicles_own_parameters():
     explanation = analyze_tuning(old, area="pid")[0].explanation
     assert "RATE_RLL_P" in explanation and "ATC_RAT" not in explanation
     assert "RLL_RATE_P" in plane[0].explanation and "ATC_RAT" not in plane[0].explanation
+    before_4_1 = make_flight_log(  # 13784_0
+        {"ATT": recs}, vehicle_kind="plane", params={"RLL2SRV_P": 0.9, "RLL2SRV_D": 0.1}
+    )
+    explanation = analyze_tuning(before_4_1, area="pid")[0].explanation
+    assert "RLL2SRV_P and RLL2SRV_D" in explanation and "RLL_RATE" not in explanation
 
 
 def test_no_pid_advice_for_rover_or_sub():

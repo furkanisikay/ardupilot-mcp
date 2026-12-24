@@ -872,7 +872,23 @@ NAMES_IN_ADVICE: dict[str, str] = {
     "EK3_IMU_MASK": "EK2_IMU_MASK",
     "MOT_BAT_VOLT_MAX": "Q_M_BAT_VOLT_MAX",
     "MOT_BAT_VOLT_MIN": "Q_M_BAT_VOLT_MIN",
+    "PTCH_RATE_D": "PTCH2SRV_D",
+    "PTCH_RATE_I": "PTCH2SRV_I",
+    "PTCH_RATE_P": "PTCH2SRV_P",
+    "RLL_RATE_D": "RLL2SRV_D",
+    "RLL_RATE_I": "RLL2SRV_I",
+    "RLL_RATE_P": "RLL2SRV_P",
     "RNGFND1_TYPE": "RNGFND_TYPE",
 }
+
+
+def names_in_log(text: str, params: Mapping[str, float]) -> str:
+    """``text`` with the settings this log's firmware knows under an older name called by that name."""
+    for name, old in NAMES_IN_ADVICE.items():
+        if name not in params and old in params and old not in text:
+            text = re.sub(rf"\b{name}\b", old, text)
+    return text
+
+
 #: The rate gains of a frame that is no X, V or H (Copter's FRAME 1, 2 and 3), and a helicopter's, went up instead of down.
 OLD_RATE_GAIN_OTHER_FRAME = 1.27
