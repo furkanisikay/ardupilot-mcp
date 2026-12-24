@@ -458,6 +458,11 @@ def test_a_missing_position_names_what_the_ekf_lacked():
     assert waits.title.endswith("(the EKF had not started on the GPS)") and "gyro bias" in waits.explanation
     assert _position(3, good | 1 << 9).title == plain
     assert "external navigation" in _position(1, none, params={"EK3_SRC1_POSXY": 6}).title
+    # Forum log 117116_0 opens after the EKF's start; a compass that was never found gives no heading at all.
+    lost = {"COMPASS_USE": 1, "COMPASS_DEV_ID": 0}
+    bare = _bench((90, "PreArm: Compass not healthy"), params=lost)
+    (f,) = StartupMessagesCheck().run(bare)
+    assert "every COMPASS_DEV_ID is 0" in f.explanation and "SDA and SCL" in f.recommendation
     assert _position(3, none | 1 << 9, params={"EK3_SRC1_POSXY": 6}).title == plain
     assert _position(0, none).title.endswith("(the GPS does not answer)")
     for seconds, said in (

@@ -349,6 +349,17 @@ def test_a_compassless_plane_is_not_flagged():
     assert "No EKF yaw source for compass-less flight" not in [x.title for x in ParamAuditCheck().run(log)]
 
 
+def test_a_compass_that_was_never_found_is_told():
+    # Forum log 117116_0: COMPASS_USE is 1, and the firmware sets the COMPASS_DEV_ID of a compass it does not detect to 0.
+    def found(**params):
+        fs = ParamAuditCheck().run(_yaw_log(EK3_SRC1_YAW=1, COMPASS_USE=1, **params))
+        return [x for x in fs if x.title.startswith("The autopilot found no compass")]
+
+    (f,) = found(COMPASS_DEV_ID=0, COMPASS_DEV_ID2=0)
+    assert f.severity == Severity.WARN and "SDA and SCL" in f.recommendation
+    assert found(COMPASS_DEV_ID=0, COMPASS_DEV_ID2=7) == []
+
+
 def _yaw_reset_log(reset_s: float):
     yaw = [10.0] * 50 + [180.0] * 50  # 10 s at 10 Hz; the heading jumps 170 deg at 5 s
     events = [{"TimeUS": 1_000_000, "Id": 10}, {"TimeUS": 2_000_000, "Id": 28}]

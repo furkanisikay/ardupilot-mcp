@@ -806,7 +806,7 @@ def test_a_rejected_height_names_a_barometer_that_stepped_by_itself():
     assert "barometer_step_m" not in height(20.0).evidence.samples  # the EKF climbed as well
 
 
-def _heights(ekf, baro, gps, *, arm=2.0, params=None, more=None):
+def _heights(ekf, baro, gps, *, arm=2.0, params=None, more=None, kind="copter"):
     n = len(ekf)
     msgs = {
         "XKF4": build_series(0.0, 10.0, SV=[0.1] * n, SP=[0.1] * n, SH=[0.1] * n, SM=[0.1] * n, PI=[0] * n),
@@ -820,7 +820,7 @@ def _heights(ekf, baro, gps, *, arm=2.0, params=None, more=None):
         ],
         **(more or {}),
     }
-    return EKFCheck().run(make_flight_log(msgs, params=params or {}, vehicle_kind="copter"))
+    return EKFCheck().run(make_flight_log(msgs, params=params or {}, vehicle_kind=kind))
 
 
 def test_an_ekf_height_that_leaves_barometer_and_gps_is_told():
@@ -913,3 +913,24 @@ def test_a_heading_the_ekf_turns_to_the_gps_track_in_flight():
     assert (
         turned(167.0, COMPASS_USE=0, COMPASS_USE2=0, COMPASS_USE3=0) == []
     )  # there it is how the heading is found
+
+
+def test_a_plane_without_a_compass_does_not_fly_backwards():
+    # Forum log 74035_0: on straight legs without a compass the EKF heading walked away from the GPS course by more than 90 deg.
+    def found(yaw, held=60, **params):
+        n = 300
+        zero = dict.fromkeys(("Roll", "DesRoll", "Pitch", "DesPitch", "DesYaw"), [0.0] * n)
+        more = {
+            "ATT": build_series(0.0, 10.0, Yaw=[10.0] * 150 + [yaw] * held + [10.0] * (150 - held), **zero),
+            "GPS": build_series(0.0, 10.0, I=[0] * n, Status=[3] * n, Spd=[15.0] * n, GCrs=[10.0] * n),
+        }
+        params = {"COMPASS_USE": 0, "COMPASS_USE2": 0, **params}
+        up = [0.0] * 30 + [90.0] * 270
+        fs = _heights(up, up, up, params=params, more=more, kind="plane")
+        return [f for f in fs if f.title.startswith("Heading is about")]
+
+    (f,) = found(130.0)
+    assert f.severity == Severity.WARN and "120 deg" in f.title and "COMPASS_USE2 are 0" in f.explanation
+    assert (f.evidence.samples["off_from_s"], f.evidence.samples["longest_s"]) == (15.0, 6.0)
+    assert found(60.0) == [] and found(130.0, held=15) == []  # a strong crosswind, a passing slip
+    assert found(130.0, COMPASS_USE=1) == [] and found(130.0, EK3_SRC1_YAW=2) == []

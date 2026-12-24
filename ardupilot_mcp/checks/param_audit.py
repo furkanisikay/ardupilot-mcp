@@ -39,7 +39,16 @@ from .motors import OVERPOWERED_HOVER, THST_HOVER_MIN, measured_hover
 from .plane_settings import plane_settings, since
 from .position_setup import position_setup
 from .setup_steps import setup_steps
-from .util import Interval, intervals_above, make_finding, wrap_180
+from .util import (
+    COMPASS_USES,
+    NO_COMPASS_WIRING,
+    Interval,
+    intervals_above,
+    make_finding,
+    no_compass_found,
+    no_compass_why,
+    wrap_180,
+)
 
 # Multicopter rate-controller P gain reference (AC_ATC_MULTI_RATE_RP_P 0.135,
 # AC_AttitudeControl_Multi.h). Not used for a helicopter: its default is 0.024 and its
@@ -185,7 +194,7 @@ YAW_SOURCE_NAMES = {
     8: "GSF",
 }
 COMPASSLESS_YAW_SOURCES = {2, 3, 6, 8}
-_COMPASS_USE = ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3")
+NO_COMPASS_TITLE = "The autopilot found no compass, and the EKF takes its heading from one"
 # AP_Logger LogEvent EKF_YAW_RESET. Design choice: when that reset happened in flight on a compass-less
 # copter with no yaw source, the risk the finding names (the heading jumps once the EKF finds it) was
 # observed, so it is critical and placed at the reset. Benchmark 138886_0: 166 deg jump at 267.7 s,
@@ -1160,18 +1169,14 @@ class ParamAuditCheck(Check):
         """
         if p.get("AHRS_EKF_TYPE", 3) != 3 or p.get("EK3_ENABLE", 1) == 0:
             return []
-        no_compass = p.get("COMPASS_ENABLE") == 0 or all(p.get(k, 0) == 0 for k in _COMPASS_USE)
+        why = no_compass_why(log)
         yaw = p.get("EK3_SRC1_YAW")
-        if not no_compass or yaw is None or int(yaw) in COMPASSLESS_YAW_SOURCES:
+        if why is None or yaw is None or int(yaw) in COMPASSLESS_YAW_SOURCES:
             return []
         name = YAW_SOURCE_NAMES.get(int(yaw), str(int(yaw)))
-        why = (
-            "COMPASS_ENABLE=0"
-            if p.get("COMPASS_ENABLE") == 0
-            else "COMPASS_USE, COMPASS_USE2 and COMPASS_USE3 are 0"
-        )
+        missing = no_compass_found(log) and any(p.get(k) for k in COMPASS_USES)
         msg = (
-            f"No compass is in use ({why}), but the EKF3 yaw source is EK3_SRC1_YAW={int(yaw)} ({name}). The EKF "
+            f"No compass is in use: {why}. Yet the EKF3 yaw source is EK3_SRC1_YAW={int(yaw)} ({name}). The EKF "
             "sources page says a Copter flying without a compass needs a yaw source set explicitly: GSF "
             "(EK3_SRC1_YAW=8), GPS yaw from a receiver that supplies it (2 or 3) or ExternalNav (6). Without one "
             "the heading is unknown until the estimator finds it in flight, and it can jump when it does."
@@ -1199,11 +1204,11 @@ class ParamAuditCheck(Check):
             make_finding(
                 self.id,
                 severity,
-                "No EKF yaw source for compass-less flight",
+                NO_COMPASS_TITLE if missing else "No EKF yaw source for compass-less flight",
                 msg,
-                recommendation=(
-                    "Set EK3_SRC1_YAW=8 (GSF), or 2 / 3 when the GPS supplies yaw, or fit and enable a compass."
-                ),
+                recommendation=NO_COMPASS_WIRING
+                if missing
+                else "Set EK3_SRC1_YAW=8 (GSF), or 2 / 3 when the GPS supplies yaw, or fit and enable a compass.",
                 time_start_s=when,
                 time_end_s=when,
                 message_types=["EV", "ATT"] if when is not None else None,

@@ -59,7 +59,16 @@ from .ekf import (
 from .position_setup import no_position_setup
 from .rcin import FLEW_ON_S, flew_on_after
 from .sensors import GPS_MODES
-from .util import intervals_above, longest_run_above, make_finding, safe_max, safe_min
+from .util import (
+    NO_COMPASS_WIRING,
+    intervals_above,
+    longest_run_above,
+    make_finding,
+    no_compass_found,
+    no_compass_why,
+    safe_max,
+    safe_min,
+)
 from .vibration import flies_on_ekf2
 
 # LogErrorSubsystem: a radio, battery or ground station failsafe and a refused flight mode (AP_Logger.h).
@@ -329,17 +338,20 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             f"The GPS had a 3D fix, but the EKF's own checks still failed it ({ekf}.GPS: {', '.join(names)}).",
             "Leave the vehicle still under a clear sky until the EKF says that it is using the GPS.",
         )
-    said = [str(r.get("Message") or "") for r in log.get("MSG")]
-    # Only a log that holds the EKF's start can tell that no yaw alignment came.
+    said = [str(r.get("Message") or "") for r in log.get("MSG") if float(r.get("timestamp", t)) <= t]
+    aligned = any(_YAW_ALIGNED.search(m) for m in said)
+    yaw = p.get("EK3_SRC1_YAW")
+    off = no_compass_why(log)
+    waiting = bool(words >> SS_CONST_POS_BIT & 1)
+    # Only a log that holds the EKF's start can tell that no yaw alignment came. Without a compass none comes on the ground.
     if (
-        any("tilt alignment complete" in m for m in said)
-        and not any(_YAW_ALIGNED.search(m) for m in said)
-        and passed
-    ):
-        yaw = p.get("EK3_SRC1_YAW")
-        off = log.param("COMPASS_ENABLE") == 0 or (
-            "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
+        passed
+        and not aligned
+        and (
+            any("tilt alignment complete" in m for m in said)
+            or (waiting and off and yaw in (None, YAW_COMPASS))
         )
+    ):
         why, do = (
             (
                 " EK3_SRC1_YAW is 8 (GSF): the estimator behind it finds the heading from the motion the GPS and the IMU see, and it runs only in flight, "
@@ -353,10 +365,14 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             )
             if yaw == YAW_GSF
             else (
-                " EK3_SRC1_YAW is 1 (compass), but no compass is in use.",
-                "Switch a calibrated compass on, or choose another EK3_SRC1_YAW.",
+                " The heading has to come from the compass"
+                + (" (EK3_SRC1_YAW 1)" if yaw else "")
+                + f", but no compass is in use: {off}.",
+                NO_COMPASS_WIRING
+                if no_compass_found(log)
+                else "Switch a calibrated compass on, or choose another EK3_SRC1_YAW.",
             )
-            if yaw == YAW_COMPASS and off
+            if yaw in (None, YAW_COMPASS) and off
             else ("", "Look at the source of the heading: the compass, or EK3_SRC1_YAW.")
         )
         return (
@@ -365,7 +381,7 @@ def why_no_position(log: FlightLog, t: float) -> tuple[str, str, str] | None:
             f"without a heading the EKF does not use the GPS.{why}",
             do,
         )
-    if passed and words >> SS_CONST_POS_BIT & 1:
+    if passed and waiting:
         return (
             "the EKF had not started on the GPS",
             f"The GPS was good ({seen} satellites, the EKF's own checks passed), but the EKF had not started to use it "

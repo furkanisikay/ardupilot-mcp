@@ -29,7 +29,7 @@ from .events import EV_PARACHUTE_RELEASED, refused_mode_at
 from .firmware import verdict_for
 from .gps import why_no_position
 from .health import health_owns
-from .util import make_finding, wrap_180
+from .util import NO_COMPASS_WIRING, make_finding, no_compass_found, wrap_180
 
 # Substrings (case-insensitive) that mark a line as worth surfacing. Order does
 # not matter for detection; severity is decided separately below.
@@ -664,6 +664,9 @@ def _blocked(log: FlightLog, notable: set[str]) -> tuple[list[Finding], set[str]
         do = do.replace("BRD_SAFETY_DEFLT", log.param_name("BRD_SAFETY_DEFLT", "BRD_SAFETYENABLE"))
         if (unread := _no_pack_read(log, body, last)) is not None:
             means, do = unread
+        if re.match(r"compass.* not (healthy|found)", body, re.IGNORECASE) and no_compass_found(log):
+            means = "no compass was found when the autopilot started: every COMPASS_DEV_ID is 0 and this log holds no compass data"
+            do = NO_COMPASS_WIRING
         if root and means == _NEEDS_POSITION:
             names.append(f"{body} ({root[0]})")
             parts.append(f'"{body}": {root[1]}')

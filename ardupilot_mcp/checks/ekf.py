@@ -39,9 +39,19 @@ import numpy as np
 
 from ..flight_log import FlightLog
 from ..model import Finding, Severity
+from .attitude import vtol_motors_on
 from .base import Check, register_check
+from .compass import HEADING_TITLE
 from .power import lean_error_before
-from .util import flown_after, intervals_above, longest_run_above, make_finding, wrap_180
+from .util import (
+    flown_after,
+    intervals_above,
+    longest_run_above,
+    make_finding,
+    no_compass_why,
+    runs_above,
+    wrap_180,
+)
 from .vibration import CRIT_MS2, lane_imu, vibration_triggers
 
 # Variance test ratios are normalised: 1.0 is the rejection boundary, so a peak
@@ -186,6 +196,10 @@ LEFT_BOTH_TITLE = "EKF height left both the barometer and the GPS altitude"
 # TURNED_DEG between two records, within TURNED_NEAR_S of the message.
 YAW_TO_GPS_RE = re.compile(r"IMU\d+ yaw aligned (?:to GPS velocity|using GPS)")
 TURNED_DEG, TURNED_NEAR_S = 45.0, 1.0
+# A wing carries a plane only forwards, so over the ground it moves within 90 deg of its nose unless the wind is faster than it flies.
+# Design choices: from BACKWARDS_MS over the ground on, for BACKWARDS_S without a break, on a plane that flies without a compass. Of the 33
+# such forum logs three do (74035_0, 73868_0 and 98076_0, all labelled with the EKF); the next stays there for 0.8 s.
+BACKWARDS_DEG, BACKWARDS_MS, BACKWARDS_S = 90.0, 8.0, 2.0
 HEIGHT_NOISE_M, HEIGHT_GATE = 3.0, 500.0  # the largest defaults, for a log without the parameters
 IPD_FULL_M = 327.0  # IPD is logged as centimetres in 16 bits (format c, AP_NavEKF3/LogStructure.h) and wraps past 327.67 m
 # Design choice: a barometer step this large in this time, near the peak of the height test, three times what the EKF's climb
@@ -394,6 +408,7 @@ class EKFCheck(Check):
         findings.extend(_height_left_both(log, mtype))
         findings.extend(_heading_turned(log))
         findings.extend(_yaw_late(log, mtype))
+        findings.extend(_heading_lost_without_compass(log))
         findings.extend(self._spin_up_height_drift(log, mtype))
         findings.extend(self._external_nav_turned(log))
         return findings
@@ -1045,6 +1060,56 @@ def _heading_turned(log: FlightLog) -> list[Finding]:
     return []
 
 
+def _heading_lost_without_compass(log: FlightLog) -> list[Finding]:
+    """A plane without a compass whose heading said that it flew backwards."""
+    why = no_compass_why(log)
+    measured = (
+        log.params.get("EK3_SRC1_YAW") in (2, 3, 6) or log.params.get("EK3_MAG_CAL") == 5
+    )  # by a GPS pair or outside
+    if log.meta.vehicle_kind != "plane" or why is None or measured:
+        return []
+    t, (speed, course, fix) = log.series_many(
+        "GPS", ["Spd", "GCrs", "Status"], min(log.instances("GPS"), default=None)
+    )
+    ta, yaw = log.series("ATT", "Yaw")
+    flying = log.flying_mask(t)
+    if flying is None or t.size < 2 or not ta.size:
+        return []
+    heading = yaw[np.clip(np.searchsorted(ta, t), 0, ta.size - 1)]
+    fast = flying & (fix >= FIX_3D) & (speed > BACKWARDS_MS) & ~vtol_motors_on(log, t)
+    off = np.where(fast, np.abs(wrap_180(heading - course)), 0.0)
+    runs = [(a, held) for a, held in runs_above(t, off, BACKWARDS_DEG) if held >= BACKWARDS_S]
+    if not runs:
+        return []
+    first, last = runs[0][0], sum(runs[-1])
+    worst_at, longest = max(runs, key=lambda r: r[1])
+    typical = float(np.median(off[off > BACKWARDS_DEG]))
+    return [
+        make_finding(
+            "ekf",
+            Severity.WARN,
+            f"{HEADING_TITLE} {typical:.0f} deg wrong in flight: no compass",
+            f"The plane moved over the ground at more than {BACKWARDS_MS:.0f} m/s, more than {BACKWARDS_DEG:.0f} deg away from where its heading "
+            f"(ATT.Yaw) pointed, {len(runs)} time(s) for {BACKWARDS_S:.0f} s or more between t={first:.0f}s and t={last:.0f}s, the longest for "
+            f"{longest:.0f} s from t={worst_at:.0f}s. A plane does not fly backwards, so the heading was wrong and the GPS course right. It flies "
+            f"without a compass: {why}. Then the EKF carries the heading on with the gyros and corrects it only from the motion the GPS sees. "
+            "On a long straight leg that motion says little about the heading, so it drifts; the EKF then rejects the GPS, and "
+            "RTL and Auto steer the wrong way.",
+            recommendation="Fit and calibrate a compass, and update the firmware. Until then fly turns between long straight legs, and take over in "
+            "FBWA or Manual when the plane steers away from its course: these need no heading.",
+            time_start_s=first,
+            time_end_s=last,
+            message_types=["ATT", "GPS"],
+            samples={
+                "heading_error_deg": round(typical),
+                "off_from_s": round(first, 1),
+                "off_to_s": round(last, 1),
+                "longest_s": round(longest, 1),
+            },
+        )
+    ]
+
+
 def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:
     """Plane: the EKF had no yaw, and so no position, for the first minutes of the flight."""
     if log.meta.vehicle_kind != "plane":
@@ -1072,9 +1137,7 @@ def _yaw_late(log: FlightLog, mtype: str) -> list[Finding]:
     ):
         return []
     p = log.params
-    no_compass = log.param("COMPASS_ENABLE") == 0 or (
-        "COMPASS_USE" in p and not any(p.get(k) for k in ("COMPASS_USE", "COMPASS_USE2", "COMPASS_USE3"))
-    )
+    no_compass = no_compass_why(log)
     switch = log.param_name("COMPASS_ENABLE")
     ta, sacc = log.series("GPA", "SAcc", min(log.instances("GPA"), default=None))
     rated = sacc[(ta > off) & (ta < aligned)]

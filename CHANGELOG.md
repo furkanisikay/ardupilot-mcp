@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- **A compass that the autopilot never found** (every COMPASS_DEV_ID 0, no compass data) is told as such in the setup lines, as a finding of its own on a
+  copter or helicopter, and as the reason for "Compass not healthy" and for a refused position mode, with its two I2C wires to check (forum log 117116).
+- `ekf`: **a plane without a compass whose heading said that it flew backwards**: the heading drifted off on a long straight leg, and the rejected GPS is a
+  consequence of it (forum logs 74035, 73868 and 98076).
+- `events`: a refused mode names in its title what the position lacked, and a refused AUTO on Copter up to 3.6 what it needs: a position and a stored
+  mission (forum log 60087).
 - `calibration`: **negative COMPASS_DIA_X/Y/Z**, which turn the measured field round and the heading by about 180 degrees (forum logs 27480, 26675).
 - `attitude`: a copter that **sinks at full throttle in a hard lean** is told, with its lean, speed and height loss; a warning from 10 m on (forum logs
   60077, 115598).

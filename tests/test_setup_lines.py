@@ -21,10 +21,14 @@ def test_the_height_source_is_named_on_old_and_new_firmware():
 def test_the_heading_source_stands_beside_the_compasses():
     # 127737_1: GPS heading was wanted, EK3_MAG_CAL 3 left the EKF waiting for the compass that was off.
     off = COMPASS | {"COMPASS_USE": 0.0}
-    said = "heading set to come from the compass, but none is in use (EK3_MAG_CAL 3). Compasses: 1 external switched off (COMPASS_USE 0)."
+    said = "heading set to come from the compass, but COMPASS_USE is 0 (EK3_MAG_CAL 3). Compasses: 1 external switched off (COMPASS_USE 0)."
     assert said in lines(AHRS_EKF_TYPE=3.0, EK3_MAG_CAL=3.0, **off)
     assert "heading from GPS or another external yaw sensor" in lines(AHRS_EKF_TYPE=3.0, EK3_MAG_CAL=5.0)
     assert lines(**off).startswith("Compasses: 1 external switched off")
+    # 117116_0: the firmware zeroes COMPASS_DEV_ID of a compass that it does not detect.
+    none = {"COMPASS_DEV_ID": 0.0, "COMPASS_USE": 1.0, "AHRS_EKF_TYPE": 3.0, "EK3_SRC1_YAW": 1.0}
+    assert "but none was found when the autopilot started" in lines(**none)
+    assert "heading from compass" in lines({"MAG": [{"TimeUS": 0, "MagX": 1}]}, **none)
 
 
 def test_compasses_go_by_priority():
