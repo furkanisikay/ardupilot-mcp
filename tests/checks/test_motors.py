@@ -7,6 +7,7 @@ import numpy as np
 from ardupilot_mcp.checks.motors import (
     SPIN_IN_FLIGHT_TITLE,
     TIP_OVER_TITLE,
+    VANE_TITLE,
     ZERO_CLIMB_TITLE,
     MotorsCheck,
     _tipped_toward,
@@ -515,8 +516,11 @@ def test_a_hover_below_the_firmwares_hover_floor_is_overpowered():
 
     (new,), (old,) = found(0.06), found(0.06, PSC_ACCZ_P=0.5, PSC_ACCZ_I=1.0)
     assert new.title == "Overpowered: hovers at 6% throttle" and found(0.12) == []
-    assert "PSC_D_ACC_P and PSC_D_ACC_I" in new.recommendation  # renamed in 4.7
-    assert "PSC_ACCZ_P and PSC_ACCZ_I" in old.recommendation
+    # Renamed in 4.7, and counted in tenths there.
+    assert "PSC_D_ACC_P to about 0.006 and PSC_D_ACC_I to about 0.012" in new.recommendation
+    assert "PSC_ACCZ_P to about 0.06 and PSC_ACCZ_I to about 0.12" in old.recommendation
+    assert "PSC_ACCZ_P is 0.5, 8.3 times the hover throttle" in old.explanation
+    assert "times the hover" not in found(0.06, PSC_ACCZ_P=0.07, PSC_ACCZ_I=0.14)[0].explanation
 
 
 def _quadplane_hover(out, *, speed=1.0, mode=19, alt=10.0, n=200, **params):
@@ -786,3 +790,32 @@ def test_a_craft_eased_up_spins_seconds_after_the_landed_flag_cleared():
 
     assert len(run(4.0)) == 1 and "0.6 s after leaving the ground" in run(4.0)[0].explanation
     assert run(1.0) == []  # it had flown for seconds
+
+
+def test_the_vanes_of_a_single_copter_are_no_motors():
+    def found(c4, frame=8, pitch=20.0):
+        n = 100
+        log = make_flight_log(
+            {
+                "RCOU": build_series(0.0, 10.0, C1=[1350] * n, C4=c4, C5=[1500] * n, C6=[1500] * n),
+                "ATT": build_series(
+                    0.0,
+                    10.0,
+                    Roll=[0.0] * n,
+                    DesRoll=[0.0] * n,
+                    Pitch=[0.0] * 50 + [pitch] * 50,
+                    DesPitch=[0.0] * n,
+                ),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            },
+            params={"FRAME_CLASS": frame, "SERVO4_MIN": 1040, "SERVO4_MAX": 1940}
+            | {f"SERVO{o}_FUNCTION": 32 + o for o in (1, 4, 5, 6)},
+            vehicle_kind="copter",
+        )
+        return [f.title for f in MotorsCheck().run(log)]
+
+    stuck = [1490] * 50 + [1940] * 50
+    assert found(stuck) == [f"Control flap on output 4 {VANE_TITLE}"]  # 84217_0
+    assert found(stuck, pitch=2.0) == []  # it still holds the attitude
+    assert found([1940] * 50 + [1700] * 50) == []  # at the end only while level
+    assert VANE_TITLE not in " ".join(found(stuck, frame=1))

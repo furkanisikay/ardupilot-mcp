@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+from ardupilot_mcp.checks.ekf import LANE_JUMP_TITLE
 from ardupilot_mcp.checks.motors import ZERO_CLIMB_TITLE
+from ardupilot_mcp.checks.sensors import AIRSPEED_DEAD_TITLE
 from ardupilot_mcp.checks.util import make_finding
 from ardupilot_mcp.consequences import (
     TRANSITION_FAILED_TITLE,
@@ -20,6 +22,7 @@ from ardupilot_mcp.consequences import (
     link_attitude_loss_to_oscillation,
     link_attitude_loss_to_thrust_loss,
     link_faults_to_stopped_unit,
+    link_lane_jump_to_yaw_source,
     link_thrust_loss_to_falling_pack,
     link_to_running_cause,
     link_velocity_rejections_to_late_vz,
@@ -1842,6 +1845,16 @@ def test_a_sensor_that_reads_too_low_comes_before_the_minimum_airspeed():
     assert advice("Airspeed sensor 1 reads about 16% too high") == "lower it"
 
 
+def test_an_airspeed_sensor_that_measures_nothing_explains_the_slow_flight():
+    def explained(severity):  # forum log 79903_1
+        slow = make_finding("param_audit", Severity.WARN, "Flew below ARSPD_FBW_MIN at full throttle", "x")
+        findings = [make_finding("sensors", severity, AIRSPEED_DEAD_TITLE, "x"), slow]
+        return airspeed_sensor_before_its_limits(findings)[1].explained_by
+
+    assert explained(Severity.CRITICAL) == [AIRSPEED_DEAD_TITLE]
+    assert explained(Severity.WARN) == []  # the autopilot did not fly on it
+
+
 def test_a_lean_toward_the_motor_the_thrust_loss_names_a_moment_later_names_it():
     # Forum logs 129381_0 and 61014_1: Copter's check waits until the attitude error is under 30 deg, then for 1 s.
     def linked(
@@ -1957,3 +1970,11 @@ def test_a_pack_that_gives_way_explains_the_thrust_loss():
     assert run(8.4) == (["Battery reached low-voltage threshold"], Severity.CRITICAL)
     assert run(9.3) == ([], Severity.WARN)
     assert run(8.4, "Sudden voltage drop") == ([], Severity.WARN)
+
+
+def test_a_lane_jump_without_a_yaw_source_names_the_missing_source():
+    jump = make_finding("ekf", Severity.CRITICAL, LANE_JUMP_TITLE, "x", time_start_s=5.0)
+    source = make_finding("param_audit", Severity.CRITICAL, "No EKF yaw source for compass-less flight", "x")
+    assert link_lane_jump_to_yaw_source([jump])[0].explained_by == []
+    link_lane_jump_to_yaw_source([jump, source])  # 138886_0
+    assert jump.explained_by == [source.title]

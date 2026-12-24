@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.sensors import SensorsCheck, accel_shift_finding
+from ardupilot_mcp.checks.sensors import (
+    AIRSPEED_DEAD_TITLE,
+    AIRSPEED_JUMP_TITLE,
+    SensorsCheck,
+    accel_shift_finding,
+)
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -584,18 +589,29 @@ def test_a_rangefinder_that_calls_zero_a_good_distance_in_the_air():
     assert not found(status=2) and not found(dist=0.2) and not found(up=1.0)
 
 
-def _plane_airspeed(airspeed, ground=lambda t: 25.0, qtun=False, **params):
+def _plane_airspeed(airspeed, ground=lambda t: 25.0, qtun=False, healthy=1, **params):
     t = np.arange(600) / 10
     msgs = {
         "STAT": build_series(0.0, 10.0, isFlying=[1] * 600),
         "EV": [{"TimeUS": 0, "Id": 10}],
         "GPS": build_series(0.0, 10.0, I=[0] * 600, Spd=[ground(x) for x in t], Status=[3] * 600),
-        "ARSP": build_series(0.0, 10.0, I=[0] * 600, Airspeed=[airspeed(x) for x in t]),
+        "ARSP": build_series(0.0, 10.0, I=[0] * 600, Airspeed=[airspeed(x) for x in t], H=[healthy] * 600),
     }
     if qtun:
         msgs["QTUN"] = build_series(0.0, 10.0, ThO=[0.4] * 600)
     log = make_flight_log(msgs, params=params, vehicle_type="ArduPlane", vehicle_kind="plane")
-    return [f for f in SensorsCheck().run(log) if f.title == "Airspeed sensor reading jumps in flight"]
+    return [f for f in SensorsCheck().run(log) if f.title in (AIRSPEED_JUMP_TITLE, AIRSPEED_DEAD_TITLE)]
+
+
+def test_an_airspeed_sensor_in_use_that_reads_next_to_nothing():
+    # Forum log 79903_1: 2.4 m/s all flight at 16 m/s over the ground, with a sensor that was not connected.
+    (f,) = _plane_airspeed(lambda t: 2.4, ARSPD_USE=1.0)
+    assert (f.title, f.severity) == (AIRSPEED_DEAD_TITLE, Severity.CRITICAL)
+    (f,) = _plane_airspeed(lambda t: 0.0, healthy=0, ARSPD_USE=1.0)  # 64456_0: the driver says so itself
+    assert f.severity == Severity.WARN
+    assert not _plane_airspeed(lambda t: 2.4, ARSPD_USE=0.0)
+    assert not _plane_airspeed(lambda t: 13.0, ARSPD_USE=1.0)  # 12 m/s of wind from behind
+    assert not _plane_airspeed(lambda t: 2.4, ground=lambda t: 4.0, ARSPD_USE=1.0)  # standing in the wind
 
 
 def test_an_airspeed_that_jumps_while_the_ground_speed_stays():
@@ -659,3 +675,26 @@ def test_an_accelerometer_that_fails_in_flight():
     assert not _accels(good, lambda t: bad(t) if t < 12 else good(t))  # a knock
     assert not _accels(bad, bad) and not _accels(bad)
     assert not _accels(good, bad, lean=lambda t: 120.0 if t >= 9 else 0.0)  # 81739_0: after control was lost
+
+
+def test_a_rangefinder_under_its_minimum_leaves_optical_flow_without_a_height():
+    def found(status=2, seconds=10, **params):
+        n = seconds * 10
+        log = make_flight_log(
+            {
+                "EV": [{"TimeUS": 0, "Id": 10}],
+                "RFND": build_series(
+                    0.0, 10.0, Instance=[0] * n, Dist=[0.13] * n, Stat=[2] * (n - 1) + [status]
+                ),
+            },
+            params={"RNGFND1_TYPE": 19.0, "RNGFND1_MIN_CM": 30.0, "EK3_SRC1_VELXY": 5.0} | params,
+        )
+        return [f for f in SensorsCheck().run(log) if f.title.startswith("Rangefinder too close")]
+
+    (f,) = found()  # 74277_4
+    assert (
+        f.severity == Severity.WARN and "0.13 m or less, under the 0.30 m of RNGFND1_MIN_CM" in f.explanation
+    )
+    assert not found(status=4)  # it read a distance it may use
+    assert not found(seconds=3)
+    assert not found(EK3_SRC1_VELXY=3.0)  # GPS gives the speed

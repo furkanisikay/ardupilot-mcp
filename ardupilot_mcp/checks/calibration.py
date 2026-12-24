@@ -1253,6 +1253,8 @@ def _roll_unanswered_finding(log: FlightLog) -> Finding | None:
             for iv in intervals_above(t, asked.astype(float), 0.5, least):
                 a, b = np.searchsorted(t, [iv.start_s, iv.end_s])
                 moved = float(bank[b] - bank[a]) * side
+                if abs(float(wrap_180(bank[a : a + 1])[0])) >= 90.0:
+                    continue  # on its back already: 37840_0 lay so after its crash
                 if (
                     least == UNANSWERED_S and moved <= UNANSWERED_DPS * iv.duration_s
                 ) or moved <= -UNANSWERED_OVER_DEG:

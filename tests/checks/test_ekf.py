@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ardupilot_mcp.checks.ekf import EXTNAV_TITLE, SOURCE_SWITCH_TITLE, EKFCheck
+from ardupilot_mcp.checks.ekf import EXTNAV_TITLE, LANE_JUMP_TITLE, SOURCE_SWITCH_TITLE, EKFCheck
 from ardupilot_mcp.model import CheckStatus, Severity
 from ardupilot_mcp.orchestrator import diagnose
 from tests.helpers import build_series, interleave_instances, make_flight_log
@@ -592,3 +592,29 @@ def test_a_height_error_that_is_not_one_cores_own_is_not_reported():
     assert _core_heights(lambda t: 40.0 if 50 < t < 51.5 else 0.0) == []  # too short
     assert _core_heights(jump, lean=50.0) == []  # a fall upsets every sensor
     assert _core_heights(jump, armed=(60, 61)) == []  # on the ground
+
+
+def test_an_attitude_that_jumps_at_a_lane_switch_is_an_estimate_not_a_turn():
+    def found(roll=(2.0, -178.0), gyro=0.1, switch=10.0, before=0.0):
+        n = 200
+        t = [i / 10 for i in range(n)]
+        zero = [0.0] * n
+        att = build_series(
+            0.0, 10.0, DesRoll=zero, Roll=[roll[x >= 10.0] for x in t], DesPitch=[before] * n, Pitch=zero
+        )
+        log = make_flight_log(
+            {
+                "XKF4": build_series(0.0, 10.0, PI=[float(x >= switch) for x in t]),
+                "ATT": att,
+                "IMU": build_series(0.0, 10.0, GyrX=[gyro] * n, GyrY=zero),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            }
+        )
+        return [f for f in EKFCheck().run(log) if f.title == LANE_JUMP_TITLE]
+
+    (f,) = found()  # 38764_0
+    assert f.severity == Severity.CRITICAL and f.evidence.samples["attitude_jump_deg"] == 180.0
+    assert not found(roll=(2.0, 20.0))  # the cores differ a little
+    assert not found(gyro=15.0, roll=(2.0, 90.0))  # the craft did turn
+    assert not found(switch=15.0)  # no switch at the jump
+    assert not found(before=50.0)  # it was falling already

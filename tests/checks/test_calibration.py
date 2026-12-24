@@ -678,6 +678,7 @@ def _unanswered(
     wind=-1.0,
     vmin=12.0,
     then=0.0,
+    bank=30.0,
 ):
     """Banked 30 deg for 10 s, then the ailerons go left at once and the bank changes at ``rate`` deg/s, ``then`` in the second half."""
     n, k = 750, round(seconds * 50)
@@ -685,7 +686,7 @@ def _unanswered(
     p[500 + k // 2 : 500 + k] = then or rate
     held = np.concatenate([np.zeros(500), np.ones(k), np.zeros(n - 500 - k)])
     zero = np.zeros(n)
-    roll = (30.0 + np.cumsum(p) / 50 + 180.0) % 360.0 - 180.0
+    roll = (bank + np.cumsum(p) / 50 + 180.0) % 360.0 - 180.0
     msgs = {
         "AETR": build_series(0.0, 50.0, Ail=-4500 * aileron * held, Elev=zero, Rudd=zero, SS=zero + scaler),
         "IMU": build_series(0.0, 50.0, GyrX=np.radians(p), GyrY=zero, GyrZ=zero, AccZ=zero - 9.8 * load),
@@ -710,6 +711,7 @@ def test_a_roll_that_goes_on_against_held_ailerons_far_above_the_stall_is_critic
     assert "deg the other way" in f.explanation and f.evidence.samples["bank_start_deg"] == 30
     # Half the travel is all the scaler gives there.
     assert len(_unanswered(25.0, aileron=0.5, scaler=0.4)) == 1
+    assert _unanswered(25.0, bank=150.0) == []  # 37840_0 lay on its back after the crash
     assert _unanswered(25.0, aileron=0.5) == []
 
 

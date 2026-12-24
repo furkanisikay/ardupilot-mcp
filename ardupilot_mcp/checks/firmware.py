@@ -40,6 +40,11 @@ from .vibration import NOT_VIBRATION, trigger_note
 VTOL_THR_SATURATED = 0.9
 # Q_M_THST_HOVER default (AP_MotorsMulticopter.h).
 VTOL_HOVER_DEFAULT = 0.35
+# SLT_Transition::update (ArduPlane/quadplane.cpp, Plane-4.4.1) prints its airspeed estimate when it starts to assist and when it
+# stops. Design choice: 20 starts within 10 s; of 933 logs gh25290_1 has 224, the next 6.
+RESTARTS, RESTART_WINDOW_S = 20, 10.0
+RESTART_TITLE = "VTOL transition starts over again and again: the airspeed estimate jumps between two values"
+_TRANSITION = re.compile(r"Transition (started airspeed|airspeed reached) (-?[\d.]+)")
 VTOL_CLIMBED_TXT = (
     " The descent then stopped with the VTOL throttle back under 90%, the conditions this test needs to "
     "stay raised, so the motors did carry the vehicle and this did not end the flight."
@@ -252,8 +257,47 @@ class FirmwareVerdictsCheck(Check):
 
     def run(self, log: FlightLog) -> list[Finding]:
         return (
-            self._message_verdicts(log) + self._failsafe_modes(log) + self._battery_failsafe_overridden(log)
+            self._message_verdicts(log)
+            + self._failsafe_modes(log)
+            + self._battery_failsafe_overridden(log)
+            + self._transition_restarts(log)
         )
+
+    def _transition_restarts(self, log: FlightLog) -> list[Finding]:
+        """QuadPlane: the estimate asks for assistance in one loop and calls the transition done in the next."""
+        told: dict[str, list[tuple[float, float]]] = {"started airspeed": [], "airspeed reached": []}
+        for rec in log.get("MSG"):
+            m = _TRANSITION.match(str(rec.get("Message")))
+            if m and isinstance(rec.get("timestamp"), (int, float)):
+                told[m[1]].append((float(rec["timestamp"]), float(m[2])))
+        low, high = (np.array(told[k]).reshape(-1, 2) for k in ("started airspeed", "airspeed reached"))
+        times = low[:, 0]
+        n = np.searchsorted(times, times + RESTART_WINDOW_S) - np.arange(times.size)
+        if not n.size or n.max() < RESTARTS or not high.size:
+            return []
+        first = int(np.argmax(n >= RESTARTS))
+        first += int(np.argmax(np.diff(times[first:]) < 1.0))  # an ordinary start may come seconds before
+        start = float(times[first])
+        end = float(times[-1])
+        slow, fast = (float(np.median(x[x[:, 0] >= start, 1])) for x in (low, high))
+        return [
+            make_finding(
+                self.id,
+                Severity.WARN,
+                RESTART_TITLE,
+                f"From t={start:.1f}s to {end:.1f}s the transition from hover to forward flight started {int((times >= start).sum())} times. The "
+                f"firmware prints the airspeed it goes by each time: {slow:.1f} m/s (median) where it called the VTOL motors to help, and "
+                f"{fast:.1f} m/s a few hundredths of a second later, where it called the transition done. No aircraft changes its speed that fast: the "
+                "airspeed estimate itself jumped, so the VTOL motors and the tilt were switched back and forth.",
+                recommendation="Compare the airspeed estimate (CTUN.As), the synthetic one (CTUN.SAs), the sensor (ARSP) and the EKF wind estimate "
+                "(XKF2.VWN, VWE) in this stretch. Without a working airspeed sensor the estimate is the ground speed less that wind, which "
+                "is not known yet right after a hover. Fit or repair the airspeed sensor, or test transitions high up and into the wind.",
+                time_start_s=start,
+                time_end_s=end,
+                message_types=["MSG"],
+                samples={"starts": int((times >= start).sum()), "low_ms": slow, "high_ms": fast},
+            )
+        ]
 
     def _battery_failsafe_overridden(self, log: FlightLog) -> list[Finding]:
         """The pilot or GCS took the mode back from a battery failsafe and kept flying."""

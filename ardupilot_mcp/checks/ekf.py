@@ -120,6 +120,10 @@ SENSOR_FIELDS: tuple[tuple[str, str], ...] = (
 LANE_SWITCHES, LANE_WINDOW_S, LANE_HEIGHT_MIN, LANE_HEIGHT_RATIO = 3, 10.0, 0.2, 2.0
 LANE_LEAN_DEG = 30.0  # off target in the 5 s before: Copter's CRASH_CHECK_ANGLE_DEVIATION_DEG
 LANE_BARO_TITLE = "EKF lane switches driven by the barometer height"
+# Design choice: the attitude (ATT) turned by this much from one record to the next at a lane switch, more than three times what
+# the gyros measured. Seven forum logs reach it before control was lost, by 34 to 176 deg; the next is 23 deg (33955_0).
+LANE_JUMP_DEG, LANE_JUMP_OVER_GYRO, LANE_JUMP_NEAR_S = 30.0, 3.0, 0.35
+LANE_JUMP_TITLE = "The attitude estimate jumped at an EKF lane switch"
 AFFINITY_BARO = 2  # EK3_AFFINITY bit 1, EnableBaroAffinity
 SRC_BARO = 1  # AP_NavEKF_Source::SourceZ::BARO
 
@@ -300,6 +304,7 @@ class EKFCheck(Check):
                     _note_vibration_trigger(log, f, core, shaken)
                 findings.append(f)
         findings.extend(self._lane_switch(log, mtype))
+        findings.extend(self._lane_jump(log, mtype))
         findings.extend(_height_away(log, mtype))
         findings.extend(self._spin_up_height_drift(log, mtype))
         findings.extend(self._external_nav_turned(log))
@@ -461,6 +466,48 @@ class EKFCheck(Check):
                 | ({"height_error_score": round(max(height), 2)} if by_baro else {}),
             )
         ]
+
+    def _lane_jump(self, log: FlightLog, mtype: str) -> list[Finding]:
+        """The new primary core held another attitude than the old one, so the estimate turned while the craft did not."""
+        times, pi = log.series(mtype, "PI")
+        t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+        tg, (gx, gy) = log.series_many("IMU", ["GyrX", "GyrY"], min(log.instances("IMU"), default=None))
+        r, p = np.radians(roll), np.radians(pitch)
+        down = np.array([-np.sin(p), np.cos(p) * np.sin(r), np.cos(p) * np.cos(r)])
+        for i in np.flatnonzero(np.diff(pi) != 0) + 1 if pi.size > 1 else ():
+            s = float(times[i])
+            near = np.flatnonzero(np.abs(t - s) < LANE_JUMP_NEAR_S)
+            if near.size < 2 or not log.was_armed_at(s):
+                continue
+            turned = np.degrees(
+                np.arccos(np.clip((down[:, near[:-1]] * down[:, near[1:]]).sum(axis=0), -1, 1))
+            )
+            k = int(near[int(np.argmax(turned))])
+            jump, start, end = float(turned.max()), float(t[k]), float(t[k + 1])
+            spin = np.hypot(gx, gy)[(tg >= start - 0.1) & (tg <= end + 0.1)]
+            if not spin.size or jump < LANE_JUMP_DEG or lean_error_before(log, start) >= LANE_LEAN_DEG:
+                continue
+            measured = float(np.degrees(spin.max())) * (end - start)
+            if jump <= LANE_JUMP_OVER_GYRO * measured:
+                continue
+            return [
+                make_finding(
+                    self.id,
+                    Severity.CRITICAL,
+                    LANE_JUMP_TITLE,
+                    f"At t={s:.1f}s the primary EKF core changed from {int(pi[i - 1])} to {int(pi[i])}, and within {end - start:.2f} s the attitude "
+                    f"moved by {jump:.0f} deg (roll {roll[k]:.0f} to {roll[k + 1]:.0f}, pitch {pitch[k]:.0f} to {pitch[k + 1]:.0f}), while the gyros saw at "
+                    f"most {measured:.0f} deg of rotation. The craft did not turn: the two cores disagreed on where down is, and one of them was "
+                    "wrong. The attitude controller answers such a step with full corrections, so it can flip a craft that was level.",
+                    recommendation="Find which core was wrong and what upset it: compare the cores' roll and pitch before the switch (XKF1, or "
+                    "NKF1 and NKF6), and look at each IMU's vibration, clipping and gyros.",
+                    time_start_s=start,
+                    time_end_s=max(end, s),
+                    message_types=[mtype, "ATT", "IMU"],
+                    samples={"attitude_jump_deg": round(jump, 1), "gyro_turn_deg": round(measured, 1)},
+                )
+            ]
+        return []
 
     def _external_nav_turned(self, log: FlightLog) -> list[Finding]:
         """The external position's north and east do not match the heading: a frame or calibration turned."""

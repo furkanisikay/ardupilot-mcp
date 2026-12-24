@@ -421,6 +421,17 @@ def test_copter_lean_error_over_30_deg_for_1_s_is_critical_and_named_by_axis():
     assert "loss-of-control" in f[0].explanation
 
 
+def test_a_loss_of_control_is_named_after_the_axis_that_went_first():
+    # Forum log 105866_1: pitch 63 deg off within 0.3 s with roll on its target, then 180 deg of roll in the tumble.
+    pitch = [0.0] * 10 + [35.0, 45.0, 55.0, 60.0] + [60.0] * 16 + [0.0] * 20
+    roll = [0.0] * 15 + [90.0, 170.0] + [170.0] * 13 + [0.0] * 20
+    (f,) = [
+        x for x in AttitudeTrackingCheck().run(_copter(50, Roll=roll, Pitch=pitch)) if "yaw" not in x.title
+    ]
+    assert f.title == "Attitude tracking failure (pitch)" and "mostly in roll" in f.explanation
+    assert "It began in pitch" in f.explanation
+
+
 def test_a_loss_of_control_is_dated_from_its_first_excursion():
     # Forum log 144100_0: the figures come from the worst excursion, 12 s after a motor had failed.
     first, worst = [35.0] * 12, [90.0] * 20

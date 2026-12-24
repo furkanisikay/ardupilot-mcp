@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- `ekf`: **the attitude estimate jumped at an EKF lane switch** (critical): the new core held another attitude, so the craft was steered against a turn
+  that never happened (forum logs 38764, 138886, 33955).
+- `firmware` (QuadPlane): a transition that starts over again and again because the airspeed estimate jumps between two values.
+- `sensors`: a rangefinder that stays under its minimum distance while optical flow is the speed source.
+- `motors` (single and coax copter): a control flap at the end of its travel; the flap servos no longer count as motors.
+- `sensors`: an airspeed sensor in use that does not measure the airspeed; the slow-flight and stall-prevention findings name it as their cause.
 - `health`: a crash dump on the board ("Logging @SYS/crash_dump.bin", "PreArm: CrashDump data detected"): the firmware failed in an earlier boot.
 - `prearm`: a takeoff that the ESC RPM check blocked ("Takeoff blocked: ...") and that never happened.
 - `thrust_loss`: a motor that weakens without reaching its maximum: the copter falls toward it while the opposite motor idles (forum log 87022).
@@ -794,6 +800,9 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- `integrity`: a recording that ends armed but level at its takeoff height is no longer called typical of a crash or a power loss in flight.
+- `calibration`: ailerons held over while the plane lies on its back after a crash are not taken for a roll that does not answer.
+- `motors`: the overpowered finding says how far PSC_ACCZ_P is above the hover throttle and what the initial setup would set.
 - A log of a refused arming alone counts as never armed, and one cut off after the landing shows no impact. A hit well above the arming point no longer reads as "hit the ground", and a craft that stayed on the ground is no longer said to have flown without battery current.
 - **OneShot125 outputs** (logged at an eighth of the usual width up to Copter 4.0) are read on the usual range, so the checks of motor outputs work on
   those logs too (forum log 47139 hovers at 56% of its thrust, not at 28%).
@@ -1366,6 +1375,7 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- `attitude`: a multirotor's loss of control is named after the axis that left its target first, not the one that went furthest in the tumble.
 - The incident's onset is now the start of the best-ranked finding that is an event, and no longer the earliest anomaly of the flight: it names the labelled cause on 257 of 539 forum logs instead of 161. Earlier anomalies stay in the timeline as `before_onset`, with a caveat.
 - `compass`: interference measured against the throttle is judged at full throttle, as CompassMot does (forum log 81923).
 - `motors`: a yaw spin against the controller counts with the throttle at zero too, while the yaw correction keeps the motors up (forum log 96442).

@@ -112,10 +112,17 @@ BARO_JUMP_TITLE = "Barometer height jumped in flight"
 RFND_GOOD, RFND_UP_M, RFND_ZERO_S = 4, 3.0, 2.0
 # AC_WPNav::get_terrain_offset (Copter-4.2.0): the ground is the height less the rangefinder's distance. Design choice: 10 m.
 RFND_CLIMB_M, RFND_TARGET_MODES = 10.0, {3, 6, 9}  # AUTO, RTL, LAND
+# RangeFinder::Status OutOfRangeLow; EK3_SRC1_VELXY 5 is optical flow. Design choice: every reading of 5 s armed or more.
+RFND_TOO_LOW, SRC_OPTFLOW, RFND_LOW_S = 2, 5, 5.0
 # Airspeed: 40 m/s^2 along the flight path. Of the forum planes 32941_0 does it 92 times on the wing and 143068_0 39 times, every
 # other one fewer than five times.
 ARSPD_JUMP_MS, ARSPD_GROUND_MS, ARSPD_JUMPS = 10.0, 5.0, 5
 AIRSPEED_JUMP_TITLE = "Airspeed sensor reading jumps in flight"
+# An airspeed under a third of the GPS speed for half the flight: no wind blows from behind on every leg. Design choice, over
+# ARSPD_DEAD_S on the wing at ARSPD_DEAD_GPS_MS or more; with ARSPD_USE set only 79903_1 (0.15) and 64456_0 (0) of the forum
+# planes are under it, the next one reads 0.53.
+ARSPD_DEAD_SHARE, ARSPD_DEAD_S, ARSPD_DEAD_GPS_MS = 1 / 3, 20.0, 8.0
+AIRSPEED_DEAD_TITLE = "Airspeed sensor in use does not measure the airspeed"
 # AP_Arming::ins_accels_consistent refuses to arm from 0.75 m/s^2 between two units (ARMING_ACCTHRESH, AP_Arming.cpp,
 # Copter-4.6.3). Design choice in flight: medians over GYRO_STEP_S that stay 1 g apart for ACCEL_APART_S.
 ACCEL_APART_MS2, ACCEL_APART_S = 10.0, 3.0
@@ -147,7 +154,9 @@ class SensorsCheck(Check):
                 _failed_accel_finding(log, shift),
                 _barometer_jump_finding(log),
                 _rangefinder_zero_finding(log),
+                _rangefinder_too_low_finding(log),
                 _airspeed_jump_finding(log),
+                _airspeed_dead_finding(log),
             )
             if f and f.check_id == self.id  # a shift made by vibration is reported by that check
         ]
@@ -811,6 +820,40 @@ def _rangefinder_zero_finding(log: FlightLog) -> Finding | None:
     return None
 
 
+def _rangefinder_too_low_finding(log: FlightLog) -> Finding | None:
+    """Optical flow is the speed source, and its rangefinder never read more than the shortest distance it may report."""
+    if log.params.get("EK3_SRC1_VELXY") != SRC_OPTFLOW or not log.has("RFND"):
+        return None
+    inst = min(log.instances("RFND"), default=None)
+    t, (dist, status) = log.series_many("RFND", ["Dist", "Stat"], inst)
+    armed = log.armed_mask(t)
+    if (
+        armed is None
+        or not armed.any()
+        or np.ptp(t[armed]) < RFND_LOW_S
+        or (status[armed] != RFND_TOO_LOW).any()
+    ):
+        return None
+    number = (inst or 0) + 1
+    low = log.param_name(f"RNGFND{number}_MIN", f"RNGFND{number}_MIN_CM")
+    least = log.params.get(low, 0.0) / (100.0 if low.endswith("_CM") else 1.0)
+    most = float(dist[armed].max())
+    return make_finding(
+        SensorsCheck.id,
+        Severity.WARN,
+        f"Rangefinder too close to the ground for its minimum ({low}): optical flow has no height to work with",
+        f"Optical flow is the EKF's speed source (EK3_SRC1_VELXY 5), and it needs the distance to the ground to turn the flow into a "
+        f"speed. All the time the craft was armed the rangefinder read {most:.2f} m or less, under the {least:.2f} m of {low}, so the firmware "
+        "marked every reading as too low and used none.",
+        recommendation=f"Set {low} to the shortest distance in the sensor's data sheet, and mount the sensor so that it sits higher than "
+        "that above the ground when the craft stands. If the craft did fly higher than this reading, check what blocks the sensor's view.",
+        time_start_s=float(t[armed][0]),
+        time_end_s=float(t[armed][-1]),
+        message_types=["RFND"],
+        samples={"highest_reading_m": round(most, 2), "minimum_m": round(least, 2)},
+    )
+
+
 def _airspeed_jump_finding(log: FlightLog) -> Finding | None:
     """Plane: the airspeed jumps again and again on the wing while the GPS speed stays."""
     from .attitude import PLANE_Q_MODES, vtol_motors_on
@@ -854,6 +897,54 @@ def _airspeed_jump_finding(log: FlightLog) -> Finding | None:
             time_end_s=float(t[at[-1]]),
             message_types=["ARSP", "GPS"],
             samples={"jumps": len(at), "largest_jump_ms": round(float(change[big]), 1)},
+        )
+    return None
+
+
+def _airspeed_dead_finding(log: FlightLog) -> Finding | None:
+    """Plane: an airspeed sensor in use reads next to nothing while the craft flies on the wing."""
+    from .attitude import PLANE_Q_MODES, vtol_motors_on
+
+    if log.meta.vehicle_kind != "plane" or not log.has("ARSP"):
+        return None
+    tg, (ground, status) = log.series_many("GPS", ["Spd", "Status"], min(log.instances("GPS"), default=None))
+    tg, ground = tg[status >= 3], ground[status >= 3]
+    for inst in log.instances("ARSP"):
+        name = "ARSPD_USE" if not inst else f"ARSPD{inst + 1}_USE"
+        t, speed = log.series("ARSP", "Airspeed", inst)
+        flying = log.flying_mask(t)
+        if not log.params.get(name) or flying is None or t.size < 10 or not tg.size:
+            continue
+        over = np.interp(t, tg, ground)
+        wing = (
+            flying & ~log.mode_mask(t, PLANE_Q_MODES) & ~vtol_motors_on(log, t) & (over >= ARSPD_DEAD_GPS_MS)
+        )
+        if wing.sum() * float(np.median(np.diff(t))) < ARSPD_DEAD_S:
+            continue
+        air, gps = float(np.median(speed[wing])), float(np.median(over[wing]))
+        if air >= ARSPD_DEAD_SHARE * gps:
+            continue
+        _, health = log.series("ARSP", "H" if "H" in log.fields("ARSP") else "Health", inst)
+        sick = health.size == t.size and float(np.mean(health[wing])) < 0.5
+        return make_finding(
+            SensorsCheck.id,
+            Severity.WARN if sick else Severity.CRITICAL,
+            AIRSPEED_DEAD_TITLE,
+            f"On the wing ARSP.Airspeed read {air:.1f} m/s (median) with {gps:.1f} m/s over the ground, and {name} is on. The sensor is "
+            "not connected, its tube is off or blocked, or its type or pin is set wrong. "
+            + (
+                "The driver called it unhealthy, so the autopilot flew on an estimate from the GPS speed and the wind instead."
+                if sick
+                else "The driver called it healthy, so the autopilot believed it: it takes the aircraft for far too slow, which means full "
+                "throttle and a lowered nose in the automatic throttle modes, large surface travel (SCALING_SPEED divided by the airspeed) and "
+                "a bank limited against a stall."
+            ),
+            recommendation=f"Set {name} to 0 until the sensor works. Then check the plug, ARSPD_TYPE and the pin or bus, and blow gently at the "
+            "tube on the ground: ARSP.Airspeed has to rise.",
+            time_start_s=float(t[wing][0]),
+            time_end_s=float(t[wing][-1]),
+            message_types=["ARSP", "GPS"],
+            samples={"median_airspeed_ms": round(air, 1), "median_gps_ms": round(gps, 1)},
         )
     return None
 

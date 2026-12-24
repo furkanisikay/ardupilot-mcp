@@ -42,7 +42,7 @@ from .checks.attitude import (
     TAILSITTER_FRAME_CLASS,
     flew_on_level,
 )
-from .checks.firmware import FAILSAFE_REASONS, verdict_for
+from .checks.firmware import FAILSAFE_REASONS, RESTART_TITLE, verdict_for
 from .checks.gps import FIX_3D
 from .checks.power import VCC_UNSTABLE_TITLE
 from .checks.util import flown_after, wrap_180
@@ -465,7 +465,8 @@ def build_timeline(log: FlightLog, findings: list[Finding]) -> IncidentTimeline:
         if (
             not f.after_impact
             and _in_armed(t, armed, never_armed)
-            and f.check_id not in ("integrity", "firmware")
+            and f.check_id != "integrity"
+            and (f.check_id != "firmware" or f.title == RESTART_TITLE)  # the others are messages, taken above
         ):
             anomalies.append((t, f.check_id, f.title))
 

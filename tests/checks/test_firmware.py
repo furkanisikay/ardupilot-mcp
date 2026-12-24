@@ -330,3 +330,21 @@ def test_a_glitch_message_on_the_bench_is_not_a_verdict_on_the_flight():
 
     assert titles(5_000_000) == ["Firmware reported a GPS glitch or compass error"]
     assert titles(12_000_000) == []  # forum log 135798_1: 2.8 s after the disarm
+
+
+def test_a_transition_that_starts_over_again_and_again_has_a_jumping_airspeed():
+    def found(times):
+        lines = [
+            line
+            for i in range(times)
+            for line in (
+                (20 + 0.02 * i, "Transition started airspeed 2.6"),
+                (20.01 + 0.02 * i, "Transition airspeed reached 9.2"),
+                (20.01 + 0.02 * i, "Transition done"),
+            )
+        ]
+        return FirmwareVerdictsCheck().run(make_flight_log({"MSG": _msgs((0, "boot"), *lines)}))
+
+    (f,) = found(40)  # gh25290_1
+    assert f.severity == Severity.WARN and f.evidence.samples == {"starts": 40, "low_ms": 2.6, "high_ms": 9.2}
+    assert not found(6)  # gusts around the minimum airspeed

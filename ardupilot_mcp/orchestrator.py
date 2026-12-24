@@ -46,6 +46,7 @@ from .consequences import (
     link_disarm_to_stick_switch,
     link_faults_to_stopped_unit,
     link_height_rejections_to_barometer,
+    link_lane_jump_to_yaw_source,
     link_loss_to_blind_flight,
     link_position_rejections_to_late_gps,
     link_power_loss_to_tumble,
@@ -187,6 +188,7 @@ def diagnose(log: FlightLog, checks: list[Check] | None = None) -> DiagnosisRepo
     findings = link_faults_to_stopped_unit(findings)
     # Rejections on an external position whose axes do not match the heading are its effect.
     findings = link_rejections_to_turned_external_nav(findings)
+    findings = link_lane_jump_to_yaw_source(findings)
     # An EKF position rejection the GPS rate finding traced to late frames names it as its cause.
     findings = link_position_rejections_to_late_gps(findings)
     # EKF rejections of a GPS that lost its altitude while it was the height source name it.

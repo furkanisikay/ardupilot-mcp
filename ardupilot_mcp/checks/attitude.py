@@ -73,6 +73,7 @@ LEAN_CRIT_DEG = 30.0
 LEAN_CRIT_S = 1.0
 # Design choice: critical excursions this close together are one loss of control, dated from the first.
 EPISODE_GAP_S = 5.0
+FIRST_AXIS_S = 0.3  # design choice: a multirotor that lost a motor turns through the other axis as well within half a second
 # Design choice: in AutoTune (Copter mode 15) excursions past the lean limit SWING_GAP_S or less apart are one swinging
 # loss of control, dated from the first, and the AUTOTUNE_LOOK_S after it are searched for a swing to both sides of
 # the target (145446_0: 129 and 72 deg of roll 5 s into AutoTune).
@@ -967,6 +968,13 @@ class AttitudeTrackingCheck(Check):
                     first = iv.start_s
                 if log.mode_mask(np.array([first]), {COPTER_AUTOTUNE})[0]:
                     t0 = first
+            if axis_errs is not None:
+                first_axis = _dominant_axis(times, axis_errs, Interval(t0, t0 + FIRST_AXIS_S, 0.0))
+                if (
+                    first_axis != axis
+                ):  # what went first points at the cause, what went furthest is the tumble
+                    title = f"Attitude tracking failure ({first_axis})"
+                    msg += f" It began in {first_axis}: that axis was furthest off its target in the first {FIRST_AXIS_S:g} s."
             if worst is not None and t0 < worst.start_s:
                 msg += f" It first left its target at {t0:.1f} s; the figures are from the worst excursion, at {worst.start_s:.1f} s."
         t1 = worst.end_s if worst is not None else None

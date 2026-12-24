@@ -21,6 +21,8 @@ in the evidence ``detail`` so a human can see exactly what the parser observed.
 
 from __future__ import annotations
 
+import numpy as np
+
 from ..flight_log import FlightLog
 from ..model import Finding, LogIntegrity, Severity
 from .base import Check, register_check
@@ -31,7 +33,25 @@ from .util import make_finding
 _TRUNCATED_FLAG = 1.0
 _PARTIAL_FLAG = 2.0
 _UNKNOWN_FLAG = 9.0
+# Design choice: level and at the takeoff height in the last seconds, so the craft stood or was touching down (14 of the 104 forum
+# logs that end armed; 39211_0, 141647_0).
+NEAR_GROUND_M, NEAR_GROUND_LEAN_DEG, NEAR_GROUND_S = 2.5, 10.0, 3.0
 CUT_UNDER_CONTROL_TITLE = "Recording ended while armed, in the air and under control"
+
+
+def _level_near_ground(log: FlightLog) -> bool:
+    """The last seconds are level, near the takeoff height and without a fall."""
+    from .attitude import height_over_takeoff
+
+    end = log.meta.duration_s or 0.0
+    t, (roll, pitch) = log.series_many("ATT", ["Roll", "Pitch"])
+    last = t > end - NEAR_GROUND_S
+    up = height_over_takeoff(log, t[last]) if last.any() else None
+    return (
+        up is not None
+        and bool(np.all(np.abs(up) <= NEAR_GROUND_M))
+        and bool(np.all(np.hypot(roll, pitch)[last] <= NEAR_GROUND_LEAN_DEG))
+    )
 
 
 @register_check
@@ -76,6 +96,7 @@ class IntegrityCheck(Check):
             return []
         start = ivs[-1][0]
         landed = ended_after_landing(log)
+        low = not (landed or controlled or shaking) and _level_near_ground(log)
         return [
             make_finding(
                 "integrity",
@@ -104,6 +125,10 @@ class IntegrityCheck(Check):
                     else "The file goes on after this point, but what follows could not be read, so this is where the reading "
                     "stopped and not where the recording did."
                     if log.meta.end_unread
+                    else "In its last seconds the vehicle was level and about as high as where it took off, so it stood there or "
+                    "was touching down: this is no sign of a crash. Either the power was unplugged without disarming, or the autopilot "
+                    "lost its supply or restarted at that moment."
+                    if low
                     else "A flight normally ends with a disarm, so the recording was cut while "
                     "the motors were armed — typical of an in-flight power loss, brown-out or crash."
                 ),
@@ -120,6 +145,9 @@ class IntegrityCheck(Check):
                     if shaking
                     else "Download the log again, or copy it straight from the SD card, and analyse the whole file."
                     if log.meta.end_unread
+                    else "If nobody unplugged the battery, check its connector, the power module and the SD card, and look for a second "
+                    "log written after a restart."
+                    if low
                     else "Look at the last seconds of the log (power, attitude, motor outputs); check battery "
                     "connector, power module and the SD card."
                 ),

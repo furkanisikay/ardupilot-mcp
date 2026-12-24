@@ -32,7 +32,7 @@ from ..model import Finding, Severity
 from ..profile import HOVER_UNDERPOWERED
 from .attitude import NO_LIFT_DEG, PLANE_Q_MODES, height_over_takeoff, no_lift_spans
 from .base import Check, register_check
-from .util import Interval, fraction_at_or_above, intervals_above, make_finding
+from .util import Interval, fraction_at_or_above, intervals_above, make_finding, wrap_180
 
 # Channels RCOU may carry; we only inspect the ones present and active.
 MOTOR_CHANNELS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8")
@@ -111,6 +111,9 @@ YAW_SPIN_OUTPUT = 0.2
 # names none. 54786_0 spun for 1.4 s in QAUTOTUNE and flew on for 305 s; the forum logs with a failed motor did for 35 s at most.
 YAW_SPIN_FLEW_ON_S = 60.0
 VANE_FRAME_CLASSES = (8, 9)  # single and coax: motors 1 to 4 are the servos of its vanes
+# Design choice: a vane within 10 us of SERVOn_MIN or MAX for 0.4 s while roll or pitch is 10 deg off its target (84217_0).
+VANE_END_PWM, VANE_END_S, VANE_ERR_DEG = 10.0, 0.4, 10.0
+VANE_TITLE = "at its limit while the craft leans away from its target"
 YAW_SERVO_FRAME_CLASSES = (6, 7, 8, 10, 11, 13)  # helis, tri, single and tailsitter: AP_Motors_Class.h
 SPIN_IN_FLIGHT_TITLE = "Yaw spin against the controller in flight"
 # Tip-over at takeoff: with a motor on the wrong output, a prop turning or mounted the wrong way, or the
@@ -207,7 +210,10 @@ class MotorsCheck(Check):
         active = {ch: tv for ch, tv in active.items() if float(np.mean(tv[1])) > ACTIVE_MIN_PWM}
         findings: list[Finding] = []
         # Against the ground no output tilts the craft, so the controller winds them apart: that says nothing of its balance.
-        if active and not no_lift_spans(log):
+        if log.params.get("FRAME_CLASS") in VANE_FRAME_CLASSES:
+            vane = _vane_at_limit_finding(log)
+            findings.extend([vane] if vane else [])
+        elif active and not no_lift_spans(log):
             means = {ch: float(np.mean(vals)) for ch, (_, vals) in active.items()}
             imbalance = self._imbalance_findings(means)
             findings.extend(imbalance)
@@ -744,6 +750,48 @@ def no_lift_finding(log: FlightLog, check_id: str) -> Finding | None:
         message_types=["CTUN", "ATT"],
         samples={"attempts": len(spans), "longest_s": round(longest.duration_s, 1)}
         | ({"min_volt": round(pack[1], 2)} if pack else {}),
+    )
+
+
+def _vane_at_limit_finding(log: FlightLog) -> Finding | None:
+    """Single and coax copter: a vane has reached the end of its travel and the craft still leans away from its target."""
+    if not log.has_all("RCOU", "ATT"):
+        return None
+    ta, (roll, des_roll, pitch, des_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    err = np.maximum(np.abs(wrap_180(roll - des_roll)), np.abs(pitch - des_pitch))
+    found = []
+    for out in range(1, 17):
+        vane = int(log.params.get(f"SERVO{out}_FUNCTION", 0)) - 32  # k_motor1 is 33
+        if vane not in (1, 2, 3, 4) or f"C{out}" not in log.fields("RCOU"):
+            continue
+        t, pwm = log.series("RCOU", f"C{out}")
+        armed = log.armed_mask(t)
+        for name, default in ((f"SERVO{out}_MIN", 1100.0), (f"SERVO{out}_MAX", 1900.0)):  # SRV_Channel.cpp
+            end = log.params.get(name, default)
+            at = (np.abs(pwm - end) <= VANE_END_PWM) & (np.interp(t, ta, err) >= VANE_ERR_DEG)
+            at &= armed if armed is not None else True
+            found += [
+                (iv.start_s, iv.end_s, out, name, end)
+                for iv in intervals_above(t, at.astype(float), 0.5, VANE_END_S)
+            ]
+    if not found:
+        return None
+    start, stop, out, name, end = min(found)
+    during = (ta >= start) & (ta <= stop)
+    worst = float(err[during].max()) if during.any() else float(np.interp(start, ta, err))
+    return make_finding(
+        MotorsCheck.id,
+        Severity.WARN,
+        f"Control flap on output {out} {VANE_TITLE}",
+        f"On this frame (single or coax copter) the outputs of motors 1 to 4 move the flaps under the propeller. From t={start:.1f}s "
+        f"output {out} stood at its end ({name}, {end:.0f} us) for {stop - start:.1f} s with roll or pitch up to {worst:.0f} deg away from the "
+        "target: the flap could give no more, and it was not enough to hold the attitude.",
+        recommendation="Give the flaps more authority: more travel, a larger area or more airflow. Bring the center of gravity onto the "
+        "thrust line and set each servo's trim so that the flaps stand near the middle of their travel in the hover.",
+        time_start_s=start,
+        time_end_s=stop,
+        message_types=["RCOU", "ATT"],
+        samples={"output": out, "worst_error_deg": round(worst, 1)},
     )
 
 
@@ -1359,12 +1407,26 @@ def measured_hover(log: FlightLog) -> tuple[float, float, float] | None:
     return float(np.median(out[hover])), float(t[hover][0]), float(t[hover][-1])
 
 
+# The initial setup sets PSC_ACCZ_P to MOT_THST_HOVER and PSC_ACCZ_I to twice that (setting-up-for-tuning). Design choice: named from
+# one and a half times on.
+VERTICAL_GAIN_OVER = 1.5
+
+
 def _overpowered_finding(log: FlightLog) -> Finding | None:
     """Copter: it hovers on less throttle than the firmware can take as its hover throttle."""
     hover = measured_hover(log)
     if hover is None or hover[0] > OVERPOWERED_HOVER:
         return None
     level, start, end = hover
+    p_name = log.param_name("PSC_D_ACC_P", "PSC_ACCZ_P")
+    i_name = log.param_name("PSC_D_ACC_I", "PSC_ACCZ_I")
+    unit = 0.1 if p_name == "PSC_D_ACC_P" else 1.0  # 4.7 counts these gains in tenths
+    gain, start_p, start_i = log.params.get(p_name, 0.0), level * unit, 2 * level * unit
+    vertical = (
+        f" {p_name} is {gain:g}, {gain / start_p:.1f} times the hover throttle that the initial setup gives it."
+        if gain >= VERTICAL_GAIN_OVER * start_p
+        else ""
+    )
     return make_finding(
         "motors",
         Severity.WARN,
@@ -1372,10 +1434,10 @@ def _overpowered_finding(log: FlightLog) -> Finding | None:
         f"The copter hovers at {level * 100:.0f}% throttle (median CTUN.ThO). The firmware takes no hover throttle below "
         f"{THST_HOVER_MIN * 100:.1f}% (MOT_THST_HOVER), so in every altitude-holding mode it starts from too much thrust "
         "and may climb away until its integrator has caught up. With so much thrust per output step the default rate and "
-        "vertical gains are also too high, and MOT_SPIN_MIN may leave too little room to descend.",
+        "vertical gains are also too high, and MOT_SPIN_MIN may leave too little room to descend." + vertical,
         recommendation="Add weight or fit smaller props or a battery with fewer cells. Otherwise lower MOT_SPIN_MIN as "
         "far as the motors still turn reliably, and lower ATC_RAT_RLL_P and ATC_RAT_PIT_P with their I and D, "
-        f"and {log.param_name('PSC_D_ACC_P', 'PSC_ACCZ_P')} and {log.param_name('PSC_D_ACC_I', 'PSC_ACCZ_I')}, before the "
+        f"and {p_name} to about {start_p:.2g} and {i_name} to about {start_i:.2g} (once and twice the hover throttle), before the "
         "first AltHold.",
         time_start_s=start,
         time_end_s=end,

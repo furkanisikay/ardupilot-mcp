@@ -48,7 +48,7 @@ from .checks.calibration import (
 )
 from .checks.compass import INTERFERENCE_TITLE
 from .checks.config import RC_RETURN_DISARM_TITLE, STICK_ARM_TITLE
-from .checks.ekf import CRIT_RATIO, EXTNAV_TITLE, LANE_BARO_TITLE
+from .checks.ekf import CRIT_RATIO, EXTNAV_TITLE, LANE_BARO_TITLE, LANE_JUMP_TITLE
 from .checks.esc import FORWARD_POWER_LOSS_TITLE, POWER_LOSS_TITLE
 from .checks.events import DISARMED_TITLE, ERR_CRASH_CHECK, INTERLOCK_TITLE, MOTOR_STOP_TITLE
 from .checks.firmware import BATTERY_FAILSAFE_TITLE
@@ -62,7 +62,13 @@ from .checks.gps import (
 )
 from .checks.health import FROZEN_TITLE
 from .checks.integrity import CUT_UNDER_CONTROL_TITLE
-from .checks.motors import NO_HEADROOM_TITLE, SPIN_IN_FLIGHT_TITLE, UNDERPOWERED_TITLE, ZERO_CLIMB_TITLE
+from .checks.motors import (
+    NO_HEADROOM_TITLE,
+    SPIN_IN_FLIGHT_TITLE,
+    UNDERPOWERED_TITLE,
+    VANE_TITLE,
+    ZERO_CLIMB_TITLE,
+)
 from .checks.param_audit import (
     COLLECTIVE_RANGE_TITLE,
     DEAD_INTEGRATOR_TITLE,
@@ -82,7 +88,7 @@ from .checks.rcin import (
     PROTOCOL_TITLE,
     THROTTLE_CUT_TITLE,
 )
-from .checks.sensors import BARO_JUMP_TITLE, GYRO_TITLE
+from .checks.sensors import AIRSPEED_DEAD_TITLE, BARO_JUMP_TITLE, GYRO_TITLE
 from .checks.thrust_loss import CRASH_CHECK_ANGLE_DEVIATION_DEG, DROPPED_CORNER_TITLE, corner_geometry
 from .checks.util import flown_after, wrap_180
 from .checks.vibration import COLLECTIVE_SWING_TITLE, SECONDARY_NOTE
@@ -198,6 +204,17 @@ TRANSITION_FAILED_TITLE = "QuadPlane transition to forward flight failed"
 # Findings that begin while another is under way (or up to SLACK_S after it) and follow from it:
 # ((check, title part), (cause's check, title part), what the finding says about it). Severity stays.
 RUNNING_CAUSES = (
+    (
+        ("attitude", "Attitude tracking failure"),
+        ("ekf", LANE_JUMP_TITLE),
+        "after the attitude estimate had jumped at an EKF lane switch (see that finding): the controller answered a turn that "
+        "never happened.",
+    ),
+    (
+        ("attitude", "Attitude tracking failure"),
+        ("motors", VANE_TITLE),
+        "after a control flap had reached the end of its travel (see that finding): nothing was left to turn the craft back.",
+    ),
     (
         ("attitude", "Attitude tracking failure"),
         ("sensors", GYRO_TITLE),
@@ -780,6 +797,19 @@ def link_rejections_to_turned_external_nav(findings: list[Finding]) -> list[Find
                     " The external navigation position is turned against the heading, so it cannot agree with the "
                     "accelerometers: fix that first."
                 )
+    return findings
+
+
+def link_lane_jump_to_yaw_source(findings: list[Finding]) -> list[Finding]:
+    """Without a compass or another yaw source the cores find their heading in flight, each on its own (138886_0)."""
+    source = next((f.title for f in findings if f.title.startswith("No EKF yaw source")), None)
+    for f in findings:
+        if source is not None and f.title == LANE_JUMP_TITLE:
+            f.explained_by.append(source)
+            f.explanation += (
+                " No yaw source is set for flying without a compass (see that finding): the heading is then unknown at takeoff and is "
+                "reset in flight."
+            )
     return findings
 
 
@@ -1394,6 +1424,16 @@ def airspeed_sensor_before_its_limits(findings: list[Finding]) -> list[Finding]:
                 f"{low} (see that finding), so the plane flew faster than this shows. Calibrate the sensor first and leave the "
                 "minimum airspeed as it is; then look at this again."
             )
+    dead = any(f.title == AIRSPEED_DEAD_TITLE and f.severity == Severity.CRITICAL for f in findings)
+    for f in findings if dead else ():
+        if f.title.startswith("Stall prevention limited the bank") or re.fullmatch(
+            r"Flew below (AIRSPEED_MIN|ARSPD_FBW_MIN) at full throttle", f.title
+        ):
+            f.explained_by.append(AIRSPEED_DEAD_TITLE)
+            f.explanation += (
+                " That airspeed is the wrong reading of the sensor (see that finding), not the plane's speed."
+            )
+            f.recommendation = "Cure the airspeed sensor first, then look at this again."
     return findings
 
 

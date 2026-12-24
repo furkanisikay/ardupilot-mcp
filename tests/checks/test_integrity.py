@@ -98,6 +98,23 @@ def test_recording_ended_while_armed_is_flagged():
     assert f and f[0].severity == Severity.WARN
 
 
+def test_a_recording_that_ends_level_on_the_ground_is_no_sign_of_a_crash():
+    def found(end_height, lean=1.0):
+        n = 200
+        log = make_flight_log(
+            {
+                "ATT": build_series(0.0, 10.0, Roll=[lean] * n, Pitch=[0.0] * n),
+                "BARO": build_series(0.0, 10.0, Alt=[0.0] * 20 + [30.0] * 100 + [end_height] * 80),
+                "EV": [{"TimeUS": 0, "Id": 10}],
+            }
+        )
+        return [x for x in IntegrityCheck().run(log) if x.title.startswith("Recording ended while armed")][0]
+
+    assert "no sign of a crash" in found(1.0).explanation  # 39211_0
+    assert "no sign of a crash" not in found(1.0, lean=60.0).explanation
+    assert "no sign of a crash" not in found(-9.0).explanation
+
+
 def test_normal_disarm_is_clean():
     att = build_series(0.0, 10.0, Roll=[0.0] * 100)
     ev = [{"TimeUS": 2_000_000, "Id": 10}, {"TimeUS": 9_000_000, "Id": 11}]
