@@ -179,10 +179,10 @@ class CompassCheck(Check):
         if r2 < INTERFERENCE_MIN_R2 or strength <= 0.0:
             return []
         pct = 100.0 * float(np.linalg.norm(k)) * full / strength
-        if pct <= INTERFERENCE_GREY_PCT:
-            return []
         # CompassMot gives its percentage for full throttle, whatever throttle the test reached (compassmot.cpp).
         at_full = pct / full if unit == "of full throttle" else pct
+        if at_full <= INTERFERENCE_GREY_PCT:
+            return []
         return [
             make_finding(
                 self.id,

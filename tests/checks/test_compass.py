@@ -214,6 +214,9 @@ def test_interference_counts_to_full_throttle_as_compassmot_does():
     (f,) = _turning_craft((0.0, 0.0, 220.0), current=False, reach=0.34)
     assert f.severity == Severity.WARN and "CompassMot counts to full throttle" in f.explanation
     assert f.evidence.samples["interference_full_pct"] > 100 > 60 > f.evidence.samples["interference_pct"]
+    # 79441_0: 19% over a quarter of the range is as far past the limit, 74% at full throttle.
+    (f,) = _turning_craft((0.0, 0.0, 130.0), current=False, reach=0.26)
+    assert f.evidence.samples["interference_pct"] < 30 and f.severity == Severity.WARN
     # 121404_0: on a compass the EKF never used that is a note, whatever its size (11524_1: 84%).
     (f,) = _turning_craft((0.0, 0.0, 220.0), current=False, reach=0.34, backup=True)
     assert f.severity == Severity.INFO and "never used this compass" in f.explanation
