@@ -1117,9 +1117,10 @@ def test_accelerometer_calibration_that_hides_a_turned_board():
     assert _accel_offsets(INS_ACCOFFS_X=9.8, INS_ACCOFFS_Z=9.8, INS_ACC2OFFS_X=9.8, INS_ACC2OFFS_Z=9.8)
 
 
-def test_one_turned_accelerometer_names_that_sensor():
-    [f] = _accel_offsets(INS_ACCOFFS_Z=21.2)
-    assert f.severity is Severity.WARN and f.title.startswith("Accelerometer 1 lies turned")
+def test_an_accelerometer_that_is_not_used_does_not_count():
+    # 102986_0: the first sensor lies turned and INS_USE is 0
+    assert _accel_offsets(INS_ACCOFFS_Z=21.2, INS_USE=0) == _accel_offsets(INS_ACCOFFS_Z=21.2) == []
+    assert _accel_offsets(INS_ACCOFFS_Z=21.2, INS_USE2=0)
 
 
 def test_large_but_real_accelerometer_offsets_are_left_alone():

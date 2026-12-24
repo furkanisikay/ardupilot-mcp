@@ -8,8 +8,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 - **Settings that contradict each other**, checked against the ArduPilot source:
-  - `calibration`: **an accelerometer calibration that hides a board lying turned** (an offset over 1 g): critical when AHRS_ORIENTATION is wrong for
-    every accelerometer, a warning when one sensor of several is turned (forum logs 83493, 102986, 103657).
+  - `calibration`: **an accelerometer calibration that hides a wrong AHRS_ORIENTATION**: an offset over 1 g on every accelerometer in use
+    (forum log 83493).
   - `events`, `param_audit`: **a mode refused because the position rests on optical flow without a rangefinder** no longer reads as a GPS problem
     (forum log 101885).
   - `param_audit`: **a copter that waits for a heading on the ground** because its yaw source is the GPS course, GSF (forum log 138132), and

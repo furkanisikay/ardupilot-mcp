@@ -177,11 +177,13 @@ def test_no_wind_estimate_with_gps_yaw():
     assert _gps_yaw(wind=1.5) == _gps_yaw(yaw_source=1.0) == _gps_yaw(version="ArduCopter V4.7.2 (abc)") == []
 
 
-def _speed_after_takeoff(version="ArduCopter V4.2.2 (abc)", command=2.0, flown=8.0, first=22, wpnav=1000.0):
+def _speed_after_takeoff(
+    version="ArduCopter V4.2.2 (abc)", command=2.0, flown=8.0, first=22, wpnav=1000.0, modes=((0, 3),)
+):
     return _flight(
         version,
         {"WPNAV_SPEED": wpnav},
-        MODE=[{"TimeUS": 0, "ModeNum": 3}],
+        MODE=[{"TimeUS": int(t * 1e6), "ModeNum": m} for t, m in modes],
         CMD=[
             {"TimeUS": t, "CId": cid, "Prm1": 0.0, "Prm2": v}
             for t, cid, v in ((1_000_000, first, 0.0), (9_000_000, 178, command), (9_000_000, 16, 0.0))
@@ -196,6 +198,8 @@ def test_speed_command_after_the_takeoff_is_lost():
     assert severity is Severity.WARN and "speed command was ignored" in title
     assert _speed_after_takeoff(flown=2.0)[0][0] is Severity.INFO
     assert _speed_after_takeoff(command=10.0) == []  # the same as WPNAV_SPEED
+    # out of AUTO and back in: the mission starts at WPNAV_SPEED again, as it should
+    assert _speed_after_takeoff(modes=((0, 3), (9.5, 5), (20, 3)))[0][0] is Severity.INFO
     assert _speed_after_takeoff(first=16) == []  # after a waypoint it works
     for version in ("ArduCopter V4.1.5 (abc)", "ArduCopter V4.5.0 (abc)"):
         assert _speed_after_takeoff(version) == []

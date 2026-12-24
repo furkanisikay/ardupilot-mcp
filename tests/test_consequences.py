@@ -148,7 +148,11 @@ def test_rejections_during_a_wrong_gps_height_name_the_gps():
     during = ekf(253.0)
     link_rejections_to_gps_height([during, gps(Severity.WARN)])  # the GPS was not the height source
     assert during.explained_by == []
-    setting = make_finding("param_audit", Severity.INFO, "EKF height source is not the barometer", "x")
+    title = "EKF height source is not the barometer"
+    rangefinder = make_finding("param_audit", Severity.INFO, title, "EK2_ALT_SOURCE=1 makes the rangefinder")
+    link_rejections_to_gps_height([ekf(253.0), gps(Severity.CRITICAL), rangefinder])
+    assert rangefinder.severity == Severity.INFO  # not the GPS
+    setting = make_finding("param_audit", Severity.INFO, title, "EK3_SRC1_POSZ=3 makes GPS the source")
     link_rejections_to_gps_height([ekf(200.0), gps(Severity.CRITICAL), setting])
     assert setting.severity == Severity.INFO  # no rejection to explain
     link_rejections_to_gps_height([during, gps(Severity.CRITICAL), setting])  # 141345_0

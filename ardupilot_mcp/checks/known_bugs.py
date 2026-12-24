@@ -381,7 +381,14 @@ def _takeoff_speed(log: FlightLog) -> Sign | None:
         if speed <= 0 or set_to < OVER_COMMANDED * speed:
             continue
         slow = slow or (at, "")
-        until = min((t for t, c, _ in items[i + 1 :] if c == DO_CHANGE_SPEED), default=np.inf)
+        # a speed set back by another command or by leaving AUTO is no bug
+        ends = [t for t, c, _ in items[i + 1 :] if c == DO_CHANGE_SPEED]
+        ends += [
+            t
+            for r in log.get("MODE")
+            if (t := float(r["timestamp"])) > at and r.get("ModeNum") != AUTO_COPTER
+        ]
+        until = min(ends, default=np.inf)
         if not tn.size or not te.size:
             continue
         asked = np.hypot(north, np.interp(tn, te, east))
