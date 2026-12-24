@@ -1530,6 +1530,12 @@ All notable changes to this project are documented here. The format is based on
   prints its usage; the output path stays an optional argument.
 
 ### Changed
+- **Planes and helicopters are no longer judged by multirotor habits** (measured on 341 forum logs of planes, QuadPlanes, tailsitters and helicopters):
+  - `attitude`: a loss of attitude that a plane flew on from for a minute or more is a warning, however that flight ended (forum logs 99973, 89891).
+    One that the pilot ended by going to MANUAL stays critical.
+  - `attitude`: a helicopter's lost heading is explained by its tail and no longer by a motor mixer. It is a note when it lasted under 3 s with the
+    tail short of its limit, and is not judged in ACRO with an external gyro, which has no heading target.
+  - `attitude`: a weak roll or pitch oscillation of a wing (under 25 deg/s rms) is a note; three healthy planes do that (forum logs 115620, 80380, gh16166).
 - `attitude`, `thrust_loss`: a corner that falls is traced to its motor from 1.5 s after the take-off and from 45 deg/s on (before: 3 s and 60 deg/s).
 - `gps`: **a fix or satellite count first lost after the attitude was lost** is a warning that says so, not a second critical fault: the antenna of a
   tumbling vehicle no longer faces the sky. Five false criticals fewer on the benchmark, no true one changed (forum logs 40649, 48069, 70766, 88144).

@@ -2676,6 +2676,27 @@ def downgrade_recovered_attitude_loss(findings: list[Finding], recovered_s: floa
     return findings
 
 
+def downgrade_loss_flown_on_after(
+    findings: list[Finding], flown: tuple[float, float] | None
+) -> list[Finding]:
+    """A plane's losses of attitude up to ``flown`` (the end of the last one, seconds flown after it) are warnings.
+
+    The flight may have ended badly, so what began after that keeps its severity.
+    """
+    if flown is None:
+        return findings
+    end, seconds = flown
+    for f in findings:
+        t = f.evidence.time_start_s
+        if f.check_id == "attitude" and f.severity == Severity.CRITICAL and t is not None and t <= end:
+            f.severity = Severity.WARN
+            f.explanation += (
+                f" {RECOVERED_NOTE} {end:.1f} s and flew on for another {seconds:.0f} s, so this did not bring it "
+                "down; it can the next time, with less height to recover in."
+            )
+    return findings
+
+
 def explanations_first(findings: list[Finding]) -> list[Finding]:
     """Move each finding another one names in ``explained_by`` to just before it.
 
