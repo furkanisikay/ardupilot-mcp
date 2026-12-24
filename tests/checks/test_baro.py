@@ -175,15 +175,28 @@ def test_a_usual_take_off_or_a_drifting_gps_is_no_barometer_jump():
 
 def test_barometer_at_half_the_standard_pressure_is_the_wrong_chip_type():
     # Forum log 55480_0: 499 hPa at 114 m, an MS5607 read as an MS5611.
-    def run(pa, alt=114.0, status=3, kind="copter"):
+    def run(pa, alt=114.0, status=3, kind="copter", **meta):
         msgs = {
             "GPS": build_series(0.0, 5.0, Alt=[alt] * 60, Status=[status] * 60),
             "BARO": build_series(0.0, 10.0, Alt=[0.0] * 60, Press=[pa] * 60),
             "CTUN": build_series(0.0, 10.0, ThO=[0.0] * 60),
         }
-        return BaroThrustCheck().run(make_flight_log(msgs, vehicle_kind=kind))
+        return BaroThrustCheck().run(make_flight_log(msgs, vehicle_kind=kind, **meta))
 
     (f,) = run(49933.0)
+    assert "doubles the thrust" in f.explanation and "does not have the parameter" in f.recommendation
+    assert "does not have" not in run(49933.0, params={"BARO_OPTIONS": 0.0})[0].recommendation
+    (old,) = run(
+        49933.0, firmware_version="ArduCopter V3.2.1 (36b405fb)"
+    )  # 36836_0: no scaling with the air density yet
+    assert "doubles" not in old.explanation and "tune again" not in old.recommendation
+    (rc,) = run(49933.0, firmware_version="APM:Copter V3.4-rc2 (d5a5fa66)")
+    assert "doubles the thrust" in rc.explanation
+    (new,) = run(
+        49933.0, firmware_version="ArduCopter V4.6.3 (3fc7011a)"
+    )  # an H7 board takes the density from the height
+    assert "boards such as F4" in new.explanation and "12% too small" in new.explanation
+    assert len(run(50895.0, alt=60000.0)) == 1  # an altitude beyond the formula is no reference
     assert f.severity is Severity.INFO and "gains" in f.explanation and "BARO_OPTIONS" in f.recommendation
     assert "airspeed" in run(49933.0, kind="plane")[0].explanation
     assert len(run(50895.0, alt=0.0, status=1)) == 1  # no fix: sea level assumed

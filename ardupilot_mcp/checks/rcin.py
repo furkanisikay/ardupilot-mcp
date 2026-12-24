@@ -90,9 +90,11 @@ GLITCH_US, GLITCH_MIN = 900.0, 2
 JUMP_US, JUMP_BACK_US, JUMP_AWAY_S, JUMP_MIN, JUMP_CHANNELS = 150.0, 40.0, 1.0, 3, 3
 JUMP_TITLE = "RC glitches: channels jump to other values and back"
 # Roll and pitch come from one stick gimbal, and a loose contact in it throws both at once (13799_0: 1498/1497 to 1001/2003 us and
-# back). Design choice: STICK_JUMP_MIN times or more in flight both move by STICK_JUMP_US in one record, no more than STICK_STILL_US in the
-# records on either side; a hand on the stick is on its way before and after. Of 1036 forum logs five do this, all with a faulty radio.
-STICK_JUMP_US, STICK_STILL_US, STICK_JUMP_MIN, STICK_JUMP_GAP_S = 300.0, 15.0, 3, 0.25
+# back). Design choice: STICK_JUMP_MIN times or more in flight both move by STICK_JUMP_US in one record, and by no more than STICK_STILL_US
+# from record to record for STICK_HELD_S on either side; a hand on the stick is on its way before and after. One still record is not
+# enough: a link that brings a new value every 0.1 to 0.25 s turns a moving stick into steps (61150_0, sticks stirred on the ground after
+# the crash, 0.2 s at most; 13799_0 holds 0.5 s or more).
+STICK_JUMP_US, STICK_STILL_US, STICK_HELD_S, STICK_JUMP_MIN, STICK_JUMP_GAP_S = 300.0, 15.0, 0.3, 3, 0.25
 STICK_JUMP_TITLE = "RC glitches: roll and pitch jump together"
 # The same jump, only that the channels stay away for longer: a receiver that lost the transmitter and sends its own failsafe
 # values. Design choice: PRESET_MIN times or more in flight JUMP_CHANNELS channels move by PRESET_JUMP_US in one record, two or more of them
@@ -929,6 +931,20 @@ def _failsafe_flutter(log: FlightLog) -> Finding | None:
     )
 
 
+def _overridden_steps(log: FlightLog, t: np.ndarray, names: list[str]) -> np.ndarray:
+    """For each channel and step between two RCIN records, whether MAVLink held the channel on either side (RCI2.OMask, 4.1 and later).
+
+    RCIN logs the overriding value, so the steps of a script or a ground station's joystick look like a receiver's glitches.
+    """
+    tm, mask = log.series("RCI2", "OMask")
+    if not tm.size:
+        return np.zeros((len(names), t.size - 1), dtype=bool)
+    # RCI2 is written right after its RCIN (AP_Logger::Write_RCIN).
+    now = mask.astype(int)[np.minimum(np.searchsorted(tm, t), tm.size - 1)]
+    either = now[1:] | now[:-1]
+    return np.vstack([(either & 1 << (int(name[1:]) - 1)) != 0 for name in names])
+
+
 def _channel_jumps(log: FlightLog) -> Finding | None:
     """Several channels that leave for other values and come back at once, again and again: damaged or foreign RC frames."""
     names = [f"C{n}" for n in range(1, 9)]
@@ -936,7 +952,7 @@ def _channel_jumps(log: FlightLog) -> Finding | None:
     if t.size < 3:
         return None
     ch = np.vstack(cols)
-    jumped = np.abs(np.diff(ch, axis=1)) > JUMP_US
+    jumped = (np.abs(np.diff(ch, axis=1)) > JUMP_US) & ~_overridden_steps(log, t, names)
     flying = log.flying_mask(t)
     start = np.flatnonzero((jumped.sum(axis=0) >= JUMP_CHANNELS) & (True if flying is None else flying[1:]))
     away: list[tuple[float, float]] = []
@@ -988,10 +1004,14 @@ def _stick_jumps(log: FlightLog) -> Finding | None:
         return None
     ch = np.vstack(cols)
     step = np.abs(np.diff(ch, axis=1))
-    far, still = step.min(axis=0) >= STICK_JUMP_US, step.max(axis=0) <= STICK_STILL_US
-    at = 1 + np.flatnonzero(
-        far[1:-1] & still[:-2] & still[2:] & flying[1:-2] & (np.diff(t)[1:-1] <= STICK_JUMP_GAP_S)
-    )
+    moves = np.flatnonzero(step.max(axis=0) > STICK_STILL_US)  # from this record to the next
+    # How long both stood still before, between and after the moves.
+    held = t[np.r_[moves, t.size - 1]] - t[np.r_[0, moves + 1]] >= STICK_HELD_S
+    commanded = _overridden_steps(log, t, names)[:, moves].any(axis=0)
+    far = step[:, moves].min(axis=0) >= STICK_JUMP_US
+    at = moves[
+        far & ~commanded & held[:-1] & held[1:] & flying[moves] & (np.diff(t)[moves] <= STICK_JUMP_GAP_S)
+    ]
     if at.size < STICK_JUMP_MIN:
         return None
     n = int(at[0])
@@ -1002,7 +1022,7 @@ def _stick_jumps(log: FlightLog) -> Finding | None:
         STICK_JUMP_TITLE,
         f"{at.size} times in flight, first at t={start:.1f}s and last at t={end:.1f}s, roll and pitch leapt together from one record to the "
         f"next (first: {names[0]} {ch[0, n]:.0f} -> {ch[0, n + 1]:.0f}, {names[1]} {ch[1, n]:.0f} -> {ch[1, n + 1]:.0f} us) and stood still "
-        "before and after. A hand moves a stick over several records. The autopilot flew these values as real commands.",
+        f"for {STICK_HELD_S:g} s or longer before and after. A hand moves a stick over several records. The autopilot flew these values as real commands.",
         recommendation="Do not fly before the RC input is clean. Move the roll and pitch stick slowly in the ground station and tap the "
         "transmitter: if both jump, look at the stick gimbal's connector and potentiometers. If they jump with the stick at rest, check the "
         "receiver, its wiring and its supply.",
@@ -1037,7 +1057,7 @@ def _preset_drops(log: FlightLog) -> Finding | None:
     if len(names) < FROZEN_CHANNELS or t.size < 3:
         return None
     ch = np.vstack(cols)
-    jumped = np.abs(np.diff(ch, axis=1)) > PRESET_JUMP_US
+    jumped = (np.abs(np.diff(ch, axis=1)) > PRESET_JUMP_US) & ~_overridden_steps(log, t, names)
     flying = log.flying_mask(t)
     start = (jumped.sum(axis=0) >= JUMP_CHANNELS) & (jumped[4:].sum(axis=0) >= 2)
     start &= ch[:, 1:].min(axis=0) > 0  # no pulses is no preset

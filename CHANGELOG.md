@@ -8,8 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 - `baro`: **a barometer that reads half the real air pressure**, an MS5607 taken for an MS5611 as on many Pixhawk clones, which doubles Copter's
-  outputs and gains (48 of 995 forum logs).
-- `rcin`: **roll and pitch that jump together**, a loose contact in the transmitter's stick (forum log 13799).
+  outputs and gains (from 4.6 on only on boards that take the air density from the pressure; 48 of 995 forum logs).
+- `rcin`: **roll and pitch that jump together**, a loose contact in the transmitter's stick (forum log 13799). Channels that a
+  script or a ground station overrides over MAVLink no longer count as RC glitches.
 - **Settings are found under the names older firmware gave them**, in today's unit; the texts keep the log's own name and number. A rate gain of zero is
   now reported on Copter 3.3 as well (RATE_RLL_P; forum log 11018, which crashed on it) and listed in front of the loss of attitude, and so are its low and high rate gains, a switched-off
   integrator, FS_BATT_MAH and MAG_ENABLE. The note that the rate gains are still the defaults knows those of Copter 3.3 to 3.6.
@@ -1531,6 +1532,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 - `attitude`, `thrust_loss`: a corner that falls is traced to its motor from 1.5 s after the take-off and from 45 deg/s on (before: 3 s and 60 deg/s).
+  A full correction that never turns the craft back still needs 3 s of flight.
 - `gps`: **a fix or satellite count first lost after the attitude was lost** is a warning that says so, not a second critical fault: the antenna of a
   tumbling vehicle no longer faces the sky. Five false criticals fewer on the benchmark, no true one changed (forum logs 40649, 48069, 70766, 88144).
 - `vibration`: **clipping in under 5% of the seconds in flight** is a warning, critical only when it is dense somewhere: the wiki's serious case is a

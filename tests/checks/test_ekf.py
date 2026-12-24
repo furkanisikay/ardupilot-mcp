@@ -716,14 +716,18 @@ def test_a_velocity_that_ran_away_unseen_before_a_log_that_records_only_while_ar
 
 def test_a_plane_whose_ekf_got_its_yaw_minutes_after_takeoff():
     def found(
-        aligned=80.0, kind="plane", status=128, sacc=1.6, compass=0.0, first=None, how="yaw aligned using GPS"
-    ):
+        aligned=80.0, kind="plane", status=128, sacc=1.6, compass=0.0, first=None, how="yaw aligned using GPS",
+        moved=10.0,
+    ):  # fmt: skip
         n = 1000
         said = [(aligned, f"EKF3 IMU0 {how}")] + ([(1.0, first)] if first else [])
         log = make_flight_log(
             {
                 "XKF4": build_series(0.0, 10.0, SV=[0.1] * n, SS=[status] * n),
                 "GPA": build_series(0.0, 5.0, SAcc=[sacc] * 500),
+                "GPS": build_series(
+                    0.0, 5.0, Spd=[0.4 if i < 5 * moved else 16.0 for i in range(500)], Status=[3] * 500
+                ),
                 "STAT": build_series(0.0, 10.0, isFlying=[0] * 100 + [1] * 900),
                 "EV": [{"TimeUS": 0, "Id": 10}],
                 "MSG": [{"TimeUS": int(t * 1e6), "Message": m} for t, m in sorted(said)],
@@ -735,12 +739,17 @@ def test_a_plane_whose_ekf_got_its_yaw_minutes_after_takeoff():
         return [f for f in EKFCheck().run(log) if f.title.startswith(YAW_LATE_TITLE)]
 
     (f,) = found()  # 91518_0
-    assert f.severity == Severity.WARN and f.title.endswith("70 s after takeoff")
+    assert f.severity == Severity.WARN and f.title.endswith("70 s into the flight")
     assert "No compass is in use" in f.explanation and "1.6 m/s" in f.explanation
-    (g,) = found(sacc=0.4, compass=1.0, how="yaw aligned to GPS velocity")  # 114629_1 had a good GPS
+    assert "starts only under 1 m/s" in f.explanation
+    # The ground course has no such limit, so the GPS is no reason there.
+    (g,) = found(compass=1.0, how="yaw aligned to GPS velocity")
     assert "m/s in that time" not in g.explanation and "No compass" not in g.explanation
+    assert not found(moved=78.0)  # 114629_1: STAT.isFlying was set while it still stood on the ground
     assert not found(aligned=42.0)  # 79903_1, 146120_0: half a minute
     assert not found(status=16)  # it had a position all along
     assert not found(kind="copter")
     assert not found(how="MAG0 initial yaw alignment complete")  # 131237_0: after a reset in flight
     assert not found(first="EKF3 IMU0 MAG0 initial yaw alignment complete")
+    assert not found(first="EKF3 IMU0 initial yaw alignment complete")  # up to 4.0
+    assert not found(first="EKF2 IMU0 ext nav yaw alignment complete")
