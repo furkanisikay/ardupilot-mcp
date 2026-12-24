@@ -67,12 +67,14 @@ APPROACH_MAX_S = 120.0
 # Copter reports a landing after LAND_DETECTOR_TRIGGER_SEC (1 s) without a break in which the throttle is at its lower limit, the
 # vertical speed under 1 m/s, the acceleration without gravity under 1 m/s^2 (low-passed at LAND_DETECTOR_ACCEL_LPF_CUTOFF, 1 Hz) and
 # the throttle mix at its minimum; a single acceleration over LAND_CHECK_ACCEL_MOVING (3 m/s^2) raises that mix again
-# (update_land_detector, update_throttle_mix, ArduCopter/land_detector.cpp, config.h, Copter-3.5.7 to 4.6.3). Design choice: a mode
+# (update_land_detector, update_throttle_mix, ArduCopter/land_detector.cpp, config.h, Copter-3.5.7 and 3.6.12). Copter 4.0.7 to 4.6.3
+# weigh the low-passed acceleration there too, so a jolt no longer starts the second again, and are not judged. Design choice: a mode
 # that lands by itself asks for a descent, the output is LANDED_THROTTLE or less and the craft does not sink, for LANDED_WAIT_S.
 LAND_TRIGGER_S, LAND_MOVING_MSS, LAND_SINK_MS = 1.0, 3.0, 1.0
 LANDED_THROTTLE, LANDED_WAIT_S, LANDED_STILL_M = 0.05, 5.0, 1.0
 # A craft that leans more has crashed (CRASH_CHECK_ANGLE_MIN_DEG, ArduCopter/crash_check.cpp, does not judge under it).
 LANDED_LEAN_DEG = 15.0
+JOLT_RESETS_RE = re.compile(r"V3\.[56]\b")
 SELF_LANDING_MODES = {3, 6, 9, 21, 27}  # AUTO, RTL, LAND, SMART_RTL, AUTO_RTL (ArduCopter/mode.h)
 EV_NOT_LANDED = 28  # LogEvent::NOT_LANDED (AP_Logger.h)
 NOT_NOTICED_TITLE = "Landing not detected: shaking on the ground kept the motors running"
@@ -181,6 +183,8 @@ class FlareCheck(Check):
 
 def _landing_not_noticed(log: FlightLog) -> Finding | None:
     """Copter: it stood on the ground at idle in a landing mode, and shook too much for the land detector's quiet second."""
+    if not JOLT_RESETS_RE.search(log.meta.firmware_version or ""):
+        return None
     if not any(e.get("Id") == EV_NOT_LANDED for e in log.get("EV")):
         return None
     t, (out, climb, wanted, alt) = log.series_many("CTUN", ["ThO", "CRt", "DCRt", "Alt"])
@@ -218,7 +222,7 @@ def _landing_not_noticed(log: FlightLog) -> Finding | None:
             Severity.WARN,
             NOT_NOTICED_TITLE,
             f"From t={iv.start_s:.1f}s the copter stood on the ground for {iv.duration_s:.1f} s with the throttle at idle, but its motors ran on, because "
-            f"the firmware did not notice the landing. It needs {LAND_TRIGGER_S:.0f} s without a break in which nothing moves, and every acceleration over "
+            f"the firmware did not notice the landing. This release needs {LAND_TRIGGER_S:.0f} s without a break in which nothing moves, and every acceleration over "
             f"{LAND_MOVING_MSS:.0f} m/s^2 starts that again: the IMU felt up to {float(felt[during].max()):.0f} m/s^2 on the ground, and the longest pause "
             f"between two such jolts was {quiet:.1f} s. Meanwhile the attitude controller worked against the ground with the motors, which "
             "keeps the shaking going and can tip the craft over.",

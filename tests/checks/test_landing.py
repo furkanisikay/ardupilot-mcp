@@ -56,7 +56,9 @@ def test_a_copter_has_no_flare_and_a_rover_no_landing():
 
 def test_a_copter_that_shakes_on_the_ground_is_not_reported_landed():
     # 15558_0: 10 s at idle after an AUTO landing, with a jolt over 3 m/s^2 at least every 0.4 s.
-    def found(jolt_every=10, mode=3, out=0.0, wanted=-1.5, landed=False, sinks=0.0):
+    def found(
+        jolt_every=10, mode=3, out=0.0, wanted=-1.5, landed=False, sinks=0.0, firmware="ArduCopter V3.6.12"
+    ):
         n = 1500  # 50 Hz, on the ground from 20 s on
         air = [0.4] * 1000
         log = make_flight_log(
@@ -77,6 +79,7 @@ def test_a_copter_that_shakes_on_the_ground_is_not_reported_landed():
             },
             vehicle_kind="copter",
         )  # fmt: skip
+        log.meta.firmware_version = firmware
         return FlareCheck().run(log)
 
     (f,) = found()
@@ -84,6 +87,7 @@ def test_a_copter_that_shakes_on_the_ground_is_not_reported_landed():
     assert f.severity == Severity.WARN and f.evidence.time_start_s == 20.0
     assert f.evidence.samples["peak_accel_mss"] == 6.0 and f.evidence.samples["longest_quiet_s"] == 0.2
     assert found(jolt_every=100) == []  # 2 s of rest between them: something else held the detector back
+    assert found(firmware="ArduCopter V4.0.7") == []  # its land detector low-passes the jolts away
     assert found(landed=True) == []
     assert found(mode=2) == []  # the pilot's stick, not a landing
     assert found(out=0.3) == [] and found(wanted=0.0) == [] and found(sinks=6.0) == []

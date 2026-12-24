@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format is based on
 - `rcin`: **armed with the throttle stick up in Stabilize or Acro**; critical when the stick channels never move in the whole log, so that the
   autopilot flew fixed values and not the pilot's sticks (forum log 65833).
 - `rcin`: **no RC receiver, and a mode that flew the zero stick values** as sticks pushed all the way (forum log 33228).
-- `landing` (Copter): **a landing the firmware did not notice because the craft shook on the ground**, with the acceleration that kept its land
+- `landing` (Copter 3.5 and 3.6): **a landing the firmware did not notice because the craft shook on the ground**, with the acceleration that kept its land
   detector from the quiet second it needs (forum log 15558).
 - `vehicle_profile`: **`unusual_settings`**, the parameters set to a value that few of several hundred other craft of the same kind have, with the
   usual ranges. It is no finding, only where to look when a setting may be the cause.
