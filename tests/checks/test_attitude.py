@@ -825,7 +825,7 @@ def _corner_copter(arm_s=0.0, opposite=1180.0, **kind):
         0.0,
         10.0,
         DesRoll=[0.0] * n,
-        Roll=[40.0 if t >= 5.5 else 0.0 for t in ts],
+        Roll=[40.0 if t >= 5.5 or 0.1 <= t < kind.get("on_its_side_until", 0.0) else 0.0 for t in ts],
         DesPitch=[0.0] * n,
         Pitch=[0.0] * n,
         DesYaw=[0.0] * n,
@@ -848,11 +848,11 @@ def _corner_copter(arm_s=0.0, opposite=1180.0, **kind):
         C4=[1500.0] * n,
     )
     params = {"FRAME_CLASS": 1.0, "FRAME_TYPE": 1.0, "MOT_PWM_MIN": 1000.0, "MOT_PWM_MAX": 2000.0}
-    ev = [{"TimeUS": int(arm_s * 1e6), "Id": 10}]
+    ev = [{"TimeUS": int(arm_s * 1e6), "Id": 10}, *kind.get("events", [])]
     params |= kind.get("params", {})
     speed = build_series(0.0, 10.0, As=[2.0] * n)
     return make_flight_log(
-        {"ATT": att, "RATE": rate, "RCOU": rcou, "EV": ev, "CTUN": speed},
+        {"ATT": att, "RATE": rate, "RCOU": rcou, "EV": ev, "CTUN": speed, **kind.get("messages", {})},
         params=params,
         vehicle_kind=kind.get("vehicle_kind", "copter"),
     )
@@ -875,6 +875,20 @@ def test_copter_lean_after_a_corner_falls_at_full_output_names_the_motor():
         "Thrust loss on motor 1",
     )
     assert attitude.check_id == "attitude" and attitude.explained_by == [top.title]
+
+
+def test_a_motor_lost_low_after_a_new_arming_is_no_wreck_that_rolls_over():
+    # Forum log 41956_0: tipped over, was set up and armed again, and lost motor 3 at 1 m.
+    from ardupilot_mcp.checks.thrust_loss import ThrustLossCheck
+
+    def titles(*events):
+        again = [{"TimeUS": int(t * 1e6), "Id": i} for t, i in events]
+        low = {"BARO": build_series(0.0, 10.0, Alt=[0.0] * 40 + [0.5] * 40)}
+        log = _corner_copter(on_its_side_until=0.5, events=again, messages=low)
+        return [f.title for f in ThrustLossCheck().run(log)]
+
+    assert titles((0.7, 11), (0.8, 10)) == ["Thrust loss on motor 1"]
+    assert titles() == []
 
 
 def test_a_hovering_tiltrotor_that_falls_at_one_corner_lost_that_motor():

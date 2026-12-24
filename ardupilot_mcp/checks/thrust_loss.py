@@ -1103,13 +1103,19 @@ class ThrustLossCheck(Check):
         if not lost.size:
             return []
         starts = [float(a) for a in t[lost][np.diff(t[lost], prepend=-np.inf) > RECOVERED_S]]
+        # The first loss after each arming: the craft was set up again, so it is no wreck rolling over.
+        firsts = {
+            min((a for a in starts if s <= a <= e), default=starts[0]) for s, e in log.armed_intervals()
+        }
         corner = None
         for t0 in starts:
             if thrown_by_hit(log, t0):
                 continue  # what it hit turned it over (32040_0)
             if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
                 continue
-            if t0 != starts[0]:  # after the first one the craft may lie on the ground and roll over
+            if t0 not in firsts | {
+                starts[0]
+            }:  # after the first one the craft may lie on the ground and roll over
                 height = height_over_takeoff(log, np.array([t0]))
                 if height is not None and height[0] < FALLEN_MIN_HEIGHT_M:
                     continue
