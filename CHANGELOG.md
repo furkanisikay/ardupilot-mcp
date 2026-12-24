@@ -1006,6 +1006,7 @@ All notable changes to this project are documented here. The format is based on
   of Copter 3.5 and Plane 3.8.
 
 ### Fixed
+- A GPS fault that had been running for a minute or more no longer stands in front of a motor that then lost its thrust, and two receivers that lose their fix together say so once.
 - A battery voltage that goes up and down with the motor outputs is reported as a wrong reading also when the current sensor is dead, and it is no longer judged as a sudden voltage drop.
 - A log without accelerometer records that stops right after both stages of the land detector now says that the copter had landed, instead of a power loss, brown-out or crash.
 - A throttle stick that goes to zero in Stabilize or Acro stops the motors of a copter in the air. That is now reported in every case, not only when another mode followed. The time a copter lies on the ground with idle motors no longer counts as flight, a hard touch it climbed away from no longer counts as the impact, and an "EKF variance" that cleared before the takeoff no longer starts the incident.

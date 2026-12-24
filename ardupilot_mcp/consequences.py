@@ -2300,7 +2300,7 @@ def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Findin
             begins, peaks = (lost - GPS_LEAD_S <= x <= (gps.evidence.time_end_s or lost) for x in (t, worst))
             if begins or peaks:
                 f.explained_by.append(gps.title)
-                f.explanation += (
+                note = (
                     f" The receiver lost its fix at t={lost:.1f}s, "
                     + (
                         "around the same moment"
@@ -2310,6 +2310,8 @@ def link_velocity_rejections_to_gps_loss(findings: list[Finding]) -> list[Findin
                     )
                     + ": the velocities and positions it gives as it loses the satellites are wrong, so look at the GPS first."
                 )
+                if note not in f.explanation:  # two receivers that lose it at the same moment
+                    f.explanation += note
     return findings
 
 
@@ -2879,7 +2881,9 @@ def survived_faults_last(findings: list[Finding]) -> list[Finding]:
         # craft still followed its demand (peak_err_deg) is that motor, so a shorter controlled flight is enough.
         pinned = shaking and "peak_err_deg" in loss.evidence.samples
         run = SURVIVED_GAP_S if pinned else SURVIVED_RUN_S
-        outlasted = (heading or shaking) and t0 <= t - run and loss.check_id != "events"
+        # A receiver that keeps losing its fix does not take the thrust of one motor (101332_0).
+        satellites = f.check_id == "gps" and loss.check_id in ("esc", "thrust_loss")
+        outlasted = (heading or shaking or satellites) and t0 <= t - run and loss.check_id != "events"
         if t1 <= t - SURVIVED_GAP_S or outlasted or (radio and t0 <= t - SURVIVED_GAP_S):
             survived.append(f)
             f.explanation += (

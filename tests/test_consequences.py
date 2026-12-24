@@ -938,6 +938,26 @@ def test_a_navigation_fault_the_vehicle_flew_through_is_listed_after_the_loss_of
     assert survived_faults_last([long_running, over]) == [long_running, over]  # no loss of control
 
 
+def test_a_receiver_that_kept_losing_its_fix_is_listed_after_the_motor_that_failed_minutes_later():
+    from ardupilot_mcp.consequences import survived_faults_last
+
+    motor = _crit("thrust_loss", "Thrust loss on motor 4", 1085.4, 1087.5)  # forum log 101332_0
+    gps = _crit("gps", "GPS2 lost 3D fix during the flight", 789.2, 1085.2)
+    assert survived_faults_last([gps, motor]) == [motor, gps]
+    hit = _att(1085.4, 1087.5)  # without a motor to blame the position may have led to it
+    assert survived_faults_last([gps, hit]) == [gps, hit]
+
+
+def test_two_receivers_that_lose_the_fix_together_say_so_once():
+    from ardupilot_mcp.consequences import link_velocity_rejections_to_gps_loss
+
+    receivers = [_crit("gps", f"GPS{n} lost 3D fix during the flight", 60.0, 70.0) for n in (1, 2)]
+    ekf = _crit("ekf", "EKF position variance (SP)", 60.5, 64.0)
+    link_velocity_rejections_to_gps_loss([*receivers, ekf])
+    assert ekf.explained_by == [r.title for r in receivers]
+    assert ekf.explanation.count("around the same moment") == 1
+
+
 def test_a_yaw_spin_during_a_thrust_loss_names_it():
     loss = _crit("thrust_loss", "Thrust loss on motor 1", 100.0, 120.0)
     spin = _crit("motors", "Yaw spin against the controller in flight", 118.0, 121.0)
