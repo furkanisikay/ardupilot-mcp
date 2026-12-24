@@ -193,18 +193,19 @@ def test_large_requested_lean_is_not_the_firmware_pattern():
 
 def test_a_motor_pinned_by_a_hit_is_not_what_failed():
     # Forum log 32040_0: flew into something, was thrown over and then had motors at their maximum fighting it.
-    def found(hit_s):
+    def found(hit_s, lean=0.0):
         acc = [-9.8 - 0.1 * (i % 2) for i in range(1300)]
         acc[int(hit_s * 100)] -= 80.0
         imu = build_series(0.0, 100.0, AccX=[0.0] * 1300, AccY=[0.0] * 1300, AccZ=acc)
         zero = [0.0] * 260
         att = build_series(
-            0.0, 20.0, DesRoll=zero, Roll=[0.0] * 210 + [-35.0] * 50, DesPitch=zero, Pitch=zero
+            0.0, 20.0, DesRoll=zero, Roll=[0.0] * 195 + [-lean] * 15 + [-35.0] * 50, DesPitch=zero, Pitch=zero
         )  # the motor is pinned from 10.0 s, the attitude goes at 10.5 s
         return [f.title for f in ThrustLossCheck().run(_flight(extra={"IMU": imu, "ATT": att}))]
 
     assert found(10.3) == []
     assert found(10.7) == ["Thrust loss on motor 2"]  # it had tipped over before it hit anything
+    assert found(10.3, lean=20.0) == ["Thrust loss on motor 2"]  # 118894_0: it was tipping over already
 
 
 def test_a_firmware_pattern_that_lasts_is_critical():

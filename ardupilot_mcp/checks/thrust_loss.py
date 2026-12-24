@@ -826,8 +826,9 @@ class ThrustLossCheck(Check):
                     end = e["end"]
             return self._weak_motor_findings(log) or [self._signature_finding({**longest, "end": end})]
         from ..timeline import hard_hits  # late: the timeline reads the checks
+        from .attitude import followed_until
 
-        hits = hard_hits(log) if log.has("IMU") else []
+        hits = [h for h in hard_hits(log) if followed_until(log, h)] if log.has("IMU") else []
 
         def hit_first(e: dict) -> bool:
             # Pushed over by what it hit, before that motor had been at its maximum for the second the pattern takes: it then
@@ -1083,10 +1084,10 @@ class ThrustLossCheck(Check):
         from .attitude import (
             LEAN_CRIT_DEG,
             WARN_DEG,
-            _hit_just_before,
             corner_note,
             height_over_takeoff,
             oscillation_note,
+            thrown_by_hit,
         )
         from .esc import EscCheck
         from .motors import _tip_over_finding
@@ -1102,7 +1103,7 @@ class ThrustLossCheck(Check):
         starts = [float(a) for a in t[lost][np.diff(t[lost], prepend=-np.inf) > RECOVERED_S]]
         corner = None
         for t0 in starts:
-            if _hit_just_before(log, t0):
+            if thrown_by_hit(log, t0):
                 continue  # what it hit turned it over (32040_0)
             if log.meta.vehicle_kind == "plane" and not _hovering(log, t0):
                 continue

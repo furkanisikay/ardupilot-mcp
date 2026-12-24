@@ -344,6 +344,9 @@ OSC_BEFORE_S, OSC_GAP_S = 10.0, 1.0
 OSC_AT_LOSS = "oscillating_at_loss"
 PLANE_QAUTOTUNE, COPTER_SYSTEMID = 22, 25
 OSC_HIT_S = 1.0  # a hard hit this shortly before the loss is its cause
+# Design choice: ... and what turned the craft, not a motor, when it was this close to its target in the second before. Of seven forum
+# logs with both, 32040_0 and 141658_1 were within 2.5 deg; the five others were 17 deg off or more, already falling (118894_0).
+HIT_LEVEL_DEG = 8.0
 LEVEL_AGAIN_S = 10.0
 # The same measure and limits on the throttle output (CTUN.ThO) in Copter's modes with altitude control: AltHold, Auto,
 # Guided, Loiter, RTL, Circle, Land, PosHold, Brake, SmartRTL, Auto RTL. Of 125 forum copters with NOISE_MIN_S of them,
@@ -1063,7 +1066,7 @@ class AttitudeTrackingCheck(Check):
                 title += f" after a {osc[2]} oscillation"
                 rec = osc[3] + rec
                 types.append("RATE")
-            corner = corner_note(log, t0) if t0 is None or not _hit_just_before(log, t0) else None
+            corner = corner_note(log, t0) if t0 is None or not thrown_by_hit(log, t0) else None
             if corner is not None:
                 msg += corner[0]
                 samples.update(corner[1])
@@ -1382,10 +1385,25 @@ def _oscillation_findings(log: FlightLog, check_id: str, losses: list[Finding]) 
 
 
 def _hit_just_before(log: FlightLog, lost: float) -> bool:
-    """Whether a hard hit came within OSC_HIT_S before ``lost``: what the craft hit turned it, not a motor."""
+    """Whether a hard hit came within OSC_HIT_S before ``lost``."""
     from ..timeline import hard_hits  # late: the timeline and the thrust-loss check read this module
 
     return any(lost - OSC_HIT_S <= h <= lost for h in hard_hits(log))
+
+
+def followed_until(log: FlightLog, hit: float) -> bool:
+    """Whether the craft was within HIT_LEVEL_DEG of its target up to ``hit``: then the hit turned it, not a motor."""
+    t, (roll, des_roll, pitch, des_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
+    near = (t >= hit - OSC_HIT_S) & (t < hit)
+    off = np.hypot(wrap_180(roll - des_roll), pitch - des_pitch)[near]
+    return bool(off.size) and bool(np.nanmax(off) < HIT_LEVEL_DEG)
+
+
+def thrown_by_hit(log: FlightLog, lost: float) -> bool:
+    """Whether a hard hit within OSC_HIT_S before ``lost`` struck a craft that was following its target."""
+    from ..timeline import hard_hits  # late, as above
+
+    return any(lost - OSC_HIT_S <= h <= lost and followed_until(log, h) for h in hard_hits(log))
 
 
 def _other_cause_open(log: FlightLog, lost: float) -> bool:
