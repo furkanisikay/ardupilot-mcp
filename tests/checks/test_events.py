@@ -1004,20 +1004,20 @@ def test_a_leap_of_the_arm_switch_channel_with_others_disarmed_the_copter():
         assert "RCIN" not in found(**{"leap": 1500.0, **more}).evidence.message_types
 
 
-def _autotune(rate=2.0, stick=1500.0, twitches=0, dz=20.0, hz=10.0, **messages):
+def _autotune(rate=2.0, stick=1500.0, twitches=0, dz=20.0, hz=10.0, gas=1500.0, left=110.0, **messages):
     """100 s of AutoTune in the air; the roll turns at ``rate`` deg/s and changes side with every record."""
     n = int(100 * hz)
     shake = [rate * (-1) ** i for i in range(n)]
     flat = [0.0] * n
     return _flight(
-        ((0, 2, 1), (10, 15, 1)),
+        ((0, 2, 1), (10, 15, 1), (left, 2, 1)),
         disarm=110.0,
         params={"RC1_TRIM": 1500.0, "RC1_DZ": dz},
         RATE=build_series(5.0, hz, R=shake, P=flat, Y=flat),
         ATT=build_series(
             5.0, hz, **dict.fromkeys(("DesRoll", "Roll", "DesPitch", "Pitch", "DesYaw", "Yaw"), flat)
         ),
-        RCIN=build_series(5.0, hz, C1=[stick] * n, C2=[1500.0] * n, C4=[1500.0] * n),
+        RCIN=build_series(5.0, hz, C1=[stick] * n, C2=[1500.0] * n, C3=[gas] * n, C4=[1500.0] * n),
         ATUN=[_at(12 + i, Axis=0, TuneStep=0, Targ=90.0, Max=80.0, SP=4.5) for i in range(twitches)],
         **messages,
     )
@@ -1033,6 +1033,10 @@ def test_an_autotune_that_waited_says_what_it_waited_for():
     assert shaken.severity == Severity.WARN and "did not come to rest" in shaken.explanation
     assert "0 tests in" in shaken.title and "2 tests in" in found(rate=30.0, twitches=2).title
     assert "the roll stick, at 1560 us" in found(stick=1560.0).explanation
+    # Forum logs 131181_0, 98493_0, 61382_0 and 30683_0: the throttle stick above the middle asks for a climb.
+    high = found(gas=1600.0)
+    assert "for the throttle stick to be centred" in high.title and "leave it there" in high.recommendation
+    assert found(gas=1600.0, left=35.0) and found(left=35.0) is None and found(gas=1570.0, left=35.0) is None
     # Forum log 17593_0: calm at 10 Hz, sticks centred, RCn_DZ 10.
     assert "RC1_DZ 10" in found(dz=10.0).explanation and "RC1_DZ" not in found().explanation
     # The firmware's own word for it (forum log 96277_0).

@@ -248,6 +248,8 @@ TUNE_WFL_NAMES = {
     for a in ("roll", "pitch", "yaw")
 }
 TUNE_WAIT_S, TUNE_TWITCH_S = 60.0, 8.0
+# Design choice: 20 s tell enough when a stick was off its centre throughout and not one twitch came.
+TUNE_STICK_S, TUNE_STICK_SHARE = 20.0, 0.9
 # Design choice: an angle P that AutoTune cut to half within one run of twitches; it takes 5% off for each that
 # passes its target angle (updating_angle_p_down).
 TUNE_ANGLE_P_CUT = 0.5
@@ -1191,7 +1193,7 @@ class EventsCheck(Check):
         on = flying & log.mode_mask(t, {COPTER_AUTOTUNE})
         spent = float(np.minimum(np.diff(t), 1.0)[on[1:]].sum())
         twitches = int(log.mode_mask(log.times("ATUN"), {COPTER_AUTOTUNE}).sum())
-        if spent < TUNE_WAIT_S or twitches * TUNE_TWITCH_S > spent:
+        if spent < (TUNE_WAIT_S if twitches else TUNE_STICK_S) or twitches * TUNE_TWITCH_S > spent:
             return []
         off = np.interp(
             t,
@@ -1220,7 +1222,20 @@ class EventsCheck(Check):
                     float(out[on].mean()),
                     f"the {axis} stick, at {np.median(lay[on]):.0f} us (RC{ch}_TRIM {trim:.0f}, RC{ch}_DZ {dz:.0f})",
                 )
-        stick, name = max(away.values(), default=(0.0, ""))
+        from .limits import _stick
+
+        gas = _stick(log, t, "RCMAP_THROTTLE", 3)
+        if gas is not None:
+            dead = min(float(log.params.get("THR_DZ", 100.0)) / 1000.0, 0.4)  # per mille of the travel
+            out = np.abs(gas[0] - 0.5) > dead
+            held |= out
+            away["throttle"] = (
+                float(out[on].mean()),
+                f"the throttle stick, at {np.median(gas[0][on]):.0%} of its travel (THR_DZ gives {0.5 - dead:.0%} to {0.5 + dead:.0%})",
+            )
+        axis, (stick, name) = max(away.items(), key=lambda a: a[1][0], default=("", (0.0, "")))
+        if spent < TUNE_WAIT_S and stick < TUNE_STICK_SHARE:
+            return []
         said = any("failing to level" in str(r.get("Message", "")).lower() for r in log.get("MSG"))
         # The firmware names every 2 s what it waits for (AC_AutoTune::send_step_string): "WFL (Rate(Y)) (19.2 > 15.0)" up to Copter 4.0,
         # "Leveling (Rate(Y) 19.2 > 15.0)" after it.
@@ -1229,7 +1244,12 @@ class EventsCheck(Check):
         waits = sum(t[b - 1] - t[a] >= TUNE_LEVEL_S for a, b in zip(ready[::2], ready[1::2], strict=True))
         if stick >= 0.5:
             why = f"A stick held it back: {name}, was outside its dead zone {stick:.0%} of that time, which counts as the pilot flying."
-            advice = "Centre the sticks and their trims (RC calibration), or widen that dead zone, so that a released stick reads as centred."
+            advice = (
+                "Put the throttle stick in the middle before the switch to AutoTune and leave it there: above the middle the copter climbs "
+                "all the while, below it sinks. If it was in the middle, calibrate the radio again."
+                if axis == "throttle"
+                else "Centre the sticks and their trims (RC calibration), or widen that dead zone, so that a released stick reads as centred."
+            )
         elif waits <= twitches or said:
             why = (
                 f"The copter did not come to rest: it moved too fast or was too far off its target in {1 - still[on].mean():.0%} of the "
@@ -1256,7 +1276,7 @@ class EventsCheck(Check):
             make_finding(
                 self.id,
                 Severity.WARN,
-                f"AutoTune waited instead of tuning: {twitches} test{'' if twitches == 1 else 's'} in {spent:.0f} s",
+                f"AutoTune waited {f'for the {axis} stick to be centred' if stick >= 0.5 else 'instead of tuning'}: {twitches} test{'' if twitches == 1 else 's'} in {spent:.0f} s",
                 f"AutoTune gave {twitches or 'no'} test twitch{'' if twitches == 1 else 'es'} in {spent:.0f} s of flight (ATUN); a tune that runs gives "
                 f"one every few seconds. It starts one only after the copter has kept still ({TUNE_LEVEL_DEG:.0f} deg from its target and "
                 f"{TUNE_LEVEL_DPS:.0f} deg/s at most) with the sticks released. {why}",

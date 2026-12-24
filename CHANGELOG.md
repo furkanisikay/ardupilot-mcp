@@ -46,6 +46,8 @@ All notable changes to this project are documented here. The format is based on
   is a note as well (forum log 71545).
 - `ekf`: the plane whose heading said that it flew backwards is told when the EKF had just aligned that heading (forum log 98076).
 - `events`: a position mode refused on optical flow alone points to the flow sensor, not to EK3_SRC1_POSXY.
+- `events`: AutoTune that gave no twitch because a stick was off its centre says which stick, the throttle included, from 20 s on (forum logs 131181, 98493,
+  61382, 30683).
 - `prearm`: a message that came once the last flight was over, with the vehicle still armed, is an "After-flight" and no "Startup" one (forum log 53229).
 - `prearm`: "radio min too high" and "radio max too low" name the RCx value and the bound of the firmware. `timing`: the pause while a ground
   station downloads a log is no longer a stalled main loop. A Copter 3 log recorded while disarmed that holds no arming is a log that never
