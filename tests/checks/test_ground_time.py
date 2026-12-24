@@ -199,3 +199,18 @@ def test_a_throttle_dropped_on_the_ground_is_no_cut_in_the_air():
 
     assert told(0.3)
     assert not told(0.0)
+
+
+def test_a_wreck_that_rests_nearly_level_did_crash():
+    # Forum log 42859_1: a hard hit at 16 s, then 25 s on the ground until the crash check, at 10 deg by then.
+    message = [{"TimeUS": 38_000_000, "Message": "Crash: Disarming"}]
+
+    def told(jolt):
+        t = np.arange(0.0, 40.0, 0.02)
+        z = np.where(np.abs(t - 20.0) < 0.05, jolt, -9.8)
+        imu = build_series(0.0, 50.0, AccX=[0.0] * t.size, AccY=[0.0] * t.size, AccZ=z.tolist())
+        log = _log(height=0.0, want=34.0, throttle=0.0, MSG=message, IMU=imu)
+        return next(f.severity for f in FirmwareVerdictsCheck().run(log) if f.title == CRASH_TITLE)
+
+    assert told(-9.8) == Severity.WARN
+    assert told(-150.0) == Severity.CRITICAL

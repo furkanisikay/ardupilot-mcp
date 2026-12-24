@@ -930,6 +930,7 @@ All notable changes to this project are documented here. The format is based on
   wreck (forum logs 55598, 19550, 109349).
 - `firmware`: "Crash: Disarming" on a craft that stood level is a warning that says so (forum log 20928). The ERR record the firmware
   writes with it no longer makes it critical again, and the timeline and the flight list no longer call it an impact.
+  A craft that hit hard and did not fly again crashed, however level it rests (forum log 42859).
 - `motors`, `power`: **no lift-off because the motors cut out together** is told from a weak battery (forum log 22273).
 - `param_audit`: BATT_CRT_MAH set as the charge used is named as BATT_LOW_MAH was (forum log 141786).
 - `prearm`: a battery refusal while the monitor reads no pack no longer asks to charge it (forum logs 84469, 89333).

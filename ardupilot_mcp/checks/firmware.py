@@ -604,10 +604,14 @@ LOW_LEVEL_TXT = (
 
 def level_at_the_crash_check(log: FlightLog, times: list[float]) -> tuple[float, float] | None:
     """(the craft's lean, the lean asked for) at the crash check of a copter that stood on the ground, within LEVEL_CRASH_DEG of level."""
+    from ..timeline import flew_again, hard_hits  # late: the timeline reads the checks
     from .attitude import standing_mask  # late: attitude imports this module
 
     if log.meta.vehicle_kind != "copter" or not times:
         return None
+    armed = max((a for a, _ in log.armed_intervals() if a <= times[0]), default=0.0)
+    if any(armed <= hit < times[0] and flew_again(log, hit) is None for hit in hard_hits(log)):
+        return None  # a wreck that came to rest nearly level (42859_1)
     t, (roll, want_roll, pitch, want_pitch) = log.series_many("ATT", ["Roll", "DesRoll", "Pitch", "DesPitch"])
     last = (t > times[0] - CRASH_CHECK_S) & (t <= times[0])
     if not last.any() or not standing_mask(log, t)[last].all():
