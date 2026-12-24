@@ -724,6 +724,38 @@ def test_a_lift_motor_at_its_maximum_now_and_then_or_outside_a_hover_is_no_missi
     assert not _lift_headroom(0.5, flying=0)  # on the ground
 
 
+def _little_lift(hover=1780.0, peaks=2, alt=5.0, **changed):
+    """A quad QuadPlane in QHOVER, all lift motors at ``hover`` and motor 2 at its maximum for ``peaks`` of 20 samples."""
+    n = 400
+    out = {f"C{c}": [hover] * n for c in (5, 7, 8)}
+    messages = {
+        "MODE": [{"TimeUS": 0, "ModeNum": 18}],
+        "EV": [{"TimeUS": 0, "Id": 10}],
+        "RCOU": build_series(0.0, 10.0, C6=[1950.0 if i % 20 < peaks else hover for i in range(n)], **out),
+        "QTUN": build_series(0.0, 10.0, ThO=[0.5] * n, CRt=[0.0] * n),
+        "BARO": build_series(0.0, 10.0, Alt=[alt] * n),
+        "ATT": build_series(0.0, 10.0, Roll=[1.0] * n, Pitch=[1.0] * n),
+        "GPS": build_series(0.0, 10.0, Spd=[1.0] * n),
+        "STAT": build_series(0.0, 10.0, isFlying=[1] * n),
+    }
+    params = {"Q_ENABLE": 1.0, "Q_FRAME_CLASS": 1.0, "Q_M_PWM_MIN": 1000.0, "Q_M_PWM_MAX": 2000.0}
+    params |= {"Q_M_SPIN_MIN": 0.15, "Q_M_SPIN_MAX": 0.95, "Q_M_THST_EXPO": 0.65}
+    params |= {f"SERVO{4 + k}_FUNCTION": 32.0 + k for k in (1, 2, 3, 4)} | changed
+    log = make_flight_log(messages, params=params, vehicle_kind="plane")
+    return [f for f in MotorsCheck().run(log) if f.title.startswith("Little thrust headroom")]
+
+
+def test_a_quadplane_that_hovers_high_and_touches_a_motors_maximum_has_little_headroom():
+    # Forum log 27180_0: 57% of the lift thrust in the hover, a motor at its maximum in 10% of it, and it sinks whenever it yaws.
+    (f,) = _little_lift()
+    assert f.severity == Severity.WARN and "lift motors' thrust" in f.title
+    assert f.evidence.samples == {"hover_throttle": 0.68, "at_max_share": 0.1}
+    assert not _little_lift(peaks=0)  # high, but nothing ran out
+    assert not _little_lift(hover=1550.0)  # corrections of a craft with thrust to spare
+    assert not _little_lift(alt=0.5)
+    assert not _little_lift(Q_TILT_MASK=3.0)  # tilted motors also drive it forward
+
+
 def test_a_climb_that_a_closed_throttle_does_not_stop_is_lifted_by_the_minimum_output():
     def found(climb, out=0.0, height=9.0):
         n, k = 300, 200  # 10 Hz; the throttle closes at 20 s
