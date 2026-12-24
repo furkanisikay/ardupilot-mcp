@@ -18,14 +18,13 @@ def test_the_height_source_is_named_on_old_and_new_firmware():
     assert "height" not in lines(AHRS_EKF_TYPE=0.0, EK2_ALT_SOURCE=1.0)  # it flies on DCM
 
 
-def test_a_heading_from_a_compass_that_is_off_is_told():
+def test_the_heading_source_stands_beside_the_compasses():
     # 127737_1: GPS heading was wanted, EK3_MAG_CAL 3 left the EKF waiting for the compass that was off.
     off = COMPASS | {"COMPASS_USE": 0.0}
-    none_on = "none is switched on"
-    assert none_on in lines(AHRS_EKF_TYPE=3.0, EK3_MAG_CAL=3.0, **off)
-    assert none_on not in lines(AHRS_EKF_TYPE=3.0, EK3_MAG_CAL=5.0, **off)
-    assert none_on not in lines(AHRS_EKF_TYPE=3.0, EK3_MAG_CAL=3.0, **COMPASS)
-    assert none_on not in lines(kind="plane", AHRS_EKF_TYPE=3.0, EK3_MAG_CAL=3.0, **off)
+    said = "heading from compass (EK3_MAG_CAL 3). Compasses: 1 external switched off (COMPASS_USE 0)."
+    assert said in lines(AHRS_EKF_TYPE=3.0, EK3_MAG_CAL=3.0, **off)
+    assert "heading from GPS or another external yaw sensor" in lines(AHRS_EKF_TYPE=3.0, EK3_MAG_CAL=5.0)
+    assert lines(**off).startswith("Compasses: 1 external switched off")
 
 
 def test_compasses_go_by_priority():
@@ -70,8 +69,21 @@ def test_the_moment_that_stands_out_is_told_with_its_time():
 def test_a_motor_at_its_maximum_is_told_with_its_longest_time():
     motors = {"SERVO1_FUNCTION": 33.0, "SERVO2_FUNCTION": 34.0}
     said = lines(flight([20.0] * 100, motor=1950.0), **motors)
-    assert "a motor at its maximum 100% of the time, longest 9.9 s from 0.0 s" in said
+    assert "a motor at its maximum 100% of the time, longest 10.0 s from 0.0 s" in said
     assert "at its maximum" not in lines(flight([20.0] * 100, motor=1800.0), **motors)
+    touched = flight([20.0] * 100)
+    for rec in touched["RCOU"][50:55]:  # half a second
+        rec["C1"] = 1950.0
+    assert "at its maximum" not in lines(touched, **motors)
+
+
+def test_the_time_between_two_flights_is_no_time_at_the_maximum():
+    messages = flight([20.0] * 1000)
+    messages["EV"] = [{"TimeUS": int(s * 1e6), "Id": i} for s, i in ((0, 10), (20, 11), (80, 10))]
+    for rec in messages["RCOU"]:
+        rec["C1"] = 1950.0 if 18.0 <= rec["TimeUS"] / 1e6 <= 82.0 else 1500.0
+    said = lines(messages, SERVO1_FUNCTION=33.0, SERVO2_FUNCTION=34.0)
+    assert "longest 4." in said  # 2 s before the disarm and 2 s after the next arming
 
 
 def test_a_plane_far_from_its_trim():

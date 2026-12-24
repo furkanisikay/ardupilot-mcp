@@ -36,6 +36,8 @@ RATE_GAINS = (
 SPEEDS = ("WP_SPD", "WPNAV_SPEED", "ATC_THR_MIX_MAX", "THR_MIX_MAX")
 # Design choice: a surface held a quarter of its usual 400 us throw away from the trim for the median of the flight is worth telling.
 OFF_TRIM_US = 100.0
+# Design choice: a motor that touches its maximum for less than this has answered a gust or a stick.
+AT_MAXIMUM_S = 1.0
 SURFACES = ("aileron", "elevator", "elevon", "rudder", "vtail")
 # Design choice: fewer samples than this in the air are no flight to take an extreme from.
 MIN_SAMPLES = 10
@@ -47,14 +49,14 @@ def _suffix(n: int) -> str:
     return "" if n == 1 else str(n)
 
 
-def _compasses(p: dict[str, float]) -> tuple[list[str], bool]:
-    """Each compass by its COMPASS_USE number, and whether one of them is switched on.
+def _compasses(p: dict[str, float]) -> list[str]:
+    """Each compass by its COMPASS_USE number.
 
     COMPASS_USEn goes by priority, COMPASS_EXTERNn and COMPASS_ORIENTn by the slot of COMPASS_DEV_IDn (AP_Compass, 4.1 and later).
     """
     slots = {n: p.get(f"COMPASS_DEV_ID{_suffix(n)}", 0.0) for n in (1, 2, 3)}
     ranked = [p.get(f"COMPASS_PRIO{n}_ID", 0.0) for n in (1, 2, 3)]
-    said, any_on = [], False
+    said = []
     for n in (1, 2, 3):
         slot = next((s for s, dev in slots.items() if dev and dev == ranked[n - 1]), 0) if any(ranked) else n
         use = p.get(f"COMPASS_USE{_suffix(n)}")
@@ -69,11 +71,10 @@ def _compasses(p: dict[str, float]) -> tuple[list[str], bool]:
             words.append(f"({turned} {p[turned]:g})")
         if not use:
             words.append(f"switched off (COMPASS_USE{_suffix(n)} 0)")
-        any_on = any_on or bool(use)
         said.append(" ".join(words))
     if p.get("COMPASS_ENABLE") == 0:
-        return ["all switched off (COMPASS_ENABLE 0)"], False
-    return said, any_on
+        return ["all switched off (COMPASS_ENABLE 0)"]
+    return said
 
 
 def _estimator(p: dict[str, float]) -> str | None:
@@ -116,7 +117,9 @@ def _gains(p: dict[str, float]) -> str | None:
 def _runs(on: np.ndarray, t: np.ndarray) -> tuple[float, float]:
     """(start, length) of the longest time ``on`` stays true, in the samples at ``t``."""
     edges = np.flatnonzero(np.diff(np.concatenate(([0], on.astype(int), [0]))))
-    spans = [(float(t[a]), float(t[b - 1] - t[a])) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+    # By the samples, not the clock: the time between two flights is not in ``t``.
+    step = float(np.median(np.diff(t))) if t.size > 1 else 0.0
+    spans = [(float(t[a]), (b - a) * step) for a, b in zip(edges[::2], edges[1::2], strict=True)]
     return max(spans, key=lambda s: s[1])
 
 
@@ -165,9 +168,11 @@ def extremes(log: FlightLog, until_s: float | None = None) -> str | None:
             full |= (pwm - low) / (high - low) >= top
         if full.any():
             start, length = _runs(full, t)
-            said.append(
-                f"a motor at its maximum {_short(100 * full.mean())}% of the time, longest {length:.1f} s from {start:.1f} s"
-            )
+            if length >= AT_MAXIMUM_S:
+                share = _short(100 * full.mean())
+                said.append(
+                    f"a motor at its maximum {share}% of the time, longest {length:.1f} s from {start:.1f} s"
+                )
     if log.meta.vehicle_kind == "plane":
         # A surface that sits far from its trim for half of the flight is what a badly trimmed plane shows.
         for what, channel in output_channels(log).items():
@@ -186,17 +191,10 @@ def setup_lines(log: FlightLog, impact_s: float | None = None) -> list[str]:
     """The estimator's sources with the compasses, the gains, the settings few craft of this kind fly with and the extremes."""
     lines = []
     params = {name: value for name, value in log.params.items() if np.isfinite(value)}
-    compasses, any_on = _compasses(params)
-    estimator = _estimator(params)
-    if compasses:
-        told = "Compasses: " + "; ".join(compasses)
-        # Plane falls back to the course over ground by itself (EKF sources wiki, "Compass-less operation").
-        blind = estimator and "heading from compass" in estimator and log.meta.vehicle_kind != "plane"
-        if blind and not any_on:
-            told += ". The heading is to come from a compass and none is switched on"
-        estimator = f"{estimator}. {told}" if estimator else told
-    if estimator:
-        lines.append(estimator + ".")
+    compasses = "; ".join(_compasses(params))
+    sources = [_estimator(params), f"Compasses: {compasses}" if compasses else None]
+    if told := ". ".join(filter(None, sources)):
+        lines.append(told + ".")
     if gains := _gains(params):
         lines.append(gains)
     unusual = unusual_settings(log)
